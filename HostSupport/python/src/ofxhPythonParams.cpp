@@ -393,26 +393,15 @@ public:
 class StoredStrChoice : public P::StrChoiceInstance {
   std::string _v;
 public:
-  /// one of the enums (kOfxParamPropChoiceEnum), if there are any
-  bool valid(const std::string &v)
-  {
-    const OH::Property::Set &p = getProperties();
-    const int n = p.fetchProperty(kOfxParamPropChoiceEnum) ? p.getDimension(kOfxParamPropChoiceEnum) : 0;
-    for (int i = 0; i < n; ++i) {
-      if (p.getStringProperty(kOfxParamPropChoiceEnum, i) == v) {
-        return true;
-      }
-    }
-    return n == 0;
-  }
-public:
   StoredStrChoice(PyEffectInstance *e, P::Descriptor &d) : P::StrChoiceInstance(d, e) { _v = getDefaultEnum(); }
   OfxStatus get(std::string &v) override { v = _v; return kOfxStatOK; }
   OfxStatus get(OfxTime, std::string &v) override { v = _v; return kOfxStatOK; }
+  /// a value that isn't one of the enums is kOfxStatErrValue: a plug-in's paramSetValue (the
+  /// spec doesn't say; set_param() gives the host's value, StrChoiceInstance::hostValue())
   OfxStatus set(const char *v) override
   {
     const std::string s = v ? v : "";
-    if (!valid(s)) {
+    if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
     _v = s;
@@ -1105,9 +1094,18 @@ OfxStatus setParamValue(P::Instance *p, nb::handle value, const double *time)
     return setValues(i, time, Conv<bool>::from(value));
   }
   if (t == kOfxParamTypeStrChoice) {
+    // as a host loading a project: a value that isn't one of the enums gives the default, with a
+    // warning (StrChoiceInstance::hostValue(), as hostDemo's setParamFromString)
     P::StrChoiceInstance *i = as<P::StrChoiceInstance>(p);
     const std::string s = nb::cast<std::string>(value);
-    return setValues(i, time, s.c_str());
+    std::string w;
+    const std::string v = i->hostValue(s, &w);
+    if (!w.empty()) {
+      if (PyErr_WarnEx(PyExc_UserWarning, w.c_str(), 1) < 0) {
+        throw nb::python_error();  // (the warnings filter made it an error)
+      }
+    }
+    return setValues(i, time, v.c_str());
   }
   if (t == kOfxParamTypeString || t == kOfxParamTypeCustom) {
     P::StringInstance *i = as<P::StringInstance>(p);

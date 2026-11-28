@@ -25,6 +25,7 @@ import os
 import tempfile
 import threading
 import traceback
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -744,7 +745,12 @@ def _set_param(run: _Run, inst, assignment: str):
         run.err(f'Error: invalid value "{value}" for parameter "{name}" of type {ofx_type}')
         return None
     try:
-        st = int(inst.set_param(name, v, time if has_time else None))
+        # (a string choice value that isn't one of the enums: the default, with hostDemo's warning)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            st = int(inst.set_param(name, v, time if has_time else None))
+        for w in caught:
+            run.err(f"Warning: {w.message}")
     except (ValueError, TypeError, ofxh.CallbackError) as e:
         run.err(f'Error: could not set parameter "{name}" ({e})')
         return None

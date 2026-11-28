@@ -26,6 +26,7 @@ import logging
 import math
 import os
 import sys
+import warnings
 from collections.abc import Sequence
 from typing import Any
 
@@ -615,9 +616,14 @@ class _Run:
             keys = None if isinstance(v, str) else g.keys_of(v)
             for t, x in (sorted(keys.values.items(), key=lambda kv: float(kv[0])) if keys else [(None, v)]):
                 try:
-                    st = inst.set_param(name, x, None if t is None else float(t))
+                    # (a string choice value that isn't one of the enums: the default, with a warning)
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        st = inst.set_param(name, x, None if t is None else float(t))
                 except (ValueError, TypeError, ofxh.CallbackError) as e:
                     raise GraphError(f"{ns.name}.{name}: {e}") from e
+                for w in caught:
+                    log.warning("%s.%s: %s", ns.name, name, w.message)
                 if int(st) != ofxh.Stat.OK:
                     raise GraphError(f"{ns.name}.{name}: could not set {x!r} ({status.name(st)})")
 

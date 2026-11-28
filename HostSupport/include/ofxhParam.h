@@ -433,6 +433,15 @@ namespace OFX {
         /// defined option (index 0)." (OFX 1.5, String-Valued Choice Parameters)
         std::string getDefaultEnum() const;
 
+        /// whether v is one of the enums (kOfxParamPropChoiceEnum); any value is, without enums
+        bool isEnum(const std::string &v) const;
+
+        /// the value a host sets for v, a value it loads from a project or gets from its user:
+        /// v if it is one of the enums, else the default (getDefaultEnum()), else the first enum.
+        /// Then warning (if not null) gets the message the host should give, else it is cleared.
+        /// See ofxhParam.cpp for the spec.
+        std::string hostValue(const std::string &v, std::string *warning = nullptr) const;
+
         // callback which should set option as appropriate
         virtual void setOption(int num);
 

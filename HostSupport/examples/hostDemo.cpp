@@ -958,7 +958,14 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
     if (p) {
       stat = p->set(value.c_str());
     } else if (c) {
-      stat = c->set(value.c_str());
+      // a value that isn't one of the enums gives the default, as a project load
+      // (StrChoiceInstance::hostValue())
+      std::string warning;
+      const std::string v = c->hostValue(value, &warning);
+      if (!warning.empty()) {
+        std::cerr << "Warning: " << warning << std::endl;
+      }
+      stat = c->set(v.c_str());
     }
   } else if (type == kOfxParamTypeBytes) {
     OFX::Host::Param::BytesInstance* p = dynamic_cast<OFX::Host::Param::BytesInstance*>(param);

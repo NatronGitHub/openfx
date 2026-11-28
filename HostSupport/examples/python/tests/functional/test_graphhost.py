@@ -28,6 +28,7 @@ BASIC = "net.sf.openfx.basicPlugin"
 TESTER = "net.sf.openfx.GenericTestPlugin"
 RETIMER = "net.sf.openfx.retimer"
 NOISE = "net.sf.openfx.noisePlugin"
+CHOICES = "org.openeffects.support.choiceParamsPlugin"
 
 
 def test_chain(sample_plugins):
@@ -145,6 +146,23 @@ def test_project_load_and_push_buttons(sample_plugins, tmp_path):
     # the analyse button fetched the Source at the frames of its range, the sequence's (1 to 5: the
     # Tester's loop stops before the last)
     assert p["analysisParam"] == {"keys": [[f, f] for f in (1., 2., 3., 4.)]}
+
+
+def test_project_load_of_a_removed_strchoice_enum(sample_plugins, caplog):
+    """A project value of a StrChoice param that isn't one of its enums (an enum the plug-in has removed since) loads
+    as the default, with one warning per node and per load on the ofxhost logger, naming the node and the parameter.
+    OFX 1.5, String-Valued Choice Parameters: "it is recommended that the host use the default value in that case"
+    (https://openfx.readthedocs.io/en/main/Reference/ofxParameter.html#string-valued-choice-parameters; #393)."""
+    a = Node(CHOICES, params={"blue_choice": "blue_2"}, inputs={"Source": gradient_rgba()}, name="a")
+    g = Graph.of(Node(CHOICES, params={"blue_choice": "blue_2"}, inputs={"Source": a}, name="b"), frames=[0])
+    text = '"blue_2" is not one of its enums, using its default "blue_0.0"'
+    for _ in range(2):  # (twice in one process: not once per call site, as Python's default warnings filter)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="ofxhost"):
+            r = run_graph(g, sample_plugins)
+        assert [x.getMessage() for x in caplog.records if x.name == "ofxhost"] == [
+            f'{n}.blue_choice: parameter "blue_choice": {text}' for n in ("a", "b")]
+        assert [r.report["nodes"][n]["params"]["blue_choice"] for n in ("a", "b")] == ["blue_0.0", "blue_0.0"]
 
 
 def test_time_domains_and_sequences(sample_plugins, tmp_path):
