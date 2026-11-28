@@ -11,8 +11,8 @@
 /// why, and its issue, PR or spec section.
 /// The checks of an effect instance need Support/Plugins/Invert in OFX_PLUGIN_PATH; without it
 /// they are skipped, unless OFXH_REQUIRE=1 (CI), which makes them fail.
-/// Run by .github/scripts/hostdemo-checks.sh and by .github/workflows/build.yml (Windows, and the
-/// extensions build); exits with 1 if a check fails.
+/// Run by ctest (cpp-suiteHandleChecks, cmake/OpenFXTests.cmake) and by the Makefile build
+/// (.github/scripts/make-build-test.sh); exits with 1 if a check fails.
 
 #include <cstdio>
 #include <cstring>
@@ -935,7 +935,7 @@ namespace {
     check("getTimeBounds(instance, &firstTime, NULL) = kOfxStatErrBadHandle", timeline->getTimeBounds(h, &t1, NULL) == kOfxStatErrBadHandle);
   }
 
-  /// OFXH_REQUIRE=1 (CI, hostdemo-checks.sh): the checks that need a plug-in fail instead of
+  /// OFXH_REQUIRE=1 (CI, and ctest's cpp-suiteHandleChecks): the checks that need a plug-in fail instead of
   /// being skipped (as in the GPU checks, gpuRenderChecks.h)
   bool required()
   {

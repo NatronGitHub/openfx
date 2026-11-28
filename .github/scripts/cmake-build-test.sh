@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build everything with CMake (what the plug-in repositories use, Natron#1181), install it, run
-# the hostDemo checks on the built plug-ins, and build a plug-in project against the installed
-# package (cmake/tests/plugin-project). Used by the Linux and macOS jobs.
+# Build everything with CMake (what the plug-in repositories use, Natron#1181), run the C++ checks
+# and the hostDemo checks on the built plug-ins with ctest, install it, and build a plug-in project
+# against the installed package (cmake/tests/plugin-project). Used by the Linux and macOS jobs.
 # The extensions are off, as in the Makefile build, in build-ci. OFX_CI_EXTENSIONS=on builds them on
 # instead (Natron, Nuke, Vegas, TuttleOFX and Resolve, as Natron does), in build-ci-natron: the
 # extensions-on step of the Linux job. The hostDemo checks follow the views hostDemo renders (two per
@@ -35,48 +35,15 @@ cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
 # --parallel alone is the build tool's default (gmake: no limit); CMAKE_BUILD_PARALLEL_LEVEL, if set, caps it
 # (CMake reads the variable only without --parallel)
 cmake --build "$build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
-# the OpenGL DrawSuite core self-test (Support/tests/DrawSuiteOpenGLTest.cpp, a fake OpenGL table)
-dst=$(find "$build" -name drawsuite-opengl-test -type f -perm -u+x | head -1)
-test -n "$dst" || { echo "drawsuite-opengl-test was not built"; exit 1; }
-"$dst"
-# the Support library self-test that needs no host: the functional tests (Support/tests/SupportLibraryTest.cpp)
-# and the regression tests (Support/tests/regression/; their failures print "FAILED regression:")
-slt=$(find "$build" -name support-library-test -type f -perm -u+x | head -1)
-test -n "$slt" || { echo "support-library-test was not built"; exit 1; }
-"$slt"
-# regression test of #385 (Support/tests/regression/PluginUnloadTest.cpp; "FAILED regression:"):
-# every example plug-in binary is really unloaded by dlclose(), and on macOS has no thread-local
-# variables, which dyld never unloads
-put=$(find "$build" -name plugin-unload-test -type f -perm -u+x | head -1)
-test -n "$put" || { echo "plugin-unload-test was not built"; exit 1; }
-plugins=()
-while IFS= read -r f; do plugins+=("$f"); done < <(find "$build/Plugins" -path '*.ofx.bundle/Contents/*' -name '*.ofx' -type f | sort)
-test ${#plugins[@]} -gt 0 || { echo "no plug-in binary found in $build/Plugins"; exit 1; }
-# and a binary that uses ThreadScope, twice: unloaded, then loaded again with new keys; built
-# with hidden visibility as the plug-ins, and with default visibility
-tst=$(find "$build" -name thread-scope-test.ofx -type f | head -1)
-test -n "$tst" || { echo "thread-scope-test.ofx was not built"; exit 1; }
-tsd=$(find "$build" -name thread-scope-test-default.ofx -type f | head -1)
-test -n "$tsd" || { echo "thread-scope-test-default.ofx was not built"; exit 1; }
-"$put" "${plugins[@]}" "$tst" "$tst" "$tsd" "$tsd"
-# the Support self-test (Support/tests/DrawContextOpenGLTest.cpp): macOS with an offscreen CGL
-# context, Linux without a context (run-time loading of libGL and of the context checks)
-dct=$(find "$build" -name drawcontext-opengl-test -type f -perm -u+x | head -1)
-test -n "$dct" || { echo "drawcontext-opengl-test was not built"; exit 1; }
-(cd "$build" && "$dct")  # (writes ofxPluginLog.txt)
-# openfx::HostSupportOpenGL (HostSupport/tests/functional/openglRenderChecks.cpp): Linux with EGL
-# (Mesa llvmpipe in CI), macOS with CGL. It skips its OpenGL checks without a context, unless
-# OFXH_REQUIRE=1, which build.yml sets for all jobs: the macOS job (not required for merging)
-# then needs a CGL context too (the runners have Apple's software renderer)
-grc=$(find "$build" -name openglRenderChecks -type f -perm -u+x | head -1)
-test -n "$grc" || { echo "openglRenderChecks was not built"; exit 1; }
-(cd "$build" && OFX_PLUGIN_PATH="$build/Plugins" "$grc")
-# openfx::HostSupportCUDA (HostSupport/tests/functional/cudaRenderChecks.cpp): on a fake CUDA driver, with
-# GPUGain (OFXH_REQUIRE=1: the plug-in is required); the checks on a real device are skipped (CI has
-# no CUDA device; OFXH_REQUIRE_CUDA=1 would require one)
-crc=$(find "$build" -name cudaRenderChecks -type f -perm -u+x | head -1)
-test -n "$crc" || { echo "cudaRenderChecks was not built"; exit 1; }
-(cd "$build" && OFX_PLUGIN_PATH="$build/Plugins" "$crc")
+# the tests (ctest; cmake/OpenFXTests.cmake): the C++ check programs (the Support self-tests, the
+# plug-in unload test of #385, HostSupport's suiteHandleChecks and the checks of its OpenGL and CUDA
+# components) and the hostDemo checks (hostdemo-checks.sh, in $build/checks). openglRenderChecks:
+# Linux with EGL (Mesa llvmpipe in CI), macOS with CGL; cudaRenderChecks on its fake CUDA driver
+# (CI has no CUDA device). OFXH_REQUIRE=1, which build.yml sets for all jobs, makes the checks that
+# lack a plug-in, an OpenGL context or a device fail instead of skipping. build.yml runs the other
+# labels: python (in its own steps), glx (the extensions-on tree), opencl (a tree of its own, on
+# PoCL) and metal (the macOS job).
+ctest --test-dir "$build" -V --no-tests=error -L 'cpp|script' -LE 'opencl|metal|glx'
 cmake --install "$build" --prefix "$build/install"
 # Linux: linuxCheckBundle.sh on the installed examples. They need only system libraries, so the
 # full check (no system library bundled, no other library needed) applies; the symbol-version
@@ -94,9 +61,5 @@ DESTDIR="$build/component" cmake --install "$build" --component example-Basic > 
 bundles=$(find "$build/component" -name '*.ofx.bundle' -type d | sed 's|.*/||' | sort | tr '\n' ' ')
 test "$bundles" = "example-Basic.ofx.bundle " || { echo "install --component example-Basic installed: $bundles"; exit 1; }
 
-bin=$(dirname "$(find "$build" -name hostDemo -type f -perm -u+x | head -1)")
-mkdir -p "$build/checks"
-cd "$build/checks"
-"$root/.github/scripts/hostdemo-checks.sh" "$bin" "$build/Plugins" "$build/HostSupport/tests"
 "$root/.github/scripts/cmake-plugin-project.sh" "$build/install" "$build/plugin project"  # a space: osxDeploy.sh and the helpers quote paths
 "$root/.github/scripts/cmake-host-project.sh" "$build/host project"

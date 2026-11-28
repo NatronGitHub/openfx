@@ -129,7 +129,9 @@ with their pytest tests in `Support/Plugins/tests`. GPU paths are built only whe
 ### CI
 
 `.github/workflows/build.yml` runs one build per OS for each pull request (Linux, Windows, then macOS, which isn't
-required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand. Docs-only changes run no CI. See the release
+required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand. The tests
+of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists them,
+and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them). Docs-only changes run no CI. See the release
 notes for the checks.
 
 Documentation: `cd Documentation && ./build.sh` (see `Documentation/README.md` for the prerequisites).

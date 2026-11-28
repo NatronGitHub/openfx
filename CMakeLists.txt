@@ -219,6 +219,15 @@ endif()
 target_compile_options(OfxApi INTERFACE "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:__cplusplus>")
 
 # ---------------------------------------------------------------------------
+# Tests (ctest; cmake/OpenFXTests.cmake): in a top-level build with the example plug-ins (every test
+# loads them or is built with them)
+if(_ofx_top_level AND BUILD_EXAMPLE_PLUGINS)
+  enable_testing()
+  set(_ofx_tests ON)
+else()
+  set(_ofx_tests OFF)
+endif()
+
 if(OFX_BUILD_HOSTSUPPORT)
   add_subdirectory(HostSupport)
 endif()
@@ -229,6 +238,9 @@ endif()
 add_subdirectory(Support)
 if(BUILD_EXAMPLE_PLUGINS)
   add_subdirectory(Examples)
+endif()
+if(_ofx_tests)
+  include(OpenFXTests)
 endif()
 
 # ---------------------------------------------------------------------------

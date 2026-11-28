@@ -4,7 +4,7 @@
 /*
   Self-test of the OpenGL DrawSuite core, include/ofxDrawSuiteOpenGL.h, with a recording fake
   OpenGL function table: no OpenGL header, no OpenGL library, no context, so it is built and run
-  on every platform (CMake target drawsuite-opengl-test, run by .github/scripts/cmake-build-test.sh).
+  on every platform (CMake target drawsuite-opengl-test, ctest's cpp-drawsuite-opengl-test).
 
   It checks the OpenGL calls of every DrawSuite function: the glPushAttrib/glPopAttrib balance and
   mask, the blend function, the colour, the glBegin mode and the vertex count of every primitive,
