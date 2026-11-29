@@ -302,12 +302,32 @@ Not with ``--ofx14`` or ``--ofx11``: CUDA render is OFX 1.5. GPUGain has a
 CUDA kernel when it is built with ``OFX_SUPPORTS_CUDARENDER`` (it needs the
 CUDA toolkit; not on macOS).
 
+Choosing and Listing GPU Devices
+--------------------------------
+
+``--gpu-renderers`` lists the OpenGL renderers, one per line: ``BACKEND:ID``,
+a tab, then the renderer, vendor, version, GLSL version and video memory.
+The renderers are EGL devices, CGL renderers, the GPUs of
+``WGL_NV_gpu_affinity`` or ``WGL_AMD_gpu_association``, or a backend's
+default (``-1``). ``--gpu-renderer=BACKEND:ID``, with ``--gpu=opengl``, makes
+the OpenGL context on that renderer (e.g. ``--gpu-renderer=egl-device:1``);
+if it can't be made, it is an error (status 1, no report), not a fallback
+to the CPU.
+
 ``--gpu-devices`` lists the OpenGL renderers (as ``--gpu-renderers``) and
 the OpenCL, Metal (macOS) and CUDA (not macOS, which has no CUDA driver)
 devices of the APIs the host was built with, "(none)" for an empty list
 (with the reason on stderr, but for OpenGL, whose listing gives none), and
-exits. ``HostSupport/examples/python/list_gpus.py`` lists them on ``ofxh``,
-with the ``ofxh.init()`` arguments that choose each (``--json``: as JSON).
+exits. Both listings come after the checks of ``--report``,
+``--opengl-describe`` and ``--gpu-renderer``, and of whether the host was
+built with OpenGL, and before the other checks. With ``--gpu=opencl``,
+``--gpu=metal`` and ``--gpu=cuda``, the hosts render on the first GPU (else
+the first device), the system default device and the first device
+respectively: no hostDemo option chooses another one, but ``ofxh.init()``
+does (``opencl_device``, ``metal_device``, ``cuda_device`` or
+``cuda_uuid``), with the ids of these lists.
+``HostSupport/examples/python/list_gpus.py`` lists them on ``ofxh``, with
+the ``ofxh.init()`` arguments that choose each (``--json``: as JSON).
 
 The Code, as an Example Host
 ----------------------------

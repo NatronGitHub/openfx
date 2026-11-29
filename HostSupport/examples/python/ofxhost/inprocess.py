@@ -48,11 +48,11 @@ from .constants import (kFnOfxImageEffectPropComponentsPresent, kFnOfxImageEffec
 from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
-from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED,
-                    WINDOW_EXPECTED, Spec, SpecError, frame_named_twice, from_components, gpu_build_error,
-                    gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool, parse_double,
-                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, pattern,
-                    resolve_spec, valid_scale, valid_window)
+from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS,
+                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, frame_named_twice, from_components,
+                    gpu_build_error, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool,
+                    parse_double, parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n,
+                    pattern, resolve_spec, valid_scale, valid_window)
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
@@ -404,9 +404,6 @@ def _rect_g(r) -> str:
 
 # --- the session: ofxh's one host -----------------------------------------------------------
 
-# the GPU APIs of --gpu that render through ofxh's sessions (hostDemo's withGPU()), with their names
-_GPU_NAMES = {"opencl": "OpenCL", "metal": "Metal", "cuda": "CUDA"}
-
 
 class HostOptions(NamedTuple):
     """The options of the backend's ofxh host besides its directories and profile (see ensure_host())."""
@@ -673,7 +670,7 @@ class Job:
     planes: list[tuple[str, str, Spec]] = dataclasses.field(default_factory=list)
     components: tuple = HOST_COMPONENTS
     gpu: str = ""  # hostDemo's --gpu=opengl, opencl, metal or cuda: "opengl", "opencl", "metal" or "cuda"
-    gpu_renderer: str = ""  # with gpu "opengl": BACKEND:ID (not in hostDemo)
+    gpu_renderer: str = ""  # with gpu "opengl": hostDemo's --gpu-renderer=BACKEND:ID
 
 
 class _Run:
@@ -998,7 +995,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         st, planes = render(False, **option)
         error, result = getattr(inst, f"{api}_error"), getattr(inst, f"{api}_result")
         if error:
-            run.err(f"Error: {_GPU_NAMES[api]} render: {error}")
+            run.err(f"Error: {GPU_NAMES[api]} render: {error}")
         used = result == "ok"
         if result == "retry" or (result == "not_sent" and inst.can_render_on_cpu()):
             st, planes = render(False)
@@ -1012,7 +1009,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         # hostDemo's renderFrame() with --gpu=opengl: OpenGL if the plug-in and the host can, the CPU if
         # OpenGL failed and the plug-in can render on the CPU (see hostDemo's withOpenGL()); the same
         # with --gpu=opencl, metal and cuda (withGPU())
-        if run.job.gpu in _GPU_NAMES:
+        if run.job.gpu in GPU_NAMES:
             mode = inst.render_mode(**{run.job.gpu: True})
         else:
             mode = inst.render_mode() if run.job.gpu else "cpu"
@@ -1022,9 +1019,9 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
             st, planes, used_gpu, cpu_retry = gpu_render("metal", metal=mode[len("metal-"):])
         elif mode == "cuda":
             st, planes, used_gpu, cpu_retry = gpu_render("cuda", cuda=True)
-        elif mode == "none" and run.job.gpu in _GPU_NAMES:
+        elif mode == "none" and run.job.gpu in GPU_NAMES:
             run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false"), '
-                    f"and hostDemo has no {_GPU_NAMES[run.job.gpu]} device it can use")
+                    f"and hostDemo has no {GPU_NAMES[run.job.gpu]} device it can use")
             st, planes = ofxh.Stat.Failed, {}
         elif mode == "opengl":
             st, planes = render(True)
@@ -1053,7 +1050,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
     if run.job.gpu == "opengl":
         render_j["openGL"] = used_gl
         render_j["cpuRetry"] = cpu_retry
-    elif run.job.gpu in _GPU_NAMES:
+    elif run.job.gpu in GPU_NAMES:
         render_j["openCL" if run.job.gpu == "opencl" else run.job.gpu] = used_gpu  # ("metal", "cuda")
         render_j["cpuRetry"] = cpu_retry
     r["output"] = None
@@ -1157,18 +1154,12 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
     ensure_host(dirs, profile, job.keep_loaded, job.use_std_paths, normalised_defaults=job.normalised_defaults,
                 multiplane=job.multiplane, components=job.components, gpu=job.gpu, gpu_renderer=job.gpu_renderer)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
-    gl_error = (ofxh.opengl_context() or {}).get("error") if job.gpu == "opengl" else None
-    if gl_error:
-        run.err(f"Warning: --gpu=opengl: no OpenGL context ({gl_error}): rendering on the CPU")
-    cl_error = (ofxh.opencl_device() or {}).get("error") if job.gpu == "opencl" else None
-    if cl_error:
-        run.err(f"Warning: --gpu=opencl: no OpenCL device ({cl_error}): rendering on the CPU")
-    mt_error = (ofxh.metal_device() or {}).get("error") if job.gpu == "metal" else None
-    if mt_error:
-        run.err(f"Warning: --gpu=metal: no Metal device ({mt_error}): rendering on the CPU")
-    cu_error = (ofxh.cuda_device() or {}).get("error") if job.gpu == "cuda" else None
-    if cu_error:
-        run.err(f"Warning: --gpu=cuda: no CUDA device ({cu_error}): rendering on the CPU")
+    if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
+        made = ofxh.opengl_context() if job.gpu == "opengl" else getattr(ofxh, f"{job.gpu}_device")()
+        error = (made or {}).get("error")
+        if error:
+            what = "OpenGL context" if job.gpu == "opengl" else f"{GPU_NAMES[job.gpu]} device"
+            run.err(f"Warning: --gpu={job.gpu}: no {what} ({error}): rendering on the CPU")
     plugin = ofxh.get_plugin(job.plugin_id, job.major)
     report: dict = {"schema": "hostDemo.report", "schemaVersion": 1, "ok": False, "plugin": {"id": job.plugin_id},
                     "context": job.context, "host": {"name": ofxh.host().props[kOfxPropName][0], "profile": profile},
@@ -1356,50 +1347,22 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
                draft=False, view=0)
     failed = False
 
-    seq_gl = False  # BeginSequenceRender ran with OpenGL: EndSequenceRender does the same (hostDemo)
-    seq_cl = ""  # likewise with OpenCL, in this mode ("buffers" or "images")
-    seq_mt = ""  # likewise with Metal, in this mode ("buffers" or "textures")
-    seq_cu = False  # likewise with CUDA
+    seq_gpu: dict = {}  # the GPU option of beginSequenceRender ({}: none), endSequenceRender's too (hostDemo)
 
     def sequence(name: str, action, begin: bool):
-        # with OpenGL if the instance renders with it, else (or if it couldn't be attached) without.
-        # The same with OpenCL, Metal and CUDA (refused by the session: without them).
-        nonlocal seq_gl, seq_cl, seq_mt, seq_cu
-        if begin:
-            seq_gl = job.gpu == "opengl" and inst.render_mode() == "opengl"
-            mode = inst.render_mode(opencl=True) if job.gpu == "opencl" else ""
-            seq_cl = mode[len("opencl-"):] if mode.startswith("opencl-") else ""
-            mode = inst.render_mode(metal=True) if job.gpu == "metal" else ""
-            seq_mt = mode[len("metal-"):] if mode.startswith("metal-") else ""
-            seq_cu = job.gpu == "cuda" and inst.render_mode(cuda=True) == "cuda"
-        else:
-            # the API of Begin, unless the instance no longer renders with it (a sticky CUDA error during a
-            # frame): ofxh refuses End with it (ValueError), where hostDemo's session refuses it, and End runs
-            # without it
-            seq_gl = seq_gl and inst.render_mode() == "opengl"
-            seq_cl = seq_cl if seq_cl and inst.render_mode(opencl=True) == "opencl-" + seq_cl else ""
-            seq_mt = seq_mt if seq_mt and inst.render_mode(metal=True) == "metal-" + seq_mt else ""
-            seq_cu = seq_cu and inst.render_mode(cuda=True) == "cuda"
-        if seq_cu:
-            st = run.call(name, action, first, last, cuda=True, **seq)
-            if inst.cuda_result != "not_sent":
+        # with the API of --gpu if the instance renders with it, else (or if the session refused it, or the
+        # instance couldn't be attached) without. End: with Begin's, unless the instance no longer renders
+        # with it (a sticky CUDA error during a frame): ofxh refuses End with it (ValueError), where hostDemo's
+        # session refuses it, and End runs without it
+        nonlocal seq_gpu
+        now = _gpu_option(inst, job.gpu)
+        seq_gpu = now if begin or now == seq_gpu else {}
+        if seq_gpu:
+            api = next(iter(seq_gpu))
+            st = run.call(name, action, first, last, **seq_gpu, **seq)
+            if getattr(inst, f"{api}_result") != "not_sent":
                 return st
-            seq_cu = False
-        if seq_mt:
-            st = run.call(name, action, first, last, metal=seq_mt, **seq)
-            if inst.metal_result != "not_sent":
-                return st
-            seq_mt = ""
-        if seq_cl:
-            st = run.call(name, action, first, last, opencl=seq_cl, **seq)
-            if inst.opencl_result != "not_sent":
-                return st
-            seq_cl = ""
-        if seq_gl:
-            st = run.call(name, action, first, last, opengl=True, **seq)
-            if inst.opengl_result != "not_sent":
-                return st
-            seq_gl = False
+            seq_gpu = {}
         return run.call(name, action, first, last, **seq)
 
     if not job.query:
@@ -1421,6 +1384,20 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
             failed = True
     if failed:
         raise _Failed
+
+
+def _gpu_option(inst, gpu: str) -> dict:
+    """The GPU option of the instance's actions with --gpu=gpu, {} if it doesn't render with that API.
+
+    For example {"opengl": True}, {"opencl": "buffers"}, {"metal": "textures"} or {"cuda": True}, from
+    render_mode(); {} for a gpu that isn't one of the APIs (as without --gpu).
+    """
+    if gpu != "opengl" and gpu not in GPU_NAMES:
+        return {}
+    mode = inst.render_mode() if gpu == "opengl" else inst.render_mode(**{gpu: True})
+    if mode == gpu:  # ("opengl", "cuda")
+        return {gpu: True}
+    return {gpu: mode[len(gpu) + 1:]} if mode.startswith(gpu + "-") else {}
 
 
 def _render_frames(run: _Run, inst, out_clip, sequential: bool, renders: list) -> None:

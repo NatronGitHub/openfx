@@ -612,7 +612,11 @@ What differs from hostDemo (the complete list; `tests/functional/test_hostdemo_c
   (e.g. the property tester with `OFX_PROPTESTER_TRACE=1`) prints fewer RoD actions;
 - `--no-cache` is a no-op (ofxh has no cache file), and without `--quiet` the list of the plug-ins
   is shorter than hostDemo's dump;
-- `--ofx11` is an error (ofxh has no OFX 1.1 host profile);
+- `--ofx11` is an error (ofxh has no OFX 1.1 host profile), but with `--gpu-devices` and `--gpu-renderers`,
+  which list and exit first, as in hostDemo;
+- a GPU API the build lacks: "ofxh was built without OFX_HOSTSUPPORT_...", where hostDemo says "hostDemo was
+  built without ..."; and in a build without OpenGL, `--gpu=opengl --gpu-renderer=X` with a malformed X
+  gives the malformed-renderer error, where hostDemo gives the built-without one (both exit with status 1);
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
 - beyond hostDemo: `$OFXHOST_PRELOAD` lists libraries (`os.pathsep`-separated) to load with

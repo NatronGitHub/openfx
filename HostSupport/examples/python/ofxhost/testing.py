@@ -97,10 +97,6 @@ class Views(NamedTuple):
         """The keys of frame t in RenderResult.outputs, alpha and images, one per view: [t] or [(t, "l"), (t, "r")]."""
         return [_output_key(t, v) for v in self.suffixes]
 
-    def key(self, t: float):
-        """The key of frame t's view 0."""
-        return self.keys(t)[0]
-
     def stems(self, prefix: str, t: float) -> list[str]:
         """hostDemo's output file names of frame t without their extension, one per view: x.0, or x.0l and x.0r."""
         return [f"{prefix}.{_time_name(t)}{v}" for v in self.suffixes]

@@ -209,6 +209,27 @@ def host_dirs() -> tuple:
     return tuple(dict.fromkeys(os.path.abspath(d) for d in dirs if os.path.isdir(d)))
 
 
+def _scan(args: Sequence[str]) -> tuple[list, dict]:
+    """A hostDemo command line, without parsing the values.
+
+    Returns:
+        (the options that aren't values of another option, in order, e.g. not the "--batch" of "-o --batch";
+        {option: its last value} of the options with a value).
+    """
+    flags: list = []
+    values: dict = {}
+    i = 0
+    while i < len(args):
+        if args[i] in _VALUE_OPTIONS:
+            if i + 1 < len(args):
+                values[args[i]] = args[i + 1]
+            i += 1  # (a value, which may be "-p")
+        elif args[i].startswith("-"):
+            flags.append(args[i])
+        i += 1
+    return flags, values
+
+
 def scan_options(args: Sequence[str]) -> tuple[str, set]:
     """A hostDemo command line, without parsing the values.
 
@@ -216,18 +237,8 @@ def scan_options(args: Sequence[str]) -> tuple[str, set]:
         (its plug-in: the last -p, as hostDemo's parsing keeps, or hostDemo's default; the options
         that aren't values of another option, e.g. not the "--batch" of "-o --batch").
     """
-    plugin = _DEFAULT_PLUGIN
-    flags: set = set()
-    i = 0
-    while i < len(args):
-        if args[i] in _VALUE_OPTIONS:
-            if args[i] == "-p" and i + 1 < len(args):
-                plugin = args[i + 1]
-            i += 1  # (a value, which may be "-p")
-        elif args[i].startswith("-"):
-            flags.add(args[i])
-        i += 1
-    return plugin, flags
+    flags, values = _scan(args)
+    return values.get("-p", _DEFAULT_PLUGIN), set(flags)
 
 
 def host_components(args: Sequence[str]) -> tuple[str, ...]:
@@ -236,15 +247,8 @@ def host_components(args: Sequence[str]) -> tuple[str, ...]:
     Its last --components that isn't the value of another option, else the default (also for an
     invalid value: the command then fails).
     """
-    comps = specs.HOST_COMPONENTS
-    i = 0
-    while i < len(args):
-        if args[i] in _VALUE_OPTIONS:
-            if args[i] == "--components" and i + 1 < len(args):
-                comps = specs.parse_host_components(args[i + 1]) or specs.HOST_COMPONENTS
-            i += 1  # (a value, which may be "--components")
-        i += 1
-    return comps
+    value = _scan(args)[1].get("--components")
+    return (specs.parse_host_components(value) if value is not None else None) or specs.HOST_COMPONENTS
 
 
 def host_gpu(args: Sequence[str]) -> tuple[str, str]:
@@ -255,15 +259,11 @@ def host_gpu(args: Sequence[str]) -> tuple[str, str]:
     --gpu-renderer=, or "".
     """
     gpu = renderer = ""
-    i = 0
-    while i < len(args):
-        if args[i] in _VALUE_OPTIONS:
-            i += 1  # (a value, which may be "--gpu=opengl")
-        elif specs.parse_gpu_flag(args[i]) is not None:
-            gpu = specs.parse_gpu_flag(args[i])
-        elif args[i].startswith("--gpu-renderer="):
-            renderer = args[i][len("--gpu-renderer="):]
-        i += 1
+    for a in _scan(args)[0]:
+        if specs.parse_gpu_flag(a) is not None:
+            gpu = specs.parse_gpu_flag(a)
+        elif a.startswith("--gpu-renderer="):
+            renderer = a[len("--gpu-renderer="):]
     return gpu, renderer
 
 
@@ -394,7 +394,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "planes": [], "multiplane": False, "quiet": False, "ofx14": False, "opengl_describe": False, "gpu": "",
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
-         "list_renderers": False, "list_devices": False}
+         "list_renderers": False, "list_devices": False, "ofx11": False}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -405,10 +405,8 @@ def _parse(argv: list[str], prog: str) -> dict:
         if arg == "--multiplane":
             _check_multiplane()
         if arg == "--ofx11":
-            # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
-            # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
-            _fail("Error: --ofx11: the in-process backend has no OFX 1.1 host profile: use hostDemo")
-        if specs.parse_gpu_flag(arg) is not None:
+            o["ofx11"] = True  # (refused after the listings, see below)
+        elif specs.parse_gpu_flag(arg) is not None:
             o["gpu"] = specs.parse_gpu_flag(arg)
         elif arg.startswith("--gpu-renderer="):
             o["gpu_renderer"] = arg[len("--gpu-renderer="):]
@@ -442,20 +440,22 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --report and --describe can't be used together (--describe creates no instance)")
     if o["opengl_describe"] and not o["describe"]:
         _fail("Error: --opengl-describe needs --describe (to render with OpenGL: --gpu=opengl)")
-    if o["gpu_renderer"] and o["gpu"] != "opengl":
-        _fail("Error: --gpu-renderer needs --gpu=opengl")
-    if o["gpu_renderer"] and specs.parse_gpu_renderer(o["gpu_renderer"]) is None:
-        _fail(f"Error: --gpu-renderer: {specs.gpu_renderer_error(o['gpu_renderer'])}")
+    error = specs.gpu_option_error(o["gpu"], o["gpu_renderer"])
+    if error:
+        _fail(error)
+    if o["list_renderers"] or o["list_devices"]:
+        return o  # (as hostDemo: the listings come before the other checks, and exit)
+    if o["ofx11"]:
+        # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
+        # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
+        _fail("Error: --ofx11: the in-process backend has no OFX 1.1 host profile: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:
         _fail("Error: --multiplane and --ofx14 can't be used together (OFX 1.4 has no plane suite)")
-    if o["gpu"] == "opencl" and o["ofx14"]:
-        _fail("Error: --gpu=opencl can't be used with --ofx14 or --ofx11 (OpenCL render is OFX 1.5)")
-    if o["gpu"] == "metal" and o["ofx14"]:
-        _fail("Error: --gpu=metal can't be used with --ofx14 or --ofx11 (Metal render is OFX 1.5)")
-    if o["gpu"] == "cuda" and o["ofx14"]:
-        _fail("Error: --gpu=cuda can't be used with --ofx14 or --ofx11 (CUDA render is OFX 1.5)")
+    error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"])
+    if error:
+        _fail(error)
     return o
 
 
@@ -512,14 +512,16 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         return 1
     _preload()
     from . import inprocess as ip
+    listing = o["list_renderers"] or o["list_devices"]
     if o["list_renderers"] and not ip.ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
         _err("Error: --gpu-renderers: ofxh was built without OFX_HOSTSUPPORT_OPENGL")
         return 1
-    error = specs.gpu_build_error(o["gpu"], ip.ofxh.build_config)
+    # (as hostDemo: OpenGL's build before the listings, the other APIs' after)
+    error = specs.gpu_build_error(o["gpu"], ip.ofxh.build_config) if o["gpu"] == "opengl" or not listing else ""
     if error:
         _err(error)
         return 1
-    if o["list_renderers"] or o["list_devices"]:
+    if listing:
         _list_gpus(ip, o["list_devices"])
         return 0
     keep = os.environ.get("OFX_HOSTDEMO_KEEP_LOADED") == "1"
