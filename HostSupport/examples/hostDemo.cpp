@@ -966,6 +966,7 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
         std::cerr << "Warning: " << warning << std::endl;
       }
       stat = c->set(v.c_str());
+      value = v; // (the log below shows the value stored)
     }
   } else if (type == kOfxParamTypeBytes) {
     OFX::Host::Param::BytesInstance* p = dynamic_cast<OFX::Host::Param::BytesInstance*>(param);

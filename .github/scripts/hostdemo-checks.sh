@@ -455,6 +455,15 @@ assert [(x["view"], x["params"]["keysDouble"]) for x in r["renders"]] == [(k, v)
 fails hostdemo-keynoanim.log "doesn't animate" -p net.sf.openfx.GenericTestPlugin -s animateDbl@1=2
 fails hostdemo-keytime.log "invalid key time" -s supportsTiles@x=1
 fails hostdemo-nobutton.log "invalid parameter assignment" -s supportsTiles
+# -s of a StrChoice value that isn't one of its enums: the default, with a warning, and the log
+# (without --quiet) shows the value stored, not the one given (#402)
+OFX_PLUGIN_PATH="$dirs" "$hostDemo" --no-std-paths --no-cache -p org.openeffects.support.choiceParamsPlugin \
+  -s blue_choice=blue_2 --frames 0 --query > hostdemo-strchoice.log 2>&1 ||
+  { echo "hostDemo -s blue_choice=blue_2: failed"; cat hostdemo-strchoice.log; exit 1; }
+grep -q 'is not one of its enums, using its default "blue_0.0"' hostdemo-strchoice.log &&
+  grep -q '^Set parameter blue_choice = blue_0.0$' hostdemo-strchoice.log ||
+  { echo "hostDemo -s blue_choice=blue_2: no warning, or the log doesn't show the stored default"; cat hostdemo-strchoice.log; exit 1; }
+echo "hostDemo -s of a StrChoice value outside its enums: OK"
 
 # kOfxActionLoad and kOfxActionDescribe once per load of the binary (ofxCore.h: Load "will not be
 # called again while the binary containing the plug-in remains loaded"), and kOfxActionUnload
