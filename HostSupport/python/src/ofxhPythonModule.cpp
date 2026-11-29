@@ -1569,9 +1569,12 @@ static void bindImageEffectInstance(nb::module_ &m)
        "setup, that load should have taken place before the create instance action is called\").\n"
        "A choice takes its index or the label of one of its options (kOfxParamPropChoiceOption; another\n"
        "string is a ValueError that lists them), for C++ and Python parameters alike.\n"
-       "Bytes take bytes (or a list of ints, as param_template() gives them). The C++ string choice\n"
-       "parameters check the value against the enums (Stat.ErrValue); a Python one (ofxh.Param) checks\n"
-       "what it wants in its set(). Not from a plug-in's worker thread (RuntimeError).")
+       "Bytes take bytes (or a list of ints, as param_template() gives them). A string choice takes one\n"
+       "of its enums (kOfxParamPropChoiceEnum); another value sets its default with a UserWarning (its\n"
+       "first enum if the default isn't one, which the warning says), as a host loading a project\n"
+       "(OFX 1.5, String-Valued Choice Parameters), for C++ and Python parameters alike (a plug-in's\n"
+       "paramSetValue of another value is Stat.ErrValue for the C++ ones). Not from a plug-in's worker\n"
+       "thread (RuntimeError).")
     .def("param", [](InstanceBase &s, const std::string &name) -> nb::object {
       OH::Param::Instance *p = s.get()->getParam(name);
       if (!p) {

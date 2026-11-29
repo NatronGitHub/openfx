@@ -1234,6 +1234,47 @@ namespace OFX {
         return getProperties().getStringProperty(kOfxParamPropChoiceEnum, 0);
       }
 
+      bool StrChoiceInstance::isEnum(const std::string &v) const
+      {
+        const Property::Set &p = getProperties();
+        const int n = p.fetchProperty(kOfxParamPropChoiceEnum) ? p.getDimension(kOfxParamPropChoiceEnum) : 0;
+        for (int i = 0; i < n; ++i) {
+          if (p.getStringProperty(kOfxParamPropChoiceEnum, i) == v) {
+            return true;
+          }
+        }
+        return n == 0;
+      }
+
+      // OFX 1.5.1, String-Valued Choice Parameters: "The host stores the string value rather
+      // than the index of the option, and when loading a project, finds and selects the option
+      // with the corresponding enum." "If a plugin removes enums in later versions and a project
+      // is saved with the removed enum, behavior is undefined, but it is recommended that the
+      // host use the default value in that case." A default that isn't one of the enums is
+      // undefined too ("The default value of a StrChoice param must be one of the specified
+      // enums, or the behavior is undefined"): then the first enum, as "If no default value is
+      // set by the plugin, the host should use the first defined option (index 0)." The warning
+      // says so: the plug-in's mistake isn't repaired silently. (The initial value is still
+      // getDefaultEnum(), that default: setting the parameter to it then gives the first enum.)
+      std::string StrChoiceInstance::hostValue(const std::string &v, std::string *warning) const
+      {
+        if (warning) {
+          warning->clear();
+        }
+        if (isEnum(v)) {
+          return v;
+        }
+        const std::string def = getDefaultEnum();
+        const bool useDefault = isEnum(def);
+        const std::string r = useDefault ? def : getProperties().getStringProperty(kOfxParamPropChoiceEnum, 0);
+        if (warning) {
+          *warning = "parameter \"" + getName() + "\": \"" + v + "\" is not one of its enums, " +
+                     (useDefault ? "using its default \"" + r + "\""
+                                 : "and neither is its default \"" + def + "\": using its first enum \"" + r + "\"");
+        }
+        return r;
+      }
+
       // callback which should set option as appropriate
       void StrChoiceInstance::setOption(int /*num*/)
       {

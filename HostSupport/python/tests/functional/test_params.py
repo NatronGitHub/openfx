@@ -361,17 +361,46 @@ def test_param_props(plugin_dir):
 
 
 def test_strchoice_values_are_checked(plugin_dir):
-    """A StrChoice parameter refuses a value that isn't one of its enums (kOfxStatErrValue) and keeps its value. (#197;
-    hostDemo accepts it: HostSupport/examples/python/tests test_backends.py::test_strchoice_value_outside_the_enums
-    pins that difference)"""
+    """set_param() of a StrChoice value that isn't one of its enums sets the default (not the previous value) with a
+    UserWarning naming the parameter, the value and the default, as a host loading a project; an enum is set as is.
+    (#197; OFX 1.5, String-Valued Choice Parameters: "it is recommended that the host use the default value in that
+    case", https://openfx.readthedocs.io/en/main/Reference/ofxParameter.html#string-valued-choice-parameters; #393)"""
     _init(plugin_dir)
     plugin = ofxh.get_plugin(CHOICES)
     desc = [p for p in plugin.descriptor("filter").params if p.type == "strchoice"][0]
+    assert desc.default != desc.choice_enums[-1]
     with ofxh.create_instance(plugin, "filter", ofxh.ImageEffectInstance()) as inst:
         assert inst.set_param(desc.name, desc.choice_enums[-1]) == ofxh.Stat.OK
         assert inst.get_param(desc.name) == desc.choice_enums[-1]
-        assert inst.set_param(desc.name, "no such enum") == ofxh.Stat.ErrValue
-        assert inst.get_param(desc.name) == desc.choice_enums[-1]
+        with pytest.warns(UserWarning) as w:
+            assert inst.set_param(desc.name, "no such enum") == ofxh.Stat.OK
+        assert [str(x.message) for x in w] == [f'parameter "{desc.name}": "no such enum" is not one of its enums, '
+                                               f'using its default "{desc.default}"']
+        assert inst.get_param(desc.name) == desc.default
+
+
+def test_python_strchoice_values_are_checked(plugin_dir):
+    """The same for a Python StrChoice parameter (ofxh.Param): its set() gets the default. A default that isn't one
+    of the enums (undefined per the spec) gives the first enum, and the warning says that the default isn't an enum
+    either ("The default value of a StrChoice param must be one of the specified enums, or the behavior is undefined.
+    If no default value is set by the plugin, the host should use the first defined option (index 0).", OFX 1.5,
+    String-Valued Choice Parameters; #393)"""
+    _init(plugin_dir)
+    plugin = ofxh.get_plugin(CHOICES)
+    desc = [p for p in plugin.descriptor("filter").params if p.type == "strchoice"][0]
+    obj = Recorder(python=(desc.name,), param_class=Value)
+    with ofxh.create_instance(plugin, "filter", obj) as inst:
+        param = inst.param(desc.name)
+        for default, text in ((desc.default, f'using its default "{desc.default}"'),
+                              ("bogus", f'and neither is its default "bogus": using its first enum '
+                                        f'"{desc.choice_enums[0]}"')):
+            param.props[k.kOfxParamPropDefault] = default
+            obj.log.clear()
+            with pytest.warns(UserWarning) as w:
+                assert inst.set_param(desc.name, "no such enum") == ofxh.Stat.OK
+            assert [str(x.message) for x in w] == [f'parameter "{desc.name}": "no such enum" is not one of its enums, '
+                                                   f'{text}']
+            assert ("set", desc.name, desc.choice_enums[0] if default == "bogus" else desc.default, None) in obj.log
 
 
 # ---------------------------------------------------------------------------- Python parameters

@@ -181,13 +181,17 @@ def test_errors(both, plugin, kw, message):
 
 
 def test_strchoice_value_outside_the_enums(both):
-    """A known difference: ofxh's string choice parameters refuse a value that is not one of their
-    enums (kOfxStatErrValue), hostDemo's accept it. Pinned on purpose: the specification doesn't say which (an open
-    question for the maintainer), and this is where the decision will land. (#207)"""
-    kw = dict(inputs={"Source": random_rgba()}, params={"blue_choice": "blue_2"}, frames=[0])
-    assert ofxhost.render(both, CHOICES, backend="subprocess", **kw).returncode == 0
-    r = ofxhost.render(both, CHOICES, backend="inprocess", check=False, **kw)
-    assert r.returncode == 1 and 'could not set parameter "blue_choice" (status 11)' in r.stderr
+    """A StrChoice value that isn't one of the parameter's enums (as a project saved with an enum the plug-in has
+    removed since) gives its default, with a warning that names the parameter, the value and the default, on both
+    backends. OFX 1.5, String-Valued Choice Parameters: "it is recommended that the host use the default value in
+    that case" (https://openfx.readthedocs.io/en/main/Reference/ofxParameter.html#string-valued-choice-parameters;
+    #207, #393)."""
+    s, i = compare_backends(both, CHOICES, inputs={"Source": random_rgba()}, params={"blue_choice": "blue_2"},
+                            frames=[0])
+    for r in (s, i):
+        assert r.returncode == 0 and r.report["params"]["blue_choice"]["value"] == "blue_0.0"
+        assert 'Warning: parameter "blue_choice": "blue_2" is not one of its enums, using its default "blue_0.0"' \
+            in r.stderr
 
 
 @pytest.mark.parametrize("kw", [dict(context="paint"), dict(inputs={"Source": "solid:1"}), dict(frames=[0, 0]),

@@ -55,8 +55,6 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
   - no files unless `extra_args` asks for them (`--format`, `-o`, `--report`, below): the report's
     `output.files` is `[]`, and an array input's `spec` is `"array:WxHxC[@x1,y1][#premult]"`; the
     report's `host.name` is ofxh's (`net.sf.openfx.ofxh`);
-  - ofxh's string choice parameters refuse a value outside their enums (`could not set parameter`),
-    hostDemo's accept it;
   - `timeout` is ignored (a hang hangs the caller), and a plug-in crash kills the interpreter: large
     test runs keep the subprocess backend, or run in worker processes. The crash's last output (an
     assert message, for example) is then lost with the captured stdout and stderr, which are
@@ -194,8 +192,9 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   getClipPreferences, each one between begin/end instanceChanged (kOfxChangeUserEdited, time
   0); the clip preferences are run again if a clip preferences slave param changed.
   Multi-dimensional values are comma-separated; booleans take 0/1/true/false, Choice the
-  index or label, String/StrChoice/Custom the whole value. `-s name` presses a push button
-  (instanceChanged only).
+  index or label, String/StrChoice/Custom the whole value. A StrChoice value that isn't one of
+  its enums gives its default, with a warning on stderr, as a project load (OFX 1.5,
+  String-Valued Choice Parameters). `-s name` presses a push button (instanceChanged only).
 - Keys: `-s name@t=value` sets a key at time t, followed by instanceChanged at time t; numeric
   parameters that animate only (kOfxParamPropAnimates). Between keys, values are interpolated
   linearly (rounded for integers), and held for booleans and choices; before the first key and
@@ -611,7 +610,6 @@ What differs from hostDemo (the complete list; `tests/functional/test_hostdemo_c
   (e.g. the property tester with `OFX_PROPTESTER_TRACE=1`) prints fewer RoD actions;
 - `--no-cache` is a no-op (ofxh has no cache file), and without `--quiet` the list of the plug-ins
   is shorter than hostDemo's dump;
-- ofxh's string choice parameters refuse a value outside their enums (hostDemo's accept it);
 - `--ofx11` is an error (ofxh has no OFX 1.1 host profile);
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
