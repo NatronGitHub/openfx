@@ -53,13 +53,19 @@ if(TARGET support-library-test)
   _ofx_test(cpp-support-library-test LABELS cpp functional regression COMMAND support-library-test)
 endif()
 # regression test of #385: every example plug-in binary (in the bundles of the build tree, found when
-# the test runs) is really unloaded by dlclose(), and on macOS has no thread-local variables; then
-# the ThreadScope binaries (Support/tests/regression/plugin-unload-test.sh)
+# the test runs) is really unloaded by dlclose(), and has no thread-local variables; then the
+# ThreadScope binaries (Support/tests/regression/plugin-unload-test.sh). Its negative control: a
+# binary with a thread-local variable must be reported (https://github.com/NatronGitHub/openfx/issues/385).
 if(TARGET plugin-unload-test)
   _ofx_test(cpp-plugin-unload-test LABELS cpp regression
     COMMAND bash "${PROJECT_SOURCE_DIR}/Support/tests/regression/plugin-unload-test.sh"
       $<TARGET_FILE:plugin-unload-test> "${_ofx_plugins}"
       $<TARGET_FILE:thread-scope-test> $<TARGET_FILE:thread-scope-test-default>)
+  _ofx_test(cpp-plugin-unload-test-thread-local LABELS cpp regression
+    COMMAND plugin-unload-test $<TARGET_FILE:thread-local-test>)
+  # (PASS_REGULAR_EXPRESSION: the exit status, 1, is not checked)
+  set_tests_properties(cpp-plugin-unload-test-thread-local PROPERTIES
+    PASS_REGULAR_EXPRESSION "FAILED regression: [^\n]* has thread-local variables")
 endif()
 # DrawArgs::getDrawContext() and its OpenGL backend: macOS with an offscreen CGL context, Linux
 # without a context (run-time loading of libGL); it writes ofxPluginLog.txt in the build tree
