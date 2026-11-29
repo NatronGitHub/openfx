@@ -345,10 +345,9 @@ static OfxStatus withGPU(PyEffectInstance *p, Device &device, std::atomic<Sessio
   }
   return st;
 }
-#endif
 
-/// The ValueError of an action's GPU option (checkOpenCL(), checkMetal()): option ("opencl",
-/// "metal=True") needs device ("an OpenCL device"...), which hint gives, and an instance that
+/// The ValueError of an action's GPU option (checkOpenCL(), checkMetal(), checkCUDA()): option ("opencl",
+/// "cuda=True") needs device ("an OpenCL device"...), which hint gives, and an instance that
 /// renders with it (modeOk; else notMode says why)
 static void requireGPU(const std::string &what, const std::string &option, const std::string &device,
                        const std::string &hint, bool hasDevice, bool modeOk, const std::function<std::string()> &notMode)
@@ -360,6 +359,7 @@ static void requireGPU(const std::string &what, const std::string &option, const
     raiseError(PyExc_ValueError, what + ": " + notMode());
   }
 }
+#endif
 
 /// opencl ("", "buffers" or "images") must be "" or the instance's OpenCL mode with the host's
 /// device: else ValueError (called before the action's scopes)
@@ -468,80 +468,37 @@ static void checkOpenGL(PyEffectInstance *p, bool opengl, const std::string &wha
 #endif
 }
 
+/// The GPU options of an action (opengl, opencl, metal, cuda): at most one, which the host and the instance
+/// can render with: else ValueError (checkOpenGL(), checkCUDA(), checkOpenCL(), checkMetal()). Called
+/// before the action's scopes, and by runAction() again.
+static void checkGPUOptions(PyEffectInstance *p, bool opengl, const std::string &opencl, const std::string &metal,
+                            bool cuda, const std::string &what)
+{
+  checkOpenGL(p, opengl && opencl.empty() && metal.empty() && !cuda, what);
+  checkCUDA(p, opengl, opencl, metal, cuda, what);
+  checkOpenCL(p, opengl, opencl, what);
+  checkMetal(p, opengl, opencl, metal, what);
+}
+
 /// An action, with OpenGL if opengl (withOpenGL(), with output as the render target), else without:
 /// act(openGLRender, contextData). kOfxImageEffectPropOpenGLEnabled means something only "When a
 /// plug-in and host have established they can both use OpenGL renders" (ofxGPURender.h): opengl=True
 /// raises ValueError unless the instance renders with OpenGL (render_mode()). Takes the GIL off.
-/// With opencl ("buffers" or "images"), the same with OpenCL (withGPU(); checkOpenCL()); with metal,
-/// with Metal (withGPU(); checkMetal()); with cuda, with CUDA (withGPU(); checkCUDA()).
+/// With opencl ("buffers" or "images"), the same with OpenCL (withGPU()); with metal, with Metal
+/// (withGPU()); with cuda, with CUDA (withGPU()). checkGPUOptions() first.
 static OfxStatus runAction(PyEffectInstance *p, bool opengl, const std::string &opencl, const std::string &metal, bool cuda,
                            const std::string &what,
                            OHIE::ClipInstance *output, OfxTime t, const OfxRectI &window, int view,
                            const std::function<OfxStatus(bool, void *)> &act)
 {
-  (void)output;
+  (void)output; // (unused in the builds without GPU APIs)
   (void)t;
   (void)window;
   (void)view;
-  if (cuda) {
-    checkCUDA(p, opengl, opencl, metal, cuda, what);
-#ifdef OFXH_CUDA
-#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    if (output) {
-      output->setView(view); // (as for OpenGL below)
-    }
-#endif
-    PyHost *h = state().host.get();
-    return withoutGil([&] {
-      return withGPU<CU::Stream, CU::RenderSession>(p, *h->_cuDevice, p->_cuSession, p->_cuResult, p->_cuError, output, t,
-                                                    window, act);
-    });
-#else
-    return kOfxStatFailed;
-#endif
-  }
-  if (!metal.empty()) {
-    checkMetal(p, opengl, opencl, metal, what);
-#ifdef OFXH_METAL
-#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    if (output) {
-      output->setView(view); // (as for OpenGL below)
-    }
-#endif
-    PyHost *h = state().host.get();
-    const MT::RenderMode mode = metal == "textures" ? MT::RenderMode::Textures : MT::RenderMode::Buffers;
-    return withoutGil([&] {
-      MT::AutoreleasePool pool; // (the plug-in's autoreleased Metal objects)
-      return withGPU<MT::Queue, MT::RenderSession>(p, *h->_mtDevice, p->_mtSession, p->_mtResult, p->_mtError, output, t,
-                                                   window, act, mode);
-    });
-#else
-    return kOfxStatFailed;
-#endif
-  }
-  if (!opencl.empty()) {
-    checkOpenCL(p, opengl, opencl, what);
-#ifdef OFXH_OPENCL
-#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    if (output) {
-      output->setView(view); // (as for OpenGL below)
-    }
-#endif
-    const CL::RenderMode mode = opencl == "images" ? CL::RenderMode::Images : CL::RenderMode::Buffers;
-    PyHost *h = state().host.get();
-    return withoutGil([&] {
-      return withGPU<CL::Queue, CL::RenderSession>(p, *h->_clDevice, p->_clSession, p->_clResult, p->_clError, output, t,
-                                                   window, act, mode);
-    });
-#else
-    return kOfxStatFailed;
-#endif
-  }
-  if (!opengl) {
+  checkGPUOptions(p, opengl, opencl, metal, cuda, what); // (it raises for an API this build doesn't have)
+  if (!opengl && opencl.empty() && metal.empty() && !cuda) {
     return withoutGil([&] { return act(false, nullptr); });
   }
-#ifdef OFXH_OPENGL
-  checkOpenGL(p, opengl, what);
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
   if (output) {
     // the view of this render first, as hostDemo: renderAction() sets it, which releases the output
@@ -549,11 +506,40 @@ static OfxStatus runAction(PyEffectInstance *p, bool opengl, const std::string &
     output->setView(view);
   }
 #endif
-  return withoutGil([&] { return withOpenGL(p, output, t, window, act); });
-#else
-  checkOpenGL(p, opengl, what);
-  return kOfxStatFailed;
+  [[maybe_unused]] PyHost *h = state().host.get();
+#ifdef OFXH_CUDA
+  if (cuda) {
+    return withoutGil([&] {
+      return withGPU<CU::Stream, CU::RenderSession>(p, *h->_cuDevice, p->_cuSession, p->_cuResult, p->_cuError, output, t,
+                                                    window, act);
+    });
+  }
 #endif
+#ifdef OFXH_METAL
+  if (!metal.empty()) {
+    const MT::RenderMode mode = metal == "textures" ? MT::RenderMode::Textures : MT::RenderMode::Buffers;
+    return withoutGil([&] {
+      MT::AutoreleasePool pool; // (the plug-in's autoreleased Metal objects)
+      return withGPU<MT::Queue, MT::RenderSession>(p, *h->_mtDevice, p->_mtSession, p->_mtResult, p->_mtError, output, t,
+                                                   window, act, mode);
+    });
+  }
+#endif
+#ifdef OFXH_OPENCL
+  if (!opencl.empty()) {
+    const CL::RenderMode mode = opencl == "images" ? CL::RenderMode::Images : CL::RenderMode::Buffers;
+    return withoutGil([&] {
+      return withGPU<CL::Queue, CL::RenderSession>(p, *h->_clDevice, p->_clSession, p->_clResult, p->_clError, output, t,
+                                                   window, act, mode);
+    });
+  }
+#endif
+#ifdef OFXH_OPENGL
+  if (opengl) {
+    return withoutGil([&] { return withOpenGL(p, output, t, window, act); });
+  }
+#endif
+  return kOfxStatFailed;
 }
 
 static void requireInit()
@@ -990,11 +976,18 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     raiseError(PyExc_ValueError, "ofxh.init(): opencl=True: ofxh was built without OFX_HOSTSUPPORT_OPENCL");
   }
 #endif
+  // (a device choice without its API would be ignored, as opengl_renderer's: refused)
+  if (!opencl && !openclDevice.is_none()) {
+    raiseError(PyExc_ValueError, "ofxh.init(): opencl_device needs opencl=True");
+  }
 #ifndef OFXH_METAL
   if (metal) {
     raiseError(PyExc_ValueError, "ofxh.init(): metal=True: ofxh was built without OFX_HOSTSUPPORT_METAL");
   }
 #endif
+  if (!metal && metalDevice != -1) {
+    raiseError(PyExc_ValueError, "ofxh.init(): metal_device needs metal=True");
+  }
   if (metalDevice < -1) {
     raiseError(PyExc_ValueError, "ofxh.init(): metal_device must be -1 (the default device) or an index of metal_devices()");
   }
@@ -1003,6 +996,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     raiseError(PyExc_ValueError, "ofxh.init(): cuda=True: ofxh was built without OFX_HOSTSUPPORT_CUDA");
   }
 #endif
+  if (!cuda && cudaDevice != -1) {
+    raiseError(PyExc_ValueError, "ofxh.init(): cuda_device needs cuda=True");
+  }
   if (cudaDevice < -1) {
     raiseError(PyExc_ValueError, "ofxh.init(): cuda_device must be -1 (the first device) or an index of cuda_devices()");
   }
@@ -1833,10 +1829,7 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
       PyEffectInstance *p = s.get();
       checkView(view, false);
       requireNotRendering(p, "begin_sequence_render_action()");
-      checkOpenGL(p, opengl && opencl.empty() && metal.empty() && !cuda, "begin_sequence_render_action()");
-      checkCUDA(p, opengl, opencl, metal, cuda, "begin_sequence_render_action()");
-      checkOpenCL(p, opengl, opencl, "begin_sequence_render_action()");
-      checkMetal(p, opengl, opencl, metal, "begin_sequence_render_action()");
+      checkGPUOptions(p, opengl, opencl, metal, cuda, "begin_sequence_render_action()");
       ActionScope scope;
       OfxStatus st;
       {
@@ -1872,10 +1865,7 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
       PyEffectInstance *p = s.get();
       checkView(view, true, nViews);
       requireNotRendering(p, "render_action()");
-      checkOpenGL(p, opengl && opencl.empty() && metal.empty() && !cuda, "render_action()");
-      checkCUDA(p, opengl, opencl, metal, cuda, "render_action()");
-      checkOpenCL(p, opengl, opencl, "render_action()");
-      checkMetal(p, opengl, opencl, metal, "render_action()");
+      checkGPUOptions(p, opengl, opencl, metal, cuda, "render_action()");
       if (planes.size() != 1) {
         raiseError(PyExc_ValueError, "planes: ofxh renders one plane per render action");
       }
@@ -1985,8 +1975,6 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
     .def("render_mode", [](InstanceBase &s, bool opengl, bool opencl, bool preferImages, bool metal,
                            bool preferTextures, bool cuda) -> std::string {
       PyEffectInstance *p = s.get();
-      (void)preferImages;
-      (void)preferTextures;
       if (cuda) {
 #ifdef OFXH_CUDA
         return modeName(renderModeCU(p));
@@ -1998,6 +1986,7 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
 #ifdef OFXH_METAL
         return modeName(renderModeMT(p, preferTextures));
 #else
+        (void)preferTextures;
         raiseError(PyExc_ValueError, "render_mode(metal=True): ofxh was built without OFX_HOSTSUPPORT_METAL");
 #endif
       }
@@ -2005,6 +1994,7 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
 #ifdef OFXH_OPENCL
         return modeName(renderModeCL(p, preferImages));
 #else
+        (void)preferImages;
         raiseError(PyExc_ValueError, "render_mode(opencl=True): ofxh was built without OFX_HOSTSUPPORT_OPENCL");
 #endif
       }
@@ -2075,10 +2065,7 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
       PyEffectInstance *p = s.get();
       checkView(view, false);
       requireNotRendering(p, "end_sequence_render_action()");
-      checkOpenGL(p, opengl && opencl.empty() && metal.empty() && !cuda, "end_sequence_render_action()");
-      checkCUDA(p, opengl, opencl, metal, cuda, "end_sequence_render_action()");
-      checkOpenCL(p, opengl, opencl, "end_sequence_render_action()");
-      checkMetal(p, opengl, opencl, metal, "end_sequence_render_action()");
+      checkGPUOptions(p, opengl, opencl, metal, cuda, "end_sequence_render_action()");
       ActionScope scope;
       OfxStatus st;
       {
@@ -2426,6 +2413,50 @@ static nb::dict deviceDict(const CL::DeviceInfo &info)
 }
 #endif
 
+/// What opencl_devices(), metal_devices() and cuda_devices() return: devices, and with withError (the list, why
+/// it is empty)
+static nb::object deviceList(const nb::list &devices, const std::string &why, bool withError)
+{
+  return withError ? nb::object(nb::make_tuple(devices, why)) : nb::object(devices);
+}
+
+#if defined(OFXH_OPENCL) || defined(OFXH_METAL) || defined(OFXH_CUDA)
+/// deviceList() of an API's listDevices(): list(&why) (without the GIL), as deviceDict()s
+template <class List>
+static nb::object deviceList(const List &list, bool withError)
+{
+  std::string why;
+  decltype(list(&why)) infos;
+  withoutGil([&] {
+    infos = list(&why);
+    return 0;
+  });
+  nb::list devices;
+  for (const auto &info : infos) {
+    devices.append(deviceDict(info));
+  }
+  return deviceList(devices, why, withError);
+}
+
+/// What opencl_device(), metal_device() and cuda_device() return: the host's device (PyHost's _clDevice,
+/// _mtDevice or _cuDevice) as a deviceDict(), {"error": why} (its _clError...) if none could be made, None
+/// without a host or a try
+template <class Device>
+static nb::object hostDevice(std::unique_ptr<Device> PyHost::*device, std::string PyHost::*error)
+{
+  const PyHost *h = state().host.get();
+  if (!h || (!(h->*device) && (h->*error).empty())) {
+    return nb::none();
+  }
+  if (!(h->*device)) {
+    nb::dict d;
+    d["error"] = h->*error;
+    return d;
+  }
+  return deviceDict((h->*device)->info());
+}
+#endif
+
 static void bindFunctions(nb::module_ &m)
 {
   m.def("init", &init, "host"_a, "plugin_dirs"_a.none() = nb::none(), "use_std_paths"_a = false,
@@ -2477,7 +2508,9 @@ static void bindFunctions(nb::module_ &m)
         "one (the identity to save: the indices change with CUDA_VISIBLE_DEVICES), or by default the first\n"
         "device; if it is made, the host's kOfxImageEffectPropCudaRenderSupported and\n"
         "kOfxImageEffectPropCudaStreamSupported are \"true\", and the actions may take cuda=True. See\n"
-        "cuda_device().");
+        "cuda_device().\n"
+        "opencl_device, metal_device, and cuda_device or cuda_uuid need opencl=True, metal=True and cuda=True:\n"
+        "ValueError otherwise.");
 
   m.def("opengl_renderers", [](nb::object backends) {
     nb::list r;
@@ -2520,21 +2553,11 @@ static void bindFunctions(nb::module_ &m)
      "\"renderer\"...), or {\"error\": why} if none could be made; None without opengl=True (or\n"
      "OFX_HOSTSUPPORT_OPENGL).");
   m.def("opencl_devices", [](bool withError) -> nb::object {
-    nb::list l;
 #ifdef OFXH_OPENCL
-    std::vector<CL::DeviceInfo> devices;
-    std::string why;
-    withoutGil([&] {
-      devices = CL::listDevices(CL::Hooks(), &why);
-      return 0;
-    });
-    for (const CL::DeviceInfo &info : devices) {
-      l.append(deviceDict(info));
-    }
+    return deviceList([](std::string *why) { return CL::listDevices(CL::Hooks(), why); }, withError);
 #else
-    const std::string why = "ofxh was built without OFX_HOSTSUPPORT_OPENCL";
+    return deviceList(nb::list(), "ofxh was built without OFX_HOSTSUPPORT_OPENCL", withError);
 #endif
-    return withError ? nb::object(nb::make_tuple(l, why)) : nb::object(l);
   }, nb::kw_only(), "with_error"_a = false, "The OpenCL devices of all the platforms (openfx::HostSupportOpenCL's listDevices()), as dicts\n"
      "{\"platform\", \"device\" (the indices for init(opencl_device=...)), \"platform_name\",\n"
      "\"platform_version\", \"name\", \"vendor\", \"version\", \"driver_version\", \"gpu\", \"images\",\n"
@@ -2543,37 +2566,18 @@ static void bindFunctions(nb::module_ &m)
      "clGetPlatformIDs), or that ofxh was built without OFX_HOSTSUPPORT_OPENCL.");
   m.def("opencl_device", []() -> nb::object {
 #ifdef OFXH_OPENCL
-    const PyHost *h = state().host.get();
-    if (!h || (!h->_clDevice && h->_clError.empty())) {
-      return nb::none();
-    }
-    if (!h->_clDevice) {
-      nb::dict d;
-      d["error"] = h->_clError;
-      return d;
-    }
-    return deviceDict(h->_clDevice->info());
+    return hostDevice(&PyHost::_clDevice, &PyHost::_clError);
 #else
     return nb::none();
 #endif
   }, "The OpenCL device of ofxh.init(opencl=True), as opencl_devices() gives it, or {\"error\": why} if\n"
      "none could be made; None without opencl=True (or OFX_HOSTSUPPORT_OPENCL).");
   m.def("metal_devices", [](bool withError) -> nb::object {
-    nb::list l;
 #ifdef OFXH_METAL
-    std::vector<MT::DeviceInfo> devices;
-    std::string why;
-    withoutGil([&] {
-      devices = MT::listDevices(MT::Hooks(), &why);
-      return 0;
-    });
-    for (const MT::DeviceInfo &info : devices) {
-      l.append(deviceDict(info));
-    }
+    return deviceList([](std::string *why) { return MT::listDevices(MT::Hooks(), why); }, withError);
 #else
-    const std::string why = "ofxh was built without OFX_HOSTSUPPORT_METAL";
+    return deviceList(nb::list(), "ofxh was built without OFX_HOSTSUPPORT_METAL", withError);
 #endif
-    return withError ? nb::object(nb::make_tuple(l, why)) : nb::object(l);
   }, nb::kw_only(), "with_error"_a = false, "The Metal devices (openfx::HostSupportMetal's listDevices()), as dicts {\"index\" (for\n"
      "init(metal_device=...)), \"name\", \"registry_id\", \"system_default\",\n"
      "\"unified_memory\", \"recommended_max_working_set_size\", \"max_buffer_length\"}; [] without\n"
@@ -2581,37 +2585,18 @@ static void bindFunctions(nb::module_ &m)
      "\"\" if it isn't, else listDevices()'s reason, or that ofxh was built without OFX_HOSTSUPPORT_METAL.");
   m.def("metal_device", []() -> nb::object {
 #ifdef OFXH_METAL
-    const PyHost *h = state().host.get();
-    if (!h || (!h->_mtDevice && h->_mtError.empty())) {
-      return nb::none();
-    }
-    if (!h->_mtDevice) {
-      nb::dict d;
-      d["error"] = h->_mtError;
-      return d;
-    }
-    return deviceDict(h->_mtDevice->info());
+    return hostDevice(&PyHost::_mtDevice, &PyHost::_mtError);
 #else
     return nb::none();
 #endif
   }, "The Metal device of ofxh.init(metal=True), as metal_devices() gives it, or {\"error\": why} if none\n"
      "could be made; None without metal=True (or OFX_HOSTSUPPORT_METAL).");
   m.def("cuda_devices", [](bool withError) -> nb::object {
-    nb::list l;
 #ifdef OFXH_CUDA
-    std::vector<CU::DeviceInfo> devices;
-    std::string why;
-    withoutGil([&] {
-      devices = CU::listDevices(CU::Hooks(), &why);
-      return 0;
-    });
-    for (const CU::DeviceInfo &info : devices) {
-      l.append(deviceDict(info));
-    }
+    return deviceList([](std::string *why) { return CU::listDevices(CU::Hooks(), why); }, withError);
 #else
-    const std::string why = "ofxh was built without OFX_HOSTSUPPORT_CUDA";
+    return deviceList(nb::list(), "ofxh was built without OFX_HOSTSUPPORT_CUDA", withError);
 #endif
-    return withError ? nb::object(nb::make_tuple(l, why)) : nb::object(l);
   }, nb::kw_only(), "with_error"_a = false, "The CUDA devices (openfx::HostSupportCUDA's listDevices()), as dicts {\"index\" (for\n"
      "init(cuda_device=...)), \"name\", \"uuid\" (for init(cuda_uuid=...)), \"compute_capability\" (major, minor),\n"
      "\"pci_bus_id\", \"total_mem\",\n"
@@ -2620,16 +2605,7 @@ static void bindFunctions(nb::module_ &m)
      "error, or a driver that can't be loaded), or that ofxh was built without OFX_HOSTSUPPORT_CUDA.");
   m.def("cuda_device", []() -> nb::object {
 #ifdef OFXH_CUDA
-    const PyHost *h = state().host.get();
-    if (!h || (!h->_cuDevice && h->_cuError.empty())) {
-      return nb::none();
-    }
-    if (!h->_cuDevice) {
-      nb::dict d;
-      d["error"] = h->_cuError;
-      return d;
-    }
-    return deviceDict(h->_cuDevice->info());
+    return hostDevice(&PyHost::_cuDevice, &PyHost::_cuError);
 #else
     return nb::none();
 #endif
