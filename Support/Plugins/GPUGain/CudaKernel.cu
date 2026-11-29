@@ -1,6 +1,8 @@
 // Copyright OpenFX and contributors to the OpenFX project.
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "GPUGainKernels.h"
+
 __global__ void GainAdjustKernel(int p_Width, int p_Height, float p_GainR, float p_GainG, float p_GainB, float p_GainA, const float* p_Input, float* p_Output)
 {
    const int x = blockIdx.x * blockDim.x + threadIdx.x;
@@ -65,18 +67,17 @@ static void LaunchFormat(dim3 p_Blocks, dim3 p_Threads, cudaStream_t p_Stream, i
         p_Width, p_Height, p_Components, gain, static_cast<const PIX*>(p_Input), static_cast<PIX*>(p_Output));
 }
 
-// the status of a CUDA error: 0 (success), 1 (failed), 2 (out of memory), see GPUGain.cpp
+// the kGPUGainKernel* status of a CUDA error
 static int KernelStatus(cudaError_t p_Error)
 {
     if (p_Error == cudaSuccess)
     {
-        return 0;
+        return kGPUGainKernelOK;
     }
-    return (p_Error == cudaErrorMemoryAllocation) ? 2 : 1;
+    return (p_Error == cudaErrorMemoryAllocation) ? kGPUGainKernelOutOfMemory : kGPUGainKernelFailed;
 }
 
-// returns 0 (success), 1 (failed) or 2 (out of memory). p_Components: 1, 3 or 4; p_ComponentBytes:
-// 1 (bytes), 2 (shorts) or 4 (floats). Float RGBA uses GainAdjustKernel, the others
+// returns a kGPUGainKernel* status (GPUGainKernels.h). Float RGBA uses GainAdjustKernel, the others
 // GainAdjustFormatKernel.
 int RunCudaKernel(void* p_Stream, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
                   const float* p_Gain, const void* p_Input, void* p_Output)
@@ -84,11 +85,11 @@ int RunCudaKernel(void* p_Stream, int p_Width, int p_Height, int p_Components, i
     if (((p_Components != 1) && (p_Components != 3) && (p_Components != 4)) ||
         ((p_ComponentBytes != 1) && (p_ComponentBytes != 2) && (p_ComponentBytes != 4)))
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
     if ((p_Width <= 0) || (p_Height <= 0))
     {
-        return 0; // nothing to do (and an empty grid is a launch error)
+        return kGPUGainKernelOK; // nothing to do (and an empty grid is a launch error)
     }
     dim3 threads(128, 1, 1);
     dim3 blocks(((p_Width + threads.x - 1) / threads.x), p_Height, 1);

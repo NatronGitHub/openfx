@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "GPUGain.h"
+#include "GPUGainKernels.h"
 
 #include <stdio.h>
 #include <array>
-#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -59,9 +59,6 @@
 // memory and retry.
 #define kGPUGainStatGPUFailed kOfxStatGPURenderFailed
 #define kGPUGainStatGPUOutOfMemory kOfxStatGPUOutOfMemory
-
-// The status codes of the Run*Kernel launchers (CudaKernel.cu, MetalKernel.mm, OpenCLKernel.cpp)
-enum { kGPUGainKernelOK = 0, kGPUGainKernelFailed = 1, kGPUGainKernelOutOfMemory = 2 };
 
 #if defined(HAVE_CUDA) || defined(HAVE_OPENCL) || defined(HAVE_METAL)
 static void throwKernelStatus(int p_Status)
@@ -210,10 +207,6 @@ GainExample::GPUImages GainExample::checkGPUImages(bool p_Buffers) const
 #endif
 
 #ifdef HAVE_CUDA
-// returns a kGPUGainKernel* status
-extern int RunCudaKernel(void* p_Stream, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
-                         const float* p_Gain, const void* p_Input, void* p_Output);
-
 void GainExample::processImagesCuda()
 {
     const GPUImages images = checkGPUImages(true);
@@ -223,10 +216,6 @@ void GainExample::processImagesCuda()
 #endif
 
 #ifdef HAVE_METAL
-// returns a kGPUGainKernel* status
-extern int RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
-                          const float* p_Gain, const void* p_Input, void* p_Output);
-
 void GainExample::processImagesMetal()
 {
     const GPUImages images = checkGPUImages(true);
@@ -236,11 +225,6 @@ void GainExample::processImagesMetal()
 #endif
 
 #ifdef HAVE_OPENCL
-// return a kGPUGainKernel* status
-extern int RunOpenCLKernelBuffers(void* p_CmdQ, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
-                                  const float* p_Gain, const void* p_Input, void* p_Output);
-extern int RunOpenCLKernelImages(void* p_CmdQ, int p_Width, int p_Height, const float* p_Gain, const void* p_Input, void* p_Output);
-
 void GainExample::processImagesOpenCL()
 {
     // if a plugin supports both OpenCL Buffers and Images, the host decides which is used and
@@ -696,7 +680,7 @@ void GPUGainFactory::describe(OFX::ImageEffectDescriptor& p_Desc)
     p_Desc.setPluginGrouping(kPluginGrouping);
     p_Desc.setPluginDescription(kPluginDescription);
 
-    // Add the supported contexts, only filter at the moment
+    // Add the supported contexts: filter and general
     p_Desc.addSupportedContext(eContextFilter);
     p_Desc.addSupportedContext(eContextGeneral);
 
@@ -766,8 +750,10 @@ static DoubleParamDescriptor* defineScaleParam(OFX::ImageEffectDescriptor& p_Des
 
 void GPUGainFactory::describeInContext(OFX::ImageEffectDescriptor& p_Desc, OFX::ContextEnum /*p_Context*/)
 {
-    // Source clip only in the filter context
-    // Create the mandated source clip
+    // The same clips in both contexts: the filter context mandates "an input clip named *Source*" and
+    // "an output clip named *Output*", the general context only "an output clip named *Output*"
+    // (ofxImageEffectContexts.rst)
+    // Create the source clip
     ClipDescriptor* srcClip = p_Desc.defineClip(kOfxImageEffectSimpleSourceClipName);
     srcClip->addSupportedComponent(ePixelComponentRGBA);
     srcClip->addSupportedComponent(ePixelComponentRGB);

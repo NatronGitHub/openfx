@@ -15,6 +15,8 @@
 #include <string>
 #include <utility>
 
+#include "GPUGainKernels.h"
+
 static const char* kernelSource =  \
 "#include <metal_stdlib>\n" \
 "using namespace metal; \n" \
@@ -132,9 +134,9 @@ static id<MTLComputePipelineState> GetPipelineState(id<MTLDevice> device, const 
     return pipelineState;
 }
 
-// returns 0 (success) or 1 (the kernel couldn't be built or encoded), see GPUGain.cpp
-// p_Components: 1, 3 or 4; p_ComponentBytes: 1 (bytes), 2 (shorts) or 4 (floats). Float RGBA uses
-// kernelSource's GainAdjustKernel, the others formatKernelSource's kernels.
+// returns kGPUGainKernelOK or kGPUGainKernelFailed (the kernel couldn't be built or encoded), see
+// GPUGainKernels.h. Float RGBA uses kernelSource's GainAdjustKernel, the others formatKernelSource's
+// kernels.
 int RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
                    const float* p_Gain, const void* p_Input, void* p_Output)
 {
@@ -145,23 +147,23 @@ int RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, int p_Components, in
                        (p_ComponentBytes == 4) ? "GainAdjustKernelFloat" : NULL;
     if (!name || ((p_Components != 1) && (p_Components != 3) && (p_Components != 4)))
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
     if ((p_Width <= 0) || (p_Height <= 0))
     {
-        return 0; // nothing to do
+        return kGPUGainKernelOK; // nothing to do
     }
     @autoreleasepool
     {
         id<MTLCommandQueue> queue = static_cast<id<MTLCommandQueue> >(p_CmdQ);
         if (!queue)
         {
-            return 1;
+            return kGPUGainKernelFailed;
         }
         id<MTLComputePipelineState> pipelineState = GetPipelineState(queue.device, floatRGBA ? kernelSource : formatKernelSource, name, floatRGBA);
         if (!pipelineState)
         {
-            return 1;
+            return kGPUGainKernelFailed;
         }
 
         id<MTLBuffer> srcDeviceBuf = static_cast<id<MTLBuffer> >(const_cast<void *>(p_Input));
@@ -170,14 +172,14 @@ int RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, int p_Components, in
         id<MTLCommandBuffer> commandBuffer = [queue commandBuffer];
         if (!commandBuffer)
         {
-            return 1;
+            return kGPUGainKernelFailed;
         }
         commandBuffer.label = @"GainAdjustKernel";
 
         id<MTLComputeCommandEncoder> computeEncoder = [commandBuffer computeCommandEncoder];
         if (!computeEncoder)
         {
-            return 1;
+            return kGPUGainKernelFailed;
         }
         [computeEncoder setComputePipelineState:pipelineState];
 
@@ -203,5 +205,5 @@ int RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, int p_Components, in
         [computeEncoder endEncoding];
         [commandBuffer commit];
     }
-    return 0;
+    return kGPUGainKernelOK;
 }

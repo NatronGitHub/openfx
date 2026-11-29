@@ -6,6 +6,7 @@
 #   HAVE_METAL=1  Metal (macOS only, on by default there)
 #   HAVE_CUDA=1   CUDA (needs nvcc, CUDAPATH)
 #   HAVE_OPENCL=1 OpenCL buffers and images
+# The OpenGL render (OFX_SUPPORTS_OPENGLRENDER) is built by CMake only (Support/Plugins/CMakeLists.txt).
 HAVE_CUDA ?= 0
 HAVE_OPENCL ?= 0
 ifeq ($(shell uname -s),Darwin)
