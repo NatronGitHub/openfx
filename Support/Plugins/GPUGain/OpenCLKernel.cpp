@@ -12,6 +12,8 @@
 #include <CL/cl.h>
 #endif
 
+#include "GPUGainKernels.h"
+
 static const char *KernelSourceBuffers = "\n" \
 "__kernel void GainAdjustKernelBuffers(                                 \n" \
 "   int p_Width,                                                        \n" \
@@ -137,12 +139,14 @@ typedef std::mutex Locker;
 typedef std::lock_guard<std::mutex> AutoLock;
 
 // One kernel per OpenCL context and kernel source. ofxGPURender.h: "the plug-in should keep a
-// separate set of kernels per OpenCL context (e.g., using a map). The OpenCL context can be found
+// separate set of kernels per OpenCL content (e.g., using a map). The OpenCL context can be found
 // from the command queue using clGetCommandQueueInfo with CL_QUEUE_CONTEXT."
 // The spec also says "Do not retain OpenCL objects without a matching release within the render
-// action": the cached kernels are created by the plug-in (not retained host objects) and kept for
-// the life of the plug-in, as in upstream's sample; the context is only used as a key (not
-// retained), and the program is released once the kernel is created.
+// action". The cached kernels are created by the plug-in and kept for the life of the plug-in, as
+// in upstream's sample, and they do keep the host's context alive: a kernel holds a reference to
+// its program, which holds one to its context (the program itself is released here once the
+// kernel is created). The context is never retained explicitly, and because it stays alive, its
+// address can't be reused by another context while it is a key of the map.
 // A cl_kernel isn't thread-safe between clSetKernelArg and clEnqueueNDRangeKernel, so RunKernel
 // holds the lock through both. Failed builds are not cached (they are retried at the next render).
 typedef std::map<std::pair<cl_context, const char*>, cl_kernel> KernelMap;
@@ -195,23 +199,23 @@ cl_kernel GetKernel(cl_context p_Context, const char* p_Source, const char* p_Na
     return kernel;
 }
 
-// the status of an OpenCL error: 0 (success), 1 (failed), 2 (out of memory), see GPUGain.cpp
+// the kGPUGainKernel* status (GPUGainKernels.h) of an OpenCL error
 int KernelStatus(cl_int p_Error)
 {
     switch (p_Error)
     {
     case CL_SUCCESS:
-        return 0;
+        return kGPUGainKernelOK;
     case CL_OUT_OF_RESOURCES:
     case CL_OUT_OF_HOST_MEMORY:
     case CL_MEM_OBJECT_ALLOCATION_FAILURE:
-        return 2;
+        return kGPUGainKernelOutOfMemory;
     default:
-        return 1;
+        return kGPUGainKernelFailed;
     }
 }
 
-// returns 0, 1 or 2 (see KernelStatus). p_Input and p_Output are cl_mem (buffers or images).
+// returns a kGPUGainKernel* status (see KernelStatus). p_Input and p_Output are cl_mem (buffers or images).
 // p_Components: the components argument of the format kernels (0 for the float RGBA and images
 // kernels, which have none)
 int RunKernel(const char* p_Source, const char* p_Name, void* p_CmdQ, int p_Width, int p_Height, int p_Components,
@@ -219,18 +223,18 @@ int RunKernel(const char* p_Source, const char* p_Name, void* p_CmdQ, int p_Widt
 {
     if ((p_Width <= 0) || (p_Height <= 0))
     {
-        return 0; // nothing to do (and a zero global work size is an error)
+        return kGPUGainKernelOK; // nothing to do (and a zero global work size is an error)
     }
     cl_command_queue cmdQ = static_cast<cl_command_queue>(p_CmdQ);
     if (!cmdQ)
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
     cl_context context = NULL;
     if (CheckError(clGetCommandQueueInfo(cmdQ, CL_QUEUE_CONTEXT, sizeof(cl_context), &context, NULL),
                    "Unable to get the context") != CL_SUCCESS || !context)
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
     cl_mem input = static_cast<cl_mem>(const_cast<void*>(p_Input));
     cl_mem output = static_cast<cl_mem>(p_Output);
@@ -240,7 +244,7 @@ int RunKernel(const char* p_Source, const char* p_Name, void* p_CmdQ, int p_Widt
     cl_kernel kernel = GetKernel(context, p_Source, p_Name);
     if (!kernel)
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
 
     struct Arg { size_t size; const void* value; };
@@ -273,14 +277,13 @@ int RunKernel(const char* p_Source, const char* p_Name, void* p_CmdQ, int p_Widt
 
 } // namespace
 
-// p_Components: 1, 3 or 4; p_ComponentBytes: 1 (bytes), 2 (shorts) or 4 (floats). Float RGBA uses
-// KernelSourceBuffers, the others the format kernels.
+// Float RGBA uses KernelSourceBuffers, the others the format kernels.
 int RunOpenCLKernelBuffers(void* p_CmdQ, int p_Width, int p_Height, int p_Components, int p_ComponentBytes,
                            const float* p_Gain, const void* p_Input, void* p_Output)
 {
     if ((p_Components != 1) && (p_Components != 3) && (p_Components != 4))
     {
-        return 1;
+        return kGPUGainKernelFailed;
     }
     switch (p_ComponentBytes)
     {
@@ -298,7 +301,7 @@ int RunOpenCLKernelBuffers(void* p_CmdQ, int p_Width, int p_Height, int p_Compon
         return RunKernel(KernelSourceBuffersFloat.c_str(), "GainAdjustKernelBuffersFloat", p_CmdQ, p_Width, p_Height, p_Components,
                          p_Gain, p_Input, p_Output);
     default:
-        return 1;
+        return kGPUGainKernelFailed;
     }
 }
 
