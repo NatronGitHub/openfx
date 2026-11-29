@@ -140,7 +140,11 @@ namespace OFX {
         // callback which should set secret state as appropriate
         virtual void setSecret();
         
-        /// callback which should update label
+        /// callback which should update the labels: called when the plug-in sets kOfxPropLabel,
+        /// kOfxPropShortLabel or kOfxPropLongLabel (a Natron extension: "clip instance (read only)"
+        /// in standard OFX), once per write, so the last call sees the three labels whatever the
+        /// plug-in's order. It is also called for the host's own writes of the three labels, so an
+        /// override must not write them (it would call itself)
         virtual void setLabel();
 
         /// callback which should update hint

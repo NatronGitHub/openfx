@@ -811,6 +811,62 @@ namespace {
           }());
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  /// a clip instance (of no effect instance) that counts its setLabel() calls with the labels the
+  /// last one saw
+  class TestClipInstance : public MyHost::MyClipInstance {
+  public:
+    int labelCalls = 0;
+    std::string seenLabels; ///< "label|short|long" at the last setLabel()
+    TestClipInstance(ImageEffect::ClipDescriptor &d) : MyHost::MyClipInstance(nullptr, &d) {}
+    virtual void setLabel()
+    {
+      ++labelCalls;
+      seenLabels = getLabel() + "|" + getShortLabel() + "|" + getLongLabel();
+    }
+  };
+
+  /// the host is told of the plug-in's clip labels (#401, as checkInstanceLabelsSeenByHost() for
+  /// params): with the Natron extension that lets a plug-in change a clip instance's labels
+  /// (standard OFX: "clip instance (read only)"), HostSupport calls the clip instance's setLabel()
+  /// once for each write of kOfxPropLabel, kOfxPropShortLabel or kOfxPropLongLabel, so its last call
+  /// sees the three labels in the order of OFX::Clip::setLabels() (ofxsImageEffect.cpp: the short
+  /// and long labels, then the label) and in the reverse order. Without the short and long labels'
+  /// hooks, the label-first order leaves the host with the old short and long labels.
+  void checkClipInstanceLabelsSeenByHost(const OfxPropertySuiteV1 *ps)
+  {
+    ImageEffect::ClipDescriptor desc("Source");
+    TestClipInstance clip(desc);
+    OfxPropertySetHandle h = clip.getPropHandle();
+    auto setAndSee = [&](const char *prop, const char *value, int calls, const std::string &seen) {
+      clip.labelCalls = 0;
+      clip.seenLabels.clear();
+      return ps->propSetString(h, prop, 0, value) == kOfxStatOK && clip.labelCalls == calls && clip.seenLabels == seen;
+    };
+    check("clip instance: propSetString(kOfxPropShortLabel): one setLabel() call, which sees the short label",
+          setAndSee(kOfxPropShortLabel, "Src", 1, "Source|Src|Source"));
+    check("clip instance: then propSetString(kOfxPropLongLabel): one setLabel() call, which sees the long label",
+          setAndSee(kOfxPropLongLabel, "Source image", 1, "Source|Src|Source image"));
+    check("clip instance: then propSetString(kOfxPropLabel): one setLabel() call, which sees the three labels",
+          setAndSee(kOfxPropLabel, "Input", 1, "Input|Src|Source image"));
+    check("clip instance: propSetString(kOfxPropLabel), then the short and long labels: the last setLabel() sees the three",
+          setAndSee(kOfxPropLabel, "In", 1, "In|Src|Source image") && setAndSee(kOfxPropShortLabel, "I", 1, "In|I|Source image") &&
+          setAndSee(kOfxPropLongLabel, "The input", 1, "In|I|The input"));
+    // (a clip instance's label has no link to its short and long labels, see ClipDescriptor)
+    check("clip instance: propReset(kOfxPropLabel): one setLabel() call, which sees the default label",
+          [&] {
+            clip.labelCalls = 0;
+            return ps->propReset(h, kOfxPropLabel) == kOfxStatOK && clip.labelCalls == 1 && clip.seenLabels == "Source|I|The input";
+          }());
+    check("clip instance: the host's setStringProperty(kOfxPropShortLabel): one setLabel() call too (ofxhClip.h)",
+          [&] {
+            clip.labelCalls = 0;
+            clip.getProps().setStringProperty(kOfxPropShortLabel, "S");
+            return clip.labelCalls == 1 && clip.seenLabels == "Source|S|The input";
+          }());
+  }
+#endif
+
   /// the labels of clip and param descriptors and of param instances (see checkLabels()), and the
   /// display range of numeric params (ofxParam.h, kOfxParamPropMin: "Setting this will also reset
   /// ::kOfxParamPropDisplayMin"; Max: DisplayMax): it takes the new Min (Max), per dimension; the
@@ -821,6 +877,9 @@ namespace {
       ImageEffect::ClipDescriptor clip("Source");
       checkLabels(ps, clip.getPropHandle(), "clip descriptor", "Source");
     }
+#ifdef OFX_EXTENSIONS_NATRON
+    checkClipInstanceLabelsSeenByHost(ps);
+#endif
     Param::Descriptor *d2 = setDesc.paramDefine(kOfxParamTypeDouble2D, "d2");
     check("paramDefine(Double2D)", d2 != nullptr);
     if (!d2) {

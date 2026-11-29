@@ -302,25 +302,19 @@ namespace OFX {
         _properties.addProperties(clipInstanceStoredStuffs);
         _properties.addProperties(clipInstanceColourStuffs);
 #     ifdef OFX_EXTENSIONS_NATRON
-        // Natron extension: the plug-in may change a clip instance's label, secretness and hint
-        // (Support's Clip::setLabel, setIsSecret, setHint), and the host is notified. ClipBase's copy
-        // constructor made every instance property read-only for the plug-in (standard OFX: "clip
-        // instance (read only)"), so make these three writable again, otherwise the writes are refused.
-        // Support's Clip::setLabels also sets the short and long labels, before the label: make them
-        // writable too, without a notify hook (Support sets them before the label, which notifies the host
-        // through setLabel(); other plug-ins may not, so hosts should read them when they use them).
-        static const char* const hooked[] = { kOfxPropLabel, kOfxParamPropSecret, kOfxParamPropHint };
-        static const char* const writableOnly[] = { kOfxPropShortLabel, kOfxPropLongLabel };
+        // Natron extension: the plug-in may change a clip instance's labels, secretness and hint
+        // (Support's Clip::setLabel, setLabels, setIsSecret, setHint), and the host is notified.
+        // ClipBase's copy constructor made every instance property read-only for the plug-in
+        // (standard OFX: "clip instance (read only)"), so make these five writable again, otherwise
+        // the writes are refused. Each label has the hook, so that the host's setLabel() sees the
+        // three labels whatever the plug-in's order (no link: a label write doesn't reset the others).
+        static const char* const hooked[] = { kOfxPropLabel, kOfxPropShortLabel, kOfxPropLongLabel,
+                                              kOfxParamPropSecret, kOfxParamPropHint };
         for (size_t k = 0; k < sizeof(hooked) / sizeof(hooked[0]); ++k) {
           if (Property::Property* prop = _properties.fetchProperty(hooked[k])) {
             prop->setPluginReadOnly(false);
           }
           _properties.addNotifyHook(hooked[k], this);
-        }
-        for (size_t k = 0; k < sizeof(writableOnly) / sizeof(writableOnly[0]); ++k) {
-          if (Property::Property* prop = _properties.fetchProperty(writableOnly[k])) {
-            prop->setPluginReadOnly(false);
-          }
         }
 #     endif
       }
@@ -620,7 +614,7 @@ namespace OFX {
       void ClipInstance::notify(const std::string &name, bool /*isSingle*/, int /*indexOrN*/)  OFX_EXCEPTION_SPEC
       {
 #     ifdef OFX_EXTENSIONS_NATRON
-        if (name == kOfxPropLabel) {
+        if (name == kOfxPropLabel || name == kOfxPropShortLabel || name == kOfxPropLongLabel) {
           setLabel();
         }
         else if (name == kOfxParamPropHint) {
