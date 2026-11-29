@@ -193,7 +193,11 @@ namespace OFX {
           if (!_info.software && Detail::hasExtension(extensions.c_str(), "GL_NVX_gpu_memory_info")) {
             Detail::GLint kib = 0;
             _gl->GetIntegerv(Detail::kGLGPUMemoryInfoDedicatedVidmemNVX, &kib);
-            _info.videoMemoryBytes = std::int64_t(1024) * kib;
+            // (the software test is by name too: a value that isn't positive is never valid, and
+            // 0 is already "unknown")
+            if (kib > 0) {
+              _info.videoMemoryBytes = std::int64_t(1024) * kib;
+            }
           }
           // (a query the driver doesn't have, e.g. the GLSL version of OpenGL 1.x: not an error)
           Detail::clearGLErrors(*_gl);

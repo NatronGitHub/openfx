@@ -168,10 +168,12 @@ namespace OFX {
         /// GL_SHADING_LANGUAGE_VERSION (OpenGL 2.0), "" if none
         std::string shadingLanguageVersion;
         /// the renderer's dedicated video memory, 0 if the driver doesn't say:
-        /// GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX (GL_NVX_gpu_memory_info, not asked of a
-        /// software rasterizer, see Context::initialize()), CGL's
+        /// GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX (GL_NVX_gpu_memory_info, best effort: kept only if
+        /// positive, not asked of a software rasterizer, see Context::initialize()), CGL's
         /// kCGLRPVideoMemoryMegabytes, GLX_RENDERER_VIDEO_MEMORY_MESA (GLX_MESA_query_renderer:
-        /// Mesa's drivers, e.g. Intel and AMD on Linux), WGL_GPU_RAM_AMD (WGL_AMD_gpu_association)
+        /// Mesa's drivers, e.g. Intel and AMD on Linux), WGL_GPU_RAM_AMD (WGL_AMD_gpu_association).
+        /// A software renderer on GLX (llvmpipe) still has Mesa's GLX_RENDERER_VIDEO_MEMORY_MESA
+        /// value, which is system memory, while on EGL, which has no such query, it has 0
         std::int64_t videoMemoryBytes = 0;
       };
 
