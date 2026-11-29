@@ -80,11 +80,13 @@ namespace OFX {
         {
           std::string why;
           std::unique_ptr<Device> result;
+          bool noDevice = false;
           @autoreleasepool {
             NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
             id<MTLDevice> systemDefault = MTLCreateSystemDefaultDevice();
             const NSUInteger chosen = devices.count > 0 ? pick(devices, systemDefault) : devices.count;
             if (devices.count == 0) {
+              noDevice = true;
               why = "no Metal device";
             } else if (chosen >= devices.count) {
               why = notFound();
@@ -100,7 +102,9 @@ namespace OFX {
             }
           }
           if (!result && hooks.log) {
-            hooks.log(LogLevel::Error, "Metal: " + why);
+            // no device (e.g. a virtual machine without a GPU): Info, as OpenCL and CUDA; a device
+            // that doesn't exist or fails: Error
+            hooks.log(noDevice ? LogLevel::Info : LogLevel::Error, "Metal: " + why);
           }
           if (error) {
             *error = result ? std::string() : why;

@@ -234,7 +234,7 @@ namespace {
       CL::Queue queue(device);
       CL::RenderSession session(instance, queue, mode);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
-                              &CL::openCLFailed, &CL::cpuRetryAllowed);
+                              &CL::gpuFailed, &CL::cpuRetryAllowed);
     });
   }
 

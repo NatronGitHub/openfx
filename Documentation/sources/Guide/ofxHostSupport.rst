@@ -532,7 +532,9 @@ does not say how other components map to OpenCL images, so
 OpenCL buffers or the CPU otherwise. After a failure, the host
 may render on the CPU ("If a call using OpenCL rendering fails, the host may
 re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the
-plug-in can. The rule is the OpenGL one, ``ImageEffect::gpuRenderFailed()``
+plug-in can, after ``gpuFailed()`` (the same names in each GPU component's
+namespace, so that a host calls them unqualified for all of them). The rule
+is the OpenGL one, ``ImageEffect::gpuRenderFailed()``
 and ``ImageEffect::canRenderOnCPU()`` in ``ofxhImageEffect.h``; OpenGL adds
 that a plug-in whose :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` is
 ``"needed"`` has no CPU render. ``HostSupport/tests/functional/openclRenderChecks.cpp`` runs a render
@@ -650,8 +652,7 @@ time, unless the host gives its own loader.
    until it ends (the plug-in releases its images before its work is done).
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``), also after a stream
-or a copy failed; ``RenderSession::status()`` gives the failure as
-:c:macro:`kOfxStatGPUOutOfMemory` or :c:macro:`kOfxStatGPURenderFailed`. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the
+or a copy failed. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the
 library on a fake CUDA driver, on any machine, and on a CUDA device with the
 GPUGain sample built with CUDA, if there is one.
 

@@ -56,14 +56,14 @@ namespace OFX {
         return ImageEffect::canRenderOnCPU(effect) ? RenderMode::CPU : RenderMode::None;
       }
 
-      bool metalFailed(const RenderSession &session, OfxStatus st)
+      bool gpuFailed(const RenderSession &session, OfxStatus st)
       {
         return session.failed() || ImageEffect::gpuRenderFailed(st);
       }
 
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st)
       {
-        return metalFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
+        return gpuFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
       }
 
       /// the mode's Enabled property may be 1: "If a plug-in and host have both set

@@ -55,14 +55,14 @@ namespace OFX {
         return scope && scope->api() == ImageEffect::GPURenderScope::API::OpenCL ? scope->queue() : nullptr;
       }
 
-      bool openCLFailed(const RenderSession &session, OfxStatus st)
+      bool gpuFailed(const RenderSession &session, OfxStatus st)
       {
         return session.failed() || ImageEffect::gpuRenderFailed(st);
       }
 
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st)
       {
-        return openCLFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
+        return gpuFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
       }
 
       /// kOfxImageEffectPropOpenCLEnabled may be 1: "If a plug-in and host have both set

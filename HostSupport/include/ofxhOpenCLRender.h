@@ -94,11 +94,12 @@ namespace OFX {
       /// After an OpenCL action of session that returned st: whether OpenCL failed: the session
       /// failed (RenderSession::failed()), or ImageEffect::gpuRenderFailed(st), the rule of the
       /// OpenGL retry too. "If a call using OpenCL rendering fails, the host may re-attempt using
-      /// CPU buffers instead, but this is not required" (ofxGPURender.h).
-      bool openCLFailed(const RenderSession &session, OfxStatus st);
+      /// CPU buffers instead, but this is not required" (ofxGPURender.h). (Each GPU component has a
+      /// gpuFailed(): see ofxhOpenGLRender.h.)
+      bool gpuFailed(const RenderSession &session, OfxStatus st);
 
       /// After an OpenCL action of effect in session that returned st: the host may render it again
-      /// on the CPU. OpenCL failed (openCLFailed()), and ImageEffect::canRenderOnCPU(effect)
+      /// on the CPU. OpenCL failed (gpuFailed()), and ImageEffect::canRenderOnCPU(effect)
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st);
 
       /// The render actions of one OpenCL render of effect on queue, sent by the thread that

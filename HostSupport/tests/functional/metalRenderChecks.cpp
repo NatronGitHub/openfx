@@ -167,7 +167,7 @@ namespace {
   struct MetalSession {
     MTL::Queue queue;
     MTL::RenderSession session;
-    MetalSession(MTL::Device &device, ImageEffect::Instance &instance) : queue(device), session(instance, queue) {}
+    MetalSession(MTL::Device &device, ImageEffect::Instance &instance) : queue(device), session(instance, queue, MTL::RenderMode::Buffers) {}
   };
 
   /// the copies to Metal buffers and back (GPUChecks::checkCopies()): an id<MTLBuffer> of its
@@ -217,7 +217,7 @@ namespace {
     std::string why = "no session images";
     {
       MTL::Queue queue(device);
-      MTL::RenderSession session(instance, queue);
+      MTL::RenderSession session(instance, queue, MTL::RenderMode::Buffers);
       ImageEffect::Image *o = session.setOutput(output, out, bounds);
       ImageEffect::Image *i = session.getImage(source, &in);
       if (o && i) {
@@ -440,7 +440,7 @@ namespace {
       MTL::Queue queue(device);
       MTL::RenderSession session(instance, queue, mode);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
-                              &MTL::metalFailed, &MTL::cpuRetryAllowed);
+                              &MTL::gpuFailed, &MTL::cpuRetryAllowed);
     });
   }
 
@@ -507,12 +507,12 @@ namespace {
     const char *const cpu = kOfxImageEffectPropCPURenderSupported;
     MetalTestInstance &in = *instance;
     GPUChecks::checkRules({
-      { "chooseRenderMode(Metal) = Buffers", {}, [&] { return MTL::chooseRenderMode(in, true) == MTL::RenderMode::Buffers; } },
-      { "chooseRenderMode(no Metal) = CPU", {}, [&] { return MTL::chooseRenderMode(in, false) == MTL::RenderMode::CPU; } },
+      { "chooseRenderMode(Metal) = Buffers", {}, [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
+      { "chooseRenderMode(no Metal) = CPU", {}, [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::CPU; } },
       { "chooseRenderMode(Metal, plug-in \"false\") = CPU", { { &props, metal, "false" } },
-        [&] { return MTL::chooseRenderMode(in, true) == MTL::RenderMode::CPU; } },
+        [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::CPU; } },
       { "chooseRenderMode(Metal, plug-in without Metal or CPU) = None", { { &props, metal, "false" }, { &props, cpu, "false" } },
-        [&] { return MTL::chooseRenderMode(in, true) == MTL::RenderMode::None; } },
+        [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::None; } },
     });
 
     checkCopies(device, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
@@ -611,10 +611,10 @@ namespace {
         { { &hostProps, metal, "false" } },
         [&] { render(in, device, MTL::RenderMode::Buffers, "ramp"); return in.args == expectedArgs(0, nullptr); } },
       { "chooseRenderMode(plug-in \"needed\") = Buffers", { { &props, metal, "needed" } },
-        [&] { return MTL::chooseRenderMode(in, true) == MTL::RenderMode::Buffers; } },
+        [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
       { "chooseRenderMode(plug-in \"needed\", no Metal) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
         { { &props, metal, "needed" } },
-        [&] { return MTL::chooseRenderMode(in, false) == MTL::RenderMode::CPU; } },
+        [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::CPU; } },
       { "a Metal render of a plug-in that says \"needed\": Metal, the expected pixels", { { &props, metal, "needed" } },
         [&] {
           const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "ramp");

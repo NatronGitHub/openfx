@@ -1090,7 +1090,7 @@ struct OpenGLHost {
 
 /// An action of the instance with OpenGL (action(openGLRender, contextData)) in a RenderSession, with
 /// output (the output clip, for the render action) as the render target over window. glFailed: OpenGL
-/// couldn't be used (the instance wasn't attached), or GL::openGLFailed(); cpuRetry: then the host
+/// couldn't be used (the instance wasn't attached), or GL::gpuFailed(); cpuRetry: then the host
 /// may render on the CPU (GL::cpuRetryAllowed(): the plug-in can).
 static OfxStatus withOpenGL(OpenGLHost& gl, MyHost::MyEffectInstance& instance, MyHost::MyClipInstance* output,
                             OfxTime t, const OfxRectI& window, const std::function<OfxStatus(bool, void*)>& action,
@@ -1120,7 +1120,7 @@ static OfxStatus withOpenGL(OpenGLHost& gl, MyHost::MyEffectInstance& instance, 
       ~SessionScope() { instance.setOpenGLSession(NULL); }
     } scope(instance, &session);
     st = action(true, session.contextData());
-    glFailed = GL::openGLFailed(session, st);
+    glFailed = GL::gpuFailed(session, st);
     cpuRetry = GL::cpuRetryAllowed(instance, session, st);
     if (out && st == kOfxStatOK && !glFailed) {
       session.readOutput();
@@ -1154,9 +1154,6 @@ struct OpenCLHost {
     return CL::chooseRenderMode(instance, device != nullptr, device && device->info().imageSupport);
   }
 };
-
-/// (withGPU())
-static bool gpuFailed(const CL::RenderSession& session, OfxStatus st) { return CL::openCLFailed(session, st); }
 #endif
 
 #ifdef HOSTDEMO_METAL
@@ -1172,9 +1169,6 @@ struct MetalHost {
     return MT::chooseRenderMode(instance, device != nullptr, device != nullptr);
   }
 };
-
-/// (withGPU())
-static bool gpuFailed(const MT::RenderSession& session, OfxStatus st) { return MT::metalFailed(session, st); }
 #endif
 
 #ifdef HOSTDEMO_CUDA
@@ -1189,18 +1183,15 @@ struct CUDAHost {
     return CU::chooseRenderMode(instance, device && device->usable());
   }
 };
-
-/// (withGPU())
-static bool gpuFailed(const CU::RenderSession& session, OfxStatus st) { return CU::cudaFailed(session, st); }
 #endif
 
 #if defined(HOSTDEMO_OPENCL) || defined(HOSTDEMO_METAL) || defined(HOSTDEMO_CUDA)
 /// An action of the instance on a Queue of device (a CL:: or MT::Queue, a CU::Stream), in a Session
 /// (CL::, MT:: or CU::RenderSession, made with sessionArgs: the OpenCL mode) (action()), with the
 /// render window of output's image (the render action) copied to the GPU and read back after.
-/// sent: the session accepted it (else the action wasn't sent); failed: the API's openCLFailed(),
-/// metalFailed() or cudaFailed(), or not sent; cpuRetry: then the host may render on the CPU (the
-/// API's cpuRetryAllowed()). api: "OpenCL", "Metal" or "CUDA", for the error.
+/// sent: the session accepted it (else the action wasn't sent); failed: the API's gpuFailed(), or
+/// not sent; cpuRetry: then the host may render on the CPU (the API's cpuRetryAllowed()). api:
+/// "OpenCL", "Metal" or "CUDA", for the error.
 template <class Queue, class Session, class Device, class... SessionArgs>
 static OfxStatus withGPU(const char* api, Device& device, MyHost::MyEffectInstance& instance,
                          MyHost::MyClipInstance* output, OfxTime t, const OfxRectI& window,
@@ -1240,7 +1231,7 @@ static OfxStatus withGPU(const char* api, Device& device, MyHost::MyEffectInstan
       if (out && st == kOfxStatOK && !session.failed()) {
         session.readOutput();
       }
-      failed = gpuFailed(session, st);
+      failed = gpuFailed(session, st); // (the API's, by ADL)
       cpuRetry = cpuRetryAllowed(instance, session, st); // (the API's, by ADL)
     } catch (const std::exception& e) {
       std::cerr << "Error: " << api << " render: " << e.what() << std::endl;

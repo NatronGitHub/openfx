@@ -74,11 +74,11 @@ namespace OFX {
 
       /// After a CUDA action of session that returned st: whether CUDA failed: the session failed
       /// (RenderSession::failed()), or ImageEffect::gpuRenderFailed(st), the rule of the other
-      /// GPU retries too.
-      bool cudaFailed(const RenderSession &session, OfxStatus st);
+      /// GPU retries too. (Each GPU component has a gpuFailed(): see ofxhOpenGLRender.h.)
+      bool gpuFailed(const RenderSession &session, OfxStatus st);
 
       /// After a CUDA action of effect in session that returned st: the host may render it again
-      /// on the CPU. CUDA failed (cudaFailed()), and ImageEffect::canRenderOnCPU(effect)
+      /// on the CPU. CUDA failed (gpuFailed()), and ImageEffect::canRenderOnCPU(effect)
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st);
 
       /// The render actions of one CUDA render of effect on stream's device, sent by the thread that
@@ -146,10 +146,6 @@ namespace OFX {
         /// an image couldn't be copied to or from CUDA, or the stream failed: drop this output, or
         /// render it again on the CPU (cpuRetryAllowed())
         bool failed() const;
-        /// the session's failure as an OFX status: kOfxStatOK if not failed(); kOfxStatGPUOutOfMemory
-        /// if its first CUDA error was CUDA_ERROR_OUT_OF_MEMORY ("GPU render ran out of memory");
-        /// else kOfxStatGPURenderFailed ("GPU render failed in a non-memory-related way")
-        OfxStatus status() const;
         /// the images not released (clipReleaseImage) yet, the output included (a diagnostic)
         int liveImages() const;
 

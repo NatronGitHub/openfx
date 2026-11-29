@@ -120,12 +120,13 @@ namespace OFX {
         int streamCount() const;
         /// no sticky error happened on the device's context (see the class doc)
         bool usable() const { return _usable; }
-        /// err (a CUresult) is CUDA_SUCCESS; a sticky error makes the device unusable()
-        bool checkError(int err) const;
 
       private:
         friend class Stream;
+        friend class RenderSession;
         friend struct DeviceFactory;  ///< (createDevice(), createDeviceWithUUID())
+        /// err (a CUresult) is CUDA_SUCCESS; a sticky error makes the device unusable()
+        bool checkError(int err) const;
         Device(const Hooks &hooks, std::shared_ptr<const Detail::CUFunctions> cu, const DeviceInfo &info, int device,
                void *context);
         void *takeStream(std::string &error);
@@ -146,7 +147,8 @@ namespace OFX {
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:
       /// the fastest first, unless CUDA_DEVICE_ORDER says otherwise). nullptr if none: then *error
-      /// (if not null) says why, and the message went to hooks.log.
+      /// (if not null) says why, and the message went to hooks.log (LogLevel::Info if there is no
+      /// CUDA driver or no device, else Error).
       std::unique_ptr<Device> createDevice(const Hooks &hooks, int index = -1, std::string *error = nullptr);
 
       /// The device of DeviceInfo::uuid uuid, with its "GPU-" prefix or a MIG instance's "MIG-" (as
@@ -210,16 +212,13 @@ namespace OFX {
         const std::string &error() const { return _errorText; }
         Device &device() const { return _device; }
         /// waits for the stream's work (cuStreamSynchronize); true without a stream; false if that
-        /// fails (then lastError() says why)
+        /// fails (which is logged; a sticky error makes the device unusable())
         bool synchronize();
-        /// the CUresult of the last synchronize()
-        int lastError() const { return _error; }
 
       private:
         Device &_device;
         std::string _errorText;
         void *_stream = nullptr;
-        int _error = 0;
       };
 
     } // CUDA

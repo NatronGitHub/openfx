@@ -81,11 +81,13 @@ namespace OFX {
       /// operation with CPU based processing" (ofxGPURender.h). The statuses are
       /// ImageEffect::gpuRenderFailed() (ofxhImageEffect.h), shared with the other GPU components.
       /// After kOfxStatGLOutOfMemory, a host with a ContextPool may first release its idle contexts
-      /// (flushResources(), ofxhOpenGLContext.h) and render with OpenGL again.
-      bool openGLFailed(const RenderSession &session, OfxStatus st);
+      /// (flushResources(), ofxhOpenGLContext.h) and render with OpenGL again. Each GPU component
+      /// has its gpuFailed() and cpuRetryAllowed(), which a host's code for all of them calls
+      /// unqualified (argument-dependent lookup on the RenderSession).
+      bool gpuFailed(const RenderSession &session, OfxStatus st);
 
       /// After an OpenGL action of effect in session that returned st: the host may render it again
-      /// on the CPU. OpenGL failed (openGLFailed()), and the plug-in can render on the CPU
+      /// on the CPU. OpenGL failed (gpuFailed()), and the plug-in can render on the CPU
       /// (chooseRenderMode(effect, false) is RenderMode::CPU: not "needed", and
       /// kOfxImageEffectPropCPURenderSupported isn't "false")
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st);

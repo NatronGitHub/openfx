@@ -1104,7 +1104,7 @@ namespace {
     float maxError = INFINITY;          ///< vs the expected image
     float inputRange = 0.f;             ///< max - min of the input's red in the window
     std::string mismatch;               ///< the first pixel component off by more than 1e-3, and the renderer
-    bool glFailed = false;              ///< GL::openGLFailed()
+    bool glFailed = false;              ///< GL::gpuFailed()
     bool cpuRetry = false;              ///< GL::cpuRetryAllowed()
   };
 
@@ -1170,7 +1170,7 @@ namespace {
                                           , planes
 #endif
                                           );
-    result.glFailed = GL::openGLFailed(session, result.status);
+    result.glFailed = GL::gpuFailed(session, result.status);
     result.cpuRetry = GL::cpuRetryAllowed(instance, session, result.status);
     result.liveTextures = session.liveTextures();
     result.outputTextureKept = session.output() && isTexture(session.output()->index());

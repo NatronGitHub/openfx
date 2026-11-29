@@ -9,7 +9,6 @@
 
 #include "ofxGPURender.h"
 
-#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -30,14 +29,14 @@ namespace OFX {
         return ImageEffect::canRenderOnCPU(effect) ? RenderMode::CPU : RenderMode::None;
       }
 
-      bool cudaFailed(const RenderSession &session, OfxStatus st)
+      bool gpuFailed(const RenderSession &session, OfxStatus st)
       {
         return session.failed() || ImageEffect::gpuRenderFailed(st);
       }
 
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st)
       {
-        return cudaFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
+        return gpuFailed(session, st) && ImageEffect::canRenderOnCPU(effect);
       }
 
       /// kOfxImageEffectPropCudaEnabled may be 1: "If a plug-in and host have both set
@@ -72,16 +71,7 @@ namespace OFX {
       struct RenderSession::Allocations {
         std::mutex mutex;
         std::vector<CUdeviceptr> all;
-        std::atomic<int> error{ kCudaSuccess };  ///< the first CUDA error of the session (status())
       };
-
-      /// err, a CUDA error of session's (the first is kept for status()), through Device::checkError()
-      static void noteError(std::atomic<int> &first, const Device &device, CUresult err)
-      {
-        device.checkError(err);
-        int none = kCudaSuccess;
-        first.compare_exchange_strong(none, err);
-      }
 
       /// an image of the session: some of its device memory, which the session keeps until it ends
       /// (RenderSession::Allocations)
@@ -146,14 +136,6 @@ namespace OFX {
         return _images->failed();
       }
 
-      OfxStatus RenderSession::status() const
-      {
-        if (!failed()) {
-          return kOfxStatOK;
-        }
-        return _allocations->error == kCudaErrorOutOfMemory ? kOfxStatGPUOutOfMemory : kOfxStatGPURenderFailed;
-      }
-
       int RenderSession::liveImages() const
       {
         return _images->liveImages();
@@ -205,7 +187,7 @@ namespace OFX {
           const CUresult s = device.cu().StreamSynchronize(stream);
           return e != kCudaSuccess ? e : s;
         });
-        noteError(_allocations->error, device, err);
+        device.checkError(err);
         if (err == kCudaSuccess && !toDevice) {
           staged.unstage(l);
         }
@@ -229,7 +211,7 @@ namespace OFX {
         const std::string what = std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName + " " + l.depth;
         CUdeviceptr memory = 0;
         CUresult err = device.withContext([&] { return device.cu().MemAlloc(&memory, bytes); });
-        noteError(_allocations->error, device, err);
+        device.checkError(err);
         if (err != kCudaSuccess) {
           _images->fail("cuMemAlloc of " + std::to_string(bytes) + " bytes (" + what + "): " + errorName(err));
           return nullptr;
@@ -258,8 +240,7 @@ namespace OFX {
         if (!_images->hasOutput()) {
           return false;
         }
-        if (!_stream.synchronize()) {
-          noteError(_allocations->error, _stream.device(), _stream.lastError());
+        if (!_stream.synchronize()) {  // (which checks its error: Device::usable())
           _images->fail("the render's work on its stream failed (cuStreamSynchronize)");
           return false;
         }
