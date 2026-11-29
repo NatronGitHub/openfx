@@ -195,6 +195,16 @@ def test_unsupported_arguments(plugin_dir):
                 inst.render_action(0., (0, 0, 8, 8), n_views=2)
 
 
+@pytest.mark.parametrize("kw, flag", [({"opencl_device": (0, 0)}, "opencl"), ({"metal_device": 0}, "metal"),
+                                      ({"cuda_device": 0}, "cuda")], ids=["opencl", "metal", "cuda"])
+def test_init_device_without_its_api(plugin_dir, kw, flag):
+    """init() refuses a device choice without its API's flag (ValueError, before the host is made), as it refuses
+    opengl_renderer without opengl=True: it was silently ignored, in every build (week review #395)."""
+    with pytest.raises(ValueError, match=f"needs {flag}=True"):
+        ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, **kw)
+    assert not ofxh.initialized()
+
+
 def test_render_without_clip_preferences(plugin_dir):
     """render_action() before any clip preferences (createInstance sets the default ones): the
     output clip has no depth yet, ofxh couldn't make an output image, so it refuses to render

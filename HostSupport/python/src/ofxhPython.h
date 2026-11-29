@@ -546,8 +546,9 @@ public:
   std::unique_ptr<OFX::Host::OpenGL::Attachment> _glAttachment;
   /// the session of the OpenGL action in progress, which PyClipInstance::loadTexture() forwards to
   OFX::Host::OpenGL::RenderSession *_glSession = nullptr;
-  /// the outcome of the last OpenGL action: "ok", "not_sent" (not attached) or "failed" (an input
-  /// texture failed, or the plug-in reported an OpenGL failure)
+  /// the outcome of the last OpenGL action: "ok", "not_sent" (not attached), "retry" (OpenGL failed, and
+  /// the plug-in can render on the CPU) or "failed" (an input texture failed, or the plug-in reported an
+  /// OpenGL failure)
   std::string _glResult;
   /// the exception that stopped the last OpenGL action, "" if none
   std::string _glError;
@@ -569,7 +570,7 @@ public:
   std::string _clError;
 #endif
 #ifdef OFXH_METAL
-  /// the same for Metal (withMetal())
+  /// the same for Metal (withGPU())
   std::atomic<OFX::Host::Metal::RenderSession *> _mtSession{ nullptr };
   std::string _mtResult;
   std::string _mtError;
