@@ -2129,7 +2129,9 @@ namespace OFX {
   void 
     Clip::setLabels(const std::string &label, const std::string &shortLabel, const std::string &longLabel)
   {
-    // short and long labels first: hosts are notified when the label changes (Natron extension)
+    // (Natron extension: HostSupport notifies the host of each of the three labels, #401. The
+    // short and long labels go first, as before: HostSupport's clip instances don't reset them on
+    // a label write, unlike params and descriptors, ofxCore.h's kOfxPropLabel)
     _clipProps.propSetString(kOfxPropShortLabel, shortLabel, false);
     _clipProps.propSetString(kOfxPropLongLabel, longLabel, false);
     setLabel(label);
