@@ -337,7 +337,7 @@ void NoiseExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &de
   BooleanParamDescriptor *rgbOutput = desc.defineBooleanParam("rgbOutput");
   rgbOutput->setLabel("RGB output");
   rgbOutput->setHint("In the general context, an RGB output if the host supports RGB, else RGBA. "
-                     "Secret: it only drives a hostDemo test (test_generator.py::test_rgb_output).");
+                     "Secret: it only drives a hostDemo test (Support/Plugins/tests/functional/test_generator.py::test_rgb_output).");
   rgbOutput->setDefault(false);
   rgbOutput->setAnimates(false);
   rgbOutput->setIsSecret(true);

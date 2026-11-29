@@ -225,7 +225,7 @@ screen pixels scaled by the screen pixel ratio, width 0 an aliased line,
 the stipple patterns, ellipses within 1/4 screen pixel, the text
 alignment, and the optional drop shadows (``State::shadows``), which
 plug-ins never draw with DrawSuite calls. The self-test
-``Support/tests/DrawSuiteOpenGLTest.cpp`` (CMake target
+``Support/tests/functional/DrawSuiteOpenGLTest.cpp`` (CMake target
 ``drawsuite-opengl-test``) checks its OpenGL calls with a fake OpenGL
 table.
 

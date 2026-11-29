@@ -9,17 +9,17 @@ if(BUILD_EXAMPLE_PLUGINS)
   # helper (HostSupport/include/ofxhDrawSuiteOpenGL.h, header-only) with a recording fake OpenGL
   # table: no OpenGL header or library, built and run on every platform
   # (ctest: cmake/OpenFXTests.cmake)
-  add_executable(drawsuite-opengl-test tests/DrawSuiteOpenGLTest.cpp)
+  add_executable(drawsuite-opengl-test tests/functional/DrawSuiteOpenGLTest.cpp)
   target_include_directories(drawsuite-opengl-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include"
                              "${CMAKE_CURRENT_SOURCE_DIR}/../HostSupport/include")
   # self-test of Support code that needs no host (the list is at the top of
-  # tests/SupportLibraryTest.cpp). Exits with 0 if all passed (ctest: cmake/OpenFXTests.cmake).
+  # tests/functional/SupportLibraryTest.cpp). Exits with 0 if all passed (ctest: cmake/OpenFXTests.cmake).
   # OfxSupport is built without OFX_USE_MULTITHREAD_MUTEX: the test compiles its own
   # Library/ofxsMultiThread.cpp with it, which the linker takes instead of OfxSupport's (a static
   # library), to test OFX::MultiThread::Mutex without the host's mutex functions.
-  # The functional tests are tests/SupportLibraryTest.cpp, the regression tests (each for a fixed
+  # The functional tests are tests/functional/SupportLibraryTest.cpp, the regression tests (each for a fixed
   # bug) tests/regression/SupportLibraryRegressions.cpp, in one program.
-  add_executable(support-library-test tests/SupportLibraryTest.cpp tests/regression/SupportLibraryRegressions.cpp
+  add_executable(support-library-test tests/functional/SupportLibraryTest.cpp tests/regression/SupportLibraryRegressions.cpp
                  Library/ofxsMultiThread.cpp)
   target_compile_definitions(support-library-test PRIVATE OFX_USE_MULTITHREAD_MUTEX)
   target_include_directories(support-library-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Library")
@@ -60,7 +60,7 @@ if(BUILD_EXAMPLE_PLUGINS)
   # to test the run-time loading (not on Windows). It prints the failed checks and exits with 0
   # if all passed (ctest: cmake/OpenFXTests.cmake).
   if(NOT WIN32)
-    add_executable(drawcontext-opengl-test tests/DrawContextOpenGLTest.cpp)
+    add_executable(drawcontext-opengl-test tests/functional/DrawContextOpenGLTest.cpp)
     target_include_directories(drawcontext-opengl-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Library")
     target_link_libraries(drawcontext-opengl-test PRIVATE OfxSupport)
     if(APPLE)
