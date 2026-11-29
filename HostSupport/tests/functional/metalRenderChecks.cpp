@@ -615,6 +615,12 @@ namespace {
       { "chooseRenderMode(plug-in \"needed\", no Metal) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
         { { &props, metal, "needed" } },
         [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::CPU; } },
+      // "needed" and no CPU render: Metal when the host can, else nothing (no CPU fallback, #376)
+      { "chooseRenderMode(plug-in \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = Buffers",
+        { { &props, metal, "needed" }, { &props, cpu, "false" } },
+        [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
+      { "the same without Metal = None (no CPU fallback)", { { &props, metal, "needed" }, { &props, cpu, "false" } },
+        [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::None; } },
       { "a Metal render of a plug-in that says \"needed\": Metal, the expected pixels", { { &props, metal, "needed" } },
         [&] {
           const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "ramp");

@@ -725,3 +725,91 @@ def test_gpu_cuda_no_device(tmp_path, hosts, sample_plugins):
     assert _flags(sd, "cuda") == {(False, False, True)}
     _, _, cd, _ = _compare(tmp_path / "cpu", hosts, sample_plugins, [*Q, *args])
     assert _files(sd) == _files(cd)
+
+
+# --- --gpu-no-software (the Python host's own: hostDemo has no such option) -------------------------------------
+
+
+@pytest.mark.parametrize("api", ["opengl", pytest.param("opencl", marks=pytest.mark.opencl)])
+def test_gpu_no_software(tmp_path, hosts, sample_plugins, api):
+    """--gpu-no-software with --gpu=opengl or opencl and GPUGain, in-process (hostDemo has no such option, the
+    difference README.md lists): the software renderers and the OpenCL devices that aren't GPUs are refused
+    (ofxh.init(opengl_accept_software=False), opencl_accept_software=False). Without a hardware one (CI's
+    llvmpipe and PoCL) it warns that it was refused and renders on the CPU ("openGL"/"openCL" false in the
+    report); with one, on it. Either way the files are hostDemo's CPU render's. (#409)"""
+    import ofxh
+    if api == "opengl":
+        _need_opengl(tmp_path, hosts, sample_plugins)
+        hardware = any(not r["software"] for r in ofxh.opengl_renderers())
+        flag, refused = "openGL", "software renderer"
+    else:
+        _need_gpu(api, tmp_path, hosts, sample_plugins)
+        hardware = any(d["gpu"] for d in ofxh.opencl_devices())
+        flag, refused = "openCL", "no GPU device"
+    args = ["-p", GPUGAIN, "-d", "float", "-i", "Source=checker:5", "scale=0.5", "--frames", "0",
+            "--window", "0,0,64,48", "--format", "pfm", "-o", "out", "--report", "r.json"]
+    d = tmp_path / "gpu"
+    d.mkdir()
+    p = _run([sys.executable, "-m", "ofxhost.hostdemo", *Q, f"--gpu={api}", "--gpu-no-software", *args], d,
+             _env(sample_plugins, hosts[1]))
+    assert p.returncode == 0, p.stderr
+    warning = [x for x in p.stderr.splitlines() if x.startswith(f"Warning: --gpu={api}: no ")]
+    assert _flags(d, flag) == {(hardware, False, True)}
+    assert (not warning) if hardware else (len(warning) == 1 and refused in warning[0]), p.stderr
+    _, _, cd, _ = _compare(tmp_path / "cpu", hosts, sample_plugins, [*Q, *args])
+    assert _files(d) == _files(cd)
+    # the same through ofxhost.render()'s extra_args, on the in-process backend
+    from ofxhost import inprocess
+    kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, depth="float", frames=[0], window=(0, 0, 64, 48),
+              backend="inprocess")
+    try:
+        r = ofxhost.render(sample_plugins, GPUGAIN, extra_args=[f"--gpu={api}", "--gpu-no-software"], **kw)
+        assert {(x["render"][flag], x["render"]["cpuRetry"], x["render"]["ok"]) for x in r.report["renders"]} == \
+            {(hardware, False, True)}
+        np.testing.assert_array_equal(r.output, ofxhost.render(sample_plugins, GPUGAIN, **kw).output)
+    finally:
+        inprocess.shutdown()
+
+
+def test_gpu_no_software_software_renderer(tmp_path, hosts, sample_plugins):
+    """--gpu=opengl --gpu-renderer=<a software renderer> --gpu-no-software, in-process: the renderer the user chose
+    is refused, an error as for any --gpu-renderer without a context (status 1, no report, README.md); a hardware
+    renderer with --gpu-no-software renders. (#409)"""
+    import ofxh
+    _need_opengl(tmp_path, hosts, sample_plugins)
+    renderers = ofxh.opengl_renderers()
+    software = [r for r in renderers if r["software"]]
+    if not software:
+        pytest.skip("no software OpenGL renderer here (CI's llvmpipe has one)")
+    args = [*Q, "-p", INVERT, "--frames", "0", "-o", "out", "--report", "r.json", "--gpu=opengl", "--gpu-no-software"]
+    for r in software + [r for r in renderers if not r["software"]][:1]:
+        name = f"{r['backend']}:{r['id']}"
+        d = tmp_path / name.replace(":", "_")
+        d.mkdir()
+        p = _run([sys.executable, "-m", "ofxhost.hostdemo", *args, f"--gpu-renderer={name}"], d,
+                 _env(sample_plugins, hosts[1]))
+        if r["software"]:
+            errors = [x for x in p.stderr.splitlines() if x.startswith("Error")]
+            assert p.returncode == 1 and not (d / "r.json").exists(), p.stderr
+            assert errors[:1] and errors[0].startswith(f"Error: --gpu-renderer={name}: no OpenGL context (") and \
+                "software renderer" in errors[0], p.stderr
+        else:
+            assert p.returncode == 0 and (d / "r.json").exists(), p.stderr
+
+
+@pytest.mark.parametrize("args", [[], ["--gpu=cpu"], ["--gpu=metal"], ["--gpu=cuda"]],
+                         ids=["no-gpu", "cpu", "metal", "cuda"])
+def test_gpu_no_software_needs_opengl_or_opencl(tmp_path, hosts, sample_plugins, args):
+    """--gpu-no-software without --gpu=opengl or opencl is a usage error of the Python host (status 1, before
+    the run: Metal and CUDA devices are GPUs), and hostDemo doesn't know it (status 1, "unknown argument"); the
+    subprocess backend of ofxhost.render() and describe() refuses it with ValueError, as hostDemo has no such
+    option. No device needed. (#409)"""
+    (s, _), (i, _) = both(tmp_path, hosts, sample_plugins, [*Q, *args, "--gpu-no-software", "-p", INVERT])
+    assert s.returncode == i.returncode == 1
+    assert 'Error: unknown argument "--gpu-no-software"' in s.stderr, s.stderr
+    assert [x for x in i.stderr.splitlines() if x.startswith("Error")][:1] == [
+        "Error: --gpu-no-software needs --gpu=opengl or --gpu=opencl (Metal and CUDA devices are GPUs)"], i.stderr
+    with pytest.raises(ValueError, match="--gpu-no-software: ofxhost's own option"):
+        ofxhost.render(sample_plugins, INVERT, backend="subprocess", extra_args=["--gpu=opencl", "--gpu-no-software"])
+    with pytest.raises(ValueError, match="--gpu-no-software: ofxhost's own option"):
+        ofxhost.describe(sample_plugins, INVERT, backend="subprocess", extra_args=["--gpu=opencl", "--gpu-no-software"])

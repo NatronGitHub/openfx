@@ -218,7 +218,7 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
                         use_std_paths="--no-std-paths" not in flags, opengl_render="--opengl-describe" in flags,
                         normalised_defaults="--no-normalised-defaults" not in flags,
                         multiplane="--multiplane" in flags, components=host_components(args),
-                        gpu=gpu, gpu_renderer=gpu_renderer))
+                        gpu=gpu, gpu_renderer=gpu_renderer, gpu_accept_software="--gpu-no-software" not in flags))
 
 
 _hosts: list = []  # (the test hook "host": the hosts seen, kept so that their ids aren't reused)

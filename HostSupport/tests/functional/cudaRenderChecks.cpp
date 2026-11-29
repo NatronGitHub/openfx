@@ -884,6 +884,12 @@ namespace {
         [&] { return CU::chooseRenderMode(instance, true) == CU::RenderMode::CUDA; } },
       { "chooseRenderMode(plug-in \"needed\", no CUDA) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
         { { &props, cuda, "needed" } }, [&] { return CU::chooseRenderMode(instance, false) == CU::RenderMode::CPU; } },
+      // "needed" and no CPU render: CUDA when the host can, else nothing (no CPU fallback, #376)
+      { "chooseRenderMode(plug-in \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = CUDA",
+        { { &props, cuda, "needed" }, { &props, cpu, "false" } },
+        [&] { return CU::chooseRenderMode(instance, true) == CU::RenderMode::CUDA; } },
+      { "the same without CUDA = None (no CPU fallback)", { { &props, cuda, "needed" }, { &props, cpu, "false" } },
+        [&] { return CU::chooseRenderMode(instance, false) == CU::RenderMode::None; } },
       { "a CUDA render of a plug-in that says \"needed\": CUDA, the expected pixels", { { &props, cuda, "needed" } },
         [&] {
           const RenderResult n = render(instance, device, true, "ramp");

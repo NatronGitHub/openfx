@@ -456,17 +456,20 @@ def parse_gpu_flag(arg: str) -> str | None:
     return "" if arg == "--gpu=cpu" else arg[len("--gpu="):]
 
 
-def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False) -> str:
-    """hostDemo's usage error of its GPU options, as it checks them.
+def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, accept_software: bool = True) -> str:
+    """hostDemo's usage error of its GPU options, as it checks them, and of ofxhost's --gpu-no-software.
 
     Args:
         gpu: --gpu=opengl, opencl, metal or cuda: "opengl"... ("" for none, or --gpu=cpu).
         gpu_renderer: --gpu-renderer=BACKEND:ID ("" for none).
         ofx14: --ofx14.
+        accept_software: False for --gpu-no-software (ofxhost's own: hostDemo has no such option).
 
     Returns:
         The message of the first error ("Error: ..."), or "" if there is none.
     """
+    if not accept_software and gpu not in ("opengl", "opencl"):
+        return "Error: --gpu-no-software needs --gpu=opengl or --gpu=opencl (Metal and CUDA devices are GPUs)"
     if gpu_renderer and gpu != "opengl":
         return "Error: --gpu-renderer needs --gpu=opengl"
     if gpu_renderer and parse_gpu_renderer(gpu_renderer) is None:

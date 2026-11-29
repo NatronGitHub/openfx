@@ -34,6 +34,7 @@
 #include "ofxCore.h"
 #include "ofxhUtilities.h"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
@@ -85,6 +86,21 @@ namespace OFX {
         /// files a write interrupted by a crash leaves (no Device needs them: a miss only costs a
         /// build), and destroys the Devices to drop their memory caches.
         std::string programCacheDirectory;
+        /// false: createDevice() refuses the devices that aren't GPUs (DeviceInfo::gpu false: CPU,
+        /// accelerator or custom devices, e.g. PoCL's or Intel's CPU runtime): by default it takes
+        /// the first GPU device, and without one there is no device; a device asked for that isn't
+        /// a GPU is an error. For a GUI host's choice of GPU rendering. Default true: headless
+        /// hosts and CI render on CPU devices. listDevices() lists them anyway (gpu false).
+        /// Without a device the host doesn't set kOfxImageEffectPropOpenCLRenderSupported and
+        /// kOfxImageEffectPropOpenCLSupported to "true": a plug-in with a CPU path renders on the
+        /// CPU; one that needs OpenCL (kOfxImageEffectPropCPURenderSupported "false") fails
+        /// kOfxActionDescribe with kOfxStatErrMissingHostFeature
+        /// ("Effects that cannot run without OpenCL support should examine this in
+        /// kOfxActionDescribe action and return a kOfxStatErrMissingHostFeature status flag if it
+        /// is not set to "true"", ofxGPURender.h). createDevice() decides once per call and nothing
+        /// is cached, so a host creates its device once, at startup. (Metal and CUDA devices are
+        /// GPUs: their components have no such option.)
+        bool acceptSoftware = true;
       };
 
       /// An OpenCL device of a platform
@@ -99,11 +115,24 @@ namespace OFX {
         unsigned long long maxAllocSize = 0;  ///< CL_DEVICE_MAX_MEM_ALLOC_SIZE, bytes
       };
 
-      /// The devices of all the platforms. Empty if there is no OpenCL (then *error, if not null,
-      /// says why).
+      /// The devices of all the platforms, those that aren't GPUs too (DeviceInfo::gpu false),
+      /// whatever hooks.acceptSoftware. Empty if there is no OpenCL (then *error, if not null, says
+      /// why).
       std::vector<DeviceInfo> listDevices(const Hooks &hooks, std::string *error = nullptr);
 
-      namespace Detail { struct CLFunctions; }
+      namespace Detail {
+        struct CLFunctions;
+        /// what chooseDevice() chose
+        struct DeviceChoice {
+          std::size_t index;  ///< in the device list; its size if none (then why says why)
+          bool refused;       ///< none because the device(s) asked for aren't GPUs (!acceptSoftware)
+          std::string why;
+        };
+        /// the device of devices (listDevices()) that createDevice(hooks, platform, device) takes,
+        /// with hooks.acceptSoftware acceptSoftware. Public for the tests only.
+        DeviceChoice chooseDevice(const std::vector<DeviceInfo> &devices, int platform, int device,
+                                  bool acceptSoftware);
+      }
 
       class Queue;
 
@@ -186,9 +215,11 @@ namespace OFX {
       };
 
       /// A context on the device device of the platform platform (DeviceInfo::platform and
-      /// DeviceInfo::device), or by default (-1, -1) on the first GPU device, else the first device.
-      /// nullptr if none: then *error (if not null) says why, and the message went to hooks.log
-      /// (LogLevel::Info if there is no OpenCL or no device, else Error).
+      /// DeviceInfo::device), or by default (-1, -1) on the first GPU device, else the first device
+      /// (none if !hooks.acceptSoftware). A device that isn't a GPU is refused unless
+      /// hooks.acceptSoftware. nullptr if none: then *error (if not null) says why, and the message
+      /// went to hooks.log (LogLevel::Info if there is no OpenCL or no device, Warning if the
+      /// devices that aren't GPUs were refused, else Error).
       std::unique_ptr<Device> createDevice(const Hooks &hooks, int platform = -1, int device = -1,
                                            std::string *error = nullptr);
 

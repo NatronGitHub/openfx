@@ -19,9 +19,13 @@
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
 /// output pixels by cudaRenderChecks (in CI on Linux and Windows). All these checks are functional
 /// (#370, part 2 of #361).
+/// Hooks::acceptSoftware false (#409): Detail::chooseDevice(), the device selection, on made-up device lists
+/// (everywhere, also without OpenCL), and createDevice() on this machine's devices: the default takes a GPU
+/// or none, a device that isn't a GPU is refused (with the error and a Warning), listDevices() still lists it.
 /// Without an OpenCL device or the plug-in, those checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// Exits with 1 if a check fails.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -611,6 +615,12 @@ namespace {
         [&] { return CL::chooseRenderMode(in, false, true) == CL::RenderMode::Images; } },
       { "chooseRenderMode(no OpenCL) = CPU", {},
         [&] { return CL::chooseRenderMode(in, false, false) == CL::RenderMode::CPU; } },
+      // "needed" and no CPU render: OpenCL when the host can, else nothing (no CPU fallback, #376)
+      { "chooseRenderMode(plug-in Buffers \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = Buffers",
+        { { &props, buffers, "needed" }, { &props, cpu, "false" } },
+        [&] { return CL::chooseRenderMode(in, true, false) == CL::RenderMode::Buffers; } },
+      { "the same without OpenCL = None (no CPU fallback)", { { &props, buffers, "needed" }, { &props, cpu, "false" } },
+        [&] { return CL::chooseRenderMode(in, false, false) == CL::RenderMode::None; } },
       { "chooseRenderMode(plug-in Buffers only, preferImages) = Buffers", { { &props, clImages, "false" } },
         [&] { return CL::chooseRenderMode(in, true, true, true) == CL::RenderMode::Buffers; } },
       { "chooseRenderMode(plug-in Buffers only, host Images only) = CPU", { { &props, clImages, "false" } },
@@ -712,6 +722,95 @@ namespace {
   }
 
   ////////////////////////////////////////////////////////////////////////////////
+  // Hooks::acceptSoftware (#409)
+
+  /// Detail::chooseDevice() on made-up lists (no OpenCL needed): by default the first GPU, else the first
+  /// device, or none if the devices that aren't GPUs are refused; an explicit device is that one, refused if
+  /// it isn't a GPU and acceptSoftware is false.
+  void checkChooseDevice()
+  {
+    auto info = [](int platform, int device, bool gpu) {
+      CL::DeviceInfo d;
+      d.platform = platform;
+      d.device = device;
+      d.gpu = gpu;
+      d.name = gpu ? "gpu" : "cpu";
+      return d;
+    };
+    const std::vector<CL::DeviceInfo> cpuThenGpu = { info(0, 0, false), info(1, 0, true), info(1, 1, true) };
+    const std::vector<CL::DeviceInfo> cpuOnly = { info(0, 0, false), info(0, 1, false) };
+    const std::size_t kNone = ~std::size_t(0);  // (the list's size: no device)
+    // (not static: the cases point to the lists above)
+    const struct {
+      const char *what;
+      const std::vector<CL::DeviceInfo> *devices;
+      int platform, device;
+      bool accept;
+      std::size_t expected;
+      bool refused;     ///< none because acceptSoftware refused a device that exists
+      const char *why;  ///< in the reason when none
+    } kCases[] = {
+      { "default, a CPU then GPUs: the first GPU", &cpuThenGpu, -1, -1, true, 1, false, "" },
+      { "default, a CPU then GPUs, acceptSoftware false: the first GPU", &cpuThenGpu, -1, -1, false, 1, false, "" },
+      { "default, CPUs only: the first device", &cpuOnly, -1, -1, true, 0, false, "" },
+      { "default, CPUs only, acceptSoftware false: none", &cpuOnly, -1, -1, false, kNone, true, "no GPU device" },
+      { "the CPU (0, 0): that device", &cpuThenGpu, 0, 0, true, 0, false, "" },
+      { "the CPU (0, 0), acceptSoftware false: refused", &cpuThenGpu, 0, 0, false, kNone, true,
+        "is not a GPU, refused" },
+      { "the GPU (1, 1), acceptSoftware false: that device", &cpuThenGpu, 1, 1, false, 2, false, "" },
+      { "a device that doesn't exist (2, 0): none", &cpuThenGpu, 2, 0, false, kNone, false,
+        "no OpenCL device 0 on platform 2" },
+    };
+    for (const auto &c : kCases) {
+      const CL::Detail::DeviceChoice got = CL::Detail::chooseDevice(*c.devices, c.platform, c.device, c.accept);
+      const std::size_t expected = c.expected == kNone ? c.devices->size() : c.expected;
+      check(std::string("chooseDevice: ") + c.what,
+            got.index == expected && got.refused == c.refused &&
+            (c.expected != kNone || got.why.find(c.why) != std::string::npos));
+    }
+    const CL::Detail::DeviceChoice none = CL::Detail::chooseDevice({}, -1, -1, true);
+    check("chooseDevice: no device: none", none.index == 0 && !none.refused && none.why == "no OpenCL device");
+  }
+
+  /// createDevice() with acceptSoftware false on this machine's devices: the default is a GPU, or none (the
+  /// reason in *error, and a Warning through Hooks::log); each listed device that isn't a GPU is refused, each
+  /// GPU is made; listDevices() lists the same devices.
+  void checkAcceptSoftware(const std::vector<CL::DeviceInfo> &devices)
+  {
+    std::vector<std::pair<OFX::Host::LogLevel, std::string>> logged;
+    CL::Hooks hooks;
+    hooks.acceptSoftware = false;
+    hooks.log = [&logged](OFX::Host::LogLevel level, const std::string &message) { logged.emplace_back(level, message); };
+    check("acceptSoftware false: listDevices() lists the devices that aren't GPUs too",
+          CL::listDevices(hooks).size() == devices.size());
+    const bool anyGpu = std::any_of(devices.begin(), devices.end(), [](const CL::DeviceInfo &d) { return d.gpu; });
+    std::string error;
+    std::unique_ptr<CL::Device> device = CL::createDevice(hooks, -1, -1, &error);
+    if (anyGpu) {
+      check("acceptSoftware false, the default: a GPU device", device && device->info().gpu && error.empty());
+    } else {
+      check("acceptSoftware false, the default, no GPU device: none (" + error + "), a Warning",
+            !device && error.find("no GPU device") != std::string::npos && !logged.empty() &&
+            logged.back().first == OFX::Host::LogLevel::Warning && logged.back().second == "OpenCL: " + error);
+    }
+    device.reset();
+    for (const CL::DeviceInfo &d : devices) {
+      logged.clear();
+      error.clear();
+      std::unique_ptr<CL::Device> one = CL::createDevice(hooks, d.platform, d.device, &error);
+      const std::string what = "acceptSoftware false, " + d.name + " (" + std::to_string(d.platform) + ", " +
+                               std::to_string(d.device) + ")";
+      if (d.gpu) {
+        check(what + ", a GPU: made", one && one->info().name == d.name);
+      } else {
+        check(what + ", not a GPU: refused (" + error + "), a Warning",
+              !one && error.find("is not a GPU, refused") != std::string::npos && !logged.empty() &&
+              logged.back().first == OFX::Host::LogLevel::Warning);
+      }
+    }
+  }
+
+  ////////////////////////////////////////////////////////////////////////////////
   // a queue whose clFinish fails
 
   typedef int32_t (CHECKS_CLAPI *FinishFn)(void *);
@@ -776,6 +875,7 @@ namespace {
 
 int main()
 {
+  checkChooseDevice();
   {
     CL::Hooks none;
     none.getProcAddress = [](const char *) -> void * { return nullptr; };
@@ -799,6 +899,7 @@ int main()
     skip("no OpenCL device (" + error + "): the device, copy and render checks");
   } else {
     check("listDevices: the device is listed", !devices.empty());
+    checkAcceptSoftware(devices);
     check("createDevice(" + std::to_string(devices.back().platform) + ", " + std::to_string(devices.back().device) +
           "): that device", [&] {
             std::unique_ptr<CL::Device> last = CL::createDevice(hooks, devices.back().platform, devices.back().device);

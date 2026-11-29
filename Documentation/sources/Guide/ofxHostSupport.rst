@@ -548,8 +548,25 @@ loader (the OpenCL framework on macOS) is loaded at run time, unless the
 host gives its own loader.
 
 -  ``ofxhOpenCLDevice.h``: the devices of the OpenCL platforms, a context
-   on one of them (``createDevice()``), and ``Queue``, which lends a
-   render one of the device's in-order command queues;
+   on one of them (``createDevice()``, by default on the first GPU device,
+   else the first device), and ``Queue``, which lends a render one of the
+   device's in-order command queues. The host may refuse the devices that
+   aren't GPUs (``Hooks::acceptSoftware = false``, as for OpenGL's software
+   renderers: CPU, accelerator or custom devices, e.g. PoCL's CPU device;
+   by default they are accepted, as headless hosts and CI use them;
+   ``listDevices()`` lists them, ``gpu`` false). Without a GPU device there
+   is then no device, so the host doesn't set
+   :c:macro:`kOfxImageEffectPropOpenCLRenderSupported` and
+   :c:macro:`kOfxImageEffectPropOpenCLSupported` to ``"true"``: a plug-in
+   with a CPU path renders on the CPU, and one that needs OpenCL (its
+   :c:macro:`kOfxImageEffectPropCPURenderSupported` is ``"false"``) fails
+   :c:macro:`kOfxActionDescribe` with
+   :c:macro:`kOfxStatErrMissingHostFeature` ("Effects that cannot run
+   without OpenCL support should examine this in kOfxActionDescribe action
+   and return a kOfxStatErrMissingHostFeature status flag if it is not set
+   to "true""). ``createDevice()`` decides once per call and nothing is
+   cached, so a host creates its device once, at startup. Metal and CUDA
+   devices are GPUs: their components have no such option;
 -  ``ofxhOpenCLRender.h``: ``chooseRenderMode()`` (OpenCL buffers, OpenCL
    images, the CPU, or none of them) and ``RenderSession``, which opens the
    ``GPURenderScope`` (only if both the plug-in and the host descriptor
@@ -573,7 +590,14 @@ namespace, so that a host calls them unqualified for all of them). The rule
 is the OpenGL one, ``ImageEffect::gpuRenderFailed()``
 and ``ImageEffect::canRenderOnCPU()`` in ``ofxhImageEffect.h``; OpenGL adds
 that a plug-in whose :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` is
-``"needed"`` has no CPU render. ``HostSupport/tests/functional/openclRenderChecks.cpp`` runs a render
+``"needed"`` has no CPU render. ``"needed"`` is an OpenGL-era value:
+upstream's property definitions list it for CUDA, Metal and OpenCL too, but
+the spec's prose doesn't define it for these APIs. HostSupport treats it
+as ``"true"`` for them (and for CUDA streams): the host still
+tries the GPU, and only :c:macro:`kOfxImageEffectPropCPURenderSupported`
+decides whether it may fall back to the CPU, so a plug-in that can't
+render on the CPU also sets it to ``"false"``.
+``HostSupport/tests/functional/openclRenderChecks.cpp`` runs a render
 with the GPUGain sample.
 
 ``Device::compileProgram()`` implements the OpenCL program suite

@@ -64,7 +64,8 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
     whatever `$OFXHOST_BACKEND` says, and `backend="inprocess"` with it is a `ValueError`;
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `-m MAJOR` and `-s ASSIGNMENT` (as
     hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`, `--gpu=MODE`,
-    `--gpu-renderer=BACKEND:ID`, `--format ppm|pfm`, `-o PREFIX` and `--report FILE` (and the no-ops
+    `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (the in-process backend's only, see below),
+    `--format ppm|pfm`, `-o PREFIX` and `--report FILE` (and the no-ops
     `--quiet`, `--no-cache`, `--no-std-paths`);
     anything else raises `ValueError`. With `--format` or `-o`, the outputs are also written as
     hostDemo writes them (`<prefix>.<t>[l|r].ppm`, PPM by default as hostDemo's; or `.pfm` and
@@ -270,6 +271,17 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   `--ofx14`. In Python: `extra_args=["--gpu=cuda"]`; the ofxh module's `cuda_devices()`, `init(cuda=True,
   cuda_device=index)`, `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the
   render actions, `cuda_result` and `cuda_error`.
+- `--gpu-no-software`, with `--gpu=opengl` or `--gpu=opencl`, is the Python host's only (`ofxhost.hostdemo`
+  and the in-process backend; hostDemo has none: the subprocess backend refuses it with a `ValueError`): it
+  refuses the software OpenGL renderers (`"software"` in `ofxh.opengl_renderers()`, e.g. Mesa's llvmpipe) and
+  the OpenCL devices that aren't GPUs (`"gpu"` False in `ofxh.opencl_devices()`, e.g. PoCL's), as a GUI host's
+  choice of GPU rendering does. Without a hardware one there is no context or device: it warns, the host
+  doesn't say it supports that API, and the plug-ins render on the CPU (one that needs the API fails its
+  describe action with kOfxStatErrMissingHostFeature, ofxGPURender.h). With `--gpu-renderer=BACKEND:ID` on a
+  software renderer it is an error (status 1, no report). Metal and CUDA devices are GPUs: with `--gpu=metal`,
+  `--gpu=cuda` or without `--gpu` it is a usage error. In Python: `extra_args=["--gpu=opencl",
+  "--gpu-no-software"]`; the ofxh module's `init(opengl_accept_software=False)` and
+  `init(opencl_accept_software=False)`.
 - `--ofx11` (not with `--ofx14`, `--multiplane`, `--opengl-describe` or `--gpu=opengl`) makes hostDemo an OFX 1.1
   host modelled on VEGAS Pro (openfx-misc's README-hosts.txt), to check that a plug-in still
   works there: the host descriptor has only the OFX 1.1 host properties, and kOfxPropAPIVersion
@@ -620,6 +632,8 @@ What differs from hostDemo (the complete list; `tests/functional/test_hostdemo_c
   gives the malformed-renderer error, where hostDemo gives the built-without one (both exit with status 1);
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
+- beyond hostDemo: `--gpu-no-software` refuses the software OpenGL renderers and the OpenCL devices that aren't
+  GPUs (see above; hostDemo has no such option, and stays frozen);
 - beyond hostDemo: `$OFXHOST_PRELOAD` lists libraries (`os.pathsep`-separated) to load with
   `RTLD_GLOBAL` before the plug-in scan: e.g. MacPorts' `libtbbmalloc` for IO.ofx, since oneTBB
   2023.2 can crash at exit when OpenImageIO loaded it.
