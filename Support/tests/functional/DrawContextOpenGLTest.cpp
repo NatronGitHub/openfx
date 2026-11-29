@@ -755,8 +755,8 @@ static void testNoCurrentContext()
 
 // the run-time loading: the OpenGL functions, and the functions that tell whether a context is
 // current (on all systems: the Linux CI has libGL but no context)
-// #165. (c24ef9db, in its review: on glibc RTLD_DEFAULT is NULL. These checks are the run-time
-// loading contract, functional: they reproduce no glibc-only input.)
+// #165. These checks are the run-time loading contract (on glibc RTLD_DEFAULT is NULL), functional:
+// they reproduce no glibc-only input.
 static void testLoader()
 {
   using namespace OFX::Private;

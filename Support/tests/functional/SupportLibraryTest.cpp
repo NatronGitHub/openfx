@@ -4,7 +4,7 @@
 /*
   Self-test of Support library code that needs no host (target support-library-test, built with
   -DBUILD_EXAMPLE_PLUGINS=ON). This file has the functional tests (each one's comment gives its
-  PR); the regression tests, each for a fixed bug, are in regression/SupportLibraryRegressions.cpp,
+  PR); the regression tests, each for a fixed bug, are in ../regression/SupportLibraryRegressions.cpp,
   linked into the same program and run after these:
 
   - OFX::ParamSet::EditBlock's options (eBeginOnChange, eHostErrorsIgnore) begin and end the edit
@@ -52,7 +52,7 @@
 #include <string>
 #include <vector>
 
-#include "SupportLibraryTest.h"
+#include "../SupportLibraryTest.h"
 #include "ofxsInteract.h"
 #include "ofxsMultiThread.h"
 

@@ -4,7 +4,7 @@
 /*
   The regression tests of support-library-test: each one reproduces a bug that was found and
   fixed in the Support library, and names its issue or PR; it stays as long as the bug could come
-  back. Run by main() (../SupportLibraryTest.cpp, which has the functional tests) after the
+  back. Run by main() (../functional/SupportLibraryTest.cpp, which has the functional tests) after the
   functional tests; a failure prints "FAILED regression: ...".
 */
 

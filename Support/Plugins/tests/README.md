@@ -23,9 +23,9 @@ back):
 | functional/test_gpugain.py | the CPU path of a plug-in with Metal, CUDA, OpenCL and OpenGL render: rounding and clamping at byte and short depth; RGB and Alpha inputs (`components=`); an identity |
 | functional/test_choiceparams.py | Choice values are indices whatever the option order; a StrChoice value is its enum |
 | functional/test_describe.py | contexts, clips, parameters and flags, from `describe()` |
-| regression/test_tester.py | the host's report: the progress calls that reached the host |
 | functional/test_ofx14.py | an OFX 1.4 host (hostDemo `--ofx14`): the plug-in's fallbacks for the OFX 1.5 features |
 | functional/test_ofx11.py | an OFX 1.1 host such as VEGAS Pro (hostDemo `--ofx11`, subprocess only: `@pytest.mark.backends("subprocess", reason=...)`): the Support library without the OFX 1.2+ properties, with a single clip PAR |
+| regression/test_tester.py | the host's report: the progress calls that reached the host |
 | regression/test_entry_point.py | the C entry point called directly (ctypes, in a subprocess, so that a crash fails the test): a null action, an unknown action |
 
 The Tester sample only has describe checks (its render is an invert, and its push buttons

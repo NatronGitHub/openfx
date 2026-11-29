@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // What the two parts of support-library-test share: the functional checks
-// (SupportLibraryTest.cpp) and the regression checks (regression/SupportLibraryRegressions.cpp,
+// (functional/SupportLibraryTest.cpp) and the regression checks (regression/SupportLibraryRegressions.cpp,
 // each for a fixed bug, with its issue or PR). CHECK counts each part on its own, and a failed
 // regression check prints "FAILED regression: ...", so that a CI failure says which kind failed.
 // (No thread_local here: the binary must have no thread-local variables, testNoThreadLocalVariables.)
