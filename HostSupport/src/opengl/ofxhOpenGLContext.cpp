@@ -51,9 +51,24 @@ namespace OFX {
 #elif defined(_WIN32)
         return { Backend::WGL };
 #else
-        // GLX last: for X11 without GLVND, where libEGL may be missing or have no driver
-        return { Backend::EGLSurfaceless, Backend::EGLDevice, Backend::GLX };
+        // the EGL devices first: one may be a GPU that surfaceless EGL (Mesa's render node) doesn't
+        // have, e.g. NVIDIA's. GLX last: for X11 without GLVND, where libEGL may be missing or
+        // have no driver; it needs $DISPLAY, which a Wayland session may not have
+        return { Backend::EGLDevice, Backend::EGLSurfaceless, Backend::GLX };
 #endif
+      }
+
+      std::vector<int> Detail::defaultRendererOrder(const std::vector<bool> &software)
+      {
+        std::vector<int> order;
+        for (bool pass : { false, true }) {
+          for (size_t i = 0; i < software.size(); ++i) {
+            if (software[i] == pass) {
+              order.push_back(static_cast<int>(i));
+            }
+          }
+        }
+        return order;
       }
 
       ////////////////////////////////////////////////////////////////////////////////
@@ -158,8 +173,11 @@ namespace OFX {
           _info.version = glString(*_gl, Detail::kGLVersion);
           _gl->GetIntegerv(Detail::kGLMaxTextureSize, &_info.maxTextureSize);
           _info.shadingLanguageVersion = glString(*_gl, Detail::kGLShadingLanguageVersion);
-          // Mesa's and Apple's software rasterizers
-          static const char *const kSoftware[] = { "llvmpipe", "softpipe", "Software" };
+          // Mesa's and Apple's software rasterizers, and Windows' (WARP: WSL's and Hyper-V's
+          // guests without a GPU), by name: for the backends that can't ask (EGL surfaceless; GLX
+          // without GLX_MESA_query_renderer)
+          static const char *const kSoftware[] = { "llvmpipe", "softpipe", "Software",
+                                                   "Microsoft Basic Render Driver" };
           _info.software = software;
           for (const char *s : kSoftware) {
             _info.software = _info.software || _info.renderer.find(s) != std::string::npos;
@@ -407,7 +425,12 @@ namespace OFX {
         std::string errors;
         for (Backend backend : backends) {
           std::string why;
-          std::unique_ptr<Context> context = Detail::createBackendContext(hooks, backend, rendererId, why);
+          std::unique_ptr<Context> context =
+            Detail::createBackendContext(hooks, backend, rendererId, hooks.acceptSoftware, why);
+          if (context && context->info().software && !hooks.acceptSoftware) {
+            why = context->info().renderer + " is a software renderer, refused (Hooks::acceptSoftware false)";
+            context.reset();
+          }
           if (context) {
             if (hooks.log) {
               const RendererInfo &info = context->info();
@@ -434,7 +457,8 @@ namespace OFX {
         for (Backend backend : backends) {
           for (int id : Detail::rendererIds(hooks, backend)) {
             std::string why;
-            std::unique_ptr<Context> context = Detail::createBackendContext(hooks, backend, id, why);
+            // (all of them, the software ones too, whatever hooks.acceptSoftware)
+            std::unique_ptr<Context> context = Detail::createBackendContext(hooks, backend, id, true, why);
             if (context) {
               renderers.push_back(context->info());
             } else if (hooks.log) {
@@ -720,7 +744,7 @@ namespace OFX {
         }
 
         std::unique_ptr<Context> createBackendContext(const Hooks &hooks, Backend backend, int rendererId,
-                                                      std::string &error)
+                                                      bool acceptSoftware, std::string &error)
         {
           if (rendererId != -1 && backend != Backend::EGLDevice) {
             // (EGLSurfaceless and GLX have one renderer: the default)
@@ -730,7 +754,7 @@ namespace OFX {
           switch (backend) {
             case Backend::EGLSurfaceless:
             case Backend::EGLDevice:
-              return eglCreateContext(hooks, backend, rendererId, error);
+              return eglCreateContext(hooks, backend, rendererId, acceptSoftware, error);
             case Backend::GLX:
               return glxCreateContext(hooks, error);
             default:

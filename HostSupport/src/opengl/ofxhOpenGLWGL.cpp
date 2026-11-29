@@ -574,6 +574,7 @@ namespace OFX {
         }
 
         std::unique_ptr<Context> createBackendContext(const Hooks &hooks, Backend backend, int rendererId,
+                                                      bool /*acceptSoftware: createContext() refuses once made*/,
                                                       std::string &error)
         {
           if (backend != Backend::WGL) {

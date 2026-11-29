@@ -35,6 +35,7 @@ namespace OFX {
         static const int kGLXPbufferHeight = 0x8040, kGLXPbufferWidth = 0x8041;
         static const int kGLXContextProfileMask = 0x9126;           // GLX_CONTEXT_PROFILE_MASK_ARB
         static const int kGLXContextCompatibilityProfileBit = 0x0002; // ..._COMPATIBILITY_PROFILE_BIT_ARB
+        static const int kGLXRendererAcceleratedMESA = 0x8186;        // GLX_RENDERER_ACCELERATED_MESA
         static const int kGLXRendererVideoMemoryMESA = 0x8187;        // GLX_RENDERER_VIDEO_MEMORY_MESA
 
         /// libGL's GLX functions; the library is never unloaded (RTLD_NODELETE: drivers don't
@@ -140,13 +141,22 @@ namespace OFX {
               current = makeCurrentImpl() && !trap.failed();
             });
             if (current) {
-              ok = initialize(Backend::GLX, -1, false, &error);
-              if (ok) {
-                std::int64_t bytes = 0;
-                driverCall([&] { bytes = videoMemory(); });
-                if (bytes > 0) {
-                  backendInfo().videoMemoryBytes = bytes; // (else NVIDIA's, if initialize() found it)
+              // GLX_MESA_query_renderer (Mesa's drivers): "Boolean indicating whether or not the
+              // renderer is hardware accelerated" (GLX_RENDERER_ACCELERATED_MESA), and "Number of
+              // megabytes of video memory available to the renderer" (GLX_RENDERER_VIDEO_MEMORY_MESA);
+              // without it, initialize() knows a software renderer by its name
+              unsigned int accelerated = 1, mb = 0;
+              bool hasMB = false;
+              driverCall([&] {
+                if (!queryRenderer(kGLXRendererAcceleratedMESA, accelerated)) {
+                  accelerated = 1;
                 }
+                hasMB = queryRenderer(kGLXRendererVideoMemoryMESA, mb);
+              });
+              ok = initialize(Backend::GLX, -1, accelerated == 0, &error);
+              if (ok && hasMB && mb > 0) {
+                // (else NVIDIA's, if initialize() found it)
+                backendInfo().videoMemoryBytes = std::int64_t(1024) * 1024 * mb;
               }
             } else {
               error = "glXMakeContextCurrent failed";
@@ -180,19 +190,17 @@ namespace OFX {
           }
 
         private:
-          /// with the context current: "Number of megabytes of video memory available to the
-          /// renderer" (GLX_RENDERER_VIDEO_MEMORY_MESA, GLX_MESA_query_renderer: Mesa's drivers,
-          /// e.g. Intel and AMD), 0 if unknown
-          std::int64_t videoMemory() const
+          /// with the context current: the renderer's attribute (glXQueryCurrentRendererIntegerMESA,
+          /// GLX_MESA_query_renderer: Mesa's drivers, e.g. Intel, AMD and llvmpipe); false without it
+          bool queryRenderer(int attribute, unsigned int &value) const
           {
             const char *ext = _glx.QueryExtensionsString(_display.get(), _glx.x11->DefaultScreen(_display.get()));
             if (!ext || !hasExtension(ext, "GLX_MESA_query_renderer")) {
-              return 0;
+              return false;
             }
             const auto query = reinterpret_cast<decltype(_glx.QueryCurrentRendererInteger)>(
               _glx.GetProcAddress(reinterpret_cast<const unsigned char *>("glXQueryCurrentRendererIntegerMESA")));
-            unsigned int mb = 0;
-            return query && query(kGLXRendererVideoMemoryMESA, &mb) ? std::int64_t(1024) * 1024 * mb : 0;
+            return query && query(attribute, &value);
           }
 
           /// the config, context and pbuffer, with X errors going to trap: an X error fails the

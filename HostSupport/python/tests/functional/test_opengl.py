@@ -9,6 +9,7 @@ OpenGL tests, and test_not_built checks its API. OFXH_REQUIRE_OPENGL=1 (build.ym
 OpenGL) makes a build without it fail; OFXH_REQUIRE=1 makes a missing context or renderer fail."""
 
 import os
+import sys
 
 import numpy as np
 import pytest
@@ -161,3 +162,104 @@ def test_bad_renderer_refused(plugin_dir):
         ofxh.opengl_renderers(backend)  # (a name, not a list of names)
     with pytest.raises(TypeError, match="must be a str"):
         ofxh.opengl_renderers([0])
+
+
+# --- the default backend order, and software renderers refused (init(opengl_accept_software=False)) ---------
+
+
+def test_renderers_in_default_order():
+    """opengl_renderers() lists the default backends in their order: on Linux and BSD the EGL devices, then
+    surfaceless EGL, then GLX (under Wayland, without DISPLAY, the context comes from EGL: GLX needs an X
+    server); the default context is on the first listed backend, and on EGL devices a hardware one if any (CI
+    lists Mesa's llvmpipe only; with an NVIDIA device and llvmpipe, NVIDIA's), whose "id" is the listed one.
+    (Natron#1984)"""
+    _need_built()
+    order = {"darwin": ["cgl"], "win32": ["wgl"]}.get(sys.platform, ["egl-device", "egl-surfaceless", "glx"])
+    renderers = ofxh.opengl_renderers()
+    backends = [r["backend"] for r in renderers]
+    assert all(b in order for b in backends), backends
+    assert backends == sorted(backends, key=order.index), backends
+    if not renderers:
+        _skip_or_fail("no OpenGL renderer on the default backends")
+    # the default context: on the first listed backend, a hardware renderer of it if it lists one (the default
+    # EGL device: the first hardware one, e.g. NVIDIA's before Mesa's llvmpipe)
+    first = [r for r in renderers if r["backend"] == backends[0]]
+    try:
+        ofxh.init(minimal_host.Host(), opengl=True, use_env_path=False)
+        gl = ofxh.opengl_context()
+        assert "error" not in gl and gl["backend"] == backends[0], gl
+        if backends[0] == "egl-device":
+            assert gl["software"] == all(r["software"] for r in first), (gl, first)
+        # the renderer the default chose, by its listed id (EGL devices and CGL resolve it; WGL may say -1)
+        if backends[0] in ("egl-device", "cgl"):
+            assert gl["id"] >= 0, gl
+        if backends[0] != "wgl":
+            assert gl["id"] in [r["id"] for r in first], (gl, first)
+    finally:
+        ofxh.shutdown()
+
+
+def test_software_refused(plugin_dir):
+    """opengl_accept_software=False (GL::Hooks::acceptSoftware, a GUI host's choice of GPU rendering): a software
+    renderer ("software" in opengl_renderers(), e.g. llvmpipe), chosen by its id, is a ValueError that says so; a
+    hardware one gives its context. The option needs opengl=True. (Natron#1984)"""
+    for r in _renderers():
+        try:
+            if r["software"]:
+                with pytest.raises(ValueError, match="software renderer") as e:
+                    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True,
+                              opengl_backends=[r["backend"]], opengl_renderer=r["id"], opengl_accept_software=False)
+                assert "software renderer" in e.value.opengl_error and not ofxh.initialized()
+            else:
+                ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True,
+                          opengl_backends=[r["backend"]], opengl_renderer=r["id"], opengl_accept_software=False)
+                gl = ofxh.opengl_context()
+                assert gl and "error" not in gl and not gl["software"], gl
+        finally:
+            ofxh.shutdown()
+    with pytest.raises(ValueError, match="need opengl=True"):
+        ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl_accept_software=False)
+
+
+def test_software_refused_renders_on_the_cpu(plugin_dir):
+    """opengl_accept_software=False on the default backends, with GPUGain unchanged: with a hardware renderer, its
+    context renders GPUGain with OpenGL as the CPU does; without one (CI's llvmpipe), there is no context
+    (opengl_context() says the software renderers were refused), the host doesn't say it supports OpenGL
+    (kOfxImageEffectPropOpenGLRenderSupported "false"), so GPUGain renders on its CPU path, rgb * 0.5: nothing a
+    plug-in with a CPU path has to handle (one without fails Describe with kOfxStatErrMissingHostFeature). With
+    the default (True), there is a context, on a software renderer if there is no hardware one, as before.
+    (Natron#1984)"""
+    _need_built()
+    renderers = ofxh.opengl_renderers()  # (the default backends, as init() below)
+    if not renderers:
+        _skip_or_fail("no OpenGL renderer on the default backends")
+    hardware = [r for r in renderers if not r["software"]]
+    source = np.zeros((48, 64, 4), np.float32)
+    source[::2, ::2] = (1., 0.5, 0.25, 1.)
+    expected = source * np.array([0.5, 0.5, 0.5, 1.], np.float32)  # GPUGain's scale is on r, g and b
+    try:
+        ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True, opengl_accept_software=False)
+        gl = ofxh.opengl_context()
+        if hardware:
+            assert "error" not in gl and not gl["software"], gl
+            np.testing.assert_allclose(_gpugain(True), expected, atol=1e-3)
+        else:
+            assert "software renderer" in gl["error"], gl
+            assert ofxh.host().props["OfxImageEffectPropOpenGLRenderSupported"][0] == "false"
+            plugin = ofxh.get_plugin(GPUGAIN)
+            if plugin is None:
+                _skip_or_fail(f"{GPUGAIN} is not built (example-GPUGain-support)")
+            inst = ofxh.create_instance(plugin, "filter", minimal_host.Instance({"Source": source}))
+            with inst:
+                assert inst.create_instance_action() in OK and inst.get_clip_preferences_action() in OK
+                assert inst.render_mode() == "cpu"
+        np.testing.assert_allclose(_gpugain(False), expected, atol=1e-3)
+    finally:
+        ofxh.shutdown()
+    try:
+        ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True)
+        gl = ofxh.opengl_context()
+        assert "error" not in gl, gl  # (a software renderer if there is no hardware one)
+        assert hardware or gl["software"], gl
+    finally:
+        ofxh.shutdown()

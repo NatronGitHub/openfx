@@ -132,6 +132,13 @@ namespace OFX {
             d.resize(n);
             return d;
           }
+
+          /// device is Mesa's software device (llvmpipe): EGL_MESA_device_software
+          bool softwareDevice(EGLDeviceEXT device) const
+          {
+            const char *ext = QueryDeviceStringEXT ? QueryDeviceStringEXT(device, kEGLExtensions) : nullptr;
+            return hasExtension(ext, "EGL_MESA_device_software");
+          }
         };
 
         class EGLBackendContext : public Context {
@@ -153,7 +160,9 @@ namespace OFX {
             });
           }
 
-          bool create(Backend backend, int rendererId, std::string &error)
+          /// a context on backend: on EGLDevice, on the device of index device (an index of
+          /// EGLLibrary::devices()); info().id is rendererId
+          bool create(Backend backend, int device, int rendererId, std::string &error)
           {
             void *native = nullptr;
             EGLenum platform = kEGLPlatformSurfacelessMESA;
@@ -165,15 +174,14 @@ namespace OFX {
               }
             } else {
               const std::vector<EGLDeviceEXT> devices = _egl.devices();
-              const size_t index = rendererId < 0 ? 0 : static_cast<size_t>(rendererId);
-              if (index >= devices.size()) {
-                error = devices.empty() ? "no EGL device (EGL_EXT_platform_device)" : "no EGL device " + std::to_string(rendererId);
+              if (device < 0 || static_cast<size_t>(device) >= devices.size()) {
+                error = devices.empty() ? "no EGL device (EGL_EXT_platform_device)"
+                                        : "no EGL device " + std::to_string(device);
                 return false;
               }
-              native = devices[index];
+              native = devices[device];
               platform = kEGLPlatformDeviceEXT;
-              const char *ext = _egl.QueryDeviceStringEXT ? _egl.QueryDeviceStringEXT(native, kEGLExtensions) : nullptr;
-              software = hasExtension(ext, "EGL_MESA_device_software");
+              software = _egl.softwareDevice(native);
             }
             bool ok = false;
             driverCall([&] { ok = createOn(platform, native, error); });
@@ -305,17 +313,67 @@ namespace OFX {
         }
 
         std::unique_ptr<Context> eglCreateContext(const Hooks &hooks, Backend backend, int rendererId,
-                                                  std::string &error)
+                                                  bool acceptSoftware, std::string &error)
         {
           EGLLibrary egl;
           if (!loadEGL(hooks, egl, error)) {
             return nullptr;
           }
-          std::unique_ptr<EGLBackendContext> context(new EGLBackendContext(hooks, egl));
-          if (!context->create(backend, rendererId, error)) {
+          static const char *const kRefused = "a software renderer (EGL_MESA_device_software), refused "
+                                              "(Hooks::acceptSoftware false)";
+          if (backend == Backend::EGLSurfaceless || rendererId >= 0) {
+            // (an explicit device: that one only; a flagged software one is refused before its
+            // display and context are made)
+            if (backend == Backend::EGLDevice && !acceptSoftware) {
+              const std::vector<EGLDeviceEXT> devices = egl.devices();
+              if (static_cast<size_t>(rendererId) < devices.size() && egl.softwareDevice(devices[rendererId])) {
+                error = kRefused;
+                return nullptr;
+              }
+            }
+            std::unique_ptr<EGLBackendContext> context(new EGLBackendContext(hooks, egl));
+            if (!context->create(backend, rendererId, rendererId, error)) {
+              return nullptr;
+            }
+            return context;
+          }
+          // EGLDevice's default: the hardware devices in turn, then the software ones (GLVND lists
+          // the devices of each vendor library in turn, Mesa's llvmpipe among them), up to the first
+          // that gives a context; without acceptSoftware, no software one
+          std::vector<bool> software;
+          for (EGLDeviceEXT device : egl.devices()) {
+            software.push_back(egl.softwareDevice(device));
+          }
+          if (software.empty()) {
+            error = "no EGL device (EGL_EXT_platform_device)";
             return nullptr;
           }
-          return context;
+          std::string errors;
+          std::vector<std::string> skipped; // the devices before the one that gives a context, and why
+          for (int device : defaultRendererOrder(software)) {
+            std::string why;
+            if (software[device] && !acceptSoftware) {
+              why = kRefused;
+            } else {
+              std::unique_ptr<EGLBackendContext> context(new EGLBackendContext(hooks, egl));
+              if (context->create(backend, device, device, why)) {
+                if (acceptSoftware || !context->info().software) {
+                  if (hooks.log) {
+                    // (on success only: on failure, createContext() logs them all in its warning)
+                    for (const std::string &s : skipped) {
+                      hooks.log(LogLevel::Debug, "OpenGL: egl-device: default renderer: " + s);
+                    }
+                  }
+                  return context;
+                }
+                why = context->info().renderer + " is a software renderer, refused (Hooks::acceptSoftware false)";
+              }
+            }
+            skipped.push_back("device " + std::to_string(device) + ": " + why);
+            errors += (errors.empty() ? "" : "; ") + skipped.back();
+          }
+          error = errors;
+          return nullptr;
         }
 
       } // Detail

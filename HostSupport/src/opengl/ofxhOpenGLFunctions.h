@@ -144,15 +144,20 @@ namespace OFX {
         bool loadGLFunctions(const Context &context, GLFunctions &gl, std::string *missing);
 
         /// The backends (ofxhOpenGLEGL.cpp, ofxhOpenGLCGL.cpp, ofxhOpenGLWGL.cpp): the renderer IDs (RendererInfo::id)
-        /// of backend, and a context on one of them; nullptr and *error if it fails
+        /// of backend, and a context on one of them; nullptr and *error if it fails. acceptSoftware
+        /// false (createContext() without Hooks::acceptSoftware; listRenderers() lists them all): a
+        /// backend that knows a renderer is software before making its context (an EGL device
+        /// with EGL_MESA_device_software) refuses it then; createContext() refuses the others
+        /// once made (RendererInfo::software)
         std::vector<int> rendererIds(const Hooks &hooks, Backend backend);
         std::unique_ptr<Context> createBackendContext(const Hooks &hooks, Backend backend, int rendererId,
-                                                      std::string &error);
+                                                      bool acceptSoftware, std::string &error);
 #if !defined(__APPLE__) && !defined(_WIN32)
         /// Linux and BSD: the EGL backends (ofxhOpenGLEGL.cpp) and GLX (ofxhOpenGLGLX.cpp), which
         /// rendererIds() and createBackendContext() dispatch to (ofxhOpenGLContext.cpp)
         std::vector<int> eglRendererIds(const Hooks &hooks, Backend backend);
-        std::unique_ptr<Context> eglCreateContext(const Hooks &hooks, Backend backend, int rendererId, std::string &error);
+        std::unique_ptr<Context> eglCreateContext(const Hooks &hooks, Backend backend, int rendererId,
+                                                  bool acceptSoftware, std::string &error);
         std::unique_ptr<Context> glxCreateContext(const Hooks &hooks, std::string &error);
 #endif
 

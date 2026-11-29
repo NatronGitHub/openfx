@@ -22,7 +22,9 @@
 ///   retry), clipLoadTexture with each explicit format and a region (and the formats it refuses),
 ///   kOfxImageEffectPropOpenGLRenderSupported switched in kOfxActionInstanceChanged, and
 ///   flushResources (ContextPool::releaseIdle(), the suite's C boundary);
-/// - the renderer selection: a context on each renderer of listRenderers(), by its id.
+/// - the renderer selection: a context on each renderer of listRenderers(), by its id;
+///   defaultBackends()' order and EGLDevice's default device (checked without OpenGL too), and
+///   Hooks::acceptSoftware false (no context on a software renderer).
 /// Without an OpenGL context or the plug-in, those checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// OFXH_OPENGL_BACKENDS: the backends to try, by name, comma-separated (default: defaultBackends()),
 /// e.g. "glx" under an X server.
@@ -127,6 +129,48 @@ namespace {
     }
     GL::Backend parsed;
     check("backendFromName(\"vulkan\") = false", !GL::backendFromName("vulkan", parsed));
+  }
+
+  /// defaultBackends(), in its order: on Linux and BSD the EGL devices first, then surfaceless EGL,
+  /// then GLX, which needs an X server (Wayland without $DISPLAY: EGL); CGL on macOS, WGL on
+  /// Windows. Checked on every platform, with or without OpenGL.
+  void checkDefaultBackends()
+  {
+#if defined(__APPLE__)
+    const std::vector<GL::Backend> expected = { GL::Backend::CGL };
+#elif defined(_WIN32)
+    const std::vector<GL::Backend> expected = { GL::Backend::WGL };
+#else
+    const std::vector<GL::Backend> expected = { GL::Backend::EGLDevice, GL::Backend::EGLSurfaceless, GL::Backend::GLX };
+#endif
+    check("defaultBackends(): the platform's backends, in the default order", GL::defaultBackends() == expected);
+  }
+
+  /// Detail::defaultRendererOrder(), the order in which EGLDevice's default (-1) tries the devices
+  /// (EGL compiles only on Linux and BSD; the order is checked everywhere): the hardware ones, then
+  /// the software ones, each in list order.
+  void checkDefaultRendererOrder()
+  {
+    static const struct { std::vector<bool> software; std::vector<int> expected; } kCases[] = {
+      { {}, {} },
+      { { true }, { 0 } },
+      { { false }, { 0 } },
+      { { true, false }, { 1, 0 } },                    // Mesa's llvmpipe listed first: the GPU first
+      { { false, true }, { 0, 1 } },
+      { { false, false, true }, { 0, 1, 2 } },          // a GPU that fails: the next GPU, then llvmpipe
+      { { true, false, true, false }, { 1, 3, 0, 2 } }
+    };
+    for (const auto &c : kCases) {
+      std::string flags, order;
+      for (bool software : c.software) {
+        flags += software ? "s" : "h";
+      }
+      for (int i : c.expected) {
+        order += (order.empty() ? "" : ", ") + std::to_string(i);
+      }
+      check("defaultRendererOrder(\"" + flags + "\") = {" + order + "}",
+            GL::Detail::defaultRendererOrder(c.software) == c.expected);
+    }
   }
 
   /// the backends of the context checks: OFXH_OPENGL_BACKENDS, else defaultBackends()
@@ -585,6 +629,130 @@ namespace {
       check("createContext() on an unknown renderer id: none, with an error",
             GL::createContext(hooks, { renderers.front().backend }, 1 << 30, &error) == nullptr && !error.empty());
     }
+  }
+
+  /// GLX without an X server (a Wayland session without Xwayland, or a headless machine): an explicit
+  /// createContext({ GLX }) without $DISPLAY gives no context, with "no X display" (the default
+  /// backends then use EGL). Linux and BSD, run only when DISPLAY is unset (not under xvfb-run).
+  void checkGLXWithoutDisplay()
+  {
+#if !defined(__APPLE__) && !defined(_WIN32)
+    const char *display = std::getenv("DISPLAY");
+    if (display && *display) {
+      std::printf("  (DISPLAY is set: the GLX check without an X display doesn't apply)\n");
+      return;
+    }
+    std::string error;
+    // (or libGL or libX11 "not found": then GLX can't run at all)
+    const bool none = GL::createContext(GL::Hooks(), { GL::Backend::GLX }, -1, &error) == nullptr;
+    check("createContext({ GLX }) without DISPLAY: none, \"no X display\" (" + error + ")",
+          none && (error.find("no X display") != std::string::npos || error.find("not found") != std::string::npos));
+#endif
+  }
+
+  /// Hooks::acceptSoftware false (a GUI host's choice of GPU rendering): createContext() on each
+  /// listed renderer gives a context iff it isn't software, else none with an error and a warning
+  /// through hooks.log; a flagged software EGL device is refused before its context is made. On the
+  /// default backends, the context is an EGL device's if one is listed (the order); each backend's
+  /// default context reports its listed id (EGL device and CGL: the one chosen, >= 0); the default
+  /// EGL device is a hardware one if one is listed (Detail::defaultRendererOrder(); meaningful on a
+  /// machine with an NVIDIA EGL device and Mesa's llvmpipe). A ContextPool on such a factory lends
+  /// a context iff createContext() gives one (else nullptr: the host renders on the CPU);
+  /// listRenderers() still lists the software renderers, flagged. Deterministic for a machine's
+  /// renderers: on a machine without a GPU (CI's llvmpipe), every refusal case runs and the pool
+  /// lends nothing.
+  void checkSoftwareRefused(const std::vector<GL::RendererInfo> &renderers)
+  {
+    int warnings = 0;
+    GL::Hooks refusing;
+    refusing.acceptSoftware = false;
+    refusing.log = [&](OFX::Host::LogLevel level, const std::string &message) {
+      warnings += level == OFX::Host::LogLevel::Warning && message.find("software renderer") != std::string::npos;
+    };
+    for (const GL::RendererInfo &r : renderers) {
+      const std::string name =
+        std::string(GL::backendName(r.backend)) + " " + std::to_string(r.id) + " (" + r.renderer + ")";
+      std::string error;
+      const int before = warnings;
+      std::unique_ptr<GL::Context> c = GL::createContext(refusing, { r.backend }, r.id, &error);
+      if (r.software) {
+        check("acceptSoftware false: no context on the software renderer " + name + ", an error and a warning",
+              !c && error.find("software renderer") != std::string::npos && warnings == before + 1);
+      } else {
+        check("acceptSoftware false: a context on the hardware renderer " + name, c && !c->info().software);
+      }
+    }
+    // an EGL device flagged software (EGL_MESA_device_software: Mesa's llvmpipe, as on CI) is refused
+    // before its context is made: no OpenGL function is loaded (Hooks::getProcAddress)
+    for (const GL::RendererInfo &r : renderers) {
+      if (r.backend != GL::Backend::EGLDevice || !r.software) {
+        continue;
+      }
+      int loads = 0;
+      GL::Hooks counting;
+      counting.acceptSoftware = false;
+      counting.getProcAddress = [&](const char *) -> GL::ProcAddress { ++loads; return nullptr; };
+      std::string error;
+      const bool none = GL::createContext(counting, { r.backend }, r.id, &error) == nullptr;
+      const bool flagged = error.find("EGL_MESA_device_software") != std::string::npos;
+      check("acceptSoftware false: the software EGL device " + std::to_string(r.id) +
+              (flagged ? ", flagged, refused before its context (no function loaded)"
+                       : ", not flagged: refused"),
+            none && (!flagged || loads == 0));
+    }
+    // EGLDevice first in defaultBackends(), and its default device a hardware one if any (CI's
+    // runners list Mesa's llvmpipe device only; with an NVIDIA device and llvmpipe, NVIDIA's)
+    const auto eglDevice = [&](bool hardware) {
+      return std::any_of(renderers.begin(), renderers.end(), [&](const GL::RendererInfo &r) {
+        return r.backend == GL::Backend::EGLDevice && (!hardware || !r.software);
+      });
+    };
+    if (gBackends == GL::defaultBackends() && eglDevice(false)) {
+      std::unique_ptr<GL::Context> c = GL::createContext(GL::Hooks(), gBackends);
+      check("createContext() on the default backends: an EGL device first",
+            c && c->info().backend == GL::Backend::EGLDevice);
+    }
+    // the default context of each backend reports the renderer it is on, a listed id (WGL with a
+    // GPU choice: -1, its default can't be told; Windows CI's Mesa has none, -1 is then listed)
+    for (GL::Backend b : gBackends) {
+      std::vector<int> ids;
+      for (const GL::RendererInfo &r : renderers) {
+        if (r.backend == b) {
+          ids.push_back(r.id);
+        }
+      }
+      if (ids.empty()) {
+        continue; // (no renderer on b here)
+      }
+      std::unique_ptr<GL::Context> c = GL::createContext(GL::Hooks(), { b });
+      const int id = c ? c->info().id : -2;
+      const bool listed = std::find(ids.begin(), ids.end(), id) != ids.end();
+      check(std::string("the default context of ") + GL::backendName(b) + ": info().id " + std::to_string(id) +
+              ", a listed id",
+            c && (listed || (b == GL::Backend::WGL && id == -1)) &&
+              (b != GL::Backend::EGLDevice && b != GL::Backend::CGL ? true : id >= 0));
+    }
+    if (eglDevice(true)) {
+      std::unique_ptr<GL::Context> c = GL::createContext(GL::Hooks(), { GL::Backend::EGLDevice });
+      check("the default EGL device is a hardware one when there is one", c && !c->info().software);
+      c = GL::createContext(refusing, { GL::Backend::EGLDevice });
+      check("acceptSoftware false: a context on the default EGL device, a hardware one", c && !c->info().software);
+    }
+    const bool any = GL::createContext(refusing, gBackends) != nullptr;
+    GL::ContextPool pool([refusing] { return GL::createContext(refusing, gBackends); }, 1);
+    {
+      GL::ContextPool::Lease lease(pool, &pool);
+      check(std::string("acceptSoftware false: a pool lends a context iff createContext() makes one (") +
+              (any ? "yes" : "no") + ")",
+            (lease.context() != nullptr) == any && (!lease.context() || !lease.context()->info().software));
+    }
+    const std::vector<GL::RendererInfo> listed = GL::listRenderers(refusing, gBackends);
+    bool same = listed.size() == renderers.size();
+    for (size_t i = 0; same && i < listed.size(); ++i) {
+      same = listed[i].backend == renderers[i].backend && listed[i].id == renderers[i].id &&
+             listed[i].software == renderers[i].software;
+    }
+    check("acceptSoftware false: listRenderers() still lists the software renderers, flagged", same);
   }
 
   /// The thread that created a context ends (#365; WGL: Windows destroys the creator's window,
@@ -1941,6 +2109,9 @@ namespace {
 int main()
 {
   checkBackendNames();
+  checkDefaultBackends();
+  checkDefaultRendererOrder();
+  checkGLXWithoutDisplay();
   if (!parseBackends()) {
     return 1;
   }
@@ -1962,6 +2133,7 @@ int main()
     const std::vector<GL::RendererInfo> renderers = GL::listRenderers(hooks, gBackends);
     check("listRenderers: at least one", !renderers.empty());
     checkRendererSelection(hooks, renderers);
+    checkSoftwareRefused(renderers);
     checkLoaderInsideDriverCall(*c1);
     for (const GL::RendererInfo &r : renderers) {
       std::printf("  renderer %s %d: %s, %s, %s%s, max texture %d, GLSL %s, video memory %lld MiB\n",

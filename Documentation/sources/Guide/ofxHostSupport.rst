@@ -428,17 +428,37 @@ virtual. The optional library ``openfx::HostSupportOpenGL`` (CMake option
 don't have their own:
 
 -  ``ofxhOpenGLContext.h``: offscreen contexts, with backends chosen at
-   run time (EGL surfaceless, EGL devices and GLX on Linux and BSD; CGL
-   on macOS; WGL on Windows), the renderers they offer, each selectable
-   by its id (EGL devices, CGL renderers, and GPUs through
-   ``WGL_NV_gpu_affinity`` or ``WGL_AMD_gpu_association``), a context
+   run time (EGL devices, EGL surfaceless, then GLX on Linux and BSD;
+   CGL on macOS; WGL on Windows), the renderers they offer, each
+   selectable by its id (EGL devices, CGL renderers, and GPUs through
+   ``WGL_NV_gpu_affinity`` or ``WGL_AMD_gpu_association``; the default
+   EGL device is the first that works, hardware ones first; a context
+   on the default EGL device or CGL renderer reports the id of the one
+   it is on), a context
    pool (one context per render tree) and ``CurrentContext``, which
-   makes a context current on the calling thread. The host may give its
-   own OpenGL loader, a logger, and a wrapper for driver calls (for
-   example to mask floating-point exceptions). With GLX, a host that uses
-   Xlib from several threads with libX11 older than 1.8 (for example
-   EL9's 1.7) calls ``XInitThreads()`` first, before any other Xlib call:
-   the library serializes its own Xlib calls but doesn't call it;
+   makes a context current on the calling thread. The contexts are offscreen and need no
+   window system: under Wayland, without ``DISPLAY``, the context comes
+   from an EGL device or from EGL surfaceless (GLX needs an X server).
+   The host may give its own OpenGL loader, a logger, and a wrapper for
+   driver calls (for example to mask floating-point exceptions), and may
+   refuse the software renderers (``Hooks::acceptSoftware = false``,
+   for example for a GUI's choice of GPU rendering; by default they are
+   accepted, as headless hosts and CI use them; ``listRenderers()``
+   lists them, flagged ``software``). Without a hardware renderer there
+   is then no context, so the host doesn't set
+   :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` to ``"true"``: a
+   plug-in with a CPU path renders on the CPU, and one that needs OpenGL
+   fails :c:macro:`kOfxActionDescribe` with
+   :c:macro:`kOfxStatErrMissingHostFeature` ("Effects that cannot run
+   without OpenGL support should examine this in kOfxActionDescribe
+   action and return a kOfxStatErrMissingHostFeature status flag if it
+   is not set to "true""). Nothing is cached: each ``createContext()``
+   (each pool ``acquire()`` that creates a context) makes and refuses
+   the software contexts again, with a warning, so a host decides once,
+   at startup, whether it has OpenGL. With GLX, a host that uses Xlib
+   from several threads with libX11 older than 1.8 (for example EL9's
+   1.7) calls ``XInitThreads()`` first, before any other Xlib call: the
+   library serializes its own Xlib calls but doesn't call it;
 -  ``ofxhOpenGLTexture.h``: textures of OFX image rectangles (RGBA, RGB
    and Alpha, in each depth), with upload, readback and the render
    target;
