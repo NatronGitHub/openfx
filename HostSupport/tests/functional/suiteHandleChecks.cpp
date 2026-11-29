@@ -762,10 +762,13 @@ namespace {
     check((what + ": propReset(kOfxPropLabel) again").c_str(), ps->propReset(h, kOfxPropLabel) == kOfxStatOK && labels(name, name, name));
   }
 
-  /// a Double2D instance that logs the host's setRange() and setDisplayRange() calls
+  /// a Double2D instance that logs the host's setRange() and setDisplayRange() calls, and counts
+  /// its setLabel() calls with the labels the last one saw
   class TestDouble2D : public Param::Double2DInstance {
   public:
     std::string calls;
+    int labelCalls = 0;
+    std::string seenLabels; ///< "label|short|long" at the last setLabel()
     TestDouble2D(Param::Descriptor &d, Param::SetInstance *s) : Param::Double2DInstance(d, s) {}
     virtual OfxStatus get(double &x, double &y) { x = y = 0.; return kOfxStatOK; }
     virtual OfxStatus get(OfxTime, double &x, double &y) { return get(x, y); }
@@ -773,7 +776,40 @@ namespace {
     virtual OfxStatus set(OfxTime, double, double) { return kOfxStatOK; }
     virtual void setRange() { calls += "range "; }
     virtual void setDisplayRange() { calls += "display "; }
+    virtual void setLabel()
+    {
+      ++labelCalls;
+      seenLabels = getLabel() + "|" + getShortLabel() + "|" + getLongLabel();
+    }
   };
+
+  /// the host is told of the plug-in's labels: HostSupport calls the param instance's setLabel()
+  /// when the plug-in sets kOfxPropLabel, kOfxPropShortLabel or kOfxPropLongLabel, and its last
+  /// call sees the three labels. In the order of OFX::Param::setLabels() (ofxsParams.cpp): the
+  /// label first, since "resetting this will also reset ::kOfxPropShortLabel and
+  /// ::kOfxPropLongLabel" (ofxCore.h, kOfxPropLabel), then the short and long labels. The call
+  /// counts are pinned: a label write or reset calls setLabel() three times (the two linked copies,
+  /// then the label's own hook), a short or long label write once.
+  void checkInstanceLabelsSeenByHost(const OfxPropertySuiteV1 *ps, TestDouble2D &inst)
+  {
+    OfxPropertySetHandle ih = inst.getPropHandle();
+    auto setAndSee = [&](const char *prop, const char *value, int calls, const std::string &seen) {
+      inst.labelCalls = 0;
+      inst.seenLabels.clear();
+      return ps->propSetString(ih, prop, 0, value) == kOfxStatOK && inst.labelCalls == calls && inst.seenLabels == seen;
+    };
+    check("param instance: propSetString(kOfxPropLabel): three setLabel() calls, the last sees the label and the short and long labels it resets",
+          setAndSee(kOfxPropLabel, "Label", 3, "Label|Label|Label"));
+    check("param instance: then propSetString(kOfxPropShortLabel): one setLabel() call, which sees the plug-in's short label",
+          setAndSee(kOfxPropShortLabel, "Short", 1, "Label|Short|Label"));
+    check("param instance: then propSetString(kOfxPropLongLabel): one setLabel() call, which sees the plug-in's three labels",
+          setAndSee(kOfxPropLongLabel, "Long label", 1, "Label|Short|Long label"));
+    check("param instance: propReset(kOfxPropLabel): three setLabel() calls, the last sees the default labels",
+          [&] {
+            inst.labelCalls = 0;
+            return ps->propReset(ih, kOfxPropLabel) == kOfxStatOK && inst.labelCalls == 3 && inst.seenLabels == "d2|d2|d2";
+          }());
+  }
 
   /// the labels of clip and param descriptors and of param instances (see checkLabels()), and the
   /// display range of numeric params (ofxParam.h, kOfxParamPropMin: "Setting this will also reset
@@ -826,6 +862,7 @@ namespace {
     TestDouble2D inst(*d2, &setInst);
     OfxPropertySetHandle ih = inst.getPropHandle();
     checkLabels(ps, ih, "param instance", "d2");
+    checkInstanceLabelsSeenByHost(ps, inst);
     inst.calls.clear();
     check("Double2D instance: propSetDoubleN(kOfxParamPropMin): the display min follows; setRange(), then setDisplayRange()",
           ps->propSetDoubleN(ih, kOfxParamPropMin, 2, rmin) == kOfxStatOK && inst.calls == "range display " &&

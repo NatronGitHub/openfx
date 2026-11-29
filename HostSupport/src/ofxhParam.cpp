@@ -873,13 +873,16 @@ namespace OFX {
           }
         }
         // as on the descriptor (Descriptor::_linkedHook), which the copied properties don't keep. The
-        // labels' link goes first, so that the host's setLabel() sees the new short and long labels
+        // labels' link goes first, so that the host's setLabel() for a new label sees the short and
+        // long labels it resets
         _linkedHook.reset(new Property::LinkedPropertiesHook(_properties));
         _linkedHook->link(kOfxPropLabel, kOfxPropShortLabel);
         _linkedHook->link(kOfxPropLabel, kOfxPropLongLabel);
         _properties.addNotifyHook(kOfxParamPropEnabled, this);
         _properties.addNotifyHook(kOfxParamPropSecret, this);
         _properties.addNotifyHook(kOfxPropLabel, this);
+        _properties.addNotifyHook(kOfxPropShortLabel, this);
+        _properties.addNotifyHook(kOfxPropLongLabel, this);
         _properties.addNotifyHook(kOfxParamPropDefault, this);
         _properties.addNotifyHook(kOfxParamPropHint, this);
         _properties.addNotifyHook(kOfxParamPropMin, this);
@@ -993,7 +996,7 @@ namespace OFX {
       /// overridden from Property::NotifyHook
       void Instance::notify(const std::string &name, bool /*single*/, int /*num*/) OFX_EXCEPTION_SPEC
       {
-        if (name == kOfxPropLabel) {
+        if (name == kOfxPropLabel || name == kOfxPropShortLabel || name == kOfxPropLongLabel) {
           setLabel();
         }
         else if (name == kOfxParamPropHint) {

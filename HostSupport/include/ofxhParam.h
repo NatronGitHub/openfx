@@ -236,8 +236,8 @@ namespace OFX {
       /// the description of a plugin parameter
       class Instance : public Base, protected Property::NotifyHook {
         Instance();  
-        /// as Descriptor::_linkedHook: the host's setLabel() sees the new short and long labels,
-        /// and its setDisplayRange() is called after its setRange()
+        /// as Descriptor::_linkedHook: the host's setLabel() for a new label sees the short and long
+        /// labels it resets, and its setDisplayRange() is called after its setRange()
         auto_ptr<Property::LinkedPropertiesHook> _linkedHook;
       protected:
         SetInstance*  _paramSetInstance;
@@ -269,7 +269,11 @@ namespace OFX {
         // callback which should set secret state as appropriate
         virtual void setSecret();
 
-        /// callback which should update label
+        /// callback which should update the labels: called when kOfxPropLabel, kOfxPropShortLabel or
+        /// kOfxPropLongLabel is set. A new label also resets the short and long labels (ofxCore.h,
+        /// kOfxPropLabel), so one plug-in write may call it up to three times; the last call sees
+        /// the three new labels. It is also called for the host's own writes of the three labels,
+        /// so an override must not write them (it would call itself)
         virtual void setLabel();
 
         /// callback which should update hint
