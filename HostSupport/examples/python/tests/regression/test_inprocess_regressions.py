@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import ofxhost
+from ofxhost.constants import kOfxImageEffectContextFilter, kOfxImageEffectOutputClipName
 from ofxhost.graph import Graph, Node
 from ofxhost.testing import assert_close, check_backend, suite_function, views
 from ofxhost_helpers import (CLIP_GET_HANDLE, CLIP_GET_IMAGE, CLIP_GET_ROD, CLIP_HANDLE_FN, CLIP_RELEASE_IMAGE,
@@ -181,3 +182,96 @@ def test_non_finite_statistics_are_null(sample_plugins, tmp_path):
     def strict(c):
         raise ValueError(c)
     assert json.loads((tmp_path / "r.json").read_text(), parse_constant=strict) == json.loads(json.dumps(r.report))
+
+
+class _StickyGPUInstance:
+    """A stand-in for an ofxh instance in _render_sequence(): it renders with the API until a frame makes it
+    unusable (render_mode() then says "cpu"), and its sequence actions refuse that API then, as ofxh's do
+    (ValueError, before anything is sent)."""
+
+    def __init__(self, api: str, mode: str):
+        self.api, self.mode = api, mode  # e.g. ("cuda", "cuda"), ("opencl", "opencl-buffers")
+        self.clips = {kOfxImageEffectOutputClipName: object()}
+        self.sent: list = []  # (action, its GPU keyword arguments)
+        self.opengl_result = self.opencl_result = self.metal_result = self.cuda_result = ""
+
+    def render_mode(self, opencl=False, metal=False, cuda=False):
+        uses = {"opengl": not (opencl or metal or cuda), "opencl": opencl, "metal": metal, "cuda": cuda}[self.api]
+        return self.mode if uses else "cpu"
+
+    def _action(self, name, first, last, opengl=False, opencl="", metal="", cuda=False, **seq):
+        gpu = {k: v for k, v in dict(opengl=opengl, opencl=opencl, metal=metal, cuda=cuda).items() if v}
+        if gpu and self.render_mode(**{k: True for k in gpu if k != "opengl"}) == "cpu":
+            raise ValueError(f"{name}: the instance doesn't render with {self.api}")
+        self.sent.append((name, gpu))
+        setattr(self, f"{self.api}_result", "ok" if gpu else "")
+        return inprocess.ofxh.Stat.OK
+
+    def begin_sequence_render_action(self, *args, **kw):
+        return self._action("begin", *args, **kw)
+
+    def end_sequence_render_action(self, *args, **kw):
+        return self._action("end", *args, **kw)
+
+
+@pytest.mark.parametrize("api, mode, option", [("cuda", "cuda", {"cuda": True}),
+                                               ("opengl", "opengl", {"opengl": True}),
+                                               ("opencl", "opencl-buffers", {"opencl": "buffers"}),
+                                               ("metal", "metal-textures", {"metal": "textures"})],
+                         ids=["cuda", "opengl", "opencl", "metal"])
+def test_gpu_end_sequence_after_the_api_failed(monkeypatch, api, mode, option):
+    """A sticky CUDA error during a frame makes the CUDA device unusable (Device::usable() false): the instance
+    no longer renders with CUDA (render_mode(cuda=True) is "cpu"), and ofxh refuses
+    end_sequence_render_action(cuda=True) with ValueError. The in-process backend sent End with CUDA because
+    Begin had it, and the ValueError came out as a traceback with no report; hostDemo's session refuses End,
+    which then runs on the CPU. End now goes with Begin's API only if the instance still renders with it (week
+    review #395). Only CUDA can change during a sequence (an OpenGL attachment that fails at Begin gives
+    "not_sent", and End already ran on the CPU; the OpenCL and Metal modes don't change): the other three cases
+    guard the code that is the same for every API. The fake CUDA driver of cudaRenderChecks can't be given to
+    ofxh: the instance here is a stand-in, and the frames only make the API unusable."""
+    inst = _StickyGPUInstance(api, mode)
+
+    def frames(run, inst_, out_clip, sequential, renders):
+        inst.mode = "cpu"
+
+    monkeypatch.setattr(inprocess, "_render_frames", frames)
+    job = inprocess.Job(GPUGAIN, kOfxImageEffectContextFilter, [], [], "float", [0.], gpu=api)
+    inprocess._render_sequence(inprocess._Run(job), inst, {"actions": [], "renders": []})
+    assert inst.sent == [("begin", option), ("end", {})]
+
+
+@pytest.mark.parametrize("gpu", ["opengl", "opencl", "metal", "cuda"])
+def test_gpu_extra_args(both, gpu):
+    """README.md's extra_args=["--gpu=opengl"], ["--gpu=opencl"]... render GPUGain as hostDemo does on both
+    backends: the same report (its render flags included: with the API if there is a context or device, else on
+    the CPU, with the same warning) and pixels; where ofxh and hostDemo were built without the API, the same
+    error (status 1). The in-process backend refused them with ValueError (week review #395)."""
+    kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, frames=[0], window=(0, 0, 64, 48),
+              extra_args=[f"--gpu={gpu}"])
+    if inprocess.ofxh.build_config.get(f"OFX_HOSTSUPPORT_{gpu.upper()}"):
+        s, i = compare_backends(both, GPUGAIN, **kw)
+        assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+        assert s.stderr.count("rendering on the CPU") == i.stderr.count("rendering on the CPU")
+        return
+    for backend in ofxhost.BACKENDS:
+        with pytest.raises(ofxhost.HostDemoError) as e:
+            ofxhost.render(both, GPUGAIN, backend=backend, **kw)
+        assert e.value.returncode == 1 and f"--gpu={gpu}: " in e.value.stderr, (backend, e.value.stderr)
+
+
+@pytest.mark.parametrize("extra_args", [["--gpu-renderer=cgl:0"], ["--gpu=opengl", "--gpu-renderer=nocolon"],
+                                        ["--ofx14", "--gpu=opencl"], ["--ofx14", "--gpu=metal"],
+                                        ["--ofx14", "--gpu=cuda"]],
+                         ids=["renderer-without-opengl", "renderer-malformed", "ofx14-opencl", "ofx14-metal",
+                              "ofx14-cuda"])
+def test_gpu_extra_args_usage_errors(both, extra_args):
+    """The GPU options of extra_args that hostDemo refuses (--gpu-renderer without --gpu=opengl, or not
+    BACKEND:ID; an OFX 1.5 GPU API with --ofx14) give its message and status 1 on both backends, before any
+    render (week review #395)."""
+    lines = []
+    for backend in ofxhost.BACKENDS:
+        with pytest.raises(ofxhost.HostDemoError) as e:
+            ofxhost.render(both, GPUGAIN, frames=[0], extra_args=extra_args, backend=backend)
+        assert e.value.returncode == 1, (backend, e.value.stderr)
+        lines.append([x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1])
+    assert lines[0] == lines[1] and lines[0], lines

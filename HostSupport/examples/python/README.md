@@ -63,8 +63,9 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
   - `host_binary` is hostDemo's: with it, a call without `backend=` uses the subprocess backend
     whatever `$OFXHOST_BACKEND` says, and `backend="inprocess"` with it is a `ValueError`;
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `-m MAJOR` and `-s ASSIGNMENT` (as
-    hostDemo's, before those of `params`; e.g. to press a button twice), `--format ppm|pfm`,
-    `-o PREFIX` and `--report FILE` (and the no-ops `--quiet`, `--no-cache`, `--no-std-paths`);
+    hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`, `--gpu=MODE`,
+    `--gpu-renderer=BACKEND:ID`, `--format ppm|pfm`, `-o PREFIX` and `--report FILE` (and the no-ops
+    `--quiet`, `--no-cache`, `--no-std-paths`);
     anything else raises `ValueError`. With `--format` or `-o`, the outputs are also written as
     hostDemo writes them (`<prefix>.<t>[l|r].ppm`, PPM by default as hostDemo's; or `.pfm` and
     `.alpha.pfm`; `-o` defaults to `Output`), relative to the caller's current directory, and the
@@ -230,8 +231,9 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   EGL devices, CGL renderers, the GPUs of `WGL_NV_gpu_affinity` or `WGL_AMD_gpu_association`, or a
   backend's default (`-1`). `--gpu-renderer=BACKEND:ID`, with `--gpu=opengl`, makes the context on
   that renderer, e.g. `--gpu-renderer=egl-device:1`. If that context can't be made, it is an error
-  (status 1, no report), not a fallback to the CPU. In Python: `ofxh.opengl_renderers(backends)`,
-  and `ofxh.init(opengl=True, opengl_backends=[...], opengl_renderer=id)`.
+  (status 1, no report), not a fallback to the CPU. In Python: `extra_args=["--gpu=opengl",
+  "--gpu-renderer=BACKEND:ID"]`; `ofxh.opengl_renderers(backends)`, and `ofxh.init(opengl=True,
+  opengl_backends=[...], opengl_renderer=id)`.
 - `--gpu-devices` lists, under a heading per GPU API of the build ("OpenGL renderers:", "OpenCL devices:",
   "Metal devices:" on macOS, "CUDA devices:" elsewhere: macOS has no CUDA driver), the OpenGL renderers as
   `--gpu-renderers` does, then the OpenCL (`PLATFORM:DEVICE`), Metal and CUDA (index) devices, one per line,
@@ -256,17 +258,17 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   Metal device of openfx::HostSupportMetal: the host sets kOfxImageEffectPropMetalRenderSupported (buffers) and
   kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true" or
   "needed") gets Metal buffers; one with textures only gets Metal textures if its clips are RGBA or Alpha; the
-  others render on the CPU. Not with `--ofx14`. In Python: the ofxh module's `metal_devices()`,
-  `init(metal=True, metal_device=index)`, `metal_device()`, `render_mode(metal=True, prefer_textures=...)`
-  ("metal-buffers", "metal-textures", "cpu" or "none"), `metal="buffers"` or `"textures"` on the render actions
-  (refused unless `render_mode()` is that mode), `metal_result` and `metal_error`.
+  others render on the CPU. Not with `--ofx14`. In Python: `extra_args=["--gpu=metal"]`; the ofxh module's
+  `metal_devices()`, `init(metal=True, metal_device=index)`, `metal_device()`, `render_mode(metal=True,
+  prefer_textures=...)` ("metal-buffers", "metal-textures", "cpu" or "none"), `metal="buffers"` or `"textures"`
+  on the render actions (refused unless `render_mode()` is that mode), `metal_result` and `metal_error`.
 - `--gpu=cuda` (builds with `OFX_HOSTSUPPORT_CUDA`; the CUDA driver is loaded at run time, Linux and Windows)
   does the same with CUDA device memory, on the first CUDA device of openfx::HostSupportCUDA: the host sets
   kOfxImageEffectPropCudaRenderSupported and kOfxImageEffectPropCudaStreamSupported to "true", a plug-in that
   supports CUDA ("true" or "needed") gets CUDA memory, and a CUDA stream if it supports streams. Not with
-  `--ofx14`. In Python: the ofxh module's `cuda_devices()`, `init(cuda=True, cuda_device=index)`,
-  `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the render actions,
-  `cuda_result` and `cuda_error`.
+  `--ofx14`. In Python: `extra_args=["--gpu=cuda"]`; the ofxh module's `cuda_devices()`, `init(cuda=True,
+  cuda_device=index)`, `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the
+  render actions, `cuda_result` and `cuda_error`.
 - `--ofx11` (not with `--ofx14`, `--multiplane`, `--opengl-describe` or `--gpu=opengl`) makes hostDemo an OFX 1.1
   host modelled on VEGAS Pro (openfx-misc's README-hosts.txt), to check that a plug-in still
   works there: the host descriptor has only the OFX 1.1 host properties, and kOfxPropAPIVersion

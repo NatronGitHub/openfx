@@ -440,3 +440,45 @@ def parse_gpu_renderer(text: str) -> tuple[str, int] | None:
 def gpu_renderer_error(text: str) -> str:
     """The message of a --gpu-renderer that isn't BACKEND:ID (hostDemo's)."""
     return f"'{text}': expected BACKEND:ID (see --gpu-renderers)"
+
+
+# (GPU_NAMES, parse_gpu_flag(), gpu_option_error() and gpu_build_error(): ofxhost's own, not in __all__)
+
+# the APIs of --gpu besides OpenGL, with their names in hostDemo's messages: OFX 1.5 render, not with --ofx14
+GPU_NAMES = {"opencl": "OpenCL", "metal": "Metal", "cuda": "CUDA"}
+
+
+def parse_gpu_flag(arg: str) -> str | None:
+    """hostDemo's --gpu=MODE: "opengl", "opencl", "metal" or "cuda", "" for --gpu=cpu, None if arg isn't one."""
+    if arg not in ("--gpu=opengl", "--gpu=opencl", "--gpu=metal", "--gpu=cuda", "--gpu=cpu"):
+        return None
+    return "" if arg == "--gpu=cpu" else arg[len("--gpu="):]
+
+
+def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False) -> str:
+    """hostDemo's usage error of its GPU options, as it checks them.
+
+    Args:
+        gpu: --gpu=opengl, opencl, metal or cuda: "opengl"... ("" for none, or --gpu=cpu).
+        gpu_renderer: --gpu-renderer=BACKEND:ID ("" for none).
+        ofx14: --ofx14.
+
+    Returns:
+        The message of the first error ("Error: ..."), or "" if there is none.
+    """
+    if gpu_renderer and gpu != "opengl":
+        return "Error: --gpu-renderer needs --gpu=opengl"
+    if gpu_renderer and parse_gpu_renderer(gpu_renderer) is None:
+        return f"Error: --gpu-renderer: {gpu_renderer_error(gpu_renderer)}"
+    if ofx14 and gpu in GPU_NAMES:
+        return f"Error: --gpu={gpu} can't be used with --ofx14 or --ofx11 ({GPU_NAMES[gpu]} render is OFX 1.5)"
+    return ""
+
+
+def gpu_build_error(gpu: str, build_config: dict) -> str:
+    """The error of --gpu=gpu where ofxh (its build_config) was built without that API; "" if it wasn't, or no gpu.
+
+    (hostDemo's message names its own build: "hostDemo was built without".)
+    """
+    option = f"OFX_HOSTSUPPORT_{gpu.upper()}"
+    return f"Error: --gpu={gpu}: ofxh was built without {option}" if gpu and not build_config.get(option) else ""

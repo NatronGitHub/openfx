@@ -49,9 +49,10 @@ from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED,
-                    WINDOW_EXPECTED, Spec, SpecError, frame_named_twice, from_components, gpu_renderer_error,
-                    input_spec, not_found, parse_bool, parse_double, parse_gpu_renderer, parse_host_components,
-                    parse_int, parse_n, pattern, resolve_spec, valid_scale, valid_window)
+                    WINDOW_EXPECTED, Spec, SpecError, frame_named_twice, from_components, gpu_build_error,
+                    gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool, parse_double,
+                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, pattern,
+                    resolve_spec, valid_scale, valid_window)
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
@@ -575,13 +576,16 @@ class _Extra:
     prefix: str | None = None  # -o (None: not given)
     report: str | None = None  # --report
     components: tuple = HOST_COMPONENTS  # --components
+    gpu: str = ""  # --gpu=opengl, opencl, metal or cuda ("": none, or --gpu=cpu), as Job.gpu
+    gpu_renderer: str = ""  # --gpu-renderer=BACKEND:ID
 
 
 def _extra(extra_args: Sequence[str]) -> _Extra:
     """The hostDemo options that the in-process backend takes in extra_args.
 
     --ofx14, --no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT (before the params'),
-    --format ppm|pfm, -o PREFIX, --report FILE and --components C,...
+    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE and --gpu-renderer=BACKEND:ID
+    (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API).
     """
     x = _Extra()
     args = list(extra_args)
@@ -596,6 +600,10 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
             x.allow_unwritten = True
         elif a in ("--quiet", "--no-cache", "--no-std-paths"):
             pass
+        elif parse_gpu_flag(a) is not None:
+            x.gpu = parse_gpu_flag(a)
+        elif a.startswith("--gpu-renderer="):
+            x.gpu_renderer = a[len("--gpu-renderer="):]
         elif a in ("-m", "-s", "--format", "-o", "--report", "--components") and i + 1 < len(args):
             i += 1
             v = args[i]
@@ -621,8 +629,11 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
         else:
             raise ValueError(f"extra_args {a!r}: not supported by the in-process backend (supported: --ofx14, "
                              "--no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT, --format ppm|pfm, "
-                             "-o PREFIX, --report FILE, --components C,...)")
+                             "-o PREFIX, --report FILE, --components C,..., --gpu=MODE, --gpu-renderer=BACKEND:ID)")
         i += 1
+    error = gpu_option_error(x.gpu, x.gpu_renderer, x.ofx14) or gpu_build_error(x.gpu, ofxh.build_config)
+    if error:
+        raise _Usage(error)
     return x
 
 
@@ -1352,8 +1363,6 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
 
     def sequence(name: str, action, begin: bool):
         # with OpenGL if the instance renders with it, else (or if it couldn't be attached) without.
-        # (If render_mode() changed between Begin and End, ofxh would refuse End with opengl=True, where
-        # hostDemo would send it: the plug-in's OpenGL support doesn't change during a sequence here.)
         # The same with OpenCL, Metal and CUDA (refused by the session: without them).
         nonlocal seq_gl, seq_cl, seq_mt, seq_cu
         if begin:
@@ -1363,6 +1372,14 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
             mode = inst.render_mode(metal=True) if job.gpu == "metal" else ""
             seq_mt = mode[len("metal-"):] if mode.startswith("metal-") else ""
             seq_cu = job.gpu == "cuda" and inst.render_mode(cuda=True) == "cuda"
+        else:
+            # the API of Begin, unless the instance no longer renders with it (a sticky CUDA error during a
+            # frame): ofxh refuses End with it (ValueError), where hostDemo's session refuses it, and End runs
+            # without it
+            seq_gl = seq_gl and inst.render_mode() == "opengl"
+            seq_cl = seq_cl if seq_cl and inst.render_mode(opencl=True) == "opencl-" + seq_cl else ""
+            seq_mt = seq_mt if seq_mt and inst.render_mode(metal=True) == "metal-" + seq_mt else ""
+            seq_cu = seq_cu and inst.render_mode(cuda=True) == "cuda"
         if seq_cu:
             st = run.call(name, action, first, last, cuda=True, **seq)
             if inst.cuda_result != "not_sent":
@@ -1569,12 +1586,16 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
                       ofx14=x.ofx14, normalised_defaults=x.normalised_defaults, allow_unwritten=x.allow_unwritten,
                       major=x.major, components=x.components,
                       fmt=x.format or ("ppm" if x.prefix is not None else None),
-                      prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir)
+                      prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir, gpu=x.gpu,
+                      gpu_renderer=x.gpu_renderer)
             ret, report, outputs = run_job(dirs, job)
             if x.report is not None:
                 ret = _write_report(os.path.join(out_dir, x.report), report, ret)
         except _Usage as e:
             stdio.write(2, str(e) + "\n")
+        except OpenGLRendererError as e:
+            # (as hostDemo: status 1, no report)
+            stdio.write(2, f"Error: --gpu-renderer={e}\n")
     cmd = _cmd(plugin_id, context, specs, depth, frames, scale, window, query, extra_args, assignments)
     if outputs is None:
         raise HostDemoError("hostDemo (in-process) failed with exit status 1", returncode=1, stdout=cap["stdout"],
@@ -1613,7 +1634,7 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
             if context:
                 _context(context)
             ensure_host(dirs, "ofx14" if x.ofx14 else "default", normalised_defaults=x.normalised_defaults,
-                        components=x.components)
+                        components=x.components, gpu=x.gpu, gpu_renderer=x.gpu_renderer)
             plugin = ofxh.get_plugin(plugin_id, x.major)
             if plugin is None:
                 stdio.write(2, not_found(plugin_id) + "\n")
@@ -1621,6 +1642,8 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
                 d = ofxh.describe(plugin, None)
         except _Usage as e:
             stdio.write(2, str(e) + "\n")
+        except OpenGLRendererError as e:
+            stdio.write(2, f"Error: --gpu-renderer={e}\n")
     if d is None or not d.get("ok"):
         raise HostDemoError("hostDemo --describe (in-process) failed with exit status 1", returncode=1,
                             stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)

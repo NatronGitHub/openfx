@@ -259,8 +259,8 @@ def host_gpu(args: Sequence[str]) -> tuple[str, str]:
     while i < len(args):
         if args[i] in _VALUE_OPTIONS:
             i += 1  # (a value, which may be "--gpu=opengl")
-        elif args[i] in ("--gpu=opengl", "--gpu=opencl", "--gpu=metal", "--gpu=cuda", "--gpu=cpu"):
-            gpu = "" if args[i] == "--gpu=cpu" else args[i][len("--gpu="):]
+        elif specs.parse_gpu_flag(args[i]) is not None:
+            gpu = specs.parse_gpu_flag(args[i])
         elif args[i].startswith("--gpu-renderer="):
             renderer = args[i][len("--gpu-renderer="):]
         i += 1
@@ -408,8 +408,8 @@ def _parse(argv: list[str], prog: str) -> dict:
             # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
             # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
             _fail("Error: --ofx11: the in-process backend has no OFX 1.1 host profile: use hostDemo")
-        if arg in ("--gpu=opengl", "--gpu=opencl", "--gpu=metal", "--gpu=cuda", "--gpu=cpu"):
-            o["gpu"] = "" if arg == "--gpu=cpu" else arg[len("--gpu="):]
+        if specs.parse_gpu_flag(arg) is not None:
+            o["gpu"] = specs.parse_gpu_flag(arg)
         elif arg.startswith("--gpu-renderer="):
             o["gpu_renderer"] = arg[len("--gpu-renderer="):]
         elif arg == "--gpu-renderers":
@@ -515,8 +515,9 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
     if o["list_renderers"] and not ip.ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
         _err("Error: --gpu-renderers: ofxh was built without OFX_HOSTSUPPORT_OPENGL")
         return 1
-    if o["gpu"] and not ip.ofxh.build_config.get(f"OFX_HOSTSUPPORT_{o['gpu'].upper()}"):
-        _err(f"Error: --gpu={o['gpu']}: ofxh was built without OFX_HOSTSUPPORT_{o['gpu'].upper()}")
+    error = specs.gpu_build_error(o["gpu"], ip.ofxh.build_config)
+    if error:
+        _err(error)
         return 1
     if o["list_renderers"] or o["list_devices"]:
         _list_gpus(ip, o["list_devices"])
@@ -532,7 +533,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            multiplane=o["multiplane"], components=o["components"], gpu="opengl",
                            gpu_renderer=o["gpu_renderer"])
         except ip.OpenGLRendererError as e:
-            _err(f"Error: --gpu-renderer={o['gpu_renderer']}: no OpenGL context ({e.reason})")
+            _err(f"Error: --gpu-renderer={e}")
             return 1
     try:
         if o["describe"]:
