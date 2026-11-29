@@ -26,9 +26,8 @@
   (kOfxImagePropRowBytes is the width times the pixel size), in shared storage
   (MTLResourceStorageModeShared). A buffer's length includes up to 7 bytes of padding after the
   pixels (packedRow x height): a plug-in sizes its work from the image's bounds and row bytes, not
-  from [buffer length]. Their rows are bottom up, as in CPU memory: OFX doesn't define
-  the row order of Metal buffers (kOfxImagePropRowBytes may be negative "for CPU images only, not
-  CUDA/Metal/OpenCL Buffers"), so this is this library's choice.
+  from [buffer length]. The rows are bottom up, as in CPU memory: this library's rule for all
+  its devices (CUDA, Metal, OpenCL; kOfxImagePropRowBytes is positive).
 
   The textures are 2D, of the CPU image's bounds, "for RGBA images ::kOfxBitDepthByte is
   MTLPixelFormatRGBA8Unorm, ::kOfxBitDepthShort is MTLPixelFormatRGBA16Unorm, ::kOfxBitDepthHalf is
@@ -81,12 +80,12 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropMetalRenderSupported is
       /// "true") and textures (hostTextures: likewise with kOfxImageEffectPropMetalTextureSupported).
       /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true", or
-      /// "needed", a value of its @propdef in ofxGPURender.h); Textures if its
+      /// "needed", which is treated as "true"); Textures if its
       /// kOfxImageEffectPropMetalTextureSupported is "true" and the output and the connected inputs
       /// are RGBA or Alpha ("a host MUST NOT pass ::kOfxImageComponentRGB images as textures"); if
       /// both, Textures if preferTextures ("both: the host chooses one of the two per action");
       /// else the CPU if ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported
-      /// alone: "needed" says nothing about the CPU here); else None.
+      /// alone: a plug-in that can't render on the CPU sets it to "false"); else None.
       /// After a failed Metal render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures,

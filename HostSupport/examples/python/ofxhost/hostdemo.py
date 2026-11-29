@@ -81,6 +81,9 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      cuda (Linux, Windows): the same with CUDA device memory (the first CUDA
                      device), and a CUDA stream for the plug-ins that support streams;
                      the --report renders get "cuda" and "cpuRetry"
+  --gpu-no-software  (ofxhost only, not in hostDemo) with --gpu=opengl or opencl: refuse the
+                     software renderers (e.g. llvmpipe) and the OpenCL devices that aren't GPUs
+                     (e.g. PoCL's): without a hardware one, no context or device, the CPU renders
   --gpu-renderer=BACKEND:ID  with --gpu=opengl: the renderer of the context, one of --gpu-renderers
                      (e.g. egl-device:0, glx:-1, cgl:<renderer ID>); no context on it is an error
   --gpu-renderers    list the OpenGL renderers as BACKEND:ID and their names, and exit
@@ -111,7 +114,8 @@ _VALUE_OPTIONS = ("-p", "-m", "-c", "-o", "-s", "-d", "-i", "--format", "--repor
 _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
           "--opengl-describe": ("opengl_describe", True), "--no-normalised-defaults": ("normalised_defaults", False),
-          "--multiplane": ("multiplane", True), "--no-cache": (None, None)}
+          "--multiplane": ("multiplane", True), "--no-cache": (None, None),
+          "--gpu-no-software": ("gpu_accept_software", False)}
 # -i Clip@Plane=spec: the short plane names (the kPlanes table of hostDemo's parseInputPlaneArg())
 _PLANES = ("ForwardMotionVector", "BackMotionVector", "StereoDisparityLeft", "StereoDisparityRight")
 _DEPTHS = {"byte": "byte", "short": "short", "float": "float", kOfxBitDepthByte: "byte", kOfxBitDepthShort: "short",
@@ -394,7 +398,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "planes": [], "multiplane": False, "quiet": False, "ofx14": False, "opengl_describe": False, "gpu": "",
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
-         "list_renderers": False, "list_devices": False, "ofx11": False}
+         "list_renderers": False, "list_devices": False, "ofx11": False, "gpu_accept_software": True}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -440,7 +444,7 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --report and --describe can't be used together (--describe creates no instance)")
     if o["opengl_describe"] and not o["describe"]:
         _fail("Error: --opengl-describe needs --describe (to render with OpenGL: --gpu=opengl)")
-    error = specs.gpu_option_error(o["gpu"], o["gpu_renderer"])
+    error = specs.gpu_option_error(o["gpu"], o["gpu_renderer"], accept_software=o["gpu_accept_software"])
     if error:
         _fail(error)
     if o["list_renderers"] or o["list_devices"]:
@@ -533,7 +537,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         try:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu="opengl",
-                           gpu_renderer=o["gpu_renderer"])
+                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -543,14 +547,14 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         if not o["quiet"]:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu=o["gpu"],
-                           gpu_renderer=o["gpu_renderer"])
+                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], allow_unwritten=o["allow_unwritten"],
                      major=o["major"], fmt=o["format"], prefix=o["prefix"], keep_loaded=keep,
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
-                     gpu_renderer=o["gpu_renderer"])
+                     gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1
@@ -569,7 +573,8 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
         return 1
     ip.ensure_host(dirs, profile, keep, o["std_paths"], opengl_render=o["opengl_describe"],
                    normalised_defaults=o["normalised_defaults"], multiplane=o["multiplane"],
-                   components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"])
+                   components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"],
+                   gpu_accept_software=o["gpu_accept_software"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

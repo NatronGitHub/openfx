@@ -21,12 +21,11 @@
     output image.
 
   The device images have the bounds, depth and components of the CPU images, with no conversion,
-  packed (kOfxImagePropRowBytes is the width times the pixel size), in memory of cuMemAlloc. Their
-  rows are bottom up, as in CPU memory: OFX doesn't define the row order of CUDA memory
-  (kOfxImagePropRowBytes may be negative "for CPU images only, not CUDA/Metal/OpenCL Buffers"), so
-  this is this library's choice. The copies are on the session's stream, after the plug-in's
-  work there (or on the legacy default stream without one), and waited for (cuMemcpy2DAsync,
-  cuStreamSynchronize).
+  packed (kOfxImagePropRowBytes is the width times the pixel size), in memory of cuMemAlloc. The
+  rows are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal,
+  OpenCL; kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the
+  plug-in's work there (or on the legacy default stream without one), and waited for
+  (cuMemcpy2DAsync, cuStreamSynchronize).
 
   A host's render with CUDA, one stream per render:
 
@@ -63,10 +62,10 @@ namespace OFX {
       /// The mode of the next render of effect, for a host that can pass its images now in CUDA
       /// memory (hostCUDA: it has a Device that is usable(), and its
       /// kOfxImageEffectPropCudaRenderSupported is "true"): CUDA if the plug-in can too (its
-      /// kOfxImageEffectPropCudaRenderSupported is "true", or "needed", a value of its @propdef in
-      /// ofxGPURender.h); else the CPU if
-      /// ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported alone: "needed" says
-      /// nothing about the CPU here); else None.
+      /// kOfxImageEffectPropCudaRenderSupported is "true", or "needed", which is treated as
+      /// "true"); else the CPU if ImageEffect::canRenderOnCPU()
+      /// (kOfxImageEffectPropCPURenderSupported alone: a plug-in that can't render on the CPU sets
+      /// it to "false"); else None.
       /// After a failed CUDA render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostCUDA);

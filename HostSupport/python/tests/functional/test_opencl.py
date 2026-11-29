@@ -1,5 +1,6 @@
 """ofxh's OpenCL renders (ofxh.init(opencl=True), builds with OFX_HOSTSUPPORT_OPENCL), with GPUGain built
-with its OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER) and an OpenCL device (#370, #371).
+with its OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER) and an OpenCL device (#370, #371), and the devices that aren't
+GPUs refused (init(opencl_accept_software=False), #409).
 
 The tests are marked opencl: CI runs them (-m opencl, OFXH_REQUIRE=1) in the Linux job's PoCL step, which
 has a device and GPUGain's kernels, and deselects them in the other runs. The tests that OpenCL shares with Metal
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import GPU_APIS, OK, gpu_device, gpu_instance, render  # noqa: E402
+from ofxh_helpers import EXPECTED, GPU_APIS, GPUGAIN, OK, SOURCE, gpu_device, gpu_instance, instance, render  # noqa: E402
 from ofxhost.testing import _skip_or_fail  # noqa: E402
 
 pytestmark = pytest.mark.opencl
@@ -66,3 +67,68 @@ def test_gpugain_formats_match_cpu(device, mode, comps, dtype):
             np.testing.assert_array_equal(gpu, cpu)
         else:
             np.testing.assert_allclose(gpu.astype(np.float64), cpu.astype(np.float64), rtol=0, atol=1)
+
+
+# --- the devices that aren't GPUs refused (init(opencl_accept_software=False)) -------------------------------------
+
+
+def test_non_gpu_devices_refused(device, plugin_dir):
+    """opencl_accept_software=False (CL::Hooks::acceptSoftware, a GUI host's choice of GPU rendering): each listed
+    device that isn't a GPU ("gpu" False, e.g. PoCL's CPU device), chosen by opencl_device, gives no device
+    (opencl_device() says it was refused) and the host's OpenCL properties stay "false"; a GPU gives its device.
+    opencl_devices() still lists them all. The option needs opencl=True. (#409)"""
+    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+
+    devices = ofxh.opencl_devices()
+    ofxh.shutdown()  # (the fixture's host: each init() below makes its own)
+    for d in devices:
+        try:
+            ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opencl=True,
+                      opencl_device=(d["platform"], d["device"]), opencl_accept_software=False)
+            made = ofxh.opencl_device()
+            if d["gpu"]:
+                assert "error" not in made and made["gpu"] and made["name"] == d["name"], made
+            else:
+                assert "is not a GPU, refused" in made["error"], made
+                assert ofxh.host().props[OPENCL.support][0] == "false"
+                assert ofxh.host().props[OPENCL.other][0] == "false"
+            assert len(ofxh.opencl_devices()) == len(devices)
+        finally:
+            ofxh.shutdown()
+    with pytest.raises(ValueError, match="opencl_accept_software needs opencl=True"):
+        ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opencl_accept_software=False)
+    assert not ofxh.initialized()
+
+
+def test_non_gpu_devices_refused_renders_on_the_cpu(device, plugin_dir):
+    """opencl_accept_software=False with the default device, with GPUGain unchanged: with a GPU device, its device
+    renders GPUGain with OpenCL Buffers as the CPU does; without one (CI's PoCL), there is no device
+    (opencl_device() says why), the host doesn't say it supports OpenCL, so GPUGain renders on its CPU path, rgb *
+    0.5: nothing a plug-in with a CPU path has to handle (one without, kOfxImageEffectPropCPURenderSupported
+    "false", fails Describe with kOfxStatErrMissingHostFeature). opencl_accept_software's default (True) takes the
+    first GPU, else the first device, as before. (#409)"""
+    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+
+    gpus = [d for d in ofxh.opencl_devices() if d["gpu"]]
+    assert device["gpu"] == bool(gpus)  # (the default: the first GPU, else the first device)
+    ofxh.shutdown()
+    try:
+        ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opencl=True, opencl_accept_software=False)
+        made = ofxh.opencl_device()
+        if gpus:
+            assert "error" not in made and made["gpu"], made
+            with gpu_instance(OPENCL, {"Source": SOURCE}) as inst:
+                assert inst.render_mode(opencl=True) == "opencl-buffers"
+                stat, out = render(inst, opencl="buffers")
+                assert stat == ofxh.Stat.OK and inst.opencl_result == "ok"
+                np.testing.assert_allclose(out, EXPECTED, atol=1e-6)
+        else:
+            assert "no GPU device" in made["error"], made
+            assert ofxh.host().props[OPENCL.support][0] == "false"
+            with instance(GPUGAIN, {"Source": SOURCE}) as inst:
+                assert inst.render_mode(opencl=True) == "cpu"
+                stat, out = render(inst)
+                assert stat == ofxh.Stat.OK
+                np.testing.assert_allclose(out, EXPECTED, atol=1e-6)
+    finally:
+        ofxh.shutdown()

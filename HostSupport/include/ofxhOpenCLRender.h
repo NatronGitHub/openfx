@@ -20,12 +20,11 @@
     ("When rendering using OpenCL Images, the cl_mem of the images are retrieved using
     kOfxImageEffectPropOpenCLImage"); the output is copied back to the host's output image.
 
-  The images have the bounds, depth and components of the CPU images, with no conversion. Their
-  rows are bottom up, as in CPU memory: OFX doesn't define the row order of OpenCL buffers and
-  images (kOfxImagePropRowBytes may be negative "for CPU images only, not CUDA/Metal/OpenCL
-  Buffers", and "Row bytes is not supported for OpenCL Images"), so this is this library's
-  choice. Buffers are packed (kOfxImagePropRowBytes is the width times the pixel size); OpenCL
-  Images are 2D images of channel order CL_RGBA, of channel type
+  The images have the bounds, depth and components of the CPU images, with no conversion. The
+  rows are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal,
+  OpenCL, buffers and images; kOfxImagePropRowBytes is positive). Buffers are packed
+  (kOfxImagePropRowBytes is the width times the pixel size); OpenCL Images are 2D images of
+  channel order CL_RGBA, of channel type
   CL_UNORM_INT8, CL_UNORM_INT16, CL_HALF_FLOAT or CL_FLOAT (byte, short, half, float). The OpenCL 1.1
   minimum list of image formats (5.3.2.1) has CL_RGBA with these four types, and CL_BGRA with
   CL_UNORM_INT8 only: CL_RGBA is the one channel order in OFX's RGBA order for every depth. OFX
@@ -72,11 +71,11 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropOpenCLRenderSupported is
       /// "true") and Images (hostImages: likewise with kOfxImageEffectPropOpenCLSupported, and the
       /// device's DeviceInfo::imageSupport). Buffers or Images if the plug-in can too (its property
-      /// is "true"; for Buffers also "needed", a value of its @propdef in ofxGPURender.h), Images only if
+      /// is "true"; for Buffers also "needed", which is treated as "true"), Images only if
       /// the output and the connected inputs are RGBA (the clips' components: the session's
       /// OpenCL Images are CL_RGBA); if both, Images if preferImages ("If both host and plug-in
       /// support both, it is up to the host which it uses"); else the CPU if ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported
-      /// alone: "needed" says nothing about the CPU here); else None.
+      /// alone: a plug-in that can't render on the CPU sets it to "false"); else None.
       /// After a failed OpenCL render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostImages,

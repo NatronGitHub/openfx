@@ -394,7 +394,9 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
         extra_args: hostDemo options. The in-process backend also takes --format ppm|pfm, -o
             PREFIX and --report FILE (it then writes the outputs and the report as hostDemo does,
             relative to the current directory); the subprocess backend refuses them (ValueError):
-            it runs hostDemo with its own.
+            it runs hostDemo with its own. Only the in-process backend takes --gpu-no-software, ofxhost's
+            own (with --gpu=opengl or opencl: no software renderer or OpenCL device that isn't a GPU);
+            the subprocess backend refuses it (ValueError): hostDemo has no such option.
         check: raise HostDemoError on a non-zero exit status.
         backend: "subprocess" (hostDemo) or "inprocess" (ofxhost.inprocess, on the ofxh module; it
             supports only some extra_args); default: "subprocess" if host_binary is given
@@ -418,6 +420,7 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
         return inprocess.render(bundle_paths, plugin_id, context=context, inputs=inputs, params=params, depth=depth,
                                 frames=frames, scale=scale, window=window, query=query, extra_args=extra_args,
                                 check=check, components=components)
+    _refuse_inprocess_only(extra_args)
     own = [a for a in extra_args if a in ("--format", "-o", "--report")]
     if own:
         raise ValueError(f"extra_args {own}: the subprocess backend runs hostDemo with its own --format pfm, -o and "
@@ -517,6 +520,13 @@ def write_json(path, doc) -> None:
         f.write("\n")
 
 
+def _refuse_inprocess_only(extra_args: Sequence[str]) -> None:
+    """ValueError if extra_args has an option of the in-process backend only (for the subprocess backend)."""
+    if "--gpu-no-software" in extra_args:
+        raise ValueError("extra_args --gpu-no-software: ofxhost's own option, hostDemo has none "
+                         "(use backend=\"inprocess\")")
+
+
 def _time_name(t: float) -> str:
     """The time as hostDemo writes it in file names (C++ ostream, precision 12)."""
     return f"{float(t):.12g}"
@@ -536,10 +546,12 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None,
 
     Raises:
         HostDemoError: hostDemo failed (e.g. the plug-in isn't found).
+        ValueError: --gpu-no-software in extra_args, with the subprocess backend (see render()).
     """
     if _backend_for(backend, host_binary) == "inprocess":
         from . import inprocess
         return inprocess.describe(bundle_paths, plugin_id, context=context, extra_args=extra_args)
+    _refuse_inprocess_only(extra_args)
     host = find_hostdemo(host_binary)
     env = _env(bundle_paths)
     with tempfile.TemporaryDirectory(prefix="ofxhost-") as tmp:

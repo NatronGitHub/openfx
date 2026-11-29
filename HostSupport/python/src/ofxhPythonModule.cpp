@@ -939,7 +939,7 @@ static nb::dict rendererDict(const GL::RendererInfo &info)
 static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnvPath, const std::string &profile,
                  bool keepLoaded, bool normalisedDefaults, bool opengl, nb::object openglBackends, int openglRenderer,
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
-                 const std::string &cudaUUID, bool openglAcceptSoftware)
+                 const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware)
 {
   State &st = state();
   if (st.initialized) {
@@ -971,6 +971,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
   // (a device choice without its API would be ignored, as opengl_renderer's: refused)
   if (!opencl && !openclDevice.is_none()) {
     raiseError(PyExc_ValueError, "ofxh.init(): opencl_device needs opencl=True");
+  }
+  if (!opencl && !openclAcceptSoftware) {
+    raiseError(PyExc_ValueError, "ofxh.init(): opencl_accept_software needs opencl=True");
   }
 #ifndef OFXH_METAL
   if (metal) {
@@ -1065,13 +1068,16 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     // before the scan: without a device, the host doesn't say it supports OpenCL
     PyHost *h = st.host.get();
     withoutGil([&] {
-      h->_clDevice = CL::createDevice(CL::Hooks(), clPlatform, clDevice, &h->_clError);
+      CL::Hooks hooks;
+      hooks.acceptSoftware = openclAcceptSoftware;
+      h->_clDevice = CL::createDevice(hooks, clPlatform, clDevice, &h->_clError);
       return 0;
     });
   }
 #else
   (void)clPlatform;
   (void)clDevice;
+  (void)openclAcceptSoftware;
 #endif
 #ifdef OFXH_METAL
   if (metal) {
@@ -2458,6 +2464,7 @@ static void bindFunctions(nb::module_ &m)
         "opengl"_a = false, "opengl_backends"_a.none() = nb::none(), "opengl_renderer"_a = -1,
         "opencl"_a = false, "opencl_device"_a.none() = nb::none(), "metal"_a = false, "metal_device"_a = -1,
         "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "", "opengl_accept_software"_a = true,
+        "opencl_accept_software"_a = true,
         "Initialize HostSupport with this host (an ofxh.Host), and scan the plug-ins of plugin_dirs, of\n"
         "OFX_PLUGIN_PATH if use_env_path, and of the standard locations if use_std_paths. One host per\n"
         "process: RuntimeError if one is initialized; call shutdown() before another init(). If it raises,\n"
@@ -2496,7 +2503,13 @@ static void bindFunctions(nb::module_ &m)
         "(Buffers) is \"true\", and kOfxImageEffectPropOpenCLSupported (Images) too if the device has\n"
         "images, the host provides the OpenCL program suite (OfxOpenCLProgramSuiteV1, built for the\n"
         "context of the render's queue), and the actions may take opencl=\"buffers\" or \"images\". See\n"
-        "opencl_device().\n"
+        "opencl_device(). opencl_accept_software: False refuses the devices that aren't GPUs (CPU, accelerator\n"
+        "or custom devices: \"gpu\" False in opencl_devices(), e.g. PoCL's CPU device; CL::Hooks::acceptSoftware),\n"
+        "as opengl_accept_software: by default the first GPU, without one no device (opencl_device() says\n"
+        "why), so the host's OpenCL properties stay \"false\": a plug-in with a CPU path renders on the CPU,\n"
+        "and one that needs OpenCL (kOfxImageEffectPropCPURenderSupported \"false\") fails kOfxActionDescribe\n"
+        "with kOfxStatErrMissingHostFeature (ofxGPURender.h); an opencl_device that isn't a GPU gives no\n"
+        "device either. Metal and CUDA devices are GPUs: no such option.\n"
         "metal: likewise with a Metal device (openfx::HostSupportMetal, macOS builds with OFX_HOSTSUPPORT_METAL),\n"
         "metal_device, an index of metal_devices(), or by default (-1) the system default device; if it is made,\n"
         "the host's kOfxImageEffectPropMetalRenderSupported (buffers) and kOfxImageEffectPropMetalTextureSupported\n"
@@ -2508,8 +2521,8 @@ static void bindFunctions(nb::module_ &m)
         "device; if it is made, the host's kOfxImageEffectPropCudaRenderSupported and\n"
         "kOfxImageEffectPropCudaStreamSupported are \"true\", and the actions may take cuda=True. See\n"
         "cuda_device().\n"
-        "opencl_device, metal_device, and cuda_device or cuda_uuid need opencl=True, metal=True and cuda=True:\n"
-        "ValueError otherwise.");
+        "opencl_device and opencl_accept_software, metal_device, and cuda_device or cuda_uuid need opencl=True,\n"
+        "metal=True and cuda=True: ValueError otherwise.");
 
   m.def("opengl_renderers", [](nb::object backends) {
     nb::list r;

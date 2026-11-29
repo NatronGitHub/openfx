@@ -183,6 +183,33 @@ namespace OFX {
           return true;
         }
 
+        DeviceChoice chooseDevice(const std::vector<DeviceInfo> &devices, int platform, int device,
+                                  bool acceptSoftware)
+        {
+          const std::size_t none = devices.size();
+          const bool byDefault = platform < 0 && device < 0;
+          for (std::size_t i = 0; i < devices.size(); ++i) {
+            const DeviceInfo &d = devices[i];
+            if (byDefault ? d.gpu : (d.platform == platform && d.device == device)) {
+              if (d.gpu || acceptSoftware) {
+                return { i, false, "" };
+              }
+              return { none, true, d.name + " (platform " + std::to_string(platform) + ", device " +
+                                     std::to_string(device) + ") is not a GPU, refused (Hooks::acceptSoftware false)" };
+            }
+          }
+          if (byDefault && !devices.empty()) {
+            if (acceptSoftware) {
+              return { 0, false, "" };  // (no GPU: the first device)
+            }
+            return { none, true,
+                     "no GPU device, and the devices that aren't GPUs are refused (Hooks::acceptSoftware false)" };
+          }
+          return { none, false, byDefault ? std::string("no OpenCL device")
+                                          : "no OpenCL device " + std::to_string(device) + " on platform " +
+                                              std::to_string(platform) };
+        }
+
       } // Detail
 
       using namespace Detail;
@@ -211,21 +238,17 @@ namespace OFX {
         std::vector<DeviceInfo> infos;
         std::vector<cl_platform_id> platforms;
         std::vector<cl_device_id> devices;
-        bool noCL = true;  ///< no OpenCL library, or no device
+        LogLevel level = LogLevel::Info;  // (no OpenCL library, or no device)
         if (cl && enumerate(hooks, *cl, infos, platforms, devices, why)) {
-          noCL = false;
-          // the device asked for; by default the first GPU, else the first device
-          size_t chosen = infos.size();
-          for (size_t i = 0; i < infos.size() && chosen == infos.size(); ++i) {
-            if (platform < 0 && device < 0 ? infos[i].gpu : (infos[i].platform == platform && infos[i].device == device)) {
-              chosen = i;
-            }
-          }
-          if (chosen == infos.size() && platform < 0 && device < 0) {
-            chosen = 0;
-          }
+          level = LogLevel::Error;
+          // the device asked for; by default the first GPU, else (if hooks.acceptSoftware) the first device
+          const DeviceChoice choice = chooseDevice(infos, platform, device, hooks.acceptSoftware);
+          const std::size_t chosen = choice.index;
           if (chosen == infos.size()) {
-            why = "no OpenCL device " + std::to_string(device) + " on platform " + std::to_string(platform);
+            why = choice.why;
+            if (choice.refused) {
+              level = LogLevel::Warning;  // (refused: as the OpenGL component's software renderers)
+            }
           } else {
             const cl_context_properties props[] = {
               kCLContextPlatform,
@@ -248,7 +271,7 @@ namespace OFX {
         if (!result && hooks.log) {
           // no OpenCL or no device is the normal case on many machines: Info (as CUDA); a device
           // that exists and fails: Error
-          hooks.log(noCL ? LogLevel::Info : LogLevel::Error, "OpenCL: " + why);
+          hooks.log(level, "OpenCL: " + why);
         }
         if (error) {
           *error = result ? std::string() : why;

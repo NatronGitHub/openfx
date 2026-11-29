@@ -533,7 +533,9 @@ describe(OfxImageEffectHandle  effect)
   gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedContexts, 1, kOfxImageEffectContextGeneral);
 
   // We support CUDA render, and render on the CPU otherwise: "true" (ofxGPURender.h: "the host or
-  // plug-in can support CUDA render"; "needed" would say that it can't render without CUDA).
+  // plug-in can support CUDA render"; a plug-in that can't render on the CPU also sets
+  // kOfxImageEffectPropCPURenderSupported to "false"; "needed", an OpenGL-era value, is treated as
+  // "true").
   // And CUDA streams ("the host or plug-in can support CUDA streams"): the host may then give its
   // stream in kOfxImageEffectPropCudaStream.
   // An OFX 1.4 host may not know these properties (kOfxStatErrUnknown): the status is ignored,

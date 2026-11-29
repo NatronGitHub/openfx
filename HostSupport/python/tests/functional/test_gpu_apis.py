@@ -67,7 +67,8 @@ def test_needed(api):
     """The buffers support property "needed" (a value of upstream main's @propdef of
     kOfxImageEffectPropOpenCLRenderSupported and kOfxImageEffectPropMetalRenderSupported) counts as support, also
     when the other path (OpenCL Images, Metal textures) is preferred but not supported; the CPU fallback is still
-    decided by kOfxImageEffectPropCPURenderSupported alone. (#370, #379)"""
+    decided by kOfxImageEffectPropCPURenderSupported alone: with it "false", still the GPU mode (and None without a
+    device: the C++ render checks). (#370, #379, #376)"""
     with gpu_instance(api, {"Source": SOURCE}) as inst:
         inst.props[api.support] = ["needed"]
         inst.props[api.other] = ["false"]
@@ -75,6 +76,8 @@ def test_needed(api):
         stat, gpu = render(inst, **api.kw())
         assert stat == ofxh.Stat.OK and api.result(inst) == "ok"
         np.testing.assert_allclose(gpu, EXPECTED, atol=1e-6)
+        inst.props[kCPU] = ["false"]
+        assert inst.render_mode(**{api.name: True}) == f"{api.name}-buffers"
 
 
 @pytest.mark.parametrize("api, mode", [
