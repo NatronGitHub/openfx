@@ -15,7 +15,7 @@ function(ofx_host_check name)
 	target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${OFX_HOST_DEMO_DIR}")
 endfunction()
 
-# unit checks of HostSupport on hostDemo's host classes (run by .github/scripts/hostdemo-checks.sh):
+# unit checks of HostSupport on hostDemo's host classes (ctest: cmake/OpenFXTests.cmake):
 # the functional checks and the regression checks, in one program
 ofx_host_check(suiteHandleChecks functional/suiteHandleChecks.cpp regression/suiteHandleRegressions.cpp)
 target_link_libraries(suiteHandleChecks PRIVATE OfxHost)

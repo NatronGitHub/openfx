@@ -174,6 +174,9 @@ jobs:
             -C cmake.define.OFX_EXTENSIONS_RESOLVE=OFF ./HostSupport/python
           (cd /tmp && "$GITHUB_WORKSPACE/venv/bin/python" -c "import ofxh; print(ofxh.__file__, ofxh.build_config)")
       - name: ofxh tests (HostSupport/python/tests) against the installed module
+        # pytest directly, not ctest: the module is pip-installed, outside the CMake test tree (whose
+        # tests set PYTHONPATH to the module of the build tree); the selections are ctest's
+        # py-ofxh-*, py-ofxhost-* and py-plugins-* ones (cmake/OpenFXTests.cmake)
         run: |
           export OFX_TEST_PLUGIN_PATH="$PWD/build/Plugins" \
             OFXHOST_HOSTDEMO="$(find "$PWD/build/HostSupport/examples" -name hostDemo -type f -perm -u+x | head -1)"

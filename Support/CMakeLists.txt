@@ -8,13 +8,12 @@ if(BUILD_EXAMPLE_PLUGINS)
   # self-test of the OpenGL DrawSuite core (include/ofxDrawSuiteOpenGL.h) and of HostSupport's
   # helper (HostSupport/include/ofxhDrawSuiteOpenGL.h, header-only) with a recording fake OpenGL
   # table: no OpenGL header or library, built and run on every platform
-  # (.github/scripts/cmake-build-test.sh runs it)
+  # (ctest: cmake/OpenFXTests.cmake)
   add_executable(drawsuite-opengl-test tests/DrawSuiteOpenGLTest.cpp)
   target_include_directories(drawsuite-opengl-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include"
                              "${CMAKE_CURRENT_SOURCE_DIR}/../HostSupport/include")
   # self-test of Support code that needs no host (the list is at the top of
-  # tests/SupportLibraryTest.cpp). Exits with 0 if all passed (.github/scripts/cmake-build-test.sh
-  # runs it).
+  # tests/SupportLibraryTest.cpp). Exits with 0 if all passed (ctest: cmake/OpenFXTests.cmake).
   # OfxSupport is built without OFX_USE_MULTITHREAD_MUTEX: the test compiles its own
   # Library/ofxsMultiThread.cpp with it, which the linker takes instead of OfxSupport's (a static
   # library), to test OFX::MultiThread::Mutex without the host's mutex functions.
@@ -29,14 +28,14 @@ if(BUILD_EXAMPLE_PLUGINS)
   # plugin-unload-test BINARY...: each plug-in binary is really unloaded by dlclose(), and on
   # macOS has no thread-local variables (Support/tests/regression/PluginUnloadTest.cpp: a regression
   # test of #385, as a whole).
-  # .github/scripts/cmake-build-test.sh runs it on the example plug-ins.
+  # ctest runs it on the example plug-ins (cmake/OpenFXTests.cmake).
   if(NOT WIN32)
     add_executable(plugin-unload-test tests/regression/PluginUnloadTest.cpp)
     target_include_directories(plugin-unload-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
     target_link_libraries(plugin-unload-test PRIVATE ${CMAKE_DL_LIBS})
     # thread-scope-test.ofx (tests/regression/ThreadScopeBundle.cpp): a binary that uses ThreadScope, built
     # and exported as add_ofx_plugin does (hidden visibility, the OFX entry points only), but
-    # not a bundle and not installed: cmake-build-test.sh gives it to plugin-unload-test twice
+    # not a bundle and not installed: ctest's cpp-plugin-unload-test gives it to plugin-unload-test twice
     add_library(thread-scope-test MODULE tests/regression/ThreadScopeBundle.cpp)
     set_target_properties(thread-scope-test PROPERTIES PREFIX "" SUFFIX ".ofx"
                           CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
@@ -59,7 +58,7 @@ if(BUILD_EXAMPLE_PLUGINS)
   # self-test of DrawArgs::getDrawContext() and its OpenGL backend: on macOS in an offscreen CGL
   # context (it links OpenGL for CGL); elsewhere without a context, and without linking OpenGL,
   # to test the run-time loading (not on Windows). It prints the failed checks and exits with 0
-  # if all passed (.github/scripts/cmake-build-test.sh runs it).
+  # if all passed (ctest: cmake/OpenFXTests.cmake).
   if(NOT WIN32)
     add_executable(drawcontext-opengl-test tests/DrawContextOpenGLTest.cpp)
     target_include_directories(drawcontext-opengl-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Library")

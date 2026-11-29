@@ -4,12 +4,16 @@
 # python -m ofxhost.hostdemo, and with the hostdemo-inprocess script (which converts its path for
 # the native python.exe), then the same runs in the batch mode, with a worker killed by the test
 # hook. All must give the same exit status, describe JSON, files and crc32.
-# Run from the repository root, after the CMake build in build/ (build.yml).
+# usage: windows-hostdemo-smoke.sh <CMake build directory>; the outputs are written in the current
+# directory (ctest's script-windows-hostdemo-smoke: cmake/OpenFXTests.cmake).
 set -eo pipefail
-root=$PWD
-hd=$root/$(find build -name hostDemo.exe -type f | head -1)
-export OFX_PLUGIN_PATH="$(cygpath -w "$root/build/Plugins")"
-export PYTHONPATH="$(cygpath -w "$root/build/HostSupport/python")"
+root=$(cd "$(dirname "$0")/../.." && pwd)
+build=$(cd "$1" && pwd)
+work=$PWD
+hd=$(find "$build" -name hostDemo.exe -type f | head -1)
+test -n "$hd" || { echo "hostDemo.exe was not built"; exit 1; }
+export OFX_PLUGIN_PATH="$(cygpath -w "$build/Plugins")"
+export PYTHONPATH="$(cygpath -w "$build/HostSupport/python")"
 args=(--no-std-paths --no-cache --quiet -p net.sf.openfx.invertPlugin -d float --frames 0
       --window 0,0,16,8 -i Source=ramp --format pfm -o out --report r.json)
 for h in hd py sh; do
@@ -23,7 +27,7 @@ for h in hd py sh; do
   "${run[@]}" --no-std-paths --no-cache --quiet -p net.sf.openfx.invertPlugin --describe d.json
   "${run[@]}" "${args[@]}"
   ls out.0*.pfm
-  cd "$root"
+  cd "$work"
 done
 # the batch mode: the same two runs in two workers, then a worker killed by the test hook
 # (the command is crashed, the worker replaced: the next command runs)
@@ -35,7 +39,7 @@ mkdir -p smoke/bt && cd smoke/bt
 st=0
 python -m ofxhost.hostdemo --batch cmds.txt -j 2 --batch-report recs.jsonl || st=$?
 test $st = 1
-cd "$root"
+cd "$work"
 python - <<'PY'
 import glob, json, os
 # the output files, byte for byte (MSYS2 has no cmp without diffutils)

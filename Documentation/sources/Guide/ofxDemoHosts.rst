@@ -467,22 +467,50 @@ the files they read and write, so only run the graphs you trust.
 Running the Tests
 -----------------
 
-With the build above, the tests of both hosts and of the sample plug-ins
-run with pytest. The ``ofxh`` bindings have their own tests, in
-``HostSupport/python/tests``, run separately as CI does:
+With the build above, ctest runs the tests (``cmake/OpenFXTests.cmake``
+registers them): the C++ check programs (``cpp-*``: the Support self-tests,
+``suiteHandleChecks`` and the GPU components' checks), the hostDemo checks
+(``script-hostdemo-checks``), and the pytest suites, one test per directory
+and per GPU selection: ``py-ofxh-*`` for the ``ofxh`` bindings
+(``HostSupport/python/tests``), ``py-ofxhost-*`` for both hosts
+(``HostSupport/examples/python/tests``), ``py-plugins-*`` for the sample
+plug-ins (``Support/Plugins/tests``). pytest runs with the Python of the
+build (``Python_EXECUTABLE``), which needs pytest and NumPy.
+
+.. code-block:: sh
+
+   ctest --test-dir build --output-on-failure        # all the tests
+   ctest --test-dir build -N                         # their names
+   ctest --test-dir build -R '^py-ofxh-functional$' -V    # one test, with its output
+   ctest --test-dir build -L python -LE 'opencl|metal|cuda|glx' --output-on-failure
+
+The labels are the kind of test (``cpp``, ``script``, ``python``), its
+directory (``functional``, ``regression``), and the GPU API or OpenGL
+backend it needs (``opengl``, ``opencl``, ``metal``, ``cuda``, and ``glx``
+for the runs under ``xvfb-run``, on Linux). A test is registered only if
+the build has what it runs (its program, the plug-ins built with its GPU
+API); one that finds no device or OpenGL context skips its checks, unless
+``OFXH_REQUIRE=1`` (and ``OFXH_REQUIRE_OPENGL=1`` for the pytest OpenGL
+tests), which CI sets: these settings are read from ctest's environment.
+``.github/workflows/build.yml`` shows which labels each CI job runs.
+
+To run pytest by hand, for example on one file or with ``-k``,
+``ctest --test-dir build -N -V -R <name>`` prints a test's command, its
+working directory (the source tree, for pytest) and its environment, the
+paths of the build tree:
 
 .. code-block:: sh
 
    OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python \
    OFXHOST_HOSTDEMO=build/HostSupport/examples/hostDemo \
-       python3 -m pytest -q -rs HostSupport/examples/python/tests Support/Plugins/tests
-   PYTHONPATH=build/HostSupport/python python3 -m pytest -q -rs HostSupport/python/tests
+       python3 -m pytest -q -rs HostSupport/examples/python/tests/functional/test_cli.py
 
 Each of the three test directories has a ``functional/`` subdirectory,
 for the contracts (the OFX specification, the APIs, hostDemo's command
 line and report), and a ``regression/`` one, for the past bugs, each
 test naming its issue or pull request; the shared fixtures and helpers
-are at the top of the directory.
+are at the top of the directory. ctest runs these two subdirectories
+only: a test file put directly in a ``tests/`` directory isn't run.
 
 The README's
 `Tests <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#tests>`__

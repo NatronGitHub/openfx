@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build everything with the Makefiles (what the consumers use) and check that
 # the sample plug-ins load (cacheDemo). Used by the weekly Makefile jobs (extended.yml); the
-# per-PR jobs use cmake-build-test.sh.
+# per-PR jobs use cmake-build-test.sh. The Makefiles have no ctest: the checks run from here.
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -18,4 +18,9 @@ dirs=$(find "$PWD/Support/Plugins" "$PWD/Support/PropTester" -maxdepth 2 -type d
 bin=$(echo "$PWD"/HostSupport/examples/*-release)
 root=$PWD
 cd "$bin"
+# HostSupport's unit checks (suiteHandleChecks, built next to hostDemo; the CMake build's ctest test
+# cpp-suiteHandleChecks): the checks on an effect instance need the Invert plug-in; a failed
+# regression check prints "suiteHandleChecks: regression: ..."
+OFXH_REQUIRE=1 OFX_PLUGIN_PATH="$dirs" ./suiteHandleChecks > suitehandlechecks.log 2>&1 || { cat suitehandlechecks.log; exit 1; }
+tail -3 suitehandlechecks.log
 "$root/.github/scripts/hostdemo-checks.sh" "$bin" "$dirs"

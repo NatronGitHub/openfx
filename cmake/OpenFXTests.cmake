@@ -1,0 +1,181 @@
+# The tests of openfx, for ctest (included by the top-level CMakeLists.txt, in a top-level build with
+# the example plug-ins, which every test loads or is built with). A test is registered when the
+# build has what it runs: its program, the plug-ins it loads, and for a GPU selection the plug-ins
+# built with that API; a missing device or OpenGL context makes it skip at run time (or fail with
+# OFXH_REQUIRE=1).
+#
+# Names: cpp-<check program>, script-<shell script>, py-<suite>-<directory or selection>, where the
+# suites are ofxh (HostSupport/python/tests), ofxhost (HostSupport/examples/python/tests) and plugins
+# (Support/Plugins/tests). Labels: the kind (cpp, script, python), the directory of the tests
+# (functional, regression; a program or a GPU selection with both has both, or none), and the GPU API
+# or OpenGL backend (opengl, opencl, metal, cuda; glx: under xvfb-run, Linux).
+#   ctest --test-dir build -L python -LE 'opencl|metal|cuda|glx'   (what CI runs is in build.yml)
+#
+# Environment: ENVIRONMENT has this build tree's paths, and the settings that CI always gives that
+# test. OFXH_REQUIRE, OFXH_REQUIRE_OPENGL, OFXH_REQUIRE_CUDA, PYTEST_ADDOPTS... come from the
+# caller's environment (build.yml sets them for CI). ctest -N -V -R <name> prints a test's command,
+# working directory and environment, e.g. to run pytest by hand.
+
+set(_ofx_plugins "${OFX_PLUGIN_BUILD_DIR}")
+file(TO_NATIVE_PATH "${_ofx_plugins}" _ofx_plugins_native)
+# the pytest selection of every run that has no GPU API (OpenGL included); the opencl, metal and cuda
+# ones are run apart, where the build and the machine have them
+set(_ofx_cpu_marker "not opencl and not metal and not cuda")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # the GLX runs, on an X server of their own (Xvfb)
+  find_program(OFX_XVFB_RUN xvfb-run DOC "xvfb-run, for the GLX tests (Linux)")
+endif()
+
+# _ofx_test(NAME LABELS ... COMMAND ... [ENVIRONMENT ...] [WORKING_DIRECTORY dir] [FAIL_REGULAR_EXPRESSION re])
+# (the default working directory is the build tree)
+function(_ofx_test name)
+  cmake_parse_arguments(T "" "WORKING_DIRECTORY;FAIL_REGULAR_EXPRESSION" "LABELS;COMMAND;ENVIRONMENT" ${ARGN})
+  if(NOT T_WORKING_DIRECTORY)
+    set(T_WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+  endif()
+  add_test(NAME ${name} COMMAND ${T_COMMAND} WORKING_DIRECTORY "${T_WORKING_DIRECTORY}")
+  set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}")
+  if(T_ENVIRONMENT)
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "${T_ENVIRONMENT}")
+  endif()
+  if(T_FAIL_REGULAR_EXPRESSION)
+    set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "${T_FAIL_REGULAR_EXPRESSION}")
+  endif()
+endfunction()
+
+# --- C++ check programs ------------------------------------------------------------------------
+# Support/tests: the OpenGL DrawSuite core and HostSupport's helper on a fake OpenGL table
+if(TARGET drawsuite-opengl-test)
+  _ofx_test(cpp-drawsuite-opengl-test LABELS cpp functional COMMAND drawsuite-opengl-test)
+endif()
+# the Support library: the functional tests and the regression tests (they print "FAILED regression:")
+if(TARGET support-library-test)
+  _ofx_test(cpp-support-library-test LABELS cpp functional regression COMMAND support-library-test)
+endif()
+# regression test of #385: every example plug-in binary (in the bundles of the build tree, found when
+# the test runs) is really unloaded by dlclose(), and on macOS has no thread-local variables; then
+# the ThreadScope binaries (Support/tests/regression/plugin-unload-test.sh)
+if(TARGET plugin-unload-test)
+  _ofx_test(cpp-plugin-unload-test LABELS cpp regression
+    COMMAND bash "${PROJECT_SOURCE_DIR}/Support/tests/regression/plugin-unload-test.sh"
+      $<TARGET_FILE:plugin-unload-test> "${_ofx_plugins}"
+      $<TARGET_FILE:thread-scope-test> $<TARGET_FILE:thread-scope-test-default>)
+endif()
+# DrawArgs::getDrawContext() and its OpenGL backend: macOS with an offscreen CGL context, Linux
+# without a context (run-time loading of libGL); it writes ofxPluginLog.txt in the build tree
+if(TARGET drawcontext-opengl-test)
+  _ofx_test(cpp-drawcontext-opengl-test LABELS cpp functional opengl COMMAND drawcontext-opengl-test)
+endif()
+
+# HostSupport/tests. They load the example plug-ins of the build tree.
+if(BUILD_EXAMPLE_PLUGINS)
+  # the param, progress, timeline, interact and draw suites reject NULL and descriptor handles, NULL
+  # names and NULL return pointers; the functional checks and the regression checks (a failed one
+  # prints "suiteHandleChecks: regression: ..."). Always with OFXH_REQUIRE=1: the Invert plug-in
+  # is needed.
+  if(TARGET suiteHandleChecks)
+    _ofx_test(cpp-suiteHandleChecks LABELS cpp functional regression COMMAND suiteHandleChecks
+      ENVIRONMENT "OFXH_REQUIRE=1" "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+  endif()
+  # openfx::HostSupportOpenGL: Linux with EGL, macOS with CGL, Windows with WGL (CI runs it there on
+  # Mesa, outside ctest: build.yml); and Linux with GLX under xvfb-run
+  if(TARGET openglRenderChecks)
+    _ofx_test(cpp-openglRenderChecks LABELS cpp functional opengl COMMAND openglRenderChecks
+      ENVIRONMENT "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+    if(OFX_XVFB_RUN)
+      _ofx_test(cpp-openglRenderChecks-glx LABELS cpp functional opengl glx
+        COMMAND "${OFX_XVFB_RUN}" -a $<TARGET_FILE:openglRenderChecks>
+        ENVIRONMENT "OFXH_OPENGL_BACKENDS=glx" "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+    endif()
+  endif()
+  # openfx::HostSupportOpenCL, with GPUGain's OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER)
+  if(TARGET openclRenderChecks AND OFX_SUPPORTS_OPENCLRENDER)
+    _ofx_test(cpp-openclRenderChecks LABELS cpp functional opencl COMMAND openclRenderChecks
+      ENVIRONMENT "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+  endif()
+  # openfx::HostSupportMetal, with GPUGain's Metal kernel. OBJC_DEBUG_MISSING_POOLS: an object
+  # autoreleased on a thread without a pool, as a host's render thread may be, is a leak; the
+  # component must leave none (build.yml prints their backtraces when this test fails)
+  if(TARGET metalRenderChecks AND OFX_EXAMPLE_GPUGAIN_METAL)
+    _ofx_test(cpp-metalRenderChecks LABELS cpp functional metal COMMAND metalRenderChecks
+      ENVIRONMENT "OBJC_DEBUG_MISSING_POOLS=YES" "OFX_PLUGIN_PATH=${_ofx_plugins_native}"
+      FAIL_REGULAR_EXPRESSION "autoreleased with no pool")
+  endif()
+  # openfx::HostSupportCUDA: on a fake CUDA driver (always), and on a real device if there is one
+  # (OFXH_REQUIRE_CUDA=1 requires one)
+  if(TARGET cudaRenderChecks)
+    _ofx_test(cpp-cudaRenderChecks LABELS cpp functional cuda COMMAND cudaRenderChecks
+      ENVIRONMENT "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+  endif()
+endif()
+
+# --- shell scripts -----------------------------------------------------------------------------
+if(TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
+  if(NOT WIN32)
+    # hostDemo's and cacheDemo's command lines on the example plug-ins (also run by the Makefile build,
+    # make-build-test.sh); the outputs are in <build>/checks
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
+    _ofx_test(script-hostdemo-checks LABELS script functional
+      COMMAND bash "${PROJECT_SOURCE_DIR}/.github/scripts/hostdemo-checks.sh" $<TARGET_FILE_DIR:hostDemo> "${_ofx_plugins}"
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
+  elseif(TARGET ofxh)
+    # Windows (MSYS2's bash): ofxhost.hostdemo against hostDemo.exe; the outputs are in <build>/smoke
+    _ofx_test(script-windows-hostdemo-smoke LABELS script functional
+      COMMAND bash "${PROJECT_SOURCE_DIR}/.github/scripts/windows-hostdemo-smoke.sh" "${CMAKE_BINARY_DIR}")
+  endif()
+endif()
+
+# --- pytest suites -----------------------------------------------------------------------------
+# run from the source tree, with the Python of the ofxh module (which needs pytest and NumPy)
+if(TARGET ofxh AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
+  # _ofx_pytest(NAME LABELS ... ENVIRONMENT ... ARGS <pytest arguments> [XVFB])
+  function(_ofx_pytest name)
+    cmake_parse_arguments(T "XVFB" "" "LABELS;ENVIRONMENT;ARGS" ${ARGN})
+    set(launcher "")
+    if(T_XVFB)
+      set(launcher "${OFX_XVFB_RUN}" -a)
+    endif()
+    _ofx_test(${name} LABELS python ${T_LABELS} ENVIRONMENT ${T_ENVIRONMENT}
+      COMMAND ${launcher} "${OFX_PYTHON_EXECUTABLE}" -m pytest ${T_ARGS}
+      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+  endfunction()
+  # the ofxh tests find the plug-ins and hostDemo from the module's build tree
+  set(_ofxh_env "PYTHONPATH=$<TARGET_FILE_DIR:ofxh>")
+  set(_ofxhost_env "${_ofxh_env}" "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}" "OFXHOST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  set(_cli HostSupport/examples/python/tests/functional/test_hostdemo_cli.py)
+  foreach(dir functional regression)
+    _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
+    # (each render test runs with hostDemo and in-process on the ofxh module)
+    _ofx_pytest(py-ofxhost-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/python/tests/${dir})
+    _ofx_pytest(py-plugins-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
+      ARGS -m "${_ofx_cpu_marker}" Support/Plugins/tests/${dir})
+  endforeach()
+  # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
+  # and hostDemo --gpu=<api> against the in-process backend (test_hostdemo_cli.py)
+  set(_gpu_apis "")
+  if(OFX_HOSTSUPPORT_OPENCL AND OFX_SUPPORTS_OPENCLRENDER)
+    list(APPEND _gpu_apis opencl)
+  endif()
+  if(OFX_HOSTSUPPORT_METAL AND OFX_EXAMPLE_GPUGAIN_METAL)
+    list(APPEND _gpu_apis metal)
+  endif()
+  if(OFX_HOSTSUPPORT_CUDA AND OFX_SUPPORTS_CUDARENDER)
+    list(APPEND _gpu_apis cuda)
+  endif()
+  foreach(api ${_gpu_apis})
+    _ofx_pytest(py-ofxh-${api} LABELS ${api} ENVIRONMENT ${_ofxh_env} ARGS -m ${api} HostSupport/python/tests)
+    _ofx_pytest(py-ofxhost-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
+      ARGS -m ${api} ${_cli})
+  endforeach()
+  # the OpenGL tests with GLX (Xvfb): ofxh's renderers of OFXH_OPENGL_BACKENDS, and hostDemo
+  # --gpu-renderers (which lists GLX after EGL there)
+  if(OFX_HOSTSUPPORT_OPENGL AND OFX_XVFB_RUN)
+    _ofx_pytest(py-ofxh-opengl-glx XVFB LABELS functional opengl glx
+      ENVIRONMENT "OFXH_OPENGL_BACKENDS=glx" ${_ofxh_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/functional/test_opengl.py)
+    _ofx_pytest(py-ofxhost-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_ofxhost_env}
+      ARGS -m "${_ofx_cpu_marker}" ${_cli} -k gpu)
+  endif()
+endif()

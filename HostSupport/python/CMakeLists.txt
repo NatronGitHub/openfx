@@ -42,6 +42,10 @@ if(OFX_SUPPORTS_MULTITHREAD OR OFX_SUPPORTS_DIALOG)
 endif()
 
 find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
+if(NOT _ofxh_standalone)
+  # the interpreter of the pytest tests (cmake/OpenFXTests.cmake)
+  set(OFX_PYTHON_EXECUTABLE "${Python_EXECUTABLE}" PARENT_SCOPE)
+endif()
 if(NOT nanobind_DIR)
   execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
                   OUTPUT_VARIABLE _ofx_nanobind_dir OUTPUT_STRIP_TRAILING_WHITESPACE

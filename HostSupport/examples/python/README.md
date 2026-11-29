@@ -747,10 +747,15 @@ changing a header. CI fails if it is out of date, and `scripts/check-props.py` f
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
-    -DOFX_PYTHON_BINDINGS=ON && cmake --build build -j4      # (or the Makefiles: no ofxh module)
+    -DOFX_PYTHON_BINDINGS=ON && cmake --build build -j4
+ctest --test-dir build -R '^py-(ofxhost|plugins)-' --output-on-failure   # these tests (ctest -N lists them all)
+ctest --test-dir build -N -V -R '^py-ofxhost-functional$'   # its command and environment, to run pytest by hand:
 OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python OFXHOST_HOSTDEMO=build/HostSupport/examples/hostDemo \
     python3 -m pytest -q -rs -p no:cacheprovider HostSupport/examples/python/tests Support/Plugins/tests
 ```
+
+(The Makefiles build no ofxh module and register no ctest test.)
+The ctest tests and their labels are described in the Guide's "Running the Tests" (`Documentation/sources/Guide/ofxDemoHosts.rst`).
 
 Support/Plugins/tests has tests of the sample plug-ins, meant as templates for plug-in repos (see
 its README.md). Both directories run on the two backends (without the ofxh module, the in-process

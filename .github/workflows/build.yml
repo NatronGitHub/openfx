@@ -10,6 +10,8 @@ name: Build
 #   - Windows: MSYS2 UCRT64 with the extensions on, the plug-in and host projects, the ofxh module
 #     (imported, and windows-hostdemo-smoke.sh against hostDemo), the Support self-tests and
 #     suiteHandleChecks
+# The tests run through ctest (cmake/OpenFXTests.cmake), each step selecting its labels; only
+# Windows' openglRenderChecks on Mesa runs outside ctest (its step says why).
 # The other variants (the Makefiles, C++20/23, MSVC, debug builds) are in extended.yml, which runs
 # weekly and on demand.
 #
@@ -199,23 +201,19 @@ jobs:
           # views per frame), the install and the plug-in and host projects.
           # Then the Python tests: the ofxh module's, and the ofxhost and sample plug-in tests on both
           # backends (two views per frame with Nuke or Vegas), so that the code for the extensions
-          # compiles and runs
+          # compiles and runs; and the glx label, on an X server of their own (xvfb-run; Mesa
+          # llvmpipe): openglRenderChecks, ofxh's renderers of OFXH_OPENGL_BACKENDS (test_opengl.py),
+          # and hostDemo's --gpu tests (test_hostdemo_cli.py -k gpu: --gpu-renderers lists GLX after
+          # EGL there)
           set -eo pipefail
           .github/scripts/cmake-build-test.sh
-          # the GLX backend, on an X server of its own (Xvfb, Mesa llvmpipe)
-          OFXH_OPENGL_BACKENDS=glx OFX_PLUGIN_PATH="$PWD/build-ci-natron/Plugins" \
-            xvfb-run -a build-ci-natron/HostSupport/tests/openglRenderChecks
-          PYTHONPATH="$PWD/build-ci-natron/HostSupport/python" python -m pytest -m "not opencl and not metal and not cuda" HostSupport/python/tests
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci-natron/Plugins" PYTHONPATH="$PWD/build-ci-natron/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci-natron/HostSupport/examples/hostDemo" \
-            python -m pytest -m "not opencl and not metal and not cuda" HostSupport/examples/python/tests Support/Plugins/tests
-          # the GPU tests of ofxh and of the command lines with GLX too (Xvfb, Mesa llvmpipe): ofxh's
-          # renderers of OFXH_OPENGL_BACKENDS, and --gpu-renderers (which lists GLX after EGL there)
-          OFXH_OPENGL_BACKENDS=glx PYTHONPATH="$PWD/build-ci-natron/HostSupport/python" \
-            xvfb-run -a python -m pytest -m "not opencl and not metal and not cuda" HostSupport/python/tests/functional/test_opengl.py
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci-natron/Plugins" PYTHONPATH="$PWD/build-ci-natron/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci-natron/HostSupport/examples/hostDemo" \
-            xvfb-run -a python -m pytest -m "not opencl and not metal and not cuda" HostSupport/examples/python/tests/functional/test_hostdemo_cli.py -k gpu
+          # (glx in a ctest run of its own: the GLX tests are registered only if configure found
+          # xvfb-run, and --no-tests=error then fails this run instead of letting the step pass
+          # without them; both runs' statuses are kept, so one failure doesn't hide the other)
+          st=0
+          ctest --test-dir build-ci-natron -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' || st=$?
+          ctest --test-dir build-ci-natron -V --no-tests=error -L glx || st=$?
+          exit $st
       - name: openfx::HostSupportOpenCL on PoCL (openclRenderChecks and the opencl Python tests, OFXH_REQUIRE=1)
         run: |
           # GPUGain with its OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER, linked to libOpenCL: a
@@ -230,26 +228,14 @@ jobs:
             -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE="$pythonLocation/bin/python" > /dev/null
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
             openclRenderChecks hostDemo ofxh
-          OFX_PLUGIN_PATH="$PWD/build-ci-opencl/Plugins" build-ci-opencl/HostSupport/tests/openclRenderChecks
-          # the Python host on PoCL (the tests marked opencl, which the other runs deselect): the ofxh
-          # module's OpenCL renders, and hostDemo --gpu=opencl against the in-process backend
-          PYTHONPATH="$PWD/build-ci-opencl/HostSupport/python" python -m pytest -m opencl HostSupport/python/tests
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci-opencl/Plugins" PYTHONPATH="$PWD/build-ci-opencl/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci-opencl/HostSupport/examples/hostDemo" \
-            python -m pytest -m opencl HostSupport/examples/python/tests/functional/test_hostdemo_cli.py
-      - name: Python wrapper and sample plug-in tests (ofxhost, on both backends)
+          # the opencl label: openclRenderChecks, and the Python host on PoCL (the tests marked opencl,
+          # which the other runs deselect): the ofxh module's OpenCL renders, and hostDemo --gpu=opencl
+          # against the in-process backend
+          ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl
+      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
         if: success() || failure()
-        run: |
-          # each render test runs with hostDemo and in-process on the ofxh module
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci/Plugins" PYTHONPATH="$PWD/build-ci/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci/HostSupport/examples/hostDemo" \
-            python -m pytest -m "not opencl and not metal and not cuda" HostSupport/examples/python/tests Support/Plugins/tests
-      - name: HostSupport Python bindings tests (ofxh, HostSupport/python/tests)
-        if: success() || failure()
-        run: |
-          export PYTHONPATH="$PWD/build-ci/HostSupport/python"
-          python -c "import ofxh; print(ofxh.__file__)"
-          python -m pytest -m "not opencl and not metal and not cuda" HostSupport/python/tests
+        # the python label of build-ci, without the GPU APIs and GLX (the other steps' labels)
+        run: ctest --test-dir build-ci -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx'
 
   macos:
     name: macOS 15 arm64 (CMake, Xcode clang, MacPorts)
@@ -296,36 +282,23 @@ jobs:
           # renders, the ofxh module's Metal renders, and hostDemo --gpu=metal against the in-process
           # backend (the tests marked metal, which the other runs deselect)
           set -eo pipefail
-          # (OBJC_DEBUG_MISSING_POOLS: an object autoreleased on a thread without a pool, as a host's
-          # render thread may be, is a leak; the component must leave none)
-          OBJC_DEBUG_MISSING_POOLS=YES OFX_PLUGIN_PATH="$PWD/build-ci/Plugins" \
-            build-ci/HostSupport/tests/metalRenderChecks 2> metalrenderchecks.err || { cat metalrenderchecks.err; exit 1; }
-          cat metalrenderchecks.err
-          if grep -q "autoreleased with no pool" metalrenderchecks.err; then
+          # (cpp-metalRenderChecks runs with OBJC_DEBUG_MISSING_POOLS=YES, and fails if an object was
+          # autoreleased on a thread without a pool, as a host's render thread may be: a leak)
+          ctest --test-dir build-ci -V --no-tests=error -L metal && exit 0
+          if grep -q "autoreleased with no pool" build-ci/Testing/Temporary/LastTest.log; then
             echo "::error::metalRenderChecks: objects autoreleased with no pool in place"
             # where: their backtraces (lldb on objc_autoreleaseNoPool)
             OBJC_DEBUG_MISSING_POOLS=YES OFX_PLUGIN_PATH="$PWD/build-ci/Plugins" lldb --batch \
               -o "breakpoint set -n objc_autoreleaseNoPool" -o "breakpoint command add -o 'bt 16' -o continue 1" \
               -o run -- build-ci/HostSupport/tests/metalRenderChecks > metalrenderchecks-nopool.log 2>&1 || true
             grep -A17 "stop reason = breakpoint" metalrenderchecks-nopool.log || tail -50 metalrenderchecks-nopool.log
-            exit 1
           fi
-          PYTHONPATH="$PWD/build-ci/HostSupport/python" python3.11 -m pytest -m metal HostSupport/python/tests
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci/Plugins" PYTHONPATH="$PWD/build-ci/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci/HostSupport/examples/hostDemo" \
-            python3.11 -m pytest -m metal HostSupport/examples/python/tests/functional/test_hostdemo_cli.py
-      - name: Python wrapper and sample plug-in tests (ofxhost, on both backends)
+          exit 1
+      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
         if: success() || failure()
-        run: |
-          OFX_TEST_PLUGIN_PATH="$PWD/build-ci/Plugins" PYTHONPATH="$PWD/build-ci/HostSupport/python" \
-            OFXHOST_HOSTDEMO="$PWD/build-ci/HostSupport/examples/hostDemo" \
-            python3.11 -m pytest -m "not opencl and not metal and not cuda" HostSupport/examples/python/tests Support/Plugins/tests
-      - name: HostSupport Python bindings tests (ofxh, HostSupport/python/tests)
-        if: success() || failure()
-        run: |
-          export PYTHONPATH="$PWD/build-ci/HostSupport/python"
-          python3.11 -c "import ofxh; print(ofxh.__file__)"
-          python3.11 -m pytest -m "not opencl and not metal and not cuda" HostSupport/python/tests
+        # the python label of build-ci, without the GPU APIs (opencl: macOS builds the OpenCL examples,
+        # but CI runs them on PoCL, in the Linux job; metal: the step above)
+        run: ctest --test-dir build-ci -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx'
 
   windows:
     name: Windows (MSYS2 UCRT64, CMake)
@@ -384,19 +357,20 @@ jobs:
           # (Windows paths: PYTHONPATH is read by the native python.exe)
           PYTHONPATH="$(cygpath -w "$PWD/build/HostSupport/python");$(cygpath -w "$PWD/HostSupport/examples/python")" \
             python -c "import ofxh, ofxhost.inprocess, ofxhost.graphhost, ofxhost.cli; print(ofxh.__file__, ofxh.build_config)"
-      - name: Smoke run of hostDemo's command line in-process (ofxhost.hostdemo), against hostDemo
-        run: .github/scripts/windows-hostdemo-smoke.sh
-      - name: Self-tests of the OpenGL DrawSuite core (a fake OpenGL table, __stdcall on Windows) and of the Support library
+      - name: Tests (ctest; all but openglRenderChecks, the next step)
         run: |
           set -eo pipefail
-          dst=$(find build -name drawsuite-opengl-test.exe -type f | head -1)
-          test -n "$dst" || { echo "drawsuite-opengl-test was not built"; exit 1; }
-          "$dst"
-          # (extensions on: with the native overlay decoding)
-          slt=$(find build -name support-library-test.exe -type f | head -1)
-          test -n "$slt" || { echo "support-library-test was not built"; exit 1; }
-          "$slt"
+          # the cpp and script labels: the Support self-tests (the DrawSuite core on a fake OpenGL
+          # table, __stdcall on Windows; the Support library with the native overlay decoding),
+          # suiteHandleChecks with the Windows plug-in search path (also the Windows-only
+          # getStdOFXPluginPath() and setPluginHostPath(), #324), cudaRenderChecks on its fake CUDA
+          # driver (nvcuda.dll, __stdcall: the loader, the devices and streams, the copies, and GPUGain's
+          # renders with the checks' "kernel"; the runner has no CUDA device: the checks on one are
+          # skipped), and windows-hostdemo-smoke.sh (hostDemo's command line in-process,
+          # ofxhost.hostdemo, against hostDemo.exe). The python label isn't run: MSYS2 has no pytest here
+          ctest --test-dir build -V --no-tests=error -L 'cpp|script' -E '^cpp-openglRenderChecks$'
       - name: openfx::HostSupportOpenGL with WGL on Mesa llvmpipe (openglRenderChecks, OFXH_REQUIRE=1)
+        # (not through ctest: the program runs from a copy in Mesa's folder, which is this runner's)
         run: |
           set -eo pipefail
           grc=$(find build -name openglRenderChecks.exe -type f | head -1)
@@ -408,24 +382,6 @@ jobs:
           mesa="$(cygpath -u "$RUNNER_TEMP")/mesa"
           cp "$grc" "$mesa/"
           GALLIUM_DRIVER=llvmpipe OFX_PLUGIN_PATH="$(cygpath -w "$PWD/build/Plugins")" "$mesa/openglRenderChecks.exe"
-      - name: openfx::HostSupportCUDA on its fake CUDA driver (cudaRenderChecks; nvcuda.dll, __stdcall)
-        run: |
-          set -eo pipefail
-          # the loader, the devices and streams, the copies, and GPUGain's renders with the checks'
-          # "kernel", on a fake driver (the runner has no CUDA device: the checks on one are skipped)
-          crc=$(find build -name cudaRenderChecks.exe -type f | head -1)
-          test -n "$crc" || { echo "cudaRenderChecks was not built"; exit 1; }
-          OFX_PLUGIN_PATH="$(cygpath -w "$PWD/build/Plugins")" "$crc"
-      - name: HostSupport checks (suiteHandleChecks), with the Windows plug-in search path
-        run: |
-          set -eo pipefail
-          # as hostdemo-checks.sh on Linux and macOS, with the extensions on; also the Windows-only
-          # getStdOFXPluginPath() and setPluginHostPath() (#324)
-          shc=$(find build -name suiteHandleChecks.exe -type f | head -1)
-          test -n "$shc" || { echo "suiteHandleChecks was not built"; exit 1; }
-          OFXH_REQUIRE=1 OFX_PLUGIN_PATH="$(cygpath -w "$PWD/build/Plugins")" \
-            "$shc" > suitehandlechecks.log 2>&1 || { cat suitehandlechecks.log; exit 1; }
-          tail -3 suitehandlechecks.log
       - name: Install
         run: |
           set -eo pipefail
