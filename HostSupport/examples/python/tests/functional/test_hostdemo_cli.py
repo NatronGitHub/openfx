@@ -584,6 +584,20 @@ def test_gpu_devices(tmp_path, hosts, sample_plugins):
         assert r.stdout.splitlines() == [x for x in sections["OpenGL renderers:"] if x != "  (none)"]
 
 
+@pytest.mark.parametrize("args", [["-i", "Source@BackMotionVector=ramp"], ["--ofx14", "--gpu=opencl"],
+                                  ["--ofx14", "--gpu=metal"], ["--ofx14", "--gpu=cuda"], ["--ofx11"],
+                                  ["--ofx11", "--ofx14"]],
+                         ids=["plane-without-multiplane", "ofx14-opencl", "ofx14-metal", "ofx14-cuda", "ofx11",
+                              "ofx11-ofx14"])
+def test_gpu_devices_before_conflicts(tmp_path, hosts, sample_plugins, args):
+    """--gpu-devices lists and exits 0 in both before the conflicts of the other options and the builds of the
+    APIs but OpenGL's are checked, as hostDemo does (a plane without --multiplane, an OFX 1.5 GPU API with
+    --ofx14, an API the build doesn't have, --ofx11, which the Python host refuses otherwise); the Python host
+    refused them first (week review #395)."""
+    s, _, _, _ = _compare(tmp_path, hosts, sample_plugins, ["--gpu-devices", *args], report=False)
+    assert s.returncode == 0, s.stderr
+
+
 # --- --gpu=opencl, --gpu=metal, --gpu=cuda -----------------------------------------------------
 
 # what differs between the APIs: the report's render flag, the describe JSON's flag of GPUGain's support, the

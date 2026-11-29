@@ -240,6 +240,18 @@ def test_gpu_end_sequence_after_the_api_failed(monkeypatch, api, mode, option):
     assert inst.sent == [("begin", option), ("end", {})]
 
 
+@pytest.mark.parametrize("gpu", ["cpu", "vulkan"])
+def test_gpu_job_without_an_api(sample_plugins, tmp_cwd, gpu):
+    """A Job whose gpu isn't one of the four APIs ("cpu": hostDemo's --gpu=cpu, or any other value) renders on
+    the CPU, with status 0 and no GPU flag in the report, as before the de-duplication of #398, which looked up
+    an ofxh.cpu_device() (AttributeError) and gave render_mode() a cpu= argument (TypeError) (week review
+    #395)."""
+    job = inprocess.Job(INVERT, kOfxImageEffectContextFilter, [], [], "float", [0.], gpu=gpu)
+    ret, report, outputs = inprocess.run_job(tuple(str(p) for p in sample_plugins), job)
+    assert ret == 0 and list(outputs) == views().keys(0.), report
+    assert all(not {"openGL", "openCL", "metal", "cuda"} & set(r["render"]) for r in report["renders"])
+
+
 @pytest.mark.parametrize("gpu", ["opengl", "opencl", "metal", "cuda"])
 def test_gpu_extra_args(both, gpu):
     """README.md's extra_args=["--gpu=opengl"], ["--gpu=opencl"]... render GPUGain as hostDemo does on both

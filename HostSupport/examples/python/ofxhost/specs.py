@@ -29,7 +29,8 @@ from .rects import INT_MAX, INT_MIN, MAX_IMAGE_PIXELS
 __all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "HOST_COMPONENTS", "INPUT_FORMS", "SCALE_EXPECTED",
            "WINDOW_EXPECTED", "not_found", "valid_scale", "valid_window", "frame_named_twice", "Spec", "SpecError",
            "parse_double", "parse_int", "parse_bool", "parse_n", "parse_host_components", "parse_spec", "array_spec",
-           "input_spec", "resolve_spec", "read_file", "pattern", "from_components"]
+           "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
+           "parse_gpu_renderer", "gpu_renderer_error"]
 
 CLIP_LENGTH = 1.0  # (hostDemo's OFXHOSTDEMOCLIPLENGTH: the default input is black at t=0, white at t=1)
 _MAX_FLOAT32 = 3.4028234663852886e38
