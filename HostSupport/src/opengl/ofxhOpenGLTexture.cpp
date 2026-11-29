@@ -259,7 +259,7 @@ namespace OFX {
         if (image.components != _components) {
           throw std::runtime_error("OpenGL: upload of an image with other components than the texture's");
         }
-        const OfxRectI r = intersect(image.bounds, _bounds);
+        const OfxRectI r = GPU::intersect(image.bounds, _bounds);
         if (r.x1 == r.x2 || !image.data) {
           return;
         }
@@ -297,7 +297,7 @@ namespace OFX {
         if (image.components != _components) {
           throw std::runtime_error("OpenGL: readback to an image with other components than the texture's");
         }
-        const OfxRectI r = intersect(image.bounds, _bounds);
+        const OfxRectI r = GPU::intersect(image.bounds, _bounds);
         if (r.x1 == r.x2 || !image.data) {
           return;
         }

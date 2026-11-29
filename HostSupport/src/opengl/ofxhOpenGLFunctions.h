@@ -9,12 +9,10 @@
 
 #include "ofxhOpenGLContext.h"
 #include "ofxCore.h"
+#include "../gpu/ofxhGPUSupport.h"
 
-#include <algorithm>
 #include <cstring>
-#include <functional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace OFX {
@@ -50,6 +48,9 @@ namespace OFX {
         static const GLenum kGLVendor = 0x1F00;
         static const GLenum kGLRenderer = 0x1F01;
         static const GLenum kGLVersion = 0x1F02;
+        static const GLenum kGLExtensions = 0x1F03;
+        static const GLenum kGLShadingLanguageVersion = 0x8B8C;
+        static const GLenum kGLGPUMemoryInfoDedicatedVidmemNVX = 0x9047; // GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX
         static const GLenum kGLNearest = 0x2600;
         static const GLenum kGLTextureMagFilter = 0x2800;
         static const GLenum kGLTextureMinFilter = 0x2801;
@@ -115,17 +116,6 @@ namespace OFX {
           void (OFXH_GLAPIENTRY *BindBuffer)(GLenum, GLuint) = nullptr; ///< optional
         };
 
-        /// the intersection of a and b, empty (x1 == x2, y1 == y2) if they don't overlap
-        inline OfxRectI intersect(const OfxRectI &a, const OfxRectI &b)
-        {
-          OfxRectI r = { std::max(a.x1, b.x1), std::max(a.y1, b.y1), std::min(a.x2, b.x2), std::min(a.y2, b.y2) };
-          if (r.x2 <= r.x1 || r.y2 <= r.y1) {
-            r.x2 = r.x1;
-            r.y2 = r.y1;
-          }
-          return r;
-        }
-
         /// name is in list, an extension string (space-separated names; list may be null)
         inline bool hasExtension(const char *list, const char *name)
         {
@@ -146,17 +136,6 @@ namespace OFX {
         inline void clearGLErrors(const GLFunctions &gl)
         {
           for (int i = 0; i < kMaxGLErrors && gl.GetError() != kGLNoError; ++i) {
-          }
-        }
-
-        /// runs call through hooks.driverCall, or directly if the host gave none
-        template <typename F>
-        void driverCall(const Hooks &hooks, F &&call)
-        {
-          if (hooks.driverCall) {
-            hooks.driverCall(std::function<void()>(std::forward<F>(call)));
-          } else {
-            call();
           }
         }
 

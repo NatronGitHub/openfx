@@ -284,7 +284,7 @@ namespace OFX {
         static bool loadEGL(const Hooks &hooks, EGLLibrary &egl, std::string &error)
         {
           bool ok = false;
-          driverCall(hooks, [&] { ok = egl.load(error); });
+          GPU::driverCall(hooks.driverCall, [&] { ok = egl.load(error); });
           return ok;
         }
 

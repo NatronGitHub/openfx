@@ -8,14 +8,14 @@
 // not installed: what their RenderSessions share, apart from the device memory itself.
 // - PixelLayout and copyRect(): the CPU pixels of an image, and the copy of a rectangle of them
 //   to and from packed device-side rows (bottom up);
-// - SessionImages: the images a session gives the plug-in (registered by the API's Image
-//   subclass), its output, and its failure flag and log.
+// - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
+//   Image subclass, registers them), its output, and its failure flag and log.
 
 #include "ofxhClip.h"
+#include "ofxhGPUSupport.h"
 #include "ofxhImageEffect.h"
 #include "ofxhUtilities.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -89,17 +89,6 @@ namespace OFX {
         }
       };
 
-      /// r within b, empty (x1 == x2) if they don't overlap
-      inline OfxRectI intersect(const OfxRectI &r, const OfxRectI &b)
-      {
-        OfxRectI i = { std::max(r.x1, b.x1), std::max(r.y1, b.y1), std::min(r.x2, b.x2), std::min(r.y2, b.y2) };
-        if (i.x2 <= i.x1 || i.y2 <= i.y1) {
-          i.x2 = i.x1;
-          i.y2 = i.y1;
-        }
-        return i;
-      }
-
       /// Copies the pixels of r (within l's bounds) between l's CPU pixels and rows, packed bottom
       /// up memory whose pixel (x, y) is at rows + (y - originY) * rowsBytes + (x - originX) *
       /// l.pixelBytes: toRows from the CPU image to rows, else back.
@@ -147,19 +136,8 @@ namespace OFX {
         }
       };
 
-      /// the properties a GPU copy of image keeps from it: its depth, components,
-      /// premultiplication and pixel aspect ratio (the Image constructor sets the others)
-      inline void copyImageProperties(ImageEffect::Image &copy, const ImageEffect::Image &image)
-      {
-        copy.setStringProperty(kOfxImageEffectPropPixelDepth, image.getStringProperty(kOfxImageEffectPropPixelDepth));
-        copy.setStringProperty(kOfxImageEffectPropComponents, image.getStringProperty(kOfxImageEffectPropComponents));
-        copy.setStringProperty(kOfxImageEffectPropPreMultiplication,
-                               image.getStringProperty(kOfxImageEffectPropPreMultiplication));
-        copy.setDoubleProperty(kOfxImagePropPixelAspectRatio, image.getDoubleProperty(kOfxImagePropPixelAspectRatio));
-      }
-
       /// The image bookkeeping of a GPU RenderSession: the images it gave out and the plug-in hasn't
-      /// released yet (the API's Image subclass registers itself), the output, and whether a copy
+      /// released yet (SessionImage registers itself), the output, and whether a copy
       /// failed. Thread-safe, except setOutput().
       class SessionImages {
       public:
@@ -300,6 +278,38 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
         bool _failed = false;
+      };
+
+      /// An image of a GPU RenderSession (the API's Handle derives from it): data (the device
+      /// memory, a pointer or an object of the API) and rowBytes, with image's clip, render scale,
+      /// bounds, RoD, field and identifier, and the properties a GPU copy keeps from it: its depth,
+      /// components, premultiplication and pixel aspect ratio (the Image constructor sets the
+      /// others). Registered with images (SessionImages::add()) while it lives.
+      class SessionImage : public ImageEffect::Image {
+      public:
+        SessionImage(SessionImages &images, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, void *data,
+                     int rowBytes)
+          : ImageEffect::Image(clip,
+                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 0),
+                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 1),
+                               data, image.getBounds(), image.getROD(), rowBytes,
+                               image.getStringProperty(kOfxImagePropField),
+                               image.getStringProperty(kOfxImagePropUniqueIdentifier))
+          , _images(images)
+        {
+          setStringProperty(kOfxImageEffectPropPixelDepth, image.getStringProperty(kOfxImageEffectPropPixelDepth));
+          setStringProperty(kOfxImageEffectPropComponents, image.getStringProperty(kOfxImageEffectPropComponents));
+          setStringProperty(kOfxImageEffectPropPreMultiplication, image.getStringProperty(kOfxImageEffectPropPreMultiplication));
+          setDoubleProperty(kOfxImagePropPixelAspectRatio, image.getDoubleProperty(kOfxImagePropPixelAspectRatio));
+          _images.add(this);
+        }
+        ~SessionImage() override { _images.remove(this); }
+        SessionImage(const SessionImage &) = delete;
+        SessionImage &operator=(const SessionImage &) = delete;
+
+      private:
+        /// (not through the session: its unique_ptr is null while ~SessionImages deletes the images left)
+        SessionImages &_images;
       };
 
     } // GPU

@@ -22,23 +22,9 @@ namespace OFX {
       using namespace Detail;
       using GPU::PixelLayout;
 
-      /// the plug-in's prop is "true", or "needed", a value of upstream main's @propdef (values
-      /// "false", "true", needed)
-      static bool pluginSupports(const ImageEffect::Instance &effect, const char *prop)
-      {
-        const std::string &v = effect.getProps().getStringProperty(prop);
-        return v == "true" || v == "needed";
-      }
-
-      /// the host descriptor's prop is "true"
-      static bool hostSupports(const char *prop)
-      {
-        return ImageEffect::gImageEffectHost && ImageEffect::gImageEffectHost->getProperties().getStringProperty(prop) == "true";
-      }
-
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostCUDA)
       {
-        if (hostCUDA && pluginSupports(effect, kOfxImageEffectPropCudaRenderSupported)) {
+        if (hostCUDA && GPU::pluginSupports(effect, kOfxImageEffectPropCudaRenderSupported)) {
           return RenderMode::CUDA;
         }
         return ImageEffect::canRenderOnCPU(effect) ? RenderMode::CPU : RenderMode::None;
@@ -62,17 +48,15 @@ namespace OFX {
       static bool sessionAllowed(const ImageEffect::Instance &effect, Stream &stream, const ContextScope &context)
       {
         const char *prop = kOfxImageEffectPropCudaRenderSupported;
-        std::string why;
-        if (!pluginSupports(effect, prop)) {
-          why = std::string("the plug-in's ") + prop + " is \"" + effect.getProps().getStringProperty(prop) + "\"";
-        } else if (!hostSupports(prop)) {
-          why = std::string("the host's ") + prop + " isn't \"true\"";
-        } else if (!stream.device().usable()) {
-          why = "the device's context is unusable after a sticky error";
-        } else if (!context.ok()) {
-          why = "the device's context: " + context.error();
-        } else if (ImageEffect::cudaStreamsSupported(effect) && !stream.open()) {
-          why = "no stream: " + stream.error();
+        std::string why = GPU::sessionRefusal(effect, prop, GPU::pluginSupports(effect, prop));
+        if (why.empty()) {
+          if (!stream.device().usable()) {
+            why = "the device's context is unusable after a sticky error";
+          } else if (!context.ok()) {
+            why = "the device's context: " + context.error();
+          } else if (ImageEffect::cudaStreamsSupported(effect) && !stream.open()) {
+            why = "no stream: " + stream.error();
+          }
         }
         if (!why.empty()) {
           stream.device().log(LogLevel::Error, "CUDA: no CUDA render (kOfxImageEffectPropCudaEnabled 0): " + why);
@@ -99,35 +83,21 @@ namespace OFX {
         first.compare_exchange_strong(none, err);
       }
 
-      /// an image of the session: some of its device memory
-      class RenderSession::Handle : public ImageEffect::Image {
+      /// an image of the session: some of its device memory, which the session keeps until it ends
+      /// (RenderSession::Allocations)
+      class RenderSession::Handle : public GPU::SessionImage {
       public:
         Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
                CUdeviceptr memory, int rowBytes)
-          : ImageEffect::Image(clip,
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 0),
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 1),
-                               reinterpret_cast<void *>(static_cast<uintptr_t>(memory)), image.getBounds(),
-                               image.getROD(), rowBytes, image.getStringProperty(kOfxImagePropField),
-                               image.getStringProperty(kOfxImagePropUniqueIdentifier))
-          , _images(*session._images)
+          : GPU::SessionImage(*session._images, clip, image, reinterpret_cast<void *>(static_cast<uintptr_t>(memory)),
+                              rowBytes)
           , _memory(memory)
         {
-          GPU::copyImageProperties(*this, image);
-          _images.add(this);
-        }
-
-        ~Handle() override
-        {
-          // (the session keeps the memory until it ends: RenderSession::Allocations)
-          _images.remove(this);
         }
 
         CUdeviceptr memory() const { return _memory; }
 
       private:
-        /// (not through the session: its unique_ptr is null while ~SessionImages deletes the images left)
-        GPU::SessionImages &_images;
         CUdeviceptr _memory;
       };
 

@@ -488,7 +488,7 @@ namespace OFX {
         // the render window within the image. kOfxOpenGLPropPixelDepth: "the target buffers where
         // the plug-in renders to will be set to one of the supported formats" (readOutput()
         // converts to the image's depth)
-        const OfxRectI bounds = Detail::intersect(rect.bounds, renderWindow);
+        const OfxRectI bounds = GPU::intersect(rect.bounds, renderWindow);
         _output.reset(new Texture(context(), bounds, textureDepth(_attachment._effect, nullptr, rect.depth),
                                   rect.components));
         _outputImage = &image;

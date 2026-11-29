@@ -37,6 +37,7 @@
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
 #include "ofxhUtilities.h"
+#include "gpu/ofxhGPUSupport.h" // GPU::pluginSupports(), GPU::hostSupports()
 #include "ofxParametricParam.h" // kOfxParamHostPropSupportsParametricAnimation, declared by every host
 #ifdef OFX_SUPPORTS_PARAMETRIC
 #include "ofxhParametricParam.h"
@@ -658,10 +659,8 @@ namespace OFX {
 
       bool cudaStreamsSupported(const Instance &effect)
       {
-        const std::string &plugin = effect.getProps().getStringProperty(kOfxImageEffectPropCudaStreamSupported);
-        return gImageEffectHost &&
-          gImageEffectHost->getProperties().getStringProperty(kOfxImageEffectPropCudaStreamSupported) == "true" &&
-          (plugin == "true" || plugin == "needed");
+        return GPU::pluginSupports(effect, kOfxImageEffectPropCudaStreamSupported) &&
+          GPU::hostSupports(kOfxImageEffectPropCudaStreamSupported);
       }
 
       const GPURenderScope *GPURenderScope::find(const Instance &effect)

@@ -543,6 +543,32 @@ namespace {
 #endif
   }
 
+  /// createContext() loads the OpenGL functions through the host's Hooks::driverCall: the
+  /// host's getProcAddress (forwarding to loader's) runs inside its driverCall, which never nests
+  /// ("Drivers may raise floating-point exceptions: a host that unmasks them masks them here",
+  /// ofxhOpenGLContext.h).
+  /// #395.
+  void checkLoaderInsideDriverCall(const GL::Context &loader)
+  {
+    int depth = 0, calls = 0, outside = 0, nested = 0;
+    GL::Hooks h;
+    h.driverCall = [&](const std::function<void()> &call) {
+      nested += depth > 0;
+      ++depth;
+      call();
+      --depth;
+    };
+    h.getProcAddress = [&](const char *name) {
+      ++calls;
+      outside += depth == 0;
+      return loader.getProcAddress(name);
+    };
+    const std::unique_ptr<GL::Context> c = GL::createContext(h, { loader.info().backend }, loader.info().id);
+    check("createContext(): the host's getProcAddress runs inside its driverCall (" + std::to_string(calls) +
+            " calls, " + std::to_string(outside) + " outside), which doesn't nest (" + std::to_string(nested) + ")",
+          c && calls > 0 && outside == 0 && nested == 0);
+  }
+
   /// listRenderers(): each renderer is selectable by its id, createContext(backends, id); an
   /// unknown id gives no context
   /// #369.
@@ -1936,11 +1962,18 @@ int main()
     const std::vector<GL::RendererInfo> renderers = GL::listRenderers(hooks, gBackends);
     check("listRenderers: at least one", !renderers.empty());
     checkRendererSelection(hooks, renderers);
+    checkLoaderInsideDriverCall(*c1);
     for (const GL::RendererInfo &r : renderers) {
       std::printf("  renderer %s %d: %s, %s, %s%s, max texture %d, GLSL %s, video memory %lld MiB\n",
                   GL::backendName(r.backend), r.id, r.renderer.c_str(), r.vendor.c_str(), r.version.c_str(),
                   r.software ? " (software)" : "", r.maxTextureSize, r.shadingLanguageVersion.c_str(),
                   static_cast<long long>(r.videoMemoryBytes >> 20));
+      // EGL's only source is GL_NVX_gpu_memory_info, not asked of a software rasterizer
+      // (Context::initialize())
+      const bool egl = r.backend == GL::Backend::EGLSurfaceless || r.backend == GL::Backend::EGLDevice;
+      check(std::string("renderer ") + GL::backendName(r.backend) + " " + std::to_string(r.id) +
+              ": the video memory is known or 0, and 0 for an EGL software rasterizer",
+            r.videoMemoryBytes >= 0 && !(egl && r.software && r.videoMemoryBytes != 0));
     }
     // OpenGL 2.0 and later have GL_SHADING_LANGUAGE_VERSION (the compatibility and legacy profiles)
     check("the context's GLSL version (GL_SHADING_LANGUAGE_VERSION)",
