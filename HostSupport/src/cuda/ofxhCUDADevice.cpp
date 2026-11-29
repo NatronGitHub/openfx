@@ -6,6 +6,7 @@
 #include "ofxhCUDADevice.h"
 #include "ofxhCUDAFunctions.h"
 #include "../gpu/ofxhGPULibrary.h"
+#include "../gpu/ofxhGPUSupport.h"
 
 #include <cstdio>
 #include <utility>
@@ -107,15 +108,6 @@ namespace OFX {
           return cu;
         }
 
-        static void driverCall(const Hooks &hooks, const std::function<void()> &call)
-        {
-          if (hooks.driverCall) {
-            hooks.driverCall(call);
-          } else {
-            call();
-          }
-        }
-
         /// "GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", as nvidia-smi -L prints it
         static std::string uuidString(const CUuuid &uuid)
         {
@@ -149,7 +141,7 @@ namespace OFX {
         {
           CUresult err = kCudaSuccess;
           const char *call = "cuInit";
-          driverCall(hooks, [&] {
+          GPU::driverCall(hooks.driverCall, [&] {
             err = cu.Init(0);
             int count = 0;
             if (err == kCudaSuccess) {
@@ -243,7 +235,7 @@ namespace OFX {
           } else {
             CUcontext context = nullptr;
             CUresult err = kCudaSuccess;
-            driverCall(hooks, [&] { err = cu->DevicePrimaryCtxRetain(&context, devices[chosen]); });
+            GPU::driverCall(hooks.driverCall, [&] { err = cu->DevicePrimaryCtxRetain(&context, devices[chosen]); });
             if (err != kCudaSuccess || !context) {
               why = "cuDevicePrimaryCtxRetain: " + errorName(err);
             } else {
@@ -317,7 +309,7 @@ namespace OFX {
 
       void Device::driverCall(const std::function<void()> &call) const
       {
-        Detail::driverCall(_hooks, call);
+        GPU::driverCall(_hooks.driverCall, call);
       }
 
       int Device::withContext(const std::function<int()> &call) const

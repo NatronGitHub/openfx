@@ -6,6 +6,7 @@
 #include "ofxhOpenCLDevice.h"
 #include "ofxhOpenCLFunctions.h"
 #include "../gpu/ofxhGPULibrary.h"
+#include "../gpu/ofxhGPUSupport.h"
 
 #include <utility>
 
@@ -96,15 +97,6 @@ namespace OFX {
           return cl;
         }
 
-        static void driverCall(const Hooks &hooks, const std::function<void()> &call)
-        {
-          if (hooks.driverCall) {
-            hooks.driverCall(call);
-          } else {
-            call();
-          }
-        }
-
         static std::string platformString(const CLFunctions &cl, cl_platform_id p, cl_uint what)
         {
           size_t n = 0;
@@ -143,7 +135,7 @@ namespace OFX {
                               std::string &error)
         {
           cl_int err = kCLSuccess;
-          driverCall(hooks, [&] {
+          GPU::driverCall(hooks.driverCall, [&] {
             cl_uint n = 0;
             err = cl.GetPlatformIDs(0, nullptr, &n);
             if (err == kCLSuccess && n > 0) {
@@ -239,7 +231,7 @@ namespace OFX {
             };
             cl_int err = kCLSuccess;
             cl_context context = nullptr;
-            driverCall(hooks, [&] { context = cl->CreateContext(props, 1, &devices[chosen], nullptr, nullptr, &err); });
+            GPU::driverCall(hooks.driverCall, [&] { context = cl->CreateContext(props, 1, &devices[chosen], nullptr, nullptr, &err); });
             if (!context) {
               why = "clCreateContext: " + errorName(err);
             } else {
@@ -293,7 +285,7 @@ namespace OFX {
 
       void Device::driverCall(const std::function<void()> &call) const
       {
-        Detail::driverCall(_hooks, call);
+        GPU::driverCall(_hooks.driverCall, call);
       }
 
       int Device::queueCount() const

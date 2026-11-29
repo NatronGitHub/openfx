@@ -154,7 +154,7 @@ namespace OFX {
             }
             CGLDestroyRendererInfo(info);
           };
-          driverCall(hooks, query);
+          GPU::driverCall(hooks.driverCall, query);
           return ids;
         }
 

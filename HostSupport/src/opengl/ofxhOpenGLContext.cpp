@@ -77,7 +77,7 @@ namespace OFX {
 
       void Context::driverCall(const std::function<void()> &call) const
       {
-        Detail::driverCall(_hooks, call);
+        GPU::driverCall(_hooks.driverCall, call);
       }
 
       // The state of a context and of the threads (CurrentContext):
@@ -145,33 +145,46 @@ namespace OFX {
         _info.backend = backend;
         _info.id = rendererId;
         std::string missing;
-        if (!Detail::loadGLFunctions(*this, *_gl, &missing)) {
-          if (error) {
-            *error = std::string("OpenGL function not found: ") + missing;
-          }
-          return false;
-        }
+        bool loaded = false;
+        // getProcAddress() and glGetString() are driver calls: the backends call initialize()
+        // outside Hooks::driverCall
         driverCall([&] {
+          loaded = Detail::loadGLFunctions(*this, *_gl, &missing);
+          if (!loaded) {
+            return;
+          }
           _info.vendor = glString(*_gl, Detail::kGLVendor);
           _info.renderer = glString(*_gl, Detail::kGLRenderer);
           _info.version = glString(*_gl, Detail::kGLVersion);
           _gl->GetIntegerv(Detail::kGLMaxTextureSize, &_info.maxTextureSize);
-          _info.shadingLanguageVersion = glString(*_gl, 0x8B8C /* GL_SHADING_LANGUAGE_VERSION */);
-          // the dedicated video memory, in KiB, where the driver has GL_NVX_gpu_memory_info
-          const std::string extensions = glString(*_gl, 0x1F03 /* GL_EXTENSIONS */);
-          if (Detail::hasExtension(extensions.c_str(), "GL_NVX_gpu_memory_info")) {
+          _info.shadingLanguageVersion = glString(*_gl, Detail::kGLShadingLanguageVersion);
+          // Mesa's and Apple's software rasterizers
+          static const char *const kSoftware[] = { "llvmpipe", "softpipe", "Software" };
+          _info.software = software;
+          for (const char *s : kSoftware) {
+            _info.software = _info.software || _info.renderer.find(s) != std::string::npos;
+          }
+          // the dedicated video memory, in KiB, where the driver has GL_NVX_gpu_memory_info; not
+          // with a software rasterizer, which has none: Mesa's llvmpipe and softpipe have the
+          // extension but leave the value unset (util_sw_query_memory_info() fills only the
+          // staging memory of the pipe_memory_info that get.c doesn't initialize), and return the
+          // stack's garbage. Sources (Mesa 25.2.8):
+          // https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.2.8/src/mesa/main/get.c
+          // https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.2.8/src/gallium/auxiliary/util/u_helpers.c
+          const std::string extensions = glString(*_gl, Detail::kGLExtensions);
+          if (!_info.software && Detail::hasExtension(extensions.c_str(), "GL_NVX_gpu_memory_info")) {
             Detail::GLint kib = 0;
-            _gl->GetIntegerv(0x9047 /* GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX */, &kib);
+            _gl->GetIntegerv(Detail::kGLGPUMemoryInfoDedicatedVidmemNVX, &kib);
             _info.videoMemoryBytes = std::int64_t(1024) * kib;
           }
           // (a query the driver doesn't have, e.g. the GLSL version of OpenGL 1.x: not an error)
           Detail::clearGLErrors(*_gl);
         });
-        // Mesa's and Apple's software rasterizers
-        static const char *const kSoftware[] = { "llvmpipe", "softpipe", "Software" };
-        _info.software = software;
-        for (const char *s : kSoftware) {
-          _info.software = _info.software || _info.renderer.find(s) != std::string::npos;
+        if (!loaded) {
+          if (error) {
+            *error = std::string("OpenGL function not found: ") + missing;
+          }
+          return false;
         }
         return true;
       }
@@ -668,14 +681,14 @@ namespace OFX {
           // the pixel buffer bindings (GL_PIXEL_*_BUFFER_BINDING): OpenGL 2.1 or
           // GL_ARB_pixel_buffer_object (glBindBuffer alone is OpenGL 1.5, without them)
           const GLubyte *version = gl.GetString(kGLVersion);
-          const GLubyte *extensions = gl.GetString(0x1F03 /* GL_EXTENSIONS */);
+          const GLubyte *extensions = gl.GetString(kGLExtensions);
           int major = 0, minor = 0;
           if (version) {
             std::sscanf(reinterpret_cast<const char *>(version), "%d.%d", &major, &minor);
           }
-          const char *e = extensions ? reinterpret_cast<const char *>(extensions) : "";
-          if (major > 2 || (major == 2 && minor >= 1) || std::strstr(e, "GL_ARB_pixel_buffer_object") ||
-              std::strstr(e, "GL_EXT_pixel_buffer_object")) {
+          const char *e = reinterpret_cast<const char *>(extensions);
+          if (major > 2 || (major == 2 && minor >= 1) || hasExtension(e, "GL_ARB_pixel_buffer_object") ||
+              hasExtension(e, "GL_EXT_pixel_buffer_object")) {
             load(context, gl.BindBuffer, "glBindBuffer", "glBindBufferARB");
           }
           return true;

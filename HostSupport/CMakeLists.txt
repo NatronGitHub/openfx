@@ -29,6 +29,19 @@ target_include_directories(OfxHost PUBLIC
 
 add_library(openfx::HostSupport ALIAS OfxHost)
 
+# ofx_hostsupport_component(<target> <export name> <glob>...): the static library of a GPU
+# component of HostSupport, openfx::<export name>, from the sources the globs find, on OfxHost (which
+# links CMAKE_DL_LIBS for the drivers loaded at run time)
+function(ofx_hostsupport_component target export_name)
+	file(GLOB files ${ARGN})
+	add_library(${target} STATIC ${files})
+	set_target_properties(${target} PROPERTIES
+		POSITION_INDEPENDENT_CODE ON
+		EXPORT_NAME ${export_name})
+	target_link_libraries(${target} PUBLIC OfxHost)
+	add_library(openfx::${export_name} ALIAS ${target})
+endfunction()
+
 # openfx::HostSupportOpenGL: offscreen OpenGL contexts, textures and renders (ofxhOpenGLContext.h,
 # ofxhOpenGLTexture.h, ofxhOpenGLRender.h). Backends: EGL on Linux and BSD (libEGL is loaded at
 # run time: no build dependency), CGL on macOS, WGL on Windows (opengl32, gdi32 and user32, system
@@ -38,36 +51,22 @@ if(OFX_HOSTSUPPORT_OPENGL)
 		message(FATAL_ERROR "OFX_HOSTSUPPORT_OPENGL needs OFX_SUPPORTS_OPENGLRENDER")
 	endif()
 	find_package(Threads REQUIRED)
-	file(GLOB OFX_HOSTSUPPORT_OPENGL_FILES "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opengl/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opengl/*.h")
-	add_library(OfxHostOpenGL STATIC ${OFX_HOSTSUPPORT_OPENGL_FILES})
-	set_target_properties(OfxHostOpenGL PROPERTIES
-		POSITION_INDEPENDENT_CODE ON
-		EXPORT_NAME HostSupportOpenGL)
-	target_link_libraries(OfxHostOpenGL PUBLIC OfxHost Threads::Threads)
+	ofx_hostsupport_component(OfxHostOpenGL HostSupportOpenGL
+		"${OFX_HOSTSUPPORT_LIBRARY_DIR}/opengl/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opengl/*.h")
+	target_link_libraries(OfxHostOpenGL PUBLIC Threads::Threads)
 	if(APPLE)
 		target_link_libraries(OfxHostOpenGL PRIVATE "-framework OpenGL")
 	elseif(WIN32)
 		target_link_libraries(OfxHostOpenGL PRIVATE opengl32 gdi32 user32)
-	elseif(UNIX)
-		target_link_libraries(OfxHostOpenGL PRIVATE ${CMAKE_DL_LIBS})
 	endif()
-	add_library(openfx::HostSupportOpenGL ALIAS OfxHostOpenGL)
 endif()
 
 # openfx::HostSupportOpenCL: OpenCL devices, command queues and renders (ofxhOpenCLDevice.h,
 # ofxhOpenCLRender.h). OpenCL (the ICD loader, or the macOS framework) is loaded at run time: no
 # build dependency.
 if(OFX_HOSTSUPPORT_OPENCL)
-	file(GLOB OFX_HOSTSUPPORT_OPENCL_FILES "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opencl/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opencl/*.h")
-	add_library(OfxHostOpenCL STATIC ${OFX_HOSTSUPPORT_OPENCL_FILES})
-	set_target_properties(OfxHostOpenCL PROPERTIES
-		POSITION_INDEPENDENT_CODE ON
-		EXPORT_NAME HostSupportOpenCL)
-	target_link_libraries(OfxHostOpenCL PUBLIC OfxHost)
-	if(UNIX)
-		target_link_libraries(OfxHostOpenCL PRIVATE ${CMAKE_DL_LIBS})
-	endif()
-	add_library(openfx::HostSupportOpenCL ALIAS OfxHostOpenCL)
+	ofx_hostsupport_component(OfxHostOpenCL HostSupportOpenCL
+		"${OFX_HOSTSUPPORT_LIBRARY_DIR}/opencl/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/opencl/*.h")
 endif()
 
 # openfx::HostSupportMetal: Metal devices, command queues and renders (ofxhMetalDevice.h,
@@ -77,29 +76,16 @@ if(OFX_HOSTSUPPORT_METAL)
 	if(NOT APPLE)
 		message(FATAL_ERROR "OFX_HOSTSUPPORT_METAL is for macOS only")
 	endif()
-	file(GLOB OFX_HOSTSUPPORT_METAL_FILES "${OFX_HOSTSUPPORT_LIBRARY_DIR}/metal/*.mm")
-	add_library(OfxHostMetal STATIC ${OFX_HOSTSUPPORT_METAL_FILES})
-	set_target_properties(OfxHostMetal PROPERTIES
-		POSITION_INDEPENDENT_CODE ON
-		EXPORT_NAME HostSupportMetal)
+	ofx_hostsupport_component(OfxHostMetal HostSupportMetal "${OFX_HOSTSUPPORT_LIBRARY_DIR}/metal/*.mm")
 	target_compile_options(OfxHostMetal PRIVATE -fobjc-arc)
-	target_link_libraries(OfxHostMetal PUBLIC OfxHost "-framework Metal" "-framework Foundation")
-	add_library(openfx::HostSupportMetal ALIAS OfxHostMetal)
+	target_link_libraries(OfxHostMetal PUBLIC "-framework Metal" "-framework Foundation")
 endif()
 
 # openfx::HostSupportCUDA: CUDA devices, streams and renders (ofxhCUDADevice.h, ofxhCUDARender.h).
 # The CUDA driver API (libcuda.so.1, nvcuda.dll) is loaded at run time: no build dependency.
 if(OFX_HOSTSUPPORT_CUDA)
-	file(GLOB OFX_HOSTSUPPORT_CUDA_FILES "${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.h")
-	add_library(OfxHostCUDA STATIC ${OFX_HOSTSUPPORT_CUDA_FILES})
-	set_target_properties(OfxHostCUDA PROPERTIES
-		POSITION_INDEPENDENT_CODE ON
-		EXPORT_NAME HostSupportCUDA)
-	target_link_libraries(OfxHostCUDA PUBLIC OfxHost)
-	if(UNIX)
-		target_link_libraries(OfxHostCUDA PRIVATE ${CMAKE_DL_LIBS})
-	endif()
-	add_library(openfx::HostSupportCUDA ALIAS OfxHostCUDA)
+	ofx_hostsupport_component(OfxHostCUDA HostSupportCUDA
+		"${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.h")
 endif()
 
 if(BUILD_EXAMPLE_HOSTS)

@@ -111,6 +111,9 @@ def test_renderers_listed():
         assert set(r) >= {"backend", "id", "renderer", "vendor", "version", "glsl", "video_memory", "software",
                           "max_texture_size"}
         assert isinstance(r["id"], int) and r["renderer"] and r["max_texture_size"] > 0 and r["video_memory"] >= 0
+        # EGL's only source is GL_NVX_gpu_memory_info, not asked of a software rasterizer (Context::initialize())
+        if r["software"] and r["backend"].startswith("egl"):
+            assert r["video_memory"] == 0, r
 
 
 def test_each_renderer_renders_gpugain(plugin_dir):

@@ -532,7 +532,7 @@ namespace OFX {
         static std::vector<int> gpuIds(const Hooks &hooks)
         {
           std::vector<int> ids;
-          driverCall(hooks, [&] {
+          GPU::driverCall(hooks.driverCall, [&] {
             int pixelFormat = 0;
             PIXELFORMATDESCRIPTOR pfd = {};
             std::string error;

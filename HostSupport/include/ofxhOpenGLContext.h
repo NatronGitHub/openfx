@@ -106,7 +106,9 @@ namespace OFX {
         std::function<void(const std::function<void()> &call)> driverCall;
         /// the OpenGL function loader, e.g. the host's own (default: the backend's,
         /// eglGetProcAddress then libOpenGL/libGL; the OpenGL framework; wglGetProcAddress, for
-        /// the current context, then opengl32.dll). nullptr if not found.
+        /// the current context, then opengl32.dll). nullptr if not found. The library calls it
+        /// inside driverCall, when a context starts: a loader that takes a lock that the host's
+        /// driverCall also holds deadlocks unless the lock is recursive.
         std::function<ProcAddress(const char *name)> getProcAddress;
       };
 
@@ -125,7 +127,8 @@ namespace OFX {
         /// GL_SHADING_LANGUAGE_VERSION (OpenGL 2.0), "" if none
         std::string shadingLanguageVersion;
         /// the renderer's dedicated video memory, 0 if the driver doesn't say:
-        /// GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX (GL_NVX_gpu_memory_info), CGL's
+        /// GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX (GL_NVX_gpu_memory_info, not asked of a
+        /// software rasterizer, see Context::initialize()), CGL's
         /// kCGLRPVideoMemoryMegabytes, GLX_RENDERER_VIDEO_MEMORY_MESA (GLX_MESA_query_renderer:
         /// Mesa's drivers, e.g. Intel and AMD on Linux), WGL_GPU_RAM_AMD (WGL_AMD_gpu_association)
         std::int64_t videoMemoryBytes = 0;

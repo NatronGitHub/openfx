@@ -276,7 +276,7 @@ namespace OFX {
         {
           GLXLibrary glx;
           bool ok = false;
-          driverCall(hooks, [&] { ok = glx.load(error); });
+          GPU::driverCall(hooks.driverCall, [&] { ok = glx.load(error); });
           if (!ok) {
             return nullptr;
           }

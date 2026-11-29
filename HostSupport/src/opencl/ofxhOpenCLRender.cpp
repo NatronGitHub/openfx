@@ -29,8 +29,7 @@ namespace OFX {
       /// of upstream main's @propdef (values "false", "true", needed)
       static bool pluginBuffers(const ImageEffect::Instance &effect)
       {
-        const std::string &v = effect.getProps().getStringProperty(kOfxImageEffectPropOpenCLRenderSupported);
-        return v == "true" || v == "needed";
+        return GPU::pluginSupports(effect, kOfxImageEffectPropOpenCLRenderSupported);
       }
 
       /// the plug-in supports OpenCL Images: kOfxImageEffectPropOpenCLSupported "true"
@@ -39,22 +38,11 @@ namespace OFX {
         return effect.getProps().getStringProperty(kOfxImageEffectPropOpenCLSupported) == "true";
       }
 
-      /// the output and the connected inputs are RGBA: OpenCL Images can be used (CL_RGBA)
-      static bool allClipsRGBA(const ImageEffect::Instance &effect)
-      {
-        for (const auto &c : effect.getDescriptor().getClips()) {
-          const ImageEffect::ClipInstance *clip = effect.getClip(c.first);
-          if (clip && (clip->isOutput() || clip->getConnected()) && clip->getComponents() != kOfxImageComponentRGBA) {
-            return false;
-          }
-        }
-        return true;
-      }
-
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostImages, bool preferImages)
       {
         const bool buffers = hostBuffers && pluginBuffers(effect);
-        const bool images = hostImages && pluginImages(effect) && allClipsRGBA(effect);
+        // (the output and the connected inputs RGBA: the session's OpenCL Images are CL_RGBA)
+        const bool images = hostImages && pluginImages(effect) && GPU::connectedClipsAre(effect, { kOfxImageComponentRGBA });
         if (buffers || images) {
           return images && (preferImages || !buffers) ? RenderMode::Images : RenderMode::Buffers;
         }
@@ -88,15 +76,8 @@ namespace OFX {
         }
         const bool buffers = mode == RenderMode::Buffers;
         const char *prop = buffers ? kOfxImageEffectPropOpenCLRenderSupported : kOfxImageEffectPropOpenCLSupported;
-        std::string why;
-        if (!queue.native()) {
-          why = "no command queue";
-        } else if (!(buffers ? pluginBuffers(effect) : pluginImages(effect))) {
-          why = std::string("the plug-in's ") + prop + " is \"" + effect.getProps().getStringProperty(prop) + "\"";
-        } else if (!ImageEffect::gImageEffectHost ||
-                   ImageEffect::gImageEffectHost->getProperties().getStringProperty(prop) != "true") {
-          why = std::string("the host's ") + prop + " isn't \"true\"";
-        }
+        const bool plugin = buffers ? pluginBuffers(effect) : pluginImages(effect);
+        const std::string why = !queue.native() ? std::string("no command queue") : GPU::sessionRefusal(effect, prop, plugin);
         if (!why.empty()) {
           queue.device().log(LogLevel::Error, std::string("OpenCL: no OpenCL ") + (buffers ? "Buffers" : "Images") +
                              " render (kOfxImageEffectPropOpenCLEnabled 0): " + why);
@@ -127,22 +108,15 @@ namespace OFX {
       typedef std::unique_ptr<_cl_mem, MemDeleter> MemPtr;
 
       /// an image of the session: a buffer or an OpenCL Image, which it owns
-      class RenderSession::Handle : public ImageEffect::Image {
+      class RenderSession::Handle : public GPU::SessionImage {
       public:
         /// takes mem once constructed
         Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, MemPtr &mem,
                int rowBytes)
-          : ImageEffect::Image(clip,
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 0),
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 1),
-                               mem.get(), image.getBounds(), image.getROD(), rowBytes,
-                               image.getStringProperty(kOfxImagePropField),
-                               image.getStringProperty(kOfxImagePropUniqueIdentifier))
+          : GPU::SessionImage(*session._images, clip, image, mem.get(), rowBytes)
           , _session(session)
-          , _images(*session._images)
           , _mem(mem.get())
         {
-          GPU::copyImageProperties(*this, image);
           if (session._mode == RenderMode::Images) {
             // "when OpenCL Images are being used (kOfxImageEffectPropOpenCLSupported) the clip image
             // property kOfxImageEffectPropOpenCLImage will be set and non-null"; kOfxImagePropData,
@@ -150,13 +124,11 @@ namespace OFX {
             // is the same cl_mem
             setPointerProperty(kOfxImageEffectPropOpenCLImage, _mem);
           }
-          _images.add(this);
           mem.release(); // (owned from here)
         }
 
         ~Handle() override
         {
-          _images.remove(this);
           const Device &device = _session._queue.device();
           try {
             device.driverCall([&] { device.cl().ReleaseMemObject(_mem); });
@@ -169,8 +141,6 @@ namespace OFX {
 
       private:
         RenderSession &_session;
-        /// (not through _session: its unique_ptr is null while ~SessionImages deletes the images left)
-        GPU::SessionImages &_images;
         cl_mem _mem;
       };
 
@@ -222,7 +192,7 @@ namespace OFX {
                         : cl.EnqueueReadImage(q, mem, kCLTrue, origin, region, rowSize, 0, staging.data(), 0, nullptr, nullptr);
           } else {
             // the device buffer is packed: (width * pixel bytes) per row
-            const size_t bufferRow = static_cast<size_t>(l.width()) * static_cast<size_t>(l.pixelBytes);
+            const size_t bufferRow = l.packedRow();
             const size_t bufferOrigin[3] = { static_cast<size_t>(r.x1 - l.bounds.x1) * static_cast<size_t>(l.pixelBytes),
                                              static_cast<size_t>(r.y1 - l.bounds.y1), 0 };
             const size_t hostOrigin[3] = { 0, 0, 0 };
@@ -257,7 +227,7 @@ namespace OFX {
           _images->fail("an image of components " + l.componentsName + " can't be an OpenCL Image (RGBA only)");
           return nullptr;
         }
-        const size_t packed = static_cast<size_t>(w) * static_cast<size_t>(l.pixelBytes);
+        const size_t packed = l.packedRow();
         const Device &device = _queue.device();
         const CLFunctions &cl = device.cl();
         cl_context context = static_cast<cl_context>(device.nativeContext());

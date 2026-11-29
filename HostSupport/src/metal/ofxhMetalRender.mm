@@ -31,8 +31,7 @@ namespace OFX {
       /// upstream main's @propdef (values "false", "true", needed)
       static bool pluginBuffers(const ImageEffect::Instance &effect)
       {
-        const std::string &v = effect.getProps().getStringProperty(kOfxImageEffectPropMetalRenderSupported);
-        return v == "true" || v == "needed";
+        return GPU::pluginSupports(effect, kOfxImageEffectPropMetalRenderSupported);
       }
 
       /// the plug-in supports Metal textures: kOfxImageEffectPropMetalTextureSupported "true" - "the
@@ -42,25 +41,14 @@ namespace OFX {
         return effect.getProps().getStringProperty(kOfxImageEffectPropMetalTextureSupported) == "true";
       }
 
-      /// the output and the connected inputs can be textures: RGBA or Alpha, as "a host MUST NOT
-      /// pass ::kOfxImageComponentRGB images as textures"
-      static bool clipsTexturable(const ImageEffect::Instance &effect)
-      {
-        for (const auto &c : effect.getDescriptor().getClips()) {
-          const ImageEffect::ClipInstance *clip = effect.getClip(c.first);
-          if (clip && (clip->isOutput() || clip->getConnected()) && clip->getComponents() != kOfxImageComponentRGBA &&
-              clip->getComponents() != kOfxImageComponentAlpha) {
-            return false;
-          }
-        }
-        return true;
-      }
-
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures,
                                   bool preferTextures)
       {
         const bool buffers = hostBuffers && pluginBuffers(effect);
-        const bool textures = hostTextures && pluginTextures(effect) && clipsTexturable(effect);
+        // (the output and the connected inputs can be textures: RGBA or Alpha, as "a host MUST NOT
+        // pass ::kOfxImageComponentRGB images as textures")
+        const bool textures = hostTextures && pluginTextures(effect) &&
+          GPU::connectedClipsAre(effect, { kOfxImageComponentRGBA, kOfxImageComponentAlpha });
         if (buffers || textures) {
           // "both: the host chooses one of the two per action"
           return textures && (preferTextures || !buffers) ? RenderMode::Textures : RenderMode::Buffers;
@@ -89,15 +77,8 @@ namespace OFX {
         }
         const bool buffers = mode == RenderMode::Buffers;
         const char *prop = buffers ? kOfxImageEffectPropMetalRenderSupported : kOfxImageEffectPropMetalTextureSupported;
-        std::string why;
-        if (!queue.native()) {
-          why = "no command queue";
-        } else if (!(buffers ? pluginBuffers(effect) : pluginTextures(effect))) {
-          why = std::string("the plug-in's ") + prop + " is \"" + effect.getProps().getStringProperty(prop) + "\"";
-        } else if (!ImageEffect::gImageEffectHost ||
-                   ImageEffect::gImageEffectHost->getProperties().getStringProperty(prop) != "true") {
-          why = std::string("the host's ") + prop + " isn't \"true\"";
-        }
+        const bool plugin = buffers ? pluginBuffers(effect) : pluginTextures(effect);
+        const std::string why = !queue.native() ? std::string("no command queue") : GPU::sessionRefusal(effect, prop, plugin);
         if (!why.empty()) {
           queue.device().log(LogLevel::Error, std::string("Metal: no Metal ") + (buffers ? "buffer" : "texture") +
                              " render (" + (buffers ? kOfxImageEffectPropMetalEnabled : kOfxImageEffectPropMetalTextureEnabled) +
@@ -263,35 +244,20 @@ namespace OFX {
         std::vector<id<MTLTexture>> textures;
       };
 
-      /// an image of the session: one of its Metal buffers or textures
-      class RenderSession::Handle : public ImageEffect::Image {
+      /// an image of the session: one of its Metal buffers or textures, which the session keeps
+      /// until it ends (RenderSession::Resources)
+      class RenderSession::Handle : public GPU::SessionImage {
       public:
         Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
                id<MTLResource> resource, int rowBytes)
-          : ImageEffect::Image(clip,
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 0),
-                               image.getDoubleProperty(kOfxImageEffectPropRenderScale, 1),
-                               (__bridge void *)resource, image.getBounds(), image.getROD(), rowBytes,
-                               image.getStringProperty(kOfxImagePropField),
-                               image.getStringProperty(kOfxImagePropUniqueIdentifier))
-          , _images(*session._images)
+          : GPU::SessionImage(*session._images, clip, image, (__bridge void *)resource, rowBytes)
           , _resource(resource)
         {
-          GPU::copyImageProperties(*this, image);
-          _images.add(this);
-        }
-
-        ~Handle() override
-        {
-          // (the session keeps the resource until it ends: RenderSession::Resources)
-          _images.remove(this);
         }
 
         id<MTLResource> resource() const { return _resource; }
 
       private:
-        /// (not through the session: its unique_ptr is null while ~SessionImages deletes the images left)
-        GPU::SessionImages &_images;
         id<MTLResource> _resource;  ///< an id<MTLBuffer> or id<MTLTexture> (strong; Resources has it too)
       };
 
