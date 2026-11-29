@@ -1086,7 +1086,7 @@ namespace OFX {
         throw Property::Exception(kOfxStatErrValue);
       }
 
-      void Instance::getStringPropertyN(const std::string &name, const char** values, int count) const OFX_EXCEPTION_SPEC
+      void Instance::getStringPropertyN([[maybe_unused]] const std::string &name, [[maybe_unused]] const char** values, int count) const OFX_EXCEPTION_SPEC
       {
         if (count < 0) throw Property::Exception(kOfxStatErrBadIndex);
         if (count == 0) return;

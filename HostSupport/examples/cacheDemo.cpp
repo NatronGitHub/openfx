@@ -27,10 +27,10 @@ class CacheHost : public OFX::Host::ImageEffect::Host
 public :
   /// This should really return a new plugin instance, however
   /// we don't need to for the purposes of this exam1ple.
-  OFX::Host::ImageEffect::Instance* newInstance(void* clientData,
-                                                OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
-                                                OFX::Host::ImageEffect::Descriptor& desc,
-                                                const std::string& context)
+  OFX::Host::ImageEffect::Instance* newInstance(void* /*clientData*/,
+                                                OFX::Host::ImageEffect::ImageEffectPlugin* /*plugin*/,
+                                                OFX::Host::ImageEffect::Descriptor& /*desc*/,
+                                                const std::string& /*context*/)
   {
     return NULL; 
   }
@@ -60,7 +60,7 @@ public :
   
   /// vmessage
   OfxStatus vmessage(const char* type,
-                     const char* id,
+                     const char* /*id*/,
                      const char* format,
                      va_list args)
   {
@@ -127,7 +127,7 @@ public :
 #endif
 };
 
-int main(int argc, char **argv) 
+int main()
 {
 #if defined(_MSC_VER) && defined(_DEBUG)
   _CrtSetDbgFlag ( _CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF );

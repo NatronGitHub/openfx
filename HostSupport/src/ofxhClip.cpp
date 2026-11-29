@@ -611,7 +611,7 @@ namespace OFX {
       }
 
       // notify override properties
-      void ClipInstance::notify(const std::string &name, bool /*isSingle*/, int /*indexOrN*/)  OFX_EXCEPTION_SPEC
+      void ClipInstance::notify([[maybe_unused]] const std::string &name, bool /*isSingle*/, int /*indexOrN*/)  OFX_EXCEPTION_SPEC
       {
 #     ifdef OFX_EXTENSIONS_NATRON
         if (name == kOfxPropLabel || name == kOfxPropShortLabel || name == kOfxPropLongLabel) {

@@ -672,7 +672,12 @@ void PluginCache::scanDirectory(std::set<std::string> &foundBinFiles, const std:
   if (!d) {
     return;
   }
-  const std::unique_ptr<DIR, decltype(&closedir)> dirCloser(d, &closedir); // (also if the scan of a binary throws)
+  // (a function object, not decltype(&closedir): glibc's nonnull attribute on closedir is ignored
+  // in a template argument, which GCC warns about)
+  struct DirCloser {
+    void operator()(DIR *p) const { closedir(p); }
+  };
+  const std::unique_ptr<DIR, DirCloser> dirCloser(d); // (also if the scan of a binary throws)
 #endif
   
   _pluginDirs.push_back(dir.c_str());
