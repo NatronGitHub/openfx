@@ -574,9 +574,16 @@ namespace MyHost {
     return get(choice);
   }
 
+  // a value that isn't one of the enums is kOfxStatErrValue, as in ofxh: a plug-in's paramSetValue
+  // (the spec doesn't say; the host's own values go through StrChoiceInstance::hostValue(), which
+  // gives an enum)
   OfxStatus MyStrChoiceInstance::set(const char* choice)
   {
-    _choice = choice ? choice : "";
+    const std::string s = choice ? choice : "";
+    if (!isEnum(s)) {
+      return kOfxStatErrValue;
+    }
+    _choice = s;
     return kOfxStatOK;
   }
 

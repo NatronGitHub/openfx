@@ -434,8 +434,23 @@ ChoiceParamsPlugin:: isIdentity(const OFX::IsIdentityArguments &/*args*/, OFX::C
 
 // we have changed a param
 void
-ChoiceParamsPlugin::changedParam(const OFX::InstanceChangedArgs &/*args*/, const std::string &/*paramName*/)
+ChoiceParamsPlugin::changedParam(const OFX::InstanceChangedArgs &/*args*/, const std::string &paramName)
 {
+  if (paramName == "blue_set_test" && blue_choice_) {
+    // a test of the host: the plug-in sets its StrChoice param to a value that isn't one of its
+    // enums, and sends the status and the value after it as a message, e.g.
+    // "blue_choice = \"blue_2\": kOfxStatErrValue; blue_choice is \"blue_0.0\""
+    std::string text = "blue_choice = \"blue_2\": ";
+    try {
+      blue_choice_->setValue("blue_2");
+      text += "kOfxStatOK";
+    } catch (const OFX::Exception::Suite& e) {
+      text += OFX::mapStatusToString(e.status());
+    }
+    std::string v;
+    blue_choice_->getValue(v);
+    sendMessage(OFX::Message::eMessageMessage, "", text + "; blue_choice is \"" + v + "\"");
+  }
 }
 
 // we have changed a param
@@ -675,6 +690,11 @@ void ChoiceParamsExamplePluginFactory::describeInContext(OFX::ImageEffectDescrip
     choice3->appendOption("blue_1.0", "blue: lots", 2);
     choice3->setDefault("blue_0.0");
     page->addChild(*choice3);
+    // blue_set_test: sets blue_choice to a value that isn't one of its enums, and sends the
+    // status as a message (ChoiceParamsPlugin::changedParam)
+    auto *blueSetTest = desc.definePushButtonParam("blue_set_test");
+    blueSetTest->setLabels("Blue Set Test", "Blue Set Test", "Blue Set Test");
+    page->addChild(*blueSetTest);
   }
 }
 

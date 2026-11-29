@@ -194,6 +194,20 @@ def test_strchoice_value_outside_the_enums(both):
             in r.stderr
 
 
+def test_plugin_set_of_a_strchoice_value_outside_the_enums(both):
+    """A plug-in's own paramSetValue of a StrChoice value that isn't one of the parameter's enums (ChoiceParams'
+    blue_set_test button sets blue_choice to "blue_2") fails with kOfxStatErrValue and keeps the value, on both
+    backends. The spec defines no status for it (paramSetValue returns kOfxStatOK or kOfxStatErrBadHandle,
+    https://openfx.readthedocs.io/en/main/Reference/suites/ofxParametersSuiteReference.html); kOfxStatErrValue is "an
+    illegal value" (ofxCore.h), and only the host's own values (a project load, -s) fall back to the default
+    (test_strchoice_value_outside_the_enums, #393)."""
+    s, i = compare_backends(both, CHOICES, params={"blue_set_test": None}, frames=[0], query=True)
+    for r in (s, i):
+        assert [m["text"] for m in r.report["messages"]] == \
+            ['blue_choice = "blue_2": kOfxStatErrValue; blue_choice is "blue_0.0"']
+        assert r.report["params"]["blue_choice"]["value"] == "blue_0.0"
+
+
 @pytest.mark.parametrize("kw", [dict(context="paint"), dict(inputs={"Source": "solid:1"}), dict(frames=[0, 0]),
                                 dict(scale=2), dict(window=(5, 5, 5, 6)),
                                 dict(inputs={"Source": "file:/nonexistent.pfm"})],

@@ -397,7 +397,8 @@ public:
   OfxStatus get(std::string &v) override { v = _v; return kOfxStatOK; }
   OfxStatus get(OfxTime, std::string &v) override { v = _v; return kOfxStatOK; }
   /// a value that isn't one of the enums is kOfxStatErrValue: a plug-in's paramSetValue (the
-  /// spec doesn't say; set_param() gives the host's value, StrChoiceInstance::hostValue())
+  /// spec doesn't say; hostDemo's MyStrChoiceInstance too; set_param() gives the host's value,
+  /// StrChoiceInstance::hostValue())
   OfxStatus set(const char *v) override
   {
     const std::string s = v ? v : "";
