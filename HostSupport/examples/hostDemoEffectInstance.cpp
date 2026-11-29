@@ -110,9 +110,9 @@ namespace MyHost {
   // class member function implementation
 
   // get a new clip instance
-  OFX::Host::ImageEffect::ClipInstance* MyEffectInstance::newClipInstance(OFX::Host::ImageEffect::Instance* plugin,
+  OFX::Host::ImageEffect::ClipInstance* MyEffectInstance::newClipInstance(OFX::Host::ImageEffect::Instance* /*plugin*/,
                                                                           OFX::Host::ImageEffect::ClipDescriptor* descriptor,
-                                                                          int index)
+                                                                          int /*index*/)
   {
     return new MyClipInstance(this,descriptor);
   }

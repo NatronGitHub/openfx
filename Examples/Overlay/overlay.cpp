@@ -137,7 +137,7 @@ interactDestroyInstance(OfxImageEffectHandle  /*pluginInstance*/,
 
 // draw an interact instance
 static OfxStatus 
-interactDraw(OfxImageEffectHandle  pluginInstance,
+interactDraw(OfxImageEffectHandle  /*pluginInstance*/,
 	     OfxInteractHandle interactInstance,
 	     OfxPropertySetHandle drawArgs)
 {
@@ -185,7 +185,7 @@ interactDraw(OfxImageEffectHandle  pluginInstance,
 
 // function reacting to pen motion
 static OfxStatus
-interactPenMotion(OfxImageEffectHandle  pluginInstance,
+interactPenMotion(OfxImageEffectHandle  /*pluginInstance*/,
 		  OfxInteractHandle interactInstance,	
 		  OfxPropertySetHandle inArgs)
 {
@@ -206,7 +206,7 @@ interactPenMotion(OfxImageEffectHandle  pluginInstance,
 }
 
 static OfxStatus
-interactPenDown(OfxImageEffectHandle  pluginInstance, 
+interactPenDown(OfxImageEffectHandle  /*pluginInstance*/, 
 		OfxInteractHandle interactInstance,	
 		OfxPropertySetHandle inArgs)
 {

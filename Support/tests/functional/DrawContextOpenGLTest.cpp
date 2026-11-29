@@ -71,7 +71,7 @@ static int gFailures = 0;
 // the effect, descriptor and interact property sets.
 
 static void *gFakeDrawContextHandle = NULL; // kOfxInteractPropDrawContext
-static double gFakeScreenPixelRatio = 1.;
+[[maybe_unused]] static double gFakeScreenPixelRatio = 1.; // read only with kOfxInteractPropScreenPixelRatio (Natron)
 static int gFakeDrawSuiteShadows = -1; // kNatronOfxInteractPropDrawSuiteShadows, -1: absent
 static bool gRefuseOverlayInteractV2 = false; // the host refuses kOfxImageEffectPluginPropOverlayInteractV2
 

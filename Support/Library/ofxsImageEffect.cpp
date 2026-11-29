@@ -5482,7 +5482,7 @@ namespace OFX {
     /** @brief Library side context attached function */
     static
     void
-      contextAttachedAction(OfxImageEffectHandle handle, OFX::PropertySet &outArgs)
+      contextAttachedAction(OfxImageEffectHandle handle, [[maybe_unused]] OFX::PropertySet &outArgs)
     {
       // fetch our effect pointer 
       ImageEffect *effectInstance = retrieveImageEffectPointer(handle);
@@ -5493,7 +5493,7 @@ namespace OFX {
 #endif
 
       // and call the plugin client code
-      void* v = effectInstance->contextAttached(createContextData);
+      [[maybe_unused]] void* v = effectInstance->contextAttached(createContextData);
 
 #ifdef OFX_EXTENSIONS_NATRON
       if(v) {
@@ -5505,7 +5505,7 @@ namespace OFX {
     /** @brief Library side context attached function */
     static
     void
-      contextDetachedAction(OfxImageEffectHandle handle, OFX::PropertySet inArgs)
+      contextDetachedAction(OfxImageEffectHandle handle, [[maybe_unused]] OFX::PropertySet inArgs)
     {
       ImageEffect *effectInstance = retrieveImageEffectPointer(handle);
 
