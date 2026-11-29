@@ -90,7 +90,7 @@ cmake --install build --prefix /path/to/prefix   # provides find_package(openfx)
 ```
 Main options (see below for the rule on the `OFX_EXTENSIONS_*` and `OFX_SUPPORTS_*` ones):
 - `OFX_EXTENSIONS_NATRON`, `_NUKE`, `_VEGAS`, `_TUTTLE` (ON) and `_RESOLVE` (OFF): enable the extensions in the Support and HostSupport code. They are PUBLIC compile definitions that change class layouts, so they must match between the libraries and the plug-in or host built with them (the extension headers are always installed). `_NATRON` needs `_NUKE`;
-- `OFX_SUPPORTS_OPENGLRENDER` (ON), `_OPENCLRENDER` and `_CUDARENDER` (OFF): GPU rendering in the libraries and the examples (OpenCL needs the OpenCLHeaders and OpenCLICDLoader packages, except on macOS; CUDA is off on macOS);
+- `OFX_SUPPORTS_OPENGLRENDER` (ON), `_OPENCLRENDER` and `_CUDARENDER` (OFF): GPU rendering in the libraries and the examples (OpenCL needs the OpenCL headers and ICD loader, except on macOS: the Khronos OpenCLHeaders and OpenCLICDLoader packages, else CMake's FindOpenCL, e.g. Debian and Ubuntu's `opencl-c-headers` and `ocl-icd-opencl-dev`; CUDA is off on macOS);
 - `OFX_SUPPORTS_MULTITHREAD`, `_DIALOG`, `_PARAMETRIC` and `_PARAMETRIC_V2` (OFF): HostSupport features, only for a host that implements them (they add pure virtual functions, and PARAMETRIC needs the host's `ofxhParametricParam.h`);
 - `OFX_BUILD_HOSTSUPPORT`: build HostSupport, on by default at top level;
 - `OFX_HOSTSUPPORT_OPENGL` (OFF): openfx::HostSupportOpenGL, offscreen OpenGL contexts (EGL and GLX on Linux and BSD, loaded at run time; CGL on macOS; WGL on Windows), on a renderer the host chooses, textures and renders for hosts (HostSupport/include/ofxhOpenGL*.h); needs `OFX_SUPPORTS_OPENGLRENDER`;

@@ -1,9 +1,13 @@
 #!/bin/bash
 # Build cmake/tests/plugin-project against an installed openfx, the way the plug-in repositories
 # use cmake/OpenFX.cmake, and check the bundles it makes.
-# usage: cmake-plugin-project.sh <openfx install prefix> <work dir>
+# usage: cmake-plugin-project.sh <openfx install prefix> <work dir> [package]
+# package: only the builds against the installed package (find_package), not the one with
+# add_subdirectory(openfx), whose openfx has its default options (it uses the prefix only for
+# cacheDemo, which loads its plug-ins)
 set -eo pipefail
-prefix=$1 work=$2
+prefix=$1 work=$2 only=${3:-}
+case $only in ''|package) ;; *) echo "cmake-plugin-project.sh: unknown mode '$only' (expected package)"; exit 2 ;; esac
 src="$(cd "$(dirname "$0")/../.." && pwd)"
 os=$(uname -s)
 deploy=OFF; osxtarget=""
@@ -302,4 +306,4 @@ cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL} --target $targ
 for t in $targets; do cmake --install "$w/build" --component "$t" > /dev/null; done
 check_groups SEPARATE "$w/build" "$w/install/OFX/Plugins"
 check_group_errors
-run subdirectory
+[ "$only" = package ] || run subdirectory
