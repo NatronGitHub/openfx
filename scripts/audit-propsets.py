@@ -103,10 +103,6 @@ KNOWN = [
      'OfxImageEffectPropCudaStream',
      'absent on purpose outside a CUDA render with a stream: "This property will only be set if '
      'the host and plug-in both support CUDA streams" (ofxGPURender.h, OFX 1.5.1)'),
-    (r'action:.*', 'OfxImageEffectPropNoSpatialAwareness',
-     'tracked in NatronGitHub/openfx#78'),
-    (r'EffectDescriptor', 'OfxImageEffectPropNoSpatialAwareness',
-     'tracked in NatronGitHub/openfx#78'),
     (r'action:.*', 'OfxImageEffectPropOpenGLEnabled|OfxImageEffectPropOpenGLTextureIndex|'
      'OfxImageEffectPropOpenGLTextureTarget',
      'only declared with OFX_SUPPORTS_OPENGLRENDER, i.e. when the host can do OpenGL rendering'),
