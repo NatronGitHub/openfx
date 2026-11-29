@@ -6,10 +6,14 @@ name: Build
 # Windows pass, and isn't required for merging (macOS arm64 runners are scarce).
 #   - Linux: the header and property metadata checks, the generated files, cmake-build-test.sh and
 #     the Python tests (ofxhost on both backends, and the ofxh module) with the extensions off and on
-#   - macOS 15 arm64: Xcode clang and MacPorts (no Homebrew), cmake-build-test.sh and the Python tests
+#     (OpenGL on EGL, and GLX under Xvfb, on Mesa llvmpipe), and a tree of its own with OpenCL for
+#     openfx::HostSupportOpenCL and GPUGain's OpenCL renders on PoCL's CPU device
+#   - macOS 15 arm64: Xcode clang and MacPorts (no Homebrew), cmake-build-test.sh, the Python tests,
+#     and openfx::HostSupportMetal on the runner's Metal device
 #   - Windows: MSYS2 UCRT64 with the extensions on, the plug-in and host projects, the ofxh module
-#     (imported, and windows-hostdemo-smoke.sh against hostDemo), the Support self-tests and
-#     suiteHandleChecks
+#     (imported, and windows-hostdemo-smoke.sh against hostDemo), the Support self-tests,
+#     openfx::HostSupportOpenGL with WGL on Mesa llvmpipe, openfx::HostSupportCUDA on its fake CUDA
+#     driver, and suiteHandleChecks
 # The tests run through ctest (cmake/OpenFXTests.cmake), each step selecting its labels; only
 # Windows' openglRenderChecks on Mesa runs outside ctest (its step says why).
 # The other variants (the Makefiles, C++20/23, MSVC, debug builds) are in extended.yml, which runs
@@ -198,7 +202,9 @@ jobs:
           # backend state, the drawing with the fake OpenGL table, the native overlay decoding),
           # openglRenderChecks with the Natron context data (EGL, Mesa llvmpipe; OFXH_REQUIRE=1),
           # cudaRenderChecks on its fake CUDA driver, the plug-in unload test, the hostDemo checks (two
-          # views per frame), the install and the plug-in and host projects.
+          # views per frame), the install, and the plug-in project against the installed package (its
+          # add_subdirectory mode and the host project give openfx its default options: they run in
+          # the step above only; see cmake-build-test.sh).
           # Then the Python tests: the ofxh module's, and the ofxhost and sample plug-in tests on both
           # backends (two views per frame with Nuke or Vegas), so that the code for the extensions
           # compiles and runs; and the glx label, on an X server of their own (xvfb-run; Mesa

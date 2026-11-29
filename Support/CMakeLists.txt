@@ -33,27 +33,25 @@ if(BUILD_EXAMPLE_PLUGINS)
     add_executable(plugin-unload-test tests/regression/PluginUnloadTest.cpp)
     target_include_directories(plugin-unload-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
     target_link_libraries(plugin-unload-test PRIVATE ${CMAKE_DL_LIBS})
-    # thread-scope-test.ofx (tests/regression/ThreadScopeBundle.cpp): a binary that uses ThreadScope, built
-    # and exported as add_ofx_plugin does (hidden visibility, the OFX entry points only), but
-    # not a bundle and not installed: ctest's cpp-plugin-unload-test gives it to plugin-unload-test twice
-    add_library(thread-scope-test MODULE tests/regression/ThreadScopeBundle.cpp)
-    set_target_properties(thread-scope-test PROPERTIES PREFIX "" SUFFIX ".ofx"
-                          CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-    target_include_directories(thread-scope-test PRIVATE "${OFX_SUPPORT_HEADER_DIR}")
-    target_link_libraries(thread-scope-test PRIVATE openfx::Api)
-    target_compile_features(thread-scope-test PRIVATE cxx_std_17) # (as OfxSupport)
+    # thread-scope-test.ofx and thread-scope-test-default.ofx (tests/regression/ThreadScopeBundle.cpp):
+    # binaries that use ThreadScope, not bundles and not installed: ctest's cpp-plugin-unload-test
+    # gives each to plugin-unload-test twice. thread-scope-test is built and exported as add_ofx_plugin does
+    # (hidden visibility, the OFX entry points only); thread-scope-test-default with default
+    # visibility and no export list: ThreadScope's statics must still stay in the binary (not
+    # STB_GNU_UNIQUE with GCC on Linux, which would pin it in memory)
+    foreach(_tgt thread-scope-test thread-scope-test-default)
+      add_library(${_tgt} MODULE tests/regression/ThreadScopeBundle.cpp)
+      set_target_properties(${_tgt} PROPERTIES PREFIX "" SUFFIX ".ofx")
+      target_include_directories(${_tgt} PRIVATE "${OFX_SUPPORT_HEADER_DIR}")
+      target_link_libraries(${_tgt} PRIVATE openfx::Api)
+      target_compile_features(${_tgt} PRIVATE cxx_std_17) # (as OfxSupport)
+    endforeach()
+    set_target_properties(thread-scope-test PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     if(APPLE)
       target_link_options(thread-scope-test PRIVATE "LINKER:-exported_symbols_list,${OFX_SUPPORT_HEADER_DIR}/osxSymbols")
     else()
       target_link_options(thread-scope-test PRIVATE "LINKER:--version-script=${OFX_SUPPORT_HEADER_DIR}/linuxSymbols")
     endif()
-    # the same with default visibility and no export list: ThreadScope's statics must still stay
-    # in the binary (not STB_GNU_UNIQUE with GCC on Linux, which would pin it in memory)
-    add_library(thread-scope-test-default MODULE tests/regression/ThreadScopeBundle.cpp)
-    set_target_properties(thread-scope-test-default PROPERTIES PREFIX "" SUFFIX ".ofx")
-    target_include_directories(thread-scope-test-default PRIVATE "${OFX_SUPPORT_HEADER_DIR}")
-    target_link_libraries(thread-scope-test-default PRIVATE openfx::Api)
-    target_compile_features(thread-scope-test-default PRIVATE cxx_std_17)
   endif()
   # self-test of DrawArgs::getDrawContext() and its OpenGL backend: on macOS in an offscreen CGL
   # context (it links OpenGL for CGL); elsewhere without a context, and without linking OpenGL,

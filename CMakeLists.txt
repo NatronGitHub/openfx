@@ -250,22 +250,17 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 install(DIRECTORY include/ DESTINATION include
         FILES_MATCHING PATTERN "*.h" PATTERN "DocSrc" EXCLUDE)
-# without openfx::HostSupportOpenGL, openfx::HostSupportOpenCL, openfx::HostSupportMetal or
-# openfx::HostSupportCUDA, not their headers
+# The HostSupport GPU components: openfx::HostSupport<C> (target OfxHost<C>, option
+# OFX_HOSTSUPPORT_<C> in upper case, headers HostSupport/include/ofxh<C>*.h). Without a component,
+# its headers aren't installed.
+set(_ofx_hs_components OpenGL OpenCL Metal CUDA)
 set(_ofx_hs_exclude "")
-if(NOT OFX_HOSTSUPPORT_OPENGL)
-  list(APPEND _ofx_hs_exclude PATTERN "ofxhOpenGLContext.h" EXCLUDE PATTERN "ofxhOpenGLTexture.h" EXCLUDE
-       PATTERN "ofxhOpenGLRender.h" EXCLUDE)
-endif()
-if(NOT OFX_HOSTSUPPORT_OPENCL)
-  list(APPEND _ofx_hs_exclude PATTERN "ofxhOpenCLDevice.h" EXCLUDE PATTERN "ofxhOpenCLRender.h" EXCLUDE)
-endif()
-if(NOT OFX_HOSTSUPPORT_METAL)
-  list(APPEND _ofx_hs_exclude PATTERN "ofxhMetalDevice.h" EXCLUDE PATTERN "ofxhMetalRender.h" EXCLUDE)
-endif()
-if(NOT OFX_HOSTSUPPORT_CUDA)
-  list(APPEND _ofx_hs_exclude PATTERN "ofxhCUDADevice.h" EXCLUDE PATTERN "ofxhCUDARender.h" EXCLUDE)
-endif()
+foreach(_c IN LISTS _ofx_hs_components)
+  string(TOUPPER "${_c}" _option)
+  if(NOT OFX_HOSTSUPPORT_${_option})
+    list(APPEND _ofx_hs_exclude PATTERN "ofxh${_c}*.h" EXCLUDE)
+  endif()
+endforeach()
 install(DIRECTORY HostSupport/include/ DESTINATION include/HostSupport FILES_MATCHING PATTERN "*.h" ${_ofx_hs_exclude})
 install(DIRECTORY Support/include/ DESTINATION include/Support FILES_MATCHING PATTERN "*.h")
 install(DIRECTORY Support/Plugins/include/ DESTINATION include/Support/Plugins
@@ -275,18 +270,12 @@ install(PROGRAMS Support/include/osxDeploy.sh Support/include/linuxCheckBundle.s
 set(_ofx_export_targets OfxApi OfxSupport)
 if(OFX_BUILD_HOSTSUPPORT)
   list(APPEND _ofx_export_targets OfxHost)
-  if(OFX_HOSTSUPPORT_OPENGL)
-    list(APPEND _ofx_export_targets OfxHostOpenGL)
-  endif()
-  if(OFX_HOSTSUPPORT_OPENCL)
-    list(APPEND _ofx_export_targets OfxHostOpenCL)
-  endif()
-  if(OFX_HOSTSUPPORT_METAL)
-    list(APPEND _ofx_export_targets OfxHostMetal)
-  endif()
-  if(OFX_HOSTSUPPORT_CUDA)
-    list(APPEND _ofx_export_targets OfxHostCUDA)
-  endif()
+  foreach(_c IN LISTS _ofx_hs_components)
+    string(TOUPPER "${_c}" _option)
+    if(OFX_HOSTSUPPORT_${_option})
+      list(APPEND _ofx_export_targets OfxHost${_c})
+    endif()
+  endforeach()
 endif()
 install(TARGETS ${_ofx_export_targets} EXPORT openfxTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
