@@ -466,11 +466,27 @@ otherwise.
 
 The host still decides when to render with OpenGL: it sets
 :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` to ``"true"`` on its
-descriptor, passes ``openGLRender`` to the render actions inside a
-``RenderSession``, and renders again on the CPU when the plug-in returns
-:c:macro:`kOfxStatGPURenderFailed`, or when ``RenderSession::inputFailed()``
-says an input couldn't be given as a texture, if the plug-in can render
-on the CPU.
+descriptor and passes ``openGLRender`` to the render actions inside a
+``RenderSession``. After an action, ``gpuFailed()`` says whether OpenGL
+failed:
+
+- the plug-in returned :c:macro:`kOfxStatGPURenderFailed`
+  (:c:macro:`kOfxStatGLRenderFailed`: "the host should retry the render
+  with OpenGL rendering disabled");
+- it returned :c:macro:`kOfxStatGPUOutOfMemory`
+  (:c:macro:`kOfxStatGLOutOfMemory`: "the host may choose to free resources
+  on the GPU and retry the OpenGL render, rather than immediately falling
+  back to CPU rendering"; a host with a ``ContextPool`` may first call
+  ``OpenGL::flushResources(pool)`` and render with OpenGL again);
+- it returned :c:macro:`kOfxStatErrMemory` after ``clipLoadTexture`` did
+  ("after which the host can decide to retry the operation with CPU based
+  processing");
+- or ``RenderSession::inputFailed()``: an input couldn't be given as a
+  texture.
+
+Then ``cpuRetryAllowed()`` says whether the host may render again on the
+CPU: the plug-in can (its OpenGL property isn't ``"needed"``, and
+:c:macro:`kOfxImageEffectPropCPURenderSupported` isn't ``"false"``).
 
 A context serves one render action at a time: effects "can use the
 graphics context as they see fit", with render passes "interleaved with
@@ -568,7 +584,7 @@ Metal Rendering
 With Metal ("Apple Metal Rendering", ``ofxGPURender.h``), the host passes
 the images of a render as Metal buffers
 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`, the ``id<MTLBuffer>`` in
-:c:macro:`kOfxImagePropData`) or, after OFX 1.5.1, Metal textures
+:c:macro:`kOfxImagePropData`) or Metal textures
 (:c:macro:`kOfxImageEffectPropMetalTextureSupported`, the ``id<MTLTexture>``
 in :c:macro:`kOfxImagePropData`), and sets
 :c:macro:`kOfxImageEffectPropMetalEnabled` (buffers) or

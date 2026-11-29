@@ -102,7 +102,7 @@ option(OFX_HOSTSUPPORT_OPENGL "HostSupport: offscreen OpenGL rendering (openfx::
 # renders (OpenCL buffers and images) for hosts. Needs no OpenCL SDK: OpenCL is loaded at run time.
 option(OFX_HOSTSUPPORT_OPENCL "HostSupport: OpenCL rendering (openfx::HostSupportOpenCL)" OFF)
 # openfx::HostSupportMetal (HostSupport/include/ofxhMetal*.h): Metal devices, command queues and
-# renders (Metal buffers) for hosts, macOS only.
+# renders (Metal buffers and textures) for hosts, macOS only.
 option(OFX_HOSTSUPPORT_METAL "HostSupport: Metal rendering, macOS only (openfx::HostSupportMetal)" OFF)
 # openfx::HostSupportCUDA (HostSupport/include/ofxhCUDA*.h): CUDA devices, streams and renders (CUDA
 # device memory) for hosts. Needs no CUDA toolkit: the CUDA driver is loaded at run time (Linux and

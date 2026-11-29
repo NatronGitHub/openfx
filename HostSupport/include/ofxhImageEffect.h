@@ -546,9 +546,9 @@ namespace OFX {
       ///   queue (a cl_command_queue);
       /// - API Metal: kOfxImageEffectPropMetalEnabled 1 and kOfxImageEffectPropMetalCommandQueue
       ///   queue (an id<MTLCommandQueue>);
-      /// - API MetalTextures: kOfxImageEffectPropMetalTextureEnabled 1 (after OFX 1.5.1) and
+      /// - API MetalTextures: kOfxImageEffectPropMetalTextureEnabled 1 and
       ///   kOfxImageEffectPropMetalCommandQueue queue, with kOfxImageEffectPropMetalEnabled 0: "a host
-      ///   MUST NOT set both properties to 1" (ofxGPURender.h, upstream main);
+      ///   MUST NOT set both properties to 1" (ofxGPURender.h);
       /// - API CUDA: kOfxImageEffectPropCudaEnabled 1, and kOfxImageEffectPropCudaStream queue (a
       ///   CUstream, the runtime API's cudaStream_t) if queue isn't NULL and
       ///   cudaStreamsSupported(effect): it "will only be set if the host and plug-in both support
@@ -616,7 +616,7 @@ namespace OFX {
       bool canRenderOnCPU(const Instance &effect);
       /// the host descriptor (gImageEffectHost) and the plug-in both support CUDA streams: their
       /// kOfxImageEffectPropCudaStreamSupported is "true" (for the plug-in, also "needed", a value
-      /// of upstream main's @propdef). kOfxImageEffectPropCudaStream "will only be set if the host
+      /// of its @propdef in ofxGPURender.h). kOfxImageEffectPropCudaStream "will only be set if the host
       /// and plug-in both support CUDA streams" (ofxGPURender.h): see GPURenderScope.
       bool cudaStreamsSupported(const Instance &effect);
 

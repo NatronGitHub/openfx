@@ -54,7 +54,8 @@ namespace OFX {
 
   namespace Host {
     /// the level of a message to the Hooks::log of the GPU components (openfx::HostSupportOpenGL,
-    /// openfx::HostSupportOpenCL), so that a host can give them one logger
+    /// openfx::HostSupportOpenCL, openfx::HostSupportMetal, openfx::HostSupportCUDA), so that a
+    /// host can give them one logger
     enum class LogLevel {
       Error,    ///< an action, a texture, an image copy, a device or a queue failed
       Warning,  ///< a fallback (a backend that failed before another one worked), a leak

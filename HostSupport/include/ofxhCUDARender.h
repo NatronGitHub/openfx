@@ -62,11 +62,12 @@ namespace OFX {
 
       /// The mode of the next render of effect, for a host that can pass its images now in CUDA
       /// memory (hostCUDA: it has a Device that is usable(), and its
-      /// kOfxImageEffectPropCudaRenderSupported is "true"): CUDA if the plug-in can too (its kOfxImageEffectPropCudaRenderSupported is
-      /// "true", or "needed", a value of upstream main's metadata); else the CPU if
+      /// kOfxImageEffectPropCudaRenderSupported is "true"): CUDA if the plug-in can too (its
+      /// kOfxImageEffectPropCudaRenderSupported is "true", or "needed", a value of its @propdef in
+      /// ofxGPURender.h); else the CPU if
       /// ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported alone: "needed" says
       /// nothing about the CPU here); else None.
-      /// Also the retry after a failed CUDA render: chooseRenderMode(effect, false).
+      /// After a failed CUDA render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostCUDA);
 
