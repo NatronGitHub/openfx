@@ -43,9 +43,9 @@ function(ofx_hostsupport_component target export_name)
 endfunction()
 
 # openfx::HostSupportOpenGL: offscreen OpenGL contexts, textures and renders (ofxhOpenGLContext.h,
-# ofxhOpenGLTexture.h, ofxhOpenGLRender.h). Backends: EGL on Linux and BSD (libEGL is loaded at
-# run time: no build dependency), CGL on macOS, WGL on Windows (opengl32, gdi32 and user32, system
-# libraries).
+# ofxhOpenGLTexture.h, ofxhOpenGLRender.h). Backends: EGL and GLX on Linux and BSD (libEGL, and
+# for GLX libGL and libX11, are loaded at run time: no build dependency), CGL on macOS, WGL on
+# Windows (opengl32, gdi32 and user32, system libraries).
 if(OFX_HOSTSUPPORT_OPENGL)
 	if(NOT OFX_SUPPORTS_OPENGLRENDER)
 		message(FATAL_ERROR "OFX_HOSTSUPPORT_OPENGL needs OFX_SUPPORTS_OPENGLRENDER")

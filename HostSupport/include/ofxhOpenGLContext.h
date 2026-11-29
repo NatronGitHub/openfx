@@ -14,8 +14,11 @@
   ofxhOpenGLTexture.h and ofxhOpenGLRender.h build on it. No OpenGL, EGL, GLX or CGL header is
   needed: EGL, GLX (libGL) and libX11 are loaded at run time, CGL is a system framework, WGL is
   opengl32.dll (linked).
-  No global state: everything hangs off the objects the host creates, except the context each
-  thread holds (thread_local, see CurrentContext) and, with WGL, each thread's hidden windows.
+  The state hangs off the objects the host creates, except: the context each thread holds and
+  reserves (thread_local, see CurrentContext); with GLX, libX11's functions (loaded once, never
+  unloaded), the mutex of the library's Xlib calls that touch Xlib's global state, and the X error
+  handler it sets while it creates or destroys a context (see GLX below); with WGL, the window
+  class of the hidden windows (registered once) and each thread's hidden windows.
 
   Backends (Backend):
   - EGLSurfaceless: EGL_MESA_platform_surfaceless (Mesa, Linux without a window system; the

@@ -26,7 +26,7 @@ namespace OFX {
 
       /// the plug-in supports OpenCL Buffers: kOfxImageEffectPropOpenCLRenderSupported "true" - "the
       /// host or plug-in can support OpenCL Buffers render" (ofxGPURender.h), or "needed", a value
-      /// of upstream main's @propdef (values "false", "true", needed)
+      /// of its @propdef (values "false", "true", needed)
       static bool pluginBuffers(const ImageEffect::Instance &effect)
       {
         return GPU::pluginSupports(effect, kOfxImageEffectPropOpenCLRenderSupported);

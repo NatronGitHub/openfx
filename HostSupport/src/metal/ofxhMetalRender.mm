@@ -27,15 +27,15 @@ namespace OFX {
     namespace Metal {
 
       /// the plug-in supports Metal buffers: kOfxImageEffectPropMetalRenderSupported "true" - "the
-      /// host or plug-in can support Metal render" (ofxGPURender.h), or "needed", a value of
-      /// upstream main's @propdef (values "false", "true", needed)
+      /// host or plug-in can support Metal render" (ofxGPURender.h), or "needed", a value of its
+      /// @propdef (values "false", "true", needed)
       static bool pluginBuffers(const ImageEffect::Instance &effect)
       {
         return GPU::pluginSupports(effect, kOfxImageEffectPropMetalRenderSupported);
       }
 
       /// the plug-in supports Metal textures: kOfxImageEffectPropMetalTextureSupported "true" - "the
-      /// host or plug-in can support Metal texture render" (upstream main; values "false", "true")
+      /// host or plug-in can support Metal texture render" (ofxGPURender.h; values "false", "true")
       static bool pluginTextures(const ImageEffect::Instance &effect)
       {
         return effect.getProps().getStringProperty(kOfxImageEffectPropMetalTextureSupported) == "true";
@@ -376,7 +376,7 @@ namespace OFX {
             }
             const OfxRectI r = GPU::intersect(rect, l.bounds);
             if (r.x2 > r.x1) {
-              // the upload, on the queue, waited for (as #370's OpenCL copies are blocking): the
+              // the upload, on the queue, waited for (as the OpenCL copies are blocking): the
               // plug-in's commands find the pixels in place, with no hazard to rely on
               id<MTLBuffer> staging = stagingBuffer(device, l, r, /*toGPU=*/true);
               id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)_queue.native();

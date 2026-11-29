@@ -4,8 +4,9 @@
 // Copyright OpenFX and contributors to the OpenFX project.
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Internal to HostSupport's GPU components (openfx::HostSupportOpenCL, openfx::HostSupportMetal),
-// not installed: what their RenderSessions share, apart from the device memory itself.
+// Internal to HostSupport's GPU components (openfx::HostSupportOpenCL, openfx::HostSupportMetal,
+// openfx::HostSupportCUDA), not installed: what their RenderSessions share, apart from the device
+// memory itself.
 // - PixelLayout and copyRect(): the CPU pixels of an image, and the copy of a rectangle of them
 //   to and from packed device-side rows (bottom up);
 // - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
@@ -142,7 +143,7 @@ namespace OFX {
       class SessionImages {
       public:
         typedef std::function<void(LogLevel level, const std::string &message)> Log;
-        /// api: "OpenCL" or "Metal", the prefix of the messages, which go to log
+        /// api: "OpenCL", "Metal" or "CUDA", the prefix of the messages, which go to log
         SessionImages(const char *api, Log log) : _api(api), _log(std::move(log)) {}
         /// releases the output, and deletes the images the plug-in didn't release
         ~SessionImages()
@@ -210,8 +211,9 @@ namespace OFX {
           }
         }
 
-        /// whether image can be copied to device memory, a ("an OpenCL buffer or image", "a Metal
-        /// buffer"); fails if not
+        /// whether image can be copied to device memory; fails if not. a ends the message of an empty
+        /// image, "an empty image can't be <a>": what the image would become ("an OpenCL buffer or
+        /// image", "a Metal texture"), or the copy ("copied to CUDA memory")
         bool copyable(const PixelLayout &l, const char *a)
         {
           if (l.pixelBytes == 0) {

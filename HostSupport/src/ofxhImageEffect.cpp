@@ -682,8 +682,9 @@ namespace OFX {
       /// kOfxImageEffectPropMetalEnabled, kOfxImageEffectPropMetalTextureEnabled,
       /// kOfxImageEffectPropMetalCommandQueue and kOfxImageEffectPropCudaEnabled of the inArgs of
       /// BeginSequenceRender, Render and EndSequenceRender (which have them), and
-      /// kOfxImageEffectPropCudaStream, which "will only be set if the host and plug-in both support
-      /// CUDA streams" (added then): see GPURenderScope
+      /// kOfxImageEffectPropCudaStream, created in the inArgs only for a CUDA render with a stream
+      /// when the host and the plug-in both support CUDA streams: it "will only be set if the host
+      /// and plug-in both support CUDA streams". See GPURenderScope
       static void setGPURenderArgs(Property::Set &inArgs, const Instance &effect)
       {
         const GPURenderScope *scope = GPURenderScope::find(effect);

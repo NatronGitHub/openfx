@@ -11,8 +11,7 @@
 
   - chooseRenderMode(): the CPU, Metal buffers or Metal textures, from
     kOfxImageEffectPropMetalRenderSupported (buffers), kOfxImageEffectPropMetalTextureSupported
-    (textures, upstream main, after OFX 1.5.1) and kOfxImageEffectPropCPURenderSupported, and the CPU
-    retry after a failed render;
+    (textures) and kOfxImageEffectPropCPURenderSupported, and the CPU retry after a failed render;
   - RenderSession: the render actions of one render (Begin/Render/EndSequenceRender) with
     kOfxImageEffectPropMetalEnabled 1 (buffers) or kOfxImageEffectPropMetalTextureEnabled 1
     (textures), and kOfxImageEffectPropMetalCommandQueue (an ImageEffect::GPURenderScope), and the
@@ -82,7 +81,7 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropMetalRenderSupported is
       /// "true") and textures (hostTextures: likewise with kOfxImageEffectPropMetalTextureSupported).
       /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true", or
-      /// "needed", a value of upstream main's metadata); Textures if its
+      /// "needed", a value of its @propdef in ofxGPURender.h); Textures if its
       /// kOfxImageEffectPropMetalTextureSupported is "true" and the output and the connected inputs
       /// are RGBA or Alpha ("a host MUST NOT pass ::kOfxImageComponentRGB images as textures"); if
       /// both, Textures if preferTextures ("both: the host chooses one of the two per action");
