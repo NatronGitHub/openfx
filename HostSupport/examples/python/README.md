@@ -194,7 +194,8 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   Multi-dimensional values are comma-separated; booleans take 0/1/true/false, Choice the
   index or label, String/StrChoice/Custom the whole value. A StrChoice value that isn't one of
   its enums gives its default, with a warning on stderr, as a project load (OFX 1.5,
-  String-Valued Choice Parameters). `-s name` presses a push button (instanceChanged only).
+  String-Valued Choice Parameters); a plug-in's own paramSetValue of such a value fails with
+  kOfxStatErrValue, as in ofxh. `-s name` presses a push button (instanceChanged only).
 - Keys: `-s name@t=value` sets a key at time t, followed by instanceChanged at time t; numeric
   parameters that animate only (kOfxParamPropAnimates). Between keys, values are interpolated
   linearly (rounded for integers), and held for booleans and choices; before the first key and
