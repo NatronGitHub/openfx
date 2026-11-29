@@ -939,7 +939,7 @@ static nb::dict rendererDict(const GL::RendererInfo &info)
 static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnvPath, const std::string &profile,
                  bool keepLoaded, bool normalisedDefaults, bool opengl, nb::object openglBackends, int openglRenderer,
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
-                 const std::string &cudaUUID)
+                 const std::string &cudaUUID, bool openglAcceptSoftware)
 {
   State &st = state();
   if (st.initialized) {
@@ -955,8 +955,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     raiseError(PyExc_ValueError, "ofxh.init(): opengl=True: ofxh was built without OFX_HOSTSUPPORT_OPENGL");
   }
 #endif
-  if (!opengl && (!openglBackends.is_none() || openglRenderer != -1)) {
-    raiseError(PyExc_ValueError, "ofxh.init(): opengl_backends and opengl_renderer need opengl=True");
+  if (!opengl && (!openglBackends.is_none() || openglRenderer != -1 || !openglAcceptSoftware)) {
+    raiseError(PyExc_ValueError,
+               "ofxh.init(): opengl_backends, opengl_renderer and opengl_accept_software need opengl=True");
   }
 #ifdef OFXH_OPENGL
   const std::vector<GL::Backend> glBackends = opengl ? parseBackends(openglBackends, "ofxh.init()")
@@ -1030,7 +1031,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
   std::string glError;
   if (opengl) {
     withoutGil([&] {
-      glContext = GL::createContext(GL::Hooks(), glBackends, openglRenderer, &glError);
+      GL::Hooks hooks;
+      hooks.acceptSoftware = openglAcceptSoftware;
+      glContext = GL::createContext(hooks, glBackends, openglRenderer, &glError);
       return 0;
     });
     if (!glContext && (openglRenderer != -1 || !openglBackends.is_none())) {
@@ -2454,7 +2457,7 @@ static void bindFunctions(nb::module_ &m)
         "use_env_path"_a = true, "profile"_a = "default", "keep_loaded"_a = false, "normalised_defaults"_a = true,
         "opengl"_a = false, "opengl_backends"_a.none() = nb::none(), "opengl_renderer"_a = -1,
         "opencl"_a = false, "opencl_device"_a.none() = nb::none(), "metal"_a = false, "metal_device"_a = -1,
-        "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "",
+        "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "", "opengl_accept_software"_a = true,
         "Initialize HostSupport with this host (an ofxh.Host), and scan the plug-ins of plugin_dirs, of\n"
         "OFX_PLUGIN_PATH if use_env_path, and of the standard locations if use_std_paths. One host per\n"
         "process: RuntimeError if one is initialized; call shutdown() before another init(). If it raises,\n"
@@ -2478,10 +2481,15 @@ static void bindFunctions(nb::module_ &m)
         "opengl_context().\n"
         "opengl_backends: the backends to try, by name (\"egl-surfaceless\", \"egl-device\", \"glx\", \"cgl\",\n"
         "\"wgl\"; default: the platform's); opengl_renderer: the renderer id of opengl_renderers() (default -1,\n"
-        "the backend's default). Both need opengl=True: ValueError otherwise, or for an unknown backend.\n"
-        "If either is given and no context can be made, init() raises ValueError, whose opengl_error\n"
-        "attribute says why, before the scan; with neither, it goes on without a context, and\n"
-        "opengl_context() says why.\n"
+        "the backend's default). opengl_accept_software: False refuses the software renderers (\"software\"\n"
+        "in opengl_renderers(), e.g. llvmpipe; GL::Hooks::acceptSoftware), as a GUI host's choice of GPU\n"
+        "rendering: without a hardware renderer, no context, so kOfxImageEffectPropOpenGLRenderSupported\n"
+        "stays \"false\": a plug-in with a CPU path renders on the CPU, and one that needs OpenGL fails\n"
+        "kOfxActionDescribe with kOfxStatErrMissingHostFeature (ofxGPURender.h). All three need\n"
+        "opengl=True: ValueError otherwise, or for an unknown backend.\n"
+        "If opengl_backends or opengl_renderer is given and no context can be made, init() raises\n"
+        "ValueError, whose opengl_error attribute says why, before the scan; with neither, it goes on\n"
+        "without a context, and opengl_context() says why.\n"
         "opencl: create an OpenCL context (openfx::HostSupportOpenCL, builds with OFX_HOSTSUPPORT_OPENCL)\n"
         "before the scan, on opencl_device, (platform, device) of opencl_devices(), or by default the first\n"
         "GPU, else the first device; if it is made, the host's kOfxImageEffectPropOpenCLRenderSupported\n"

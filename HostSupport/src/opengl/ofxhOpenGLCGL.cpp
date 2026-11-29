@@ -82,9 +82,14 @@ namespace OFX {
             });
             bool ok = false;
             if (current) {
-              ok = initialize(Backend::CGL, rendererId, software, &error);
+              // the renderer the context is on, as listed (CGLQueryRendererInfo): for the default
+              // (-1), its id
+              int listedId = -1;
+              std::int64_t bytes = 0;
+              driverCall([&] { listedRenderer(listedId, bytes); });
+              ok = initialize(Backend::CGL, rendererId < 0 ? listedId : rendererId, software, &error);
               if (ok) {
-                driverCall([&] { backendInfo().videoMemoryBytes = videoMemory(); });
+                backendInfo().videoMemoryBytes = bytes;
               }
             } else {
               error = "CGLSetCurrentContext failed";
@@ -95,29 +100,33 @@ namespace OFX {
 
           void *nativeContext() const override { return _context; }
 
-          /// the video memory of the context's renderer (kCGLRPVideoMemoryMegabytes), 0 if unknown
-          std::int64_t videoMemory() const
+          /// the listed renderer (CGLQueryRendererInfo) of the context's current renderer
+          /// (kCGLCPCurrentRendererID): its kCGLRPRendererID in id (-1 if none matches) and its
+          /// video memory in bytes (kCGLRPVideoMemoryMegabytes, 0 if unknown)
+          void listedRenderer(int &id, std::int64_t &bytes) const
           {
-            GLint id = 0, n = 0;
-            if (CGLGetParameter(_context, kCGLCPCurrentRendererID, &id) != kCGLNoError) {
-              return 0;
+            id = -1;
+            bytes = 0;
+            GLint current = 0, n = 0;
+            if (CGLGetParameter(_context, kCGLCPCurrentRendererID, &current) != kCGLNoError) {
+              return;
             }
             CGLRendererInfoObj info = nullptr;
             if (CGLQueryRendererInfo(0xFFFFFFFF, &info, &n) != kCGLNoError || !info) {
-              return 0;
+              return;
             }
-            std::int64_t bytes = 0;
             for (GLint i = 0; i < n; ++i) {
               GLint rid = 0, mb = 0;
               if (CGLDescribeRenderer(info, i, kCGLRPRendererID, &rid) == kCGLNoError &&
-                  (rid & kCGLRendererIDMatchingMask) == (id & kCGLRendererIDMatchingMask) &&
-                  CGLDescribeRenderer(info, i, kCGLRPVideoMemoryMegabytes, &mb) == kCGLNoError) {
-                bytes = std::int64_t(1024) * 1024 * mb;
+                  (rid & kCGLRendererIDMatchingMask) == (current & kCGLRendererIDMatchingMask)) {
+                id = rid;
+                if (CGLDescribeRenderer(info, i, kCGLRPVideoMemoryMegabytes, &mb) == kCGLNoError) {
+                  bytes = std::int64_t(1024) * 1024 * mb;
+                }
                 break;
               }
             }
             CGLDestroyRendererInfo(info);
-            return bytes;
           }
 
         protected:
@@ -159,6 +168,7 @@ namespace OFX {
         }
 
         std::unique_ptr<Context> createBackendContext(const Hooks &hooks, Backend backend, int rendererId,
+                                                      bool /*acceptSoftware: createContext() refuses once made*/,
                                                       std::string &error)
         {
           if (backend != Backend::CGL) {

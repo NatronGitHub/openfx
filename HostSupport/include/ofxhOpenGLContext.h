@@ -23,7 +23,12 @@
   Backends (Backend):
   - EGLSurfaceless: EGL_MESA_platform_surfaceless (Mesa, Linux without a window system; the
     GPU of the default render node, or llvmpipe);
-  - EGLDevice: EGL_EXT_platform_device (one renderer per EGL device, e.g. NVIDIA without X11);
+  - EGLDevice: EGL_EXT_platform_device (one renderer per EGL device, e.g. NVIDIA without X11).
+    Its default renderer (-1) tries the hardware devices (without EGL_MESA_device_software) in
+    turn, then the software ones, up to the first that gives a context (OpenCL::createDevice()
+    likewise prefers a GPU); a software DRM device that older Mesa doesn't flag (kms_swrast) is
+    tried with the hardware ones, and refused by acceptSoftware once made. An explicit id is that
+    device only;
   - CGL: macOS;
   - WGL: Windows (the driver's renderer, or a GPU chosen with WGL_NV_gpu_affinity or, in 64-bit
     builds, WGL_AMD_gpu_association). A context is made current on a hidden window of the
@@ -37,7 +42,12 @@
     destroys a context, so that an X error makes that attempt fail instead of exiting). A host
     that uses Xlib from several threads with libX11 older than 1.8 (e.g. EL9's 1.7) calls
     XInitThreads() first, before any other Xlib call; libX11 1.8 does it by default.
-  defaultBackends(): CGL; WGL; on Linux and BSD, EGLSurfaceless, EGLDevice, then GLX. A new backend
+  defaultBackends(): CGL; WGL; on Linux and BSD, EGLDevice, EGLSurfaceless, then GLX (the devices
+  first: a GPU of their own, which surfaceless EGL may not have, e.g. NVIDIA's; GLX last). None of
+  them needs a window system: the contexts render to textures and share nothing with the host's
+  windows, so under Wayland (no $DISPLAY) the context comes from an EGL device or surfaceless EGL
+  (no EGL_KHR_platform_wayland, no wl_display), and GLX, which needs an X server (e.g. Xwayland),
+  fails. A new backend
   implements the Context interface (make current, done current, getProcAddress, its native
   context), a renderer listing, and a case in the backend dispatch (Detail::createBackendContext()
   and Detail::rendererIds(): a switch on Backend on Linux and BSD, one backend each on macOS and
@@ -94,7 +104,7 @@ namespace OFX {
       /// the backend called name (backendName()); false if none
       bool backendFromName(const std::string &name, Backend &backend);
       /// the backends of this build and platform, in the default preference order
-      /// (Linux and BSD: EGLSurfaceless, EGLDevice, GLX; macOS: CGL; Windows: WGL)
+      /// (Linux and BSD: EGLDevice, EGLSurfaceless, GLX; macOS: CGL; Windows: WGL)
       std::vector<Backend> defaultBackends();
 
 
@@ -113,6 +123,22 @@ namespace OFX {
         /// inside driverCall, when a context starts: a loader that takes a lock that the host's
         /// driverCall also holds deadlocks unless the lock is recursive.
         std::function<ProcAddress(const char *name)> getProcAddress;
+        /// false: createContext() refuses the software renderers (RendererInfo::software, e.g.
+        /// Mesa's llvmpipe and softpipe, the Apple Software Renderer), and goes on with the next
+        /// backend; with none left there is no context. For a GUI host's choice of GPU
+        /// rendering. Default true: headless hosts and CI render with software OpenGL.
+        /// listRenderers() lists them anyway, flagged software.
+        /// Without a context the host doesn't set kOfxImageEffectPropOpenGLRenderSupported to
+        /// "true": a plug-in with a CPU path renders on the CPU; one that needs OpenGL fails
+        /// kOfxActionDescribe with kOfxStatErrMissingHostFeature ("Effects that cannot run without
+        /// OpenGL support should examine this in kOfxActionDescribe action and return a
+        /// kOfxStatErrMissingHostFeature status flag if it is not set to "true"", ofxGPURender.h).
+        /// An EGL device flagged software is refused before its context is made; the others once
+        /// made. Nothing is cached: without a hardware renderer, each createContext() (each
+        /// ContextPool::acquire() that creates one) makes and refuses the software contexts again,
+        /// with a warning each time. A host decides once, at startup (e.g. createContext() or
+        /// listRenderers()), whether it has OpenGL, and doesn't retry per render.
+        bool acceptSoftware = true;
       };
 
       /// A renderer (a GPU or a software rasterizer) a backend can create contexts on
@@ -121,11 +147,23 @@ namespace OFX {
         /// which renderer of the backend, for createContext(): the EGL device index, the CGL
         /// renderer ID, the WGL GPU (NVIDIA's GPU index, AMD's GPU ID; then listRenderers()
         /// lists the GPUs only); -1: the default (the only one of EGLSurfaceless, GLX, and WGL
-        /// without a GPU choice), which createContext() accepts on every backend. Stable while
-        /// the system's GPUs and drivers don't change.
+        /// without a GPU choice; EGLDevice's first device that works, hardware ones first), which
+        /// createContext() accepts on every backend. Stable while the system's GPUs and drivers
+        /// don't change. A context's Context::info().id is the renderer it is on, an id of
+        /// listRenderers(), also when the default (-1) was asked for: on EGLDevice, the device the
+        /// default chose; on CGL, the listed renderer of kCGLCPCurrentRendererID (-1 if none
+        /// matches); on EGLSurfaceless and GLX, -1 (their only one). WGL's default stays -1:
+        /// which GPU the driver's default context runs on can't be told (WGL_NV_gpu_affinity
+        /// queries affinity DCs only; WGL_AMD_gpu_association's wglGetContextGPUIDAMD isn't used,
+        /// unverified for a context of wglCreateContext), so with a GPU choice it isn't one of the
+        /// listed GPUs; without one, -1 is the listed renderer.
         int id = -1;
         std::string vendor, renderer, version;  ///< GL_VENDOR, GL_RENDERER, GL_VERSION
-        bool software = false;                  ///< no hardware acceleration
+        /// no hardware acceleration: CGL's kCGLPFAAccelerated, WGL's generic pixel format, an EGL
+        /// device's EGL_MESA_device_software, GLX's GLX_RENDERER_ACCELERATED_MESA
+        /// (GLX_MESA_query_renderer), and on every backend the renderer's name (llvmpipe,
+        /// softpipe, Apple Software Renderer, Microsoft Basic Render Driver)
+        bool software = false;
         int maxTextureSize = 0;                 ///< GL_MAX_TEXTURE_SIZE
         /// GL_SHADING_LANGUAGE_VERSION (OpenGL 2.0), "" if none
         std::string shadingLanguageVersion;
@@ -137,7 +175,13 @@ namespace OFX {
         std::int64_t videoMemoryBytes = 0;
       };
 
-      namespace Detail { struct GLFunctions; }
+      namespace Detail {
+        struct GLFunctions;
+        /// the order in which a default renderer tries the renderers whose software flags are
+        /// software: the hardware ones, then the software ones, each in list order (EGLDevice's
+        /// default device). Public for the tests only.
+        std::vector<int> defaultRendererOrder(const std::vector<bool> &software);
+      }
 
       /// An offscreen OpenGL context. Use it through CurrentContext, on one thread at a time;
       /// destroy it when it isn't current.
@@ -214,7 +258,8 @@ namespace OFX {
       Context *reservedContext();
 
       /// A new context: the first backend of backends that succeeds, on its renderer rendererId
-      /// (RendererInfo::id of that backend; -1: its default). nullptr if none: then *error (if
+      /// (RendererInfo::id of that backend; -1: its default). A software renderer is refused, as
+      /// a failed backend, unless hooks.acceptSoftware. nullptr if none: then *error (if
       /// not null) says why, and the messages went to hooks.log. The context that was current on
       /// the calling thread (the host's, or one held by a CurrentContext) is current again after.
       std::unique_ptr<Context> createContext(const Hooks &hooks,
@@ -222,7 +267,8 @@ namespace OFX {
                                              int rendererId = -1,
                                              std::string *error = nullptr);
 
-      /// The renderers of the given backends (a context is created on each to read its strings)
+      /// The renderers of the given backends (a context is created on each to read its strings),
+      /// the software ones too (RendererInfo::software), whatever hooks.acceptSoftware
       std::vector<RendererInfo> listRenderers(const Hooks &hooks,
                                               const std::vector<Backend> &backends = defaultBackends());
 
