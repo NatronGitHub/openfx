@@ -39,14 +39,14 @@ namespace OFX {
         return RenderMode::None;
       }
 
-      bool openGLFailed(const RenderSession &session, OfxStatus st)
+      bool gpuFailed(const RenderSession &session, OfxStatus st)
       {
         return session.inputFailed() || ImageEffect::gpuRenderFailed(st);
       }
 
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st)
       {
-        return openGLFailed(session, st) && chooseRenderMode(effect, false) == RenderMode::CPU;
+        return gpuFailed(session, st) && chooseRenderMode(effect, false) == RenderMode::CPU;
       }
 
       ////////////////////////////////////////////////////////////////////////////////

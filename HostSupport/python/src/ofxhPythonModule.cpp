@@ -158,7 +158,7 @@ static GL::RenderMode renderMode(PyEffectInstance *p, bool opengl)
 /// output (the output clip, for the render action) as the render target over window, as hostDemo's
 /// withOpenGL(). Sets p->_glResult: "not_sent" (not attached: the action wasn't called); "retry"
 /// (GL::cpuRetryAllowed(): OpenGL failed, and the plug-in can render on the CPU); "failed" (OpenGL
-/// failed, GL::openGLFailed(), or threw); else "ok". Without the GIL.
+/// failed, GL::gpuFailed(), or threw); else "ok". Without the GIL.
 static OfxStatus withOpenGL(PyEffectInstance *p, OHIE::ClipInstance *output, OfxTime t, const OfxRectI &window,
                             const std::function<OfxStatus(bool, void *)> &action)
 {
@@ -192,7 +192,7 @@ static OfxStatus withOpenGL(PyEffectInstance *p, OHIE::ClipInstance *output, Ofx
     } scope = { p };
     p->_glSession = &session;
     st = action(true, session.contextData());
-    const bool failed = GL::openGLFailed(session, st);
+    const bool failed = GL::gpuFailed(session, st);
     if (out && st == kOfxStatOK && !failed) {
       session.readOutput();
     }
@@ -232,9 +232,6 @@ static const char *modeName(CL::RenderMode m)
   }
   return "none";
 }
-
-/// (withGPU())
-static bool gpuFailed(const CL::RenderSession &session, OfxStatus st) { return CL::openCLFailed(session, st); }
 #endif
 
 #ifdef OFXH_METAL
@@ -259,9 +256,6 @@ static const char *modeName(MT::RenderMode m)
   }
   return "none";
 }
-
-/// (withGPU())
-static bool gpuFailed(const MT::RenderSession &session, OfxStatus st) { return MT::metalFailed(session, st); }
 #endif
 
 #ifdef OFXH_CUDA
@@ -284,9 +278,6 @@ static const char *modeName(CU::RenderMode m)
   }
   return "none";
 }
-
-/// (withGPU())
-static bool gpuFailed(const CU::RenderSession &session, OfxStatus st) { return CU::cudaFailed(session, st); }
 #endif
 
 #if defined(OFXH_OPENCL) || defined(OFXH_METAL) || defined(OFXH_CUDA)
@@ -295,7 +286,7 @@ static bool gpuFailed(const CU::RenderSession &session, OfxStatus st) { return C
 /// output's image (the render action) as the session's output over window, read back after. slot,
 /// result and error are the instance's for the API (_clSession, _clResult, _clError, or the _mt or _cu
 /// ones). Sets result: "not_sent" (the session refused it: the action wasn't called); "retry" (the
-/// API's cpuRetryAllowed()); "failed" (its openCLFailed(), metalFailed() or cudaFailed(), or it threw);
+/// API's cpuRetryAllowed()); "failed" (its gpuFailed(), or it threw);
 /// else "ok". Without the GIL.
 template <class Queue, class Session, class Device, class... SessionArgs>
 static OfxStatus withGPU(PyEffectInstance *p, Device &device, std::atomic<Session *> &slot, std::string &result,
@@ -334,7 +325,7 @@ static OfxStatus withGPU(PyEffectInstance *p, Device &device, std::atomic<Sessio
       if (out && st == kOfxStatOK && !session.failed()) {
         session.readOutput();
       }
-      const bool failed = gpuFailed(session, st);
+      const bool failed = gpuFailed(session, st); // (the API's, by ADL)
       result = !failed ? "ok" : cpuRetryAllowed(*p, session, st) ? "retry" : "failed";
     } catch (const std::exception &e) {
       error = e.what();

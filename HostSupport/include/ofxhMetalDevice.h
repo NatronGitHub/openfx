@@ -110,7 +110,8 @@ namespace OFX {
 
       /// The device of DeviceInfo::index index, or by default (-1) the system default device
       /// (MTLCreateSystemDefaultDevice()), else the first device. nullptr if none: then *error (if
-      /// not null) says why, and the message went to hooks.log.
+      /// not null) says why, and the message went to hooks.log (LogLevel::Info if there is no Metal
+      /// device, else Error).
       std::unique_ptr<Device> createDevice(const Hooks &hooks, int index = -1, std::string *error = nullptr);
 
       /// The device of DeviceInfo::registryID registryID, looked up in MTLCopyAllDevices() (the

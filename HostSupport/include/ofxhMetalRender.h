@@ -88,20 +88,21 @@ namespace OFX {
       /// both, Textures if preferTextures ("both: the host chooses one of the two per action");
       /// else the CPU if ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported
       /// alone: "needed" says nothing about the CPU here); else None.
-      /// Also the retry after a failed Metal render: chooseRenderMode(effect, false).
+      /// After a failed Metal render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
-      RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures = false,
+      RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures,
                                   bool preferTextures = false);
 
       class RenderSession;
 
       /// After a Metal action of session that returned st: whether Metal failed: the session
       /// failed (RenderSession::failed()), or ImageEffect::gpuRenderFailed(st), the rule of the
-      /// OpenGL and OpenCL retries too.
-      bool metalFailed(const RenderSession &session, OfxStatus st);
+      /// OpenGL and OpenCL retries too. (Each GPU component has a gpuFailed(): see
+      /// ofxhOpenGLRender.h.)
+      bool gpuFailed(const RenderSession &session, OfxStatus st);
 
       /// After a Metal action of effect in session that returned st: the host may render it again
-      /// on the CPU. Metal failed (metalFailed()), and ImageEffect::canRenderOnCPU(effect)
+      /// on the CPU. Metal failed (gpuFailed()), and ImageEffect::canRenderOnCPU(effect)
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st);
 
       /// The render actions of one Metal render of effect on queue, sent by the thread that
@@ -122,7 +123,7 @@ namespace OFX {
         /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged) the
         /// actions get kOfxImageEffectPropMetalEnabled and kOfxImageEffectPropMetalTextureEnabled 0
         /// and no queue, and nothing is copied.
-        RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode = RenderMode::Buffers);
+        RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
         /// Waits for the plug-in's work on every buffer and texture of the session (a blit on the
         /// queue that reads and writes each, which hazard tracking runs after it), whether
         /// readOutput() ran or not, then releases them, and deletes the images the plug-in didn't

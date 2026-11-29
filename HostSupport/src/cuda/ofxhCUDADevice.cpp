@@ -452,11 +452,11 @@ namespace OFX {
         if (!_stream) {
           return true;
         }
-        _error = _device.withContext([&] { return _device.cu().StreamSynchronize(static_cast<CUstream>(_stream)); });
-        if (_error != kCudaSuccess) {
-          _device.log(LogLevel::Error, "CUDA: cuStreamSynchronize: " + errorName(_error));
+        const CUresult err = _device.withContext([&] { return _device.cu().StreamSynchronize(static_cast<CUstream>(_stream)); });
+        if (err != kCudaSuccess) {
+          _device.log(LogLevel::Error, "CUDA: cuStreamSynchronize: " + errorName(err));
         }
-        return _device.checkError(_error);
+        return _device.checkError(err);
       }
 
     } // CUDA

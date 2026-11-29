@@ -187,7 +187,8 @@ namespace OFX {
 
       /// A context on the device device of the platform platform (DeviceInfo::platform and
       /// DeviceInfo::device), or by default (-1, -1) on the first GPU device, else the first device.
-      /// nullptr if none: then *error (if not null) says why, and the message went to hooks.log.
+      /// nullptr if none: then *error (if not null) says why, and the message went to hooks.log
+      /// (LogLevel::Info if there is no OpenCL or no device, else Error).
       std::unique_ptr<Device> createDevice(const Hooks &hooks, int platform = -1, int device = -1,
                                            std::string *error = nullptr);
 

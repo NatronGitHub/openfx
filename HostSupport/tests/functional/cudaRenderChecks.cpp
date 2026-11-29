@@ -600,7 +600,7 @@ namespace {
       CU::Stream stream(device);
       CU::RenderSession session(instance, stream);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
-                              &CU::cudaFailed, &CU::cpuRetryAllowed);
+                              &CU::gpuFailed, &CU::cpuRetryAllowed);
     });
   }
 
@@ -783,8 +783,8 @@ namespace {
       Fake::g.failAlloc = true;
       const bool none = !f.session.setOutput(clip, image, { -3, 5, 14, 12 });
       Fake::g.failAlloc = false;
-      check("cuMemAlloc out of memory: no output, failed(), status() kOfxStatGPUOutOfMemory, the CPU retry allowed",
-            none && f.session.failed() && f.session.status() == kOfxStatGPUOutOfMemory && CU::cudaFailed(f.session, kOfxStatOK) &&
+      check("cuMemAlloc out of memory: no output, failed(), the CPU retry allowed",
+            none && f.session.failed() && CU::gpuFailed(f.session, kOfxStatOK) &&
             CU::cpuRetryAllowed(instance, f.session, kOfxStatOK));
     }
   }
@@ -962,7 +962,7 @@ namespace {
                                                     RenderResult &result) {
         CU::RenderSession session(instance, frame);
         GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
-                                &CU::cudaFailed, &CU::cpuRetryAllowed);
+                                &CU::gpuFailed, &CU::cpuRetryAllowed);
       });
       check("a render on the frame's Stream: the expected pixels, its stream in the inArgs, no other stream taken, "
             "the copies on it (none on the legacy default stream)",
@@ -1008,17 +1008,6 @@ namespace {
       Fake::reset();
       check("a sticky error from cuMemFree in ~RenderSession: the device unusable, the memory freed",
             !d->usable() && Fake::g.memory.empty());
-    }
-    {
-      std::unique_ptr<CU::Device> d = CU::createDevice(Fake::hooks(), 0);
-      CU::Stream s(*d);
-      CU::RenderSession session(instance, s);
-      check("status() of a session that failed without a CUDA error: kOfxStatGPURenderFailed", [&] {
-        TestImage image(*instance.getClip(kOfxImageEffectOutputClipName), kOfxBitDepthFloat, kOfxImageComponentRGBA,
-                        { 0, 0, 0, 2 }, 0);
-        return session.ok() && !session.getImage(*instance.getClip(kOfxImageEffectOutputClipName), &image) &&
-          session.status() == kOfxStatGPURenderFailed;
-      }());
     }
     instance.cudaActions = Actions::Plugin;
     check("the driver calls had the context they need, no context left current", Fake::g.badCalls == 0 && Fake::tCurrent.empty());

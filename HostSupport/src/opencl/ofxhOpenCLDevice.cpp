@@ -211,7 +211,9 @@ namespace OFX {
         std::vector<DeviceInfo> infos;
         std::vector<cl_platform_id> platforms;
         std::vector<cl_device_id> devices;
+        bool noCL = true;  ///< no OpenCL library, or no device
         if (cl && enumerate(hooks, *cl, infos, platforms, devices, why)) {
+          noCL = false;
           // the device asked for; by default the first GPU, else the first device
           size_t chosen = infos.size();
           for (size_t i = 0; i < infos.size() && chosen == infos.size(); ++i) {
@@ -244,7 +246,9 @@ namespace OFX {
           }
         }
         if (!result && hooks.log) {
-          hooks.log(LogLevel::Error, "OpenCL: " + why);
+          // no OpenCL or no device is the normal case on many machines: Info (as CUDA); a device
+          // that exists and fails: Error
+          hooks.log(noCL ? LogLevel::Info : LogLevel::Error, "OpenCL: " + why);
         }
         if (error) {
           *error = result ? std::string() : why;
