@@ -118,7 +118,7 @@ namespace OFX {
 
   /** @brief the function called to draw in the interact */
   bool 
-    HWNDInteract::createWindow(const CreateWindowArgs &args, PropertySet &outArgs)
+    HWNDInteract::createWindow(const CreateWindowArgs &/*args*/, PropertySet &/*outArgs*/)
   {
     return false;
   }
@@ -129,7 +129,7 @@ namespace OFX {
   any other interact that may share the viewer.
   */
   bool 
-    HWNDInteract::disposeWindow(const HWNDInteractArgs &args)
+    HWNDInteract::disposeWindow(const HWNDInteractArgs &/*args*/)
   {
     return false;
   }
@@ -140,7 +140,7 @@ namespace OFX {
   any other interact that may share the viewer.
   */
   bool 
-    HWNDInteract::moveWindow(const MoveWindowArgs &args)
+    HWNDInteract::moveWindow(const MoveWindowArgs &/*args*/)
   {
     return false;
   }
@@ -151,14 +151,14 @@ namespace OFX {
   any other interact that may share the viewer.
   */
   bool 
-    HWNDInteract::showWindow(const HWNDInteractArgs &args)
+    HWNDInteract::showWindow(const HWNDInteractArgs &/*args*/)
   {
     return false;
   }
 
   ////////////////////////////////////////////////////////////////////////////////
   /** @brief ctor */
-  HWNDInteractArgs::HWNDInteractArgs(const PropertySet &props)
+  HWNDInteractArgs::HWNDInteractArgs(const PropertySet &/*props*/)
   {
   }
 
@@ -302,7 +302,8 @@ namespace OFX {
         {
           // fetch the image effect we are being made for out of the interact's property handle
           ImageEffect *effect = retrieveEffectFromInteractHandle(handle);
-          OFX::HWNDInteract* interact = desc.createInstance(handle, effect);
+          // (the interact's constructor keeps it in the handle's kOfxPropInstanceData)
+          desc.createInstance(handle, effect);
           // and all was well
           stat = kOfxStatOK;
         }

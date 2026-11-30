@@ -180,8 +180,9 @@ jobs:
                 || { echo "::error::HostSupport/examples/$f does not compile with ${gpu:-no GPU component} alone"; exit 1; }
             done
             D=${gpu:+-DOFXH_$gpu}
+            # (-fvisibility=hidden as the module's build: nanobind's namespace is hidden, GCC -Wattributes)
             for f in ofxhPythonModule.cpp ofxhPythonAdapters.cpp; do
-              g++ -std=c++17 -fsyntax-only -DOFX_SUPPORTS_OPENGLRENDER $D -Iinclude -IHostSupport/include -I"$nb" -I"$py" \
+              g++ -std=c++17 -fsyntax-only -fvisibility=hidden -DOFX_SUPPORTS_OPENGLRENDER $D -Iinclude -IHostSupport/include -I"$nb" -I"$py" \
                 HostSupport/python/src/$f \
                 || { echo "::error::HostSupport/python/src/$f does not compile with ${gpu:-no GPU component} alone"; exit 1; }
             done
