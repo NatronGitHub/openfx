@@ -13,10 +13,13 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <deque>
 #include <functional>
+#include <iostream>
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -24,6 +27,7 @@
 #include "ofxMessage.h"
 #include "ofxParametricParam.h"  // kOfxParamTypeParametric
 #include "ofxhHost.h"  // kOfxHostSupportHostPointer
+#include "ofxhUtilities.h"  // OFX::Host::setLogHook
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"  // kFnOfxImagePlaneColour
 #endif
@@ -56,6 +60,7 @@ static const char *kModuleDoc =
   "(another host, other plug-in directories, another profile); the plug-ins are unloaded in between,\n"
   "but a binary the system doesn't unload keeps its static state. init(profile=\"ofx14\") is an OFX\n"
   "1.4 host (hostDemo's --ofx14).\n\n"
+  "HostSupport's own messages go to stderr, or to the function of set_log_hook().\n\n"
   "HostSupport/examples/python/ofxhost has hostDemo's test host on ofxh (ofxhost.render(...,\n"
   "backend=\"inprocess\"), with hostDemo's JSON report).";
 
@@ -2522,6 +2527,155 @@ static nb::object hostDevice(std::unique_ptr<Device> PyHost::*device, std::strin
 }
 #endif
 
+// ---------------------------------------------------------------------------------------------
+// set_log_hook(): HostSupport's log hook (OFX::Host::setLogHook()) in Python.
+// logMessage() calls the hook with its lock held, on any thread (render threads too), and a thread
+// that holds the GIL may be waiting for that lock (e.g. a binding that logs): the trampoline must
+// not wait for the GIL. It queues the message, and a pending call (Py_AddPendingCall(), which
+// needs no GIL) delivers the queue on the main thread, with the GIL, outside HostSupport's lock;
+// so does set_log_hook() itself, and the reset at exit.
+
+struct LogQueue {
+  std::mutex mutex;
+  std::deque<std::pair<OH::LogLevel, std::string> > messages;
+  bool scheduled = false;   ///< a pending call will deliver the messages
+  bool delivering = false;  ///< a deliverLogMessages() is calling the hook: it delivers the newer ones too
+};
+
+/// never destroyed: HostSupport may log from static destructors
+static LogQueue &logQueue()
+{
+  static LogQueue *q = new LogQueue;
+  return *q;
+}
+
+/// the Python hook (a strong reference, or nullptr), used with the GIL only (not safe on a
+/// free-threaded build, which ofxh doesn't support)
+static PyObject *&logHook()
+{
+  static PyObject *hook = nullptr;
+  return hook;
+}
+
+static const char *logLevelName(OH::LogLevel level)
+{
+  switch (level) {
+    case OH::LogLevel::Error: return "error";
+    case OH::LogLevel::Warning: return "warning";
+    case OH::LogLevel::Info: return "info";
+    case OH::LogLevel::Debug: return "debug";
+  }
+  return "error";
+}
+
+/// call the Python hook on the queued messages, in order (with the GIL). An exception of the hook
+/// goes to sys.unraisablehook. The hook runs Python code, which may call set_log_hook() (this
+/// function again), or let another thread run it: a call while one is delivering returns at once,
+/// and the delivering one takes the newer messages after the older ones (the order is kept).
+/// No message is left behind: a message is queued under q.mutex, and the delivering call stops
+/// (delivering = false) only in the critical section where it finds the queue empty. So a
+/// message queued before that section is delivered by it, and one queued after it finds
+/// delivering false, and its pending call delivers it. A call that returns early clears
+/// scheduled, so that the next message schedules a pending call again (not needed for this one,
+/// which the delivering call takes).
+static void deliverLogMessages()
+{
+  LogQueue &q = logQueue();
+  {
+    std::lock_guard<std::mutex> lock(q.mutex);
+    if (q.delivering) {
+      q.scheduled = false;
+      return;
+    }
+    q.delivering = true;
+  }
+  struct Reset {  // (on an exception only: delivering is cleared with the empty queue below)
+    LogQueue &q;
+    bool active = true;
+    ~Reset()
+    {
+      if (active) {
+        std::lock_guard<std::mutex> lock(q.mutex);
+        q.delivering = false;
+        q.scheduled = false;
+      }
+    }
+  } reset{q};
+  for (;;) {
+    std::deque<std::pair<OH::LogLevel, std::string> > messages;
+    {
+      std::lock_guard<std::mutex> lock(q.mutex);
+      messages.swap(q.messages);
+      q.scheduled = false;
+      if (messages.empty()) {
+        q.delivering = false;
+        reset.active = false;
+        return;
+      }
+    }
+    for (const auto &m : messages) {
+      if (!logHook()) {
+        std::cerr << m.second << std::endl;  // (as HostSupport without a hook)
+        continue;
+      }
+      nb::object hook = nb::borrow(logHook());  // (alive even if the hook replaces itself)
+      try {
+        hook(logLevelName(m.first), m.second);
+      } catch (nb::python_error &e) {
+        e.discard_as_unraisable("ofxh: the log hook (set_log_hook())");
+      } catch (const std::exception &e) {
+        std::cerr << m.second << " (ofxh: the log hook failed: " << e.what() << ")" << std::endl;
+      }
+    }
+  }
+}
+
+static int deliverPendingLogMessages(void *)
+{
+  deliverLogMessages();
+  return 0;
+}
+
+/// HostSupport's hook: queue the message, and make sure a pending call will deliver it
+static void logTrampoline(OH::LogLevel level, const std::string &message, void *)
+{
+  LogQueue &q = logQueue();
+  bool schedule = false;
+  try {
+    std::lock_guard<std::mutex> lock(q.mutex);
+    q.messages.emplace_back(level, message);
+    schedule = !q.scheduled;
+    q.scheduled = true;
+  } catch (...) {
+    std::cerr << message << std::endl;  // (the hook must not throw: std::bad_alloc)
+    return;
+  }
+  if (schedule && Py_AddPendingCall(&deliverPendingLogMessages, nullptr) != 0) {
+    // (the interpreter's pending calls are full: the next message tries again)
+    std::lock_guard<std::mutex> lock(q.mutex);
+    q.scheduled = false;
+  }
+}
+
+/// set_log_hook(hook): the messages logged until now go to the previous hook first
+static void setPythonLogHook(nb::handle hook)
+{
+  if (hook.is_none()) {
+    OH::setLogHook(nullptr, nullptr);  // (waits for a trampoline call in progress, which doesn't take the GIL)
+    deliverLogMessages();
+    Py_CLEAR(logHook());
+    return;
+  }
+  if (!PyCallable_Check(hook.ptr())) {
+    raiseError(PyExc_TypeError, "set_log_hook(): the hook must be callable or None");
+  }
+  deliverLogMessages();
+  PyObject *old = logHook();
+  logHook() = nb::borrow(hook).release().ptr();
+  Py_XDECREF(old);
+  OH::setLogHook(&logTrampoline, nullptr);
+}
+
 static void bindFunctions(nb::module_ &m)
 {
   m.def("init", &init, "host"_a, "plugin_dirs"_a.none() = nb::none(), "use_std_paths"_a = false,
@@ -2691,6 +2845,20 @@ static void bindFunctions(nb::module_ &m)
   m.def("shutdown", &shutdown,
         "Close the open instances, unload the plug-ins and delete the plug-in cache and the host. Also\n"
         "called at exit. Not in an action or a callback.");
+  m.def("set_log_hook", &setPythonLogHook, "hook"_a.none(),
+        "Send HostSupport's own messages (the plug-in scan and cache, Load and Describe failures, a plug-in's\n"
+        "write of a read-only property, the warnings of can_render_on_cpu()...) to hook(level, message), level\n"
+        "\"error\", \"warning\", \"info\" or \"debug\", message a line without its newline; None: to stderr\n"
+        "again (the default). Process-wide (OFX::Host::setLogHook()), whether a host is initialized or not.\n"
+        "HostSupport may log on any thread, render threads included, under a lock that the hook can't wait\n"
+        "on, so the messages are queued (without bound) and the hook is called later, in order, on the main\n"
+        "thread with the GIL (Py_AddPendingCall): when the main thread next runs Python bytecode, e.g. as\n"
+        "init() or an action returns, but not while it waits in C (Thread.join(), Future.result(), a Qt event\n"
+        "loop). If the pending call can't be added, the messages wait for the next message, set_log_hook() or\n"
+        "the exit. set_log_hook() first delivers the messages logged until then to the previous hook, unless\n"
+        "a delivery is running (the hook called it, or another thread did meanwhile): that delivery then\n"
+        "goes on with the new hook; and a message logged on another thread during the call may reach either\n"
+        "hook. An exception of the hook goes to sys.unraisablehook. Reset at exit, after shutdown().");
   m.def("initialized", []() { return state().initialized; });
   m.def("profile", []() -> nb::object {
     return state().initialized ? nb::object(nb::str(state().profile.c_str())) : nb::none();
@@ -2787,6 +2955,9 @@ void bindModule(nb::module_ &m)
   bindClipInstance(m);
   bindFunctions(m);
 
+  // the log hook is reset at exit (atexit runs the last registered first: after shutdown(), so that
+  // the messages of the unload reach it), while the interpreter is alive
+  nb::module_::import_("atexit").attr("register")(nb::cpp_function([] { setPythonLogHook(nb::none()); }));
   // the plug-ins are unloaded at exit, while the interpreter is alive
   nb::module_::import_("atexit").attr("register")(m.attr("shutdown"));
 }

@@ -126,7 +126,8 @@ in its log window. Install it before the scan (earlier messages go to
 time, and once it returns the old hook is never called again. The hook may
 be called from render threads: it must be thread-safe, and must not wait for
 another thread or take a host lock that a thread calling HostSupport may
-hold. The GPU components have their own ``Hooks::log``.
+hold. The GPU components have their own ``Hooks::log``. The Python
+bindings give the messages to a Python function: ``ofxh.set_log_hook()``.
 
 The Classes a Host Derives From
 ===============================
