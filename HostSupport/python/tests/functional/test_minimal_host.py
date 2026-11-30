@@ -76,6 +76,27 @@ def test_negative_row_stride_input(plugin_dir):
     np.testing.assert_array_equal(a.pixels[..., :3], 1. - bottom_up[..., :3])
 
 
+# a plug-in that can't render on the CPU (ImageEffect::canRenderOnCPU()): its property, set as the plug-in's
+NO_CPU = [("OfxImageEffectPropCPURenderSupported", "false"), ("OfxImageEffectPropOpenGLRenderSupported", "needed")]
+
+
+@pytest.mark.parametrize("prop, value", NO_CPU, ids=["cpu-false", "opengl-needed"])
+def test_refuses_a_plugin_that_cannot_render_on_the_cpu(plugin_dir, monkeypatch, prop, value):
+    """The minimal host renders on the CPU only: a plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or
+    that "needs" a GPU render, isn't rendered (can_render_on_cpu(), HostSupport's rule; #426). No sample plug-in
+    renders without the CPU but the OpenGL example, which needs a host with OpenGL to describe itself: Invert, with the
+    property set as the plug-in's in createInstance."""
+    class NoCPU(minimal_host.Instance):
+        def create_instance_action(self):
+            st = super().create_instance_action()
+            self.props.set_as_plugin(prop, value)
+            return st
+
+    monkeypatch.setattr(minimal_host, "Instance", NoCPU)
+    with pytest.raises(RuntimeError, match="can't render on the CPU"):
+        _render(plugin_dir, {"Source": _to_depth(_source(), "float")})
+
+
 def test_input_released_after_render(plugin_dir):
     """The input array's reference count is the same after a render: the images, clips and instance dropped it (no leak
     of the caller's arrays). (#194)"""

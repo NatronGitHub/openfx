@@ -182,3 +182,22 @@ def test_renders_outside_the_sequence(sample_plugins):
     # then the planned sequence of the output's frame
     assert names[2 + 3 * 24:] == ["beginSequenceRender", "render", "endSequenceRender"]
     assert acts[2 + 3 * 24]["first"] == 0. and acts[2 + 3 * 24 + 1]["sequential"] is True
+
+
+@pytest.mark.parametrize("prop, value", [("OfxImageEffectPropCPURenderSupported", "false"),
+                                         ("OfxImageEffectPropOpenGLRenderSupported", "needed")],
+                         ids=["cpu-false", "opengl-needed"])
+def test_no_render_of_a_plugin_that_cannot_render_on_the_cpu(sample_plugins, monkeypatch, prop, value):
+    """graphhost renders on the CPU: a plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or that
+    "needs" a GPU render, isn't rendered, it is an error (ImageEffect::canRenderOnCPU()); it was rendered on the CPU
+    (#426). Invert, with the property set as the plug-in's in createInstance (no sample plug-in says so and
+    describes itself to a host without OpenGL)."""
+    class NoCPU(graphhost.Instance):
+        def create_instance_action(self):
+            st = super().create_instance_action()
+            self.props.set_as_plugin(prop, value)
+            return st
+
+    monkeypatch.setattr(graphhost, "Instance", NoCPU)
+    r = graphhost.run(Graph.of(Node(INVERT, inputs={"Source": "ramp"}), frames=[0]), sample_plugins)
+    assert not r.ok and "can't render on the CPU" in r.report["error"], r.report["error"]

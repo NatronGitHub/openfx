@@ -305,6 +305,13 @@ Not with ``--ofx14`` or ``--ofx11``: CUDA render is OFX 1.5. GPUGain has a
 CUDA kernel when it is built with ``OFX_SUPPORTS_CUDARENDER`` (it needs the
 CUDA toolkit; not on macOS).
 
+A plug-in that can't render on the CPU
+(:c:macro:`kOfxImageEffectPropCPURenderSupported` ``"false"``, or a GPU
+render ``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a
+GPU API it can use. Without ``--gpu``, both hosts refuse its render with an
+error ("the plug-in can't render on the CPU"), and so do the Python hosts
+``minimal_host.py`` and ``ofxhost.graphhost``, which render on the CPU.
+
 Choosing and Listing GPU Devices
 --------------------------------
 

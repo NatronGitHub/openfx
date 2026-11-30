@@ -771,6 +771,9 @@ class _Run:
     def _render_action(self, ns: _NodeState, t: float, win, rs, view: int, rod, rec: dict) -> _Rendered:
         """The render action, after the inputs it needs, in the node's sequence render or its own."""
         inst = ns.instance
+        if not inst.can_render_on_cpu():  # (ImageEffect::canRenderOnCPU(): this host renders on the CPU)
+            raise GraphError(f"{ns.name}: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported "
+                             '"false", or a GPU render "needed"), and graphhost renders on the CPU only')
         inst.window = win
         try:
             self._render_inputs(ns, t, win, rs, view)

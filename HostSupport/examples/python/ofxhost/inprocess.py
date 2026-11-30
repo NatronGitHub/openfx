@@ -1057,6 +1057,10 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
             run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", '
                     'or a GPU render "needed"), and hostDemo has no OpenGL context it can use')
             st, planes = ofxh.Stat.Failed, {}
+        elif not inst.can_render_on_cpu():  # (#426)
+            run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", '
+                    'or a GPU render "needed"), and hostDemo renders on the CPU (--gpu=cpu, the default)')
+            st, planes = ofxh.Stat.Failed, {}
         else:
             st, planes = render(False)
     finally:

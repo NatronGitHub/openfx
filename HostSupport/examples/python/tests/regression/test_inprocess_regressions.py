@@ -287,3 +287,25 @@ def test_gpu_extra_args_usage_errors(both, extra_args):
         assert e.value.returncode == 1, (backend, e.value.stderr)
         lines.append([x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1])
     assert lines[0] == lines[1] and lines[0], lines
+
+
+@pytest.mark.parametrize("prop, value", [("OfxImageEffectPropCPURenderSupported", "false"),
+                                         ("OfxImageEffectPropOpenGLRenderSupported", "needed")],
+                         ids=["cpu-false", "opengl-needed"])
+def test_no_cpu_render_without_gpu(sample_plugins, monkeypatch, prop, value):
+    """Without --gpu, a plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or that "needs" a GPU render
+    (ImageEffect::canRenderOnCPU()), isn't rendered: hostDemo's error, and status 1; it was rendered on the CPU
+    (#426). In-process only: the property is set as the plug-in's in createInstance (no sample plug-in says so and
+    describes itself to a host without OpenGL); hostDemo prints the same error."""
+    class NoCPU(inprocess._Instance):
+        def create_instance_action(self):
+            st = super().create_instance_action()
+            self.props.set_as_plugin(prop, value)
+            return st
+
+    monkeypatch.setattr(inprocess, "_Instance", NoCPU)
+    with pytest.raises(ofxhost.HostDemoError) as e:
+        ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, frames=[0], backend="inprocess")
+    assert e.value.returncode == 1, e.value.stderr
+    assert ('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", or a GPU '
+            'render "needed"), and hostDemo renders on the CPU (--gpu=cpu, the default)') in e.value.stderr

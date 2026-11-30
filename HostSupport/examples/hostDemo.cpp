@@ -1603,7 +1603,13 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     // (rendered with OpenCL, Metal or CUDA above)
   } else
 #endif
-  {
+  if (!OFX::Host::ImageEffect::canRenderOnCPU(*instance)) {
+    // on the CPU (--gpu=cpu, the default; the --gpu modes refuse such a plug-in above): not for a
+    // plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or that "needs" a GPU render (#426)
+    std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
+                 "or a GPU render \"needed\"), and hostDemo renders on the CPU (--gpu=cpu, the default)" << std::endl;
+    stat = kOfxStatFailed;
+  } else {
     stat = render(false, NULL);
   }
   instance->clearRenderState();
