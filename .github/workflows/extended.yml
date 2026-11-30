@@ -1,12 +1,13 @@
 name: Extended builds
 
 # Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
-# Linux/macOS, MSVC, debug builds, extension flags OFF, C++20 and C++23, the Makefile builds, and
-# the ofxh module installed with pip on macOS (MacPorts Python; with the ofxhost tests on both
-# backends). The CMake jobs run the ctest labels of build.yml's job of their platform (see the cmake
-# job for the exceptions). Runs weekly (Saturday 03:17 UTC) and on demand. Never skipped, even if
-# master didn't change: every job installs rolling toolchains (MacPorts, apt and MSVC on the runner
-# images), so a week without commits still tests toolchain drift.
+# Linux/macOS, MSVC, debug builds (Linux: with UndefinedBehaviorSanitizer), extension flags OFF,
+# C++20 and C++23, the Makefile builds, and the ofxh module installed with pip on macOS (MacPorts
+# Python; with the ofxhost tests on both backends). The CMake jobs run the ctest labels of
+# build.yml's job of their platform (see the cmake job for the exceptions). Runs weekly (Saturday
+# 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs rolling
+# toolchains (MacPorts, apt and MSVC on the runner images), so a week without commits still tests
+# toolchain drift.
 # Weekly rules (Natron#2156): no job is pinned (each says so): each installs a rolling toolchain
 # at run time, so each rebuilds every Saturday; nothing is skipped (no build key here until the
 # shared Natron script lands). A failed job names its failed steps and ctest tests in its job
@@ -44,12 +45,13 @@ jobs:
   #     device). The plug-in and host projects are always built in Release (cmake-plugin-project.sh,
   #     cmake-host-project.sh): the Debug and C++20/23 jobs test openfx's own tree, not a consumer
   #     built that way. The opencl label (PoCL, a tree of its own) runs in the Linux Debug job only.
+  #     The Linux Debug job is built with UndefinedBehaviorSanitizer (see the env below).
   #   - macOS on macos-15, the image of build.yml's macOS job (macos-latest may be a newer macOS).
   #   - MSVC: the cpp label only. The example hosts are not built here (not known to build with
   #     MSVC), so there are no HostSupport checks and no script tests.
   # The MSYS2 build runs on every pull request (build.yml).
   cmake:
-    name: CMake (${{ matrix.os }}, ${{ matrix.config }}, extensions ${{ matrix.extensions }}${{ matrix.cxx && format(', C++{0}', matrix.cxx) || '' }})
+    name: CMake (${{ matrix.os }}, ${{ matrix.config }}, extensions ${{ matrix.extensions }}${{ matrix.cxx && format(', C++{0}', matrix.cxx) || '' }}${{ matrix.ubsan && ', UBSan' || '' }})
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -65,6 +67,7 @@ jobs:
             config: Debug
             extensions: 'ON'
             opencl: true   # the opencl label on PoCL, in this job only
+            ubsan: true    # UndefinedBehaviorSanitizer (#433), in this job only (see the env below)
           # newer C++ standards (the libraries need C++17)
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '20'}
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '23'}
@@ -79,6 +82,30 @@ jobs:
       BUILD_DIR: ${{ matrix.extensions == 'ON' && 'build-ci-natron' || 'build-ci' }}
       # as build.yml: these builds have OFX_HOSTSUPPORT_OPENGL, so the OpenGL tests fail instead of skipping
       OFXH_REQUIRE_OPENGL: '1'
+      # The Linux Debug job (matrix.ubsan): UndefinedBehaviorSanitizer, so that every test of the job
+      # (the C++ checks, hostdemo-checks.sh, the python label in-process and on hostDemo, the glx and
+      # opencl labels) fails on undefined behaviour, which optimised builds can hide (#428: a signed
+      # overflow that -O2 folded away). CMake reads CFLAGS and CXXFLAGS when it configures a new tree,
+      # so every tree of the job gets them: cmake-build-test.sh's, the opencl one, and the plug-in
+      # project's package mode (Release; the only mode of cmake-plugin-project.sh that runs here, and
+      # cmake-host-project.sh doesn't), which links the installed openfx::Support built with them.
+      # gcc (the runner's c++) links its shared runtime: libubsan.so.1 is a NEEDED of each plug-in
+      # (one copy per process), so -z defs (OFX_PLUGIN_NO_UNDEFINED) still holds and a bundle loaded
+      # with RTLD_LOCAL finds the runtime's symbols (clang would need -shared-libsan, README.md).
+      # linuxCheckBundle.sh counts libubsan.so.1 as a system library (OFX_ABI_SYSTEM_LIBS: never
+      # bundled; these builds aren't shipped). -fno-sanitize-recover with abort_on_error=1: the first
+      # report ends the program with SIGABRT, a status that no expected failure of the checks uses.
+      # handle_segv/sigbus/sigfpe=0: no UBSan handler for those signals, so a deliberate crash keeps
+      # its signal and faulthandler's dump (test_hostdemo_batch.py's segv case, Linux only).
+      # log_path: the reports go to ubsan-reports/report.<pid> in the workspace (created by the
+      # "UBSan reports directory" step), not to stderr, so that a check that accepts any non-zero
+      # status can't hide one: the "UBSan reports" step prints them and fails if there is any, and
+      # the failure logs include them. An empty file fails it too, with a warning: a program opened
+      # its UBSan report file but wrote no report (it may have stopped on undefined behaviour).
+      CFLAGS: ${{ matrix.ubsan && '-fsanitize=undefined -fno-sanitize-recover=undefined' || '' }}
+      CXXFLAGS: ${{ matrix.ubsan && '-fsanitize=undefined -fno-sanitize-recover=undefined' || '' }}
+      UBSAN_OPTIONS: ${{ matrix.ubsan && format('print_stacktrace=1:abort_on_error=1:handle_segv=0:handle_sigbus=0:handle_sigfpe=0:log_path={0}/ubsan-reports/report', github.workspace) || '' }}
+      OFX_ABI_SYSTEM_LIBS: ${{ matrix.ubsan && 'libubsan.so.1' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -120,6 +147,9 @@ jobs:
           test "$(command -v cmake)" = /opt/local/bin/cmake
           ls /opt/local/lib/libomp/libomp.dylib
           python3.11 -c "import nanobind, numpy, pytest; print(nanobind.__version__, numpy.__version__)"
+      - name: UBSan reports directory (log_path, see the job's env)
+        if: matrix.ubsan
+        run: mkdir -p ubsan-reports
       - name: Build and test (cmake-build-test.sh)
         id: build-test
         if: runner.os != 'Windows'
@@ -166,6 +196,17 @@ jobs:
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
             openclRenderChecks hostDemo ofxh
           ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl -O build-ci-opencl/Testing/ctest-opencl.log
+      - name: UBSan reports (fails if a program of this job reported undefined behaviour)
+        id: ubsan-reports
+        if: matrix.ubsan && always()
+        run: |
+          shopt -s nullglob
+          reports=(ubsan-reports/report.*)
+          for f in "${reports[@]}"; do
+            if [ -s "$f" ]; then echo "::group::$f"; cat "$f"; echo "::endgroup::"
+            else echo "::warning::$f is empty: a program opened its UBSan report file but wrote no report (it may have stopped on undefined behaviour)"; fi
+          done
+          if [ ${#reports[@]} -gt 0 ]; then echo "::error::${#reports[@]} UBSan report(s) in ubsan-reports"; exit 1; fi
       - name: Install dependencies (Windows)
         id: deps-windows
         if: runner.os == 'Windows'
@@ -217,6 +258,7 @@ jobs:
             build-ci*/checks/*.log
             build-ci*/**/ofxPluginLog.txt
             build-ci*/**/install.log
+            ubsan-reports/report.*
           if-no-files-found: ignore
           retention-days: 30
 
