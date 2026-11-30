@@ -1288,8 +1288,9 @@ namespace OFX {
       {
         const char **value = va_arg(arg, const char **);
 
-        OfxStatus stat = get(_returnValue); // I so don't like this, temp storage should be delegated to the implementation
-        *value = _returnValue.c_str();
+        std::string &storage = _returnValue.forThisThread(); // (filled without the lock: see PerThreadValue)
+        OfxStatus stat = get(storage);
+        *value = storage.c_str();
 #       ifdef OFX_DEBUG_PARAMETERS
         if (stat == kOfxStatOK) {
           std::cout << ' ' << *value;
@@ -1306,8 +1307,9 @@ namespace OFX {
         }
         const char **value = va_arg(arg, const char **);
 
-        OfxStatus stat = get(time, _returnValue); // I so don't like this, temp storage should be delegated to the implementation
-        *value = _returnValue.c_str();
+        std::string &storage = _returnValue.forThisThread(); // (filled without the lock: see PerThreadValue)
+        OfxStatus stat = get(time, storage);
+        *value = storage.c_str();
 #       ifdef OFX_DEBUG_PARAMETERS
         if (stat == kOfxStatOK) {
           std::cout << ' ' << *value;
@@ -2232,8 +2234,9 @@ namespace OFX {
       {
         const char **value = va_arg(arg, const char **);
 
-        OfxStatus stat = get(_returnValue); // I so don't like this, temp storage should be delegated to the implementation
-        *value = _returnValue.c_str();
+        std::string &storage = _returnValue.forThisThread(); // (filled without the lock: see PerThreadValue)
+        OfxStatus stat = get(storage);
+        *value = storage.c_str();
 #       ifdef OFX_DEBUG_PARAMETERS
         if (stat == kOfxStatOK) {
           std::cout << ' ' << *value;
@@ -2250,8 +2253,9 @@ namespace OFX {
         }
         const char **value = va_arg(arg, const char **);
 
-        OfxStatus stat = get(time, _returnValue); // I so don't like this, temp storage should be delegated to the implementation
-        *value = _returnValue.c_str();
+        std::string &storage = _returnValue.forThisThread(); // (filled without the lock: see PerThreadValue)
+        OfxStatus stat = get(time, storage);
+        *value = storage.c_str();
 #       ifdef OFX_DEBUG_PARAMETERS
         if (stat == kOfxStatOK) {
           std::cout << ' ' << *value;
@@ -2363,9 +2367,10 @@ namespace OFX {
         if (!value) {
           return kOfxStatErrValue;
         }
-        OfxStatus stat = get(_returnValue); // temp storage, valid until the next call (like strings)
+        std::vector<unsigned char> &storage = _returnValue.forThisThread(); // (see PerThreadValue)
+        OfxStatus stat = get(storage);
         if (stat == kOfxStatOK) {
-          fillBytes(value, _returnValue);
+          fillBytes(value, storage);
 #         ifdef OFX_DEBUG_PARAMETERS
           std::cout << " (" << value->length << " bytes)";
 #         endif
@@ -2383,9 +2388,10 @@ namespace OFX {
         if (!value) {
           return kOfxStatErrValue;
         }
-        OfxStatus stat = get(time, _returnValue);
+        std::vector<unsigned char> &storage = _returnValue.forThisThread(); // (see PerThreadValue)
+        OfxStatus stat = get(time, storage);
         if (stat == kOfxStatOK) {
-          fillBytes(value, _returnValue);
+          fillBytes(value, storage);
 #         ifdef OFX_DEBUG_PARAMETERS
           std::cout << " (" << value->length << " bytes)";
 #         endif
