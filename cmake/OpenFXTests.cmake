@@ -132,8 +132,21 @@ if(TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
 endif()
 
 # --- pytest suites -----------------------------------------------------------------------------
-# run from the source tree, with the Python of the ofxh module (which needs pytest and NumPy)
-if(TARGET ofxh AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
+# run from the source tree, with the Python of the ofxh module (which needs pytest and NumPy): the
+# module of this tree (OFX_PYTHON_BINDINGS), or without it an installed one (OFX_TEST_OFXH_PYTHON,
+# e.g. pip install ./HostSupport/python: extended.yml's macos-ofxh job), tested against this tree's
+# plug-ins and hostDemo; its GPU selections follow this tree's options, which must be the module's
+set(OFX_TEST_OFXH_PYTHON "" CACHE FILEPATH
+  "Without OFX_PYTHON_BINDINGS: the absolute path of a Python that has the ofxh module installed, for the pytest tests")
+if(OFX_TEST_OFXH_PYTHON)
+  if(TARGET ofxh)
+    message(WARNING "OFX_TEST_OFXH_PYTHON is ignored: OFX_PYTHON_BINDINGS is on, and the pytest tests use this tree's module")
+  elseif(NOT IS_ABSOLUTE "${OFX_TEST_OFXH_PYTHON}" OR NOT EXISTS "${OFX_TEST_OFXH_PYTHON}")
+    message(WARNING "OFX_TEST_OFXH_PYTHON=${OFX_TEST_OFXH_PYTHON}: not an absolute path to an existing file; "
+      "the pytest tests registered with it will fail")
+  endif()
+endif()
+if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
   # _ofx_pytest(NAME LABELS ... ENVIRONMENT ... ARGS <pytest arguments> [XVFB])
   function(_ofx_pytest name)
     cmake_parse_arguments(T "XVFB" "" "LABELS;ENVIRONMENT;ARGS" ${ARGN})
@@ -145,9 +158,17 @@ if(TARGET ofxh AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
       COMMAND ${launcher} "${OFX_PYTHON_EXECUTABLE}" -m pytest ${T_ARGS}
       WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   endfunction()
-  # the ofxh tests find the plug-ins and hostDemo from the module's build tree
-  set(_ofxh_env "PYTHONPATH=$<TARGET_FILE_DIR:ofxh>")
-  set(_ofxhost_env "${_ofxh_env}" "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}" "OFXHOST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  set(_ofx_test_paths "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}" "OFXHOST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  if(TARGET ofxh)
+    # the ofxh tests find the plug-ins and hostDemo from the module's build tree
+    set(_ofxh_env "PYTHONPATH=$<TARGET_FILE_DIR:ofxh>")
+    set(_ofxhost_env "${_ofxh_env}" ${_ofx_test_paths})
+  else()
+    # (an installed module has no build tree: this tree's plug-ins and hostDemo, for all the suites)
+    set(OFX_PYTHON_EXECUTABLE "${OFX_TEST_OFXH_PYTHON}")
+    set(_ofxh_env ${_ofx_test_paths})
+    set(_ofxhost_env ${_ofx_test_paths})
+  endif()
   set(_cli HostSupport/examples/python/tests/functional/test_hostdemo_cli.py)
   foreach(dir functional regression)
     _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}

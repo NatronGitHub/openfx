@@ -1,12 +1,17 @@
 name: Extended builds
 
-# Variants that must not run on every pull request (policy for all
-# Natron-related repos): CMake on Linux/macOS, MSVC, debug builds, extension
-# flags OFF, C++20 and C++23, the Makefile builds, and the ofxh module installed with pip on
-# macOS (MacPorts Python; with the ofxhost tests on both backends). Runs weekly (Saturday
-# 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs
-# rolling toolchains (MacPorts, apt and MSVC on *-latest images), so a week without commits
-# still tests toolchain drift.
+# Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
+# Linux/macOS, MSVC, debug builds, extension flags OFF, C++20 and C++23, the Makefile builds, and
+# the ofxh module installed with pip on macOS (MacPorts Python; with the ofxhost tests on both
+# backends). The CMake jobs run the ctest labels of build.yml's job of their platform (see the cmake
+# job for the exceptions). Runs weekly (Saturday 03:17 UTC) and on demand. Never skipped, even if
+# master didn't change: every job installs rolling toolchains (MacPorts, apt and MSVC on the runner
+# images), so a week without commits still tests toolchain drift.
+# Weekly rules (Natron#2156): no job is pinned (each says so): each installs a rolling toolchain
+# at run time, so each rebuilds every Saturday; nothing is skipped (no build key here until the
+# shared Natron script lands). A failed job names its failed steps and ctest tests in its job
+# summary, and uploads its failure logs as an artifact (ci-failure-summary.sh). No automatic
+# re-runs; macOS is never re-run; a Windows job with no runner counts as green when Linux passed.
 
 on:
   schedule:
@@ -32,16 +37,26 @@ env:
   OFXH_REQUIRE: '1'
 
 jobs:
-  # CMake, with each platform's default compiler (MSVC on Windows). The MSYS2 build runs on
-  # every pull request (build.yml).
+  # CMake, with each platform's default compiler (MSVC on Windows), and the ctest labels
+  # (cmake/OpenFXTests.cmake) of build.yml's job of that platform:
+  #   - Linux and macOS: cmake-build-test.sh (the cpp and script labels, the install, the plug-in and
+  #     host projects), then the python label, and glx (Linux, Xvfb) or metal (macOS, the runner's
+  #     device). The plug-in and host projects are always built in Release (cmake-plugin-project.sh,
+  #     cmake-host-project.sh): the Debug and C++20/23 jobs test openfx's own tree, not a consumer
+  #     built that way. The opencl label (PoCL, a tree of its own) runs in the Linux Debug job only.
+  #   - macOS on macos-15, the image of build.yml's macOS job (macos-latest may be a newer macOS).
+  #   - MSVC: the cpp label only. The example hosts are not built here (not known to build with
+  #     MSVC), so there are no HostSupport checks and no script tests.
+  # The MSYS2 build runs on every pull request (build.yml).
   cmake:
     name: CMake (${{ matrix.os }}, ${{ matrix.config }}, extensions ${{ matrix.extensions }}${{ matrix.cxx && format(', C++{0}', matrix.cxx) || '' }})
+    # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15, windows-latest]
         config: [Release]
         extensions: ['ON', 'OFF']
         cxx: ['']   # default standard; the include entries below add C++20/23 jobs
@@ -49,52 +64,165 @@ jobs:
           - os: ubuntu-latest
             config: Debug
             extensions: 'ON'
+            opencl: true   # the opencl label on PoCL, in this job only
           # newer C++ standards (the libraries need C++17)
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '20'}
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '23'}
-          - {os: macos-latest, config: Release, extensions: 'ON', cxx: '20'}
-          - {os: macos-latest, config: Release, extensions: 'ON', cxx: '23'}
+          - {os: macos-15, config: Release, extensions: 'ON', cxx: '20'}
+          - {os: macos-15, config: Release, extensions: 'ON', cxx: '23'}
           - {os: windows-latest, config: Release, extensions: 'ON', cxx: '20'}
+    env:
+      # (cmake-build-test.sh: its options, and its tree, build-ci or build-ci-natron)
+      OFX_CI_EXTENSIONS: ${{ matrix.extensions == 'ON' && 'on' || 'off' }}
+      OFX_CI_BUILD_TYPE: ${{ matrix.config }}
+      OFX_CXX_ARGS: ${{ matrix.cxx && format('-DCMAKE_CXX_STANDARD={0} -DCMAKE_CXX_STANDARD_REQUIRED=ON', matrix.cxx) || '' }}
+      BUILD_DIR: ${{ matrix.extensions == 'ON' && 'build-ci-natron' || 'build-ci' }}
+      # as build.yml: these builds have OFX_HOSTSUPPORT_OPENGL, so the OpenGL tests fail instead of skipping
+      OFXH_REQUIRE_OPENGL: '1'
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/workflows/extended.yml
+      - name: Install dependencies (Linux)
+        id: deps-linux
+        if: runner.os == 'Linux'
+        run: |
+          # (as build.yml's Linux job: EGL and llvmpipe for openglRenderChecks, GLX and Xvfb for the glx
+          # label; nanobind, NumPy and pytest for the ofxh module and the python label; the OpenCL ICD loader and headers, and PoCL's CPU device, in the opencl job)
+          sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libglx-mesa0 xvfb ${{ matrix.opencl && 'ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd' || '' }}
+          pip install "nanobind>=2.0,<4" numpy pytest
+      - name: Install MacPorts
+        id: macports
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        # (as build.yml's macOS job: GNU sed, libomp, and Python 3.11 with nanobind, NumPy and pytest)
+        uses: melusina-org/setup-macports@v1
+        with:
+          parameters: .github/macports-python.yaml
+      - name: Remove Homebrew from PATH
+        if: runner.os == 'macOS'
+        run: |
+          echo "PATH=/opt/local/bin:/opt/local/sbin:$(echo "$PATH" | tr ':' '\n' | grep -v -e homebrew -e '^/usr/local/' | paste -sd: -)" >> "$GITHUB_ENV"
       - name: Deployment target (the runner's macOS)
         if: runner.os == 'macOS'
         run: .github/scripts/macos-deployment-target.sh
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev
+      - name: Toolchain (macOS)
+        id: toolchain
+        if: runner.os == 'macOS'
+        run: |
+          ! command -v brew
+          test "$(command -v c++)" = /usr/bin/c++
+          test "$(command -v cmake)" = /opt/local/bin/cmake
+          ls /opt/local/lib/libomp/libomp.dylib
+          python3.11 -c "import nanobind, numpy, pytest; print(nanobind.__version__, numpy.__version__)"
+      - name: Build and test (cmake-build-test.sh)
+        id: build-test
+        if: runner.os != 'Windows'
+        # (with the ofxh module: setup-python's Python on Linux, MacPorts' Python 3.11 on macOS)
+        env:
+          OFX_CMAKE_EXTRA_ARGS: >-
+            -DOFX_PYTHON_BINDINGS=ON
+            -DPython_EXECUTABLE=${{ runner.os == 'macOS' && '/opt/local/bin/python3.11' || format('{0}/bin/python', env.pythonLocation) }}
+            ${{ env.OFX_CXX_ARGS }}
+        run: .github/scripts/cmake-build-test.sh
+      - name: GLX tests (Linux, Xvfb)
+        id: glx
+        if: runner.os == 'Linux' && (success() || failure())
+        # (a ctest run of its own, as build.yml: the GLX tests are registered only if configure found xvfb-run)
+        run: |
+          test -f "$BUILD_DIR/CTestTestfile.cmake" || { echo "::error::$BUILD_DIR was not configured (see the build step)"; exit 1; }
+          ctest --test-dir "$BUILD_DIR" -V --no-tests=error -L glx -O "$BUILD_DIR/Testing/ctest-glx.log"
+      - name: openfx::HostSupportMetal (macOS, the runner's Metal device)
+        id: metal
+        if: runner.os == 'macOS' && (success() || failure())
+        run: |
+          test -f "$BUILD_DIR/CTestTestfile.cmake" || { echo "::error::$BUILD_DIR was not configured (see the build step)"; exit 1; }
+          ctest --test-dir "$BUILD_DIR" -V --no-tests=error -L metal -O "$BUILD_DIR/Testing/ctest-metal.log"
+      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
+        id: python
+        if: runner.os != 'Windows' && (success() || failure())
+        # the python label, without the GPU APIs and GLX (the steps above and below)
+        run: |
+          test -f "$BUILD_DIR/CTestTestfile.cmake" || { echo "::error::$BUILD_DIR was not configured (see the build step)"; exit 1; }
+          ctest --test-dir "$BUILD_DIR" -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' \
+            -O "$BUILD_DIR/Testing/ctest-python.log"
+      - name: openfx::HostSupportOpenCL on PoCL (openclRenderChecks and the opencl Python tests, OFXH_REQUIRE=1)
+        id: opencl
+        if: matrix.opencl && (success() || failure())
+        run: |
+          # as build.yml's Linux job: GPUGain with its OpenCL kernels in a tree of its own (the bundles
+          # of cmake-build-test.sh need only system libraries), on PoCL's CPU device; this job's build
+          # type and C++ standard
+          cmake -S . -B build-ci-opencl -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=ON \
+            -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=ON -DOFX_HOSTSUPPORT_OPENCL=ON \
+            -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
+            -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
+            -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE="$pythonLocation/bin/python" $OFX_CXX_ARGS > /dev/null
+          cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
+            openclRenderChecks hostDemo ofxh
+          ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl -O build-ci-opencl/Testing/ctest-opencl.log
       - name: Install dependencies (Windows)
+        id: deps-windows
         if: runner.os == 'Windows'
         # expat for HostSupport, from the runner's vcpkg; CMake (>= 3.21) reads CMAKE_TOOLCHAIN_FILE from the environment
         shell: pwsh
         run: |
           vcpkg install expat:x64-windows
           echo "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
-      - name: Configure
+      - name: Configure (MSVC)
+        id: msvc-configure
+        if: runner.os == 'Windows'
+        # (the example hosts are not built here: they are not known to build with MSVC)
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-          -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=${{ runner.os != 'Windows' && 'ON' || 'OFF' }}
+          -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=OFF
           -DOFX_EXTENSIONS_NATRON=${{ matrix.extensions }} -DOFX_EXTENSIONS_NUKE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_VEGAS=${{ matrix.extensions }} -DOFX_EXTENSIONS_TUTTLE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_RESOLVE=${{ matrix.extensions }}
-          -DPLUGIN_INSTALLDIR="$PWD/install/OFX/Plugins"
-          ${{ matrix.cxx && format('-DCMAKE_CXX_STANDARD={0} -DCMAKE_CXX_STANDARD_REQUIRED=ON', matrix.cxx) || '' }}
-      - name: Build
+          -DPLUGIN_INSTALLDIR="$PWD/install/OFX/Plugins" $OFX_CXX_ARGS
+      - name: Build (MSVC)
+        id: msvc-build
+        if: runner.os == 'Windows'
         run: cmake --build build --config ${{ matrix.config }} --parallel
-      - name: Install
+      - name: Tests (MSVC; ctest, the cpp label)
+        id: msvc-tests
+        if: runner.os == 'Windows'
+        # the Support self-tests (drawsuite-opengl-test, support-library-test). No script label: this
+        # build has no example hosts, and hostdemo-checks.sh is not for Windows (build.yml's MSYS2 job
+        # runs windows-hostdemo-smoke.sh)
+        run: ctest --test-dir build -C ${{ matrix.config }} -V --no-tests=error -L cpp -O build/Testing/ctest-cpp.log
+      - name: Install (MSVC)
+        id: msvc-install
+        if: runner.os == 'Windows'
         # PLUGIN_INSTALLDIR defaults to the system OFX folder; keep everything in the prefix here
         run: cmake --install build --config ${{ matrix.config }} --prefix install
-      - name: Load the plug-ins with cacheDemo
-        if: runner.os != 'Windows'
-        run: |
-          demo=$(find build -type f -name cacheDemo -perm -u+x | head -1)
-          test -n "$demo"
-          OFX_PLUGIN_PATH="$PWD/build/Plugins" "$demo" > cachedemo.log 2>&1 || { cat cachedemo.log; exit 1; }
-          grep -c "Contexts:" cachedemo.log
-          test "$(grep -c "Contexts:" cachedemo.log)" -ge 5
+      - name: Failure summary (the failed steps and tests)
+        if: failure()
+        env:
+          CI_STEPS: ${{ toJSON(steps) }}
+        run: .github/scripts/ci-failure-summary.sh build-ci build-ci-natron build-ci-opencl build
+      - name: Upload the failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failures-${{ github.job }}-${{ strategy.job-index }}
+          path: |
+            */Testing/ctest-*.log
+            */Testing/Temporary/LastTest*.log
+            build-ci*/checks/*.log
+            build-ci*/**/ofxPluginLog.txt
+            build-ci*/**/install.log
+          if-no-files-found: ignore
+          retention-days: 30
 
   make-linux:
     name: Linux weekly (Makefiles)
+    # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     # The Makefile builds (still used by Natron's build-plugins.sh until it switches to CMake,
     # Natron#1181), with the hostDemo checks; the per-PR builds use CMake (build.yml)
     runs-on: ubuntu-24.04
@@ -102,12 +230,30 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
+        id: deps
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev
       - name: Build and test
+        id: build-test
         run: .github/scripts/make-build-test.sh
+      - name: Failure summary (the failed steps and tests)
+        if: failure()
+        env:
+          CI_STEPS: ${{ toJSON(steps) }}
+        run: .github/scripts/ci-failure-summary.sh
+      - name: Upload the failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failures-${{ github.job }}-${{ strategy.job-index }}
+          path: |
+            HostSupport/examples/**/*.log
+            HostSupport/examples/**/ofxPluginLog.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
   macos:
     name: macOS 15 arm64 weekly (Makefiles, Xcode clang, MacPorts)
+    # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     # The Makefile builds (still used by Natron's build-plugins.sh until it switches to CMake,
     # Natron#1181), with the hostDemo checks; the per-PR builds use CMake (build.yml)
     runs-on: macos-15
@@ -115,6 +261,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install MacPorts
+        id: macports
         # Support/include/osxDeploy.sh (release bundles) needs GNU sed: gsed from MacPorts
         uses: melusina-org/setup-macports@v1
         with:
@@ -125,6 +272,7 @@ jobs:
       - name: Deployment target (the runner's macOS)
         run: .github/scripts/macos-deployment-target.sh
       - name: Toolchain
+        id: toolchain
         run: |
           echo "PATH=$PATH"
           ! command -v brew
@@ -132,10 +280,27 @@ jobs:
           c++ --version
           gsed --version | head -1
       - name: Build and test
+        id: build-test
         run: .github/scripts/make-build-test.sh
+      - name: Failure summary (the failed steps and tests)
+        if: failure()
+        env:
+          CI_STEPS: ${{ toJSON(steps) }}
+        run: .github/scripts/ci-failure-summary.sh
+      - name: Upload the failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failures-${{ github.job }}-${{ strategy.job-index }}
+          path: |
+            HostSupport/examples/**/*.log
+            HostSupport/examples/**/ofxPluginLog.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
   macos-ofxh:
     name: macOS 15 arm64 weekly (the ofxh module from pip install, MacPorts Python 3.11)
+    # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     # The HostSupport Python bindings as a package (HostSupport/python/pyproject.toml,
     # scikit-build-core), built with MacPorts' nanobind and scikit-build-core, and their tests
     # against the sample plug-ins and hostDemo of a CMake build (same extension options),
@@ -145,6 +310,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install MacPorts
+        id: macports
         uses: melusina-org/setup-macports@v1
         with:
           parameters: .github/macports-python.yaml
@@ -154,18 +320,13 @@ jobs:
       - name: Deployment target (the runner's macOS)
         run: .github/scripts/macos-deployment-target.sh
       - name: Toolchain
+        id: toolchain
         run: |
           ! command -v brew
           test "$(command -v c++)" = /usr/bin/c++
           python3.11 -c "import nanobind, scikit_build_core, numpy, pytest; print(nanobind.__version__, scikit_build_core.__version__, numpy.__version__)"
-      - name: Build the sample plug-ins and hostDemo (CMake, the extensions off)
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
-            -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
-            -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF
-          cmake --build build --parallel
-      - name: pip install ./HostSupport/python (the same options)
+      - name: pip install ./HostSupport/python (the extensions off)
+        id: pip-install
         run: |
           python3.11 -m venv --system-site-packages venv
           venv/bin/python -m pip install -v --no-build-isolation \
@@ -173,16 +334,36 @@ jobs:
             -C cmake.define.OFX_EXTENSIONS_VEGAS=OFF -C cmake.define.OFX_EXTENSIONS_TUTTLE=OFF \
             -C cmake.define.OFX_EXTENSIONS_RESOLVE=OFF ./HostSupport/python
           (cd /tmp && "$GITHUB_WORKSPACE/venv/bin/python" -c "import ofxh; print(ofxh.__file__, ofxh.build_config)")
-      - name: ofxh tests (HostSupport/python/tests) against the installed module
-        # pytest directly, not ctest: the module is pip-installed, outside the CMake test tree (whose
-        # tests set PYTHONPATH to the module of the build tree); the selections are ctest's
-        # py-ofxh-*, py-ofxhost-* and py-plugins-* ones (cmake/OpenFXTests.cmake)
+      - name: Build the sample plug-ins and hostDemo (CMake, the same options), with the tests on the installed module
+        id: build
+        # (OFX_TEST_OFXH_PYTHON, cmake/OpenFXTests.cmake: ctest's pytest tests run with the venv's
+        # Python, on its ofxh module, against this tree's plug-ins and hostDemo)
         run: |
-          export OFX_TEST_PLUGIN_PATH="$PWD/build/Plugins" \
-            OFXHOST_HOSTDEMO="$(find "$PWD/build/HostSupport/examples" -name hostDemo -type f -perm -u+x | head -1)"
-          venv/bin/python -m pytest -m "not opencl and not metal and not cuda" HostSupport/python/tests
-      - name: ofxhost tests on both backends (hostDemo, and in-process on the installed module)
-        run: |
-          export OFX_TEST_PLUGIN_PATH="$PWD/build/Plugins" \
-            OFXHOST_HOSTDEMO="$(find "$PWD/build/HostSupport/examples" -name hostDemo -type f -perm -u+x | head -1)"
-          venv/bin/python -m pytest -m "not opencl and not metal and not cuda" HostSupport/examples/python/tests Support/Plugins/tests
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
+            -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
+            -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
+            -DOFX_TEST_OFXH_PYTHON="$PWD/venv/bin/python"
+          cmake --build build --parallel
+      - name: ofxh, ofxhost and sample plug-in tests against the installed module (ctest, the python label)
+        id: python
+        # (the ofxhost and plug-in tests on both backends: hostDemo, and in-process on the module).
+        # No OFXH_REQUIRE_OPENGL: the module and this tree are built without OFX_HOSTSUPPORT_OPENGL,
+        # so the OpenGL tests skip (test_opengl.py's test_not_built checks the module's API without it)
+        run: ctest --test-dir build -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' -O build/Testing/ctest-python.log
+      - name: Failure summary (the failed steps and tests)
+        if: failure()
+        env:
+          CI_STEPS: ${{ toJSON(steps) }}
+        run: .github/scripts/ci-failure-summary.sh build
+      - name: Upload the failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failures-${{ github.job }}-${{ strategy.job-index }}
+          path: |
+            build/Testing/ctest-*.log
+            build/Testing/Temporary/LastTest*.log
+            build/**/ofxPluginLog.txt
+          if-no-files-found: ignore
+          retention-days: 30

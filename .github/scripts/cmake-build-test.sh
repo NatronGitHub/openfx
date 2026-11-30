@@ -2,7 +2,8 @@
 # Build everything with CMake (what the plug-in repositories use, Natron#1181), run the C++ checks
 # and the hostDemo checks on the built plug-ins with ctest, install it, and build a plug-in project
 # against the installed package and with add_subdirectory (cmake/tests/plugin-project), and a host
-# project with add_subdirectory (cmake/tests/host-project). Used by the Linux and macOS jobs.
+# project with add_subdirectory (cmake/tests/host-project). Used by the Linux and macOS jobs (build.yml,
+# and extended.yml's CMake jobs).
 # The extensions are off, as in the Makefile build, in build-ci. OFX_CI_EXTENSIONS=on builds them on
 # instead (Natron, Nuke, Vegas, TuttleOFX and Resolve, as Natron does), in build-ci-natron: the
 # extensions-on step of the Linux job. The hostDemo checks follow the views hostDemo renders (two per
@@ -14,6 +15,7 @@
 # the default is the same list), turned off with OFX_CI_EXTENSIONS=off.
 # OFX_CMAKE_EXTRA_ARGS: more (space-separated) arguments for the configure step, e.g.
 # -DOFX_PYTHON_BINDINGS=ON (the Linux and macOS jobs).
+# OFX_CI_BUILD_TYPE: CMAKE_BUILD_TYPE (default Release; extended.yml's Debug job).
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -33,7 +35,7 @@ esac
 opencl=OFF
 metal=OFF
 if [ "$(uname -s)" = Darwin ]; then opencl=ON; metal=ON; fi
-cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE="${OFX_CI_BUILD_TYPE:-Release}" \
   -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=$opencl \
   -DOFX_HOSTSUPPORT_OPENGL=ON -DOFX_HOSTSUPPORT_OPENCL=ON -DOFX_HOSTSUPPORT_METAL=$metal -DOFX_HOSTSUPPORT_CUDA=ON \
   $ext \
@@ -49,8 +51,10 @@ cmake --build "$build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
 # (CI has no CUDA device). OFXH_REQUIRE=1, which build.yml sets for all jobs, makes the checks that
 # lack a plug-in, an OpenGL context or a device fail instead of skipping. build.yml runs the other
 # labels: python (in its own steps), glx (the extensions-on tree), opencl (a tree of its own, on
-# PoCL) and metal (the macOS job).
-ctest --test-dir "$build" -V --no-tests=error -L 'cpp|script' -LE 'opencl|metal|glx'
+# PoCL) and metal (the macOS job). extended.yml's Linux and macOS CMake jobs run this script and the
+# same steps (opencl in its Linux Debug job only).
+# (-O: this run's log, which extended.yml's failure summary reads and uploads)
+ctest --test-dir "$build" -V --no-tests=error -L 'cpp|script' -LE 'opencl|metal|glx' -O "$build/Testing/ctest-cpp-script.log"
 cmake --install "$build" --prefix "$build/install"
 # Linux: linuxCheckBundle.sh on the installed examples. They need only system libraries, so the
 # full check (no system library bundled, no other library needed) applies; the symbol-version
