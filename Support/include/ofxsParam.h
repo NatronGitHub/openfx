@@ -1336,6 +1336,13 @@ namespace OFX {
             only if ParamDescriptor::getHostHasNativeOverlayHandle() was true. */
         bool getUseHostNativeOverlayHandle() const;
 
+        /** @brief kOfxParamPropInteractSize: the current size of the param's custom interface,
+            in screen pixels. OFX 1.5.1 ofxParam.h: "This is set by a host to indicate the current
+            size of a custom interface if the plug-in has one. If not this is set to (0,0)",
+            "double x 2", on the "plugin parameter instance (read only)". (0,0) if the host
+            doesn't have the property. */
+        OfxPointD getInteractSize() const;
+
 #ifdef OFX_EXTENSIONS_NATRON
       /*Set the label of the parameter that should be displayed on the host viewport*/
       void setInViewportLabel(const std::string& label);

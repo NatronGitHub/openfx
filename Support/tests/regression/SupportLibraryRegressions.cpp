@@ -297,6 +297,58 @@ namespace {
     OFX::Private::gParamSuite = savedParam;
   }
 
+  // kOfxParamPropInteractSize on the param's property set, (3.5, 4.5) unless gSizeStatus fails
+  OfxStatus gSizeStatus = kOfxStatOK;
+  OfxStatus sizeGetDouble(OfxPropertySetHandle h, const char* name, int idx, double* v)
+  {
+    if (h != reinterpret_cast<OfxPropertySetHandle>(&gNullParam) || std::string(name) != kOfxParamPropInteractSize) {
+      return kOfxStatErrUnknown;
+    }
+    if (gSizeStatus == kOfxStatOK) {
+      *v = idx == 0 ? 3.5 : 4.5;
+    }
+    return gSizeStatus;
+  }
+
+  /// #425: Param::getInteractSize() reads kOfxParamPropInteractSize, "double x 2" on the "plugin
+  /// parameter instance", from the param's property set (ParamInteract::getInteractSize() read it as
+  /// int from the interact's, which doesn't have it, and threw); (0,0) if the host doesn't have it
+  void testParamInteractSize()
+  {
+    RegressionSection section;
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propGetInt = unknownGetInt;
+    propSuite.propGetDouble = sizeGetDouble;
+    propSuite.propGetString = unknownGetString;
+    propSuite.propGetPointer = unknownGetPointer;
+    propSuite.propGetDimension = unknownGetDimension;
+    OfxParameterSuiteV1 paramSuite = OfxParameterSuiteV1();
+    paramSuite.paramGetPropertySet = nullGetPropertySet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxParameterSuiteV1* savedParam = OFX::Private::gParamSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gParamSuite = &paramSuite;
+    {
+      TestCustomParam c;
+      gSizeStatus = kOfxStatOK;
+      OfxPointD size = c.getInteractSize();
+      CHECK(size.x == 3.5 && size.y == 4.5);
+      for (OfxStatus st : {kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
+        gSizeStatus = st;
+        bool caught = false;
+        try {
+          size = c.getInteractSize();
+        } catch (...) {
+          caught = true;
+        }
+        CHECK(!caught && size.x == 0. && size.y == 0.);
+      }
+    }
+    gSizeStatus = kOfxStatOK;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gParamSuite = savedParam;
+  }
+
 #ifdef __APPLE__
   // dyld never unloads an image that has thread-local variables (MachOAnalyzer::neverUnload()):
   // the Support library must have none, so that plug-ins built with it can be unloaded
@@ -328,6 +380,7 @@ void SupportLibraryTest::runRegressions()
   testDefineParamTypeMismatchThrows();
   testSetPixelAspectRatio();
   testNullStringParamValue();
+  testParamInteractSize();
 #ifdef __APPLE__
   testNoThreadLocalVariables();
 #endif
