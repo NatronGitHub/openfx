@@ -202,6 +202,14 @@ namespace OFX {
     eRenderFullySafe     /**< @brief can call render any number of times on an instance, and render multiple instances simultaneously */
   };
 
+  /** @brief Enumerates the values of kOfxImageEffectInstancePropSequentialRender for a plug-in
+      (OFX 1.5.1 ofxImageEffect.h, "Valid Values") */
+  enum SequentialRenderEnum {
+    eSequentialRenderNo = 0,        /**< @brief 0: "does not need to be sequentially rendered to be correct" */
+    eSequentialRenderYes = 1,       /**< @brief 1: "needs to be sequentially rendered to be correct" */
+    eSequentialRenderIfPossible = 2 /**< @brief 2: "best to render sequentially, but will still produce correct results if not" */
+  };
+
   /** @brief Enumerates the fields present in an image */
   enum FieldEnum {eFieldNone,   /**< @brief unfielded image */
     eFieldBoth,   /**< @brief fielded image with both fields present */
@@ -835,11 +843,17 @@ namespace OFX {
     /** @brief Does the plugin support multi resolution images, defaults to true */
     void setSupportsMultiResolution(bool v);
 
-    /** @brief set the instance to be sequentially renderred, this should have been part of clip preferences! */
-    void setSequentialRender(bool v);
+    /** @brief kOfxImageEffectInstancePropSequentialRender: whether the plug-in needs to be rendered
+        sequentially (eSequentialRenderYes), is best rendered so (eSequentialRenderIfPossible), or
+        not (eSequentialRenderNo, the default) */
+    void setSequentialRender(SequentialRenderEnum v);
 
-    /** @brief Have we informed the host we want to be seqentially renderred ? */
-    bool getSequentialRender(void) const;
+    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo. An int argument picks this
+        overload (no implicit int to enum conversion): setSequentialRender(2) writes 1. */
+    void setSequentialRender(bool v) { setSequentialRender(v ? eSequentialRenderYes : eSequentialRenderNo); }
+
+    /** @brief the value set by setSequentialRender(), eSequentialRenderNo if the host doesn't have it */
+    SequentialRenderEnum getSequentialRender(void) const;
 
     /** @brief Does the plugin support image tiling, defaults to true */
     void setSupportsTiles(bool v);
@@ -2152,11 +2166,17 @@ namespace OFX {
     /** @brief is the instance currently being interacted with */
     bool isInteractive(void) const;
 
-    /** @brief set the instance to be sequentially renderred, this should have been part of clip preferences! */
-    void setSequentialRender(bool v);
+    /** @brief kOfxImageEffectInstancePropSequentialRender: whether the plug-in needs to be rendered
+        sequentially (eSequentialRenderYes), is best rendered so (eSequentialRenderIfPossible), or
+        not (eSequentialRenderNo, the default) */
+    void setSequentialRender(SequentialRenderEnum v);
 
-    /** @brief Have we informed the host we want to be seqentially renderred ? */
-    bool getSequentialRender(void) const;
+    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo. An int argument picks this
+        overload (no implicit int to enum conversion): setSequentialRender(2) writes 1. */
+    void setSequentialRender(bool v) { setSequentialRender(v ? eSequentialRenderYes : eSequentialRenderNo); }
+
+    /** @brief the value set by setSequentialRender(), eSequentialRenderNo if the host doesn't have it */
+    SequentialRenderEnum getSequentialRender(void) const;
 
     /** @brief Does the plugin support image tiling ? Can only be called from changedParam or changedClip. */
     void setSupportsTiles(bool v);

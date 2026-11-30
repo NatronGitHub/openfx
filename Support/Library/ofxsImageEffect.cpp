@@ -1464,16 +1464,28 @@ namespace OFX {
     OFX::Private::propSetIntOr(_effectProps, kOfxImageEffectPropSupportsMultiResolution, int(v), 1);
   }
 
-  /** @brief set the instance to be sequentially renderred, this should have been part of clip preferences! */
-  void ImageEffectDescriptor::setSequentialRender(bool v)
+  /** @brief kOfxImageEffectInstancePropSequentialRender's value as a SequentialRenderEnum: 0 is No,
+      2 IfPossible, and any other value Yes (nonzero was true for the former bool getter, and for
+      HostSupport's prefersSequentialRender()) */
+  static SequentialRenderEnum mapToSequentialRenderEnum(int v)
+  {
+    switch (v) {
+    case 0: return eSequentialRenderNo;
+    case 2: return eSequentialRenderIfPossible;
+    default: return eSequentialRenderYes;
+    }
+  }
+
+  /** @brief set whether the plug-in needs to be rendered sequentially */
+  void ImageEffectDescriptor::setSequentialRender(SequentialRenderEnum v)
   {
     _effectProps.propSetInt(kOfxImageEffectInstancePropSequentialRender, int(v), false); // missing in Resolve
   }
 
-  /** @brief Have we informed the host we want to be seqentially renderred ? */
-  bool ImageEffectDescriptor::getSequentialRender(void) const
+  /** @brief the value set by setSequentialRender() */
+  SequentialRenderEnum ImageEffectDescriptor::getSequentialRender(void) const
   {
-    return _effectProps.propGetInt(kOfxImageEffectInstancePropSequentialRender, false) != 0; // missing in Resolve
+    return mapToSequentialRenderEnum(_effectProps.propGetInt(kOfxImageEffectInstancePropSequentialRender, false)); // missing in Resolve
   }
 
   /** @brief Does the plugin support image tiling */
@@ -3215,18 +3227,18 @@ namespace OFX {
     return _effectProps.propGetInt(kOfxPropIsInteractive) != 0;
   }
 
-  /** @brief set the instance to be sequentially renderred, this should have been part of clip preferences! */
-  void ImageEffect::setSequentialRender(bool v)
+  /** @brief set whether the instance needs to be rendered sequentially */
+  void ImageEffect::setSequentialRender(SequentialRenderEnum v)
   {
     // as on the descriptor: missing on the effect descriptor in Resolve and Nuke (openfx-misc's
     // README-hosts.txt), and on the host descriptor before OFX 1.2. "Default - 0"
     OFX::Private::propSetIntOr(_effectProps, kOfxImageEffectInstancePropSequentialRender, int(v), 0);
   }
 
-  /** @brief Have we informed the host we want to be seqentially renderred ? */
-  bool ImageEffect::getSequentialRender(void) const
+  /** @brief the value set by setSequentialRender() */
+  SequentialRenderEnum ImageEffect::getSequentialRender(void) const
   {
-    return OFX::Private::propGetIntOr(_effectProps, kOfxImageEffectInstancePropSequentialRender, 0) != 0;
+    return mapToSequentialRenderEnum(OFX::Private::propGetIntOr(_effectProps, kOfxImageEffectInstancePropSequentialRender, 0));
   }
 
   /** @brief Does the plugin support image tiling ? Can only be called from changedParam or changedClip. */
