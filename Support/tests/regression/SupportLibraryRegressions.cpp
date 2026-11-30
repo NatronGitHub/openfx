@@ -211,6 +211,92 @@ namespace {
     OFX::Private::gPropSuite = saved;
   }
 
+  // a host whose string params return NULL with kOfxStatOK; every property read fails (the
+  // property validation of debug builds catches the failures)
+  int gNullParam = 0;
+  OfxStatus nullGetPropertySet(OfxParamHandle, OfxPropertySetHandle* h)
+  {
+    *h = reinterpret_cast<OfxPropertySetHandle>(&gNullParam);
+    return kOfxStatOK;
+  }
+  OfxStatus nullGetValue(OfxParamHandle, ...)
+  {
+    return kOfxStatOK; // writes nothing: Support must not read an uninitialised pointer
+  }
+  OfxStatus nullGetValueAtTime(OfxParamHandle, OfxTime, ...)
+  {
+    return kOfxStatOK;
+  }
+#ifdef OFX_EXTENSIONS_VEGAS
+  OfxStatus nullGetKeyInterpolation(OfxParamHandle, OfxTime, char** v)
+  {
+    *v = NULL;
+    return kOfxStatOK;
+  }
+#endif
+  OfxStatus unknownGetInt(OfxPropertySetHandle, const char*, int, int*) { return kOfxStatErrUnknown; }
+  OfxStatus unknownGetDouble(OfxPropertySetHandle, const char*, int, double*) { return kOfxStatErrUnknown; }
+  OfxStatus unknownGetString(OfxPropertySetHandle, const char*, int, const char**) { return kOfxStatErrUnknown; }
+  OfxStatus unknownGetPointer(OfxPropertySetHandle, const char*, int, void**) { return kOfxStatErrUnknown; }
+  OfxStatus unknownGetDimension(OfxPropertySetHandle, const char*, int*) { return kOfxStatErrUnknown; }
+
+  // the constructors are protected
+  struct TestStringParam : public OFX::StringParam {
+    TestStringParam() : OFX::StringParam(NULL, "s", reinterpret_cast<OfxParamHandle>(&gNullParam)) {}
+  };
+  struct TestCustomParam : public OFX::CustomParam {
+    TestCustomParam() : OFX::CustomParam(NULL, "c", reinterpret_cast<OfxParamHandle>(&gNullParam)) {}
+  };
+
+  /// #423: StringParam and CustomParam getValue()/getValueAtTime() read a NULL string (or a host
+  /// that writes nothing) as "", as propGetString() does (std::string(NULL) is undefined behaviour).
+  /// Without the fix, the library reads an uninitialised pointer: the test may crash rather than fail.
+  void testNullStringParamValue()
+  {
+    RegressionSection section;
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propGetInt = unknownGetInt;
+    propSuite.propGetDouble = unknownGetDouble;
+    propSuite.propGetString = unknownGetString;
+    propSuite.propGetPointer = unknownGetPointer;
+    propSuite.propGetDimension = unknownGetDimension;
+    OfxParameterSuiteV1 paramSuite = OfxParameterSuiteV1();
+    paramSuite.paramGetPropertySet = nullGetPropertySet;
+    paramSuite.paramGetValue = nullGetValue;
+    paramSuite.paramGetValueAtTime = nullGetValueAtTime;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxParameterSuiteV1* savedParam = OFX::Private::gParamSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gParamSuite = &paramSuite;
+    {
+      TestStringParam s;
+      TestCustomParam c;
+      std::string v = "x";
+      s.getValue(v);
+      CHECK(v.empty());
+      v = "x";
+      s.getValueAtTime(0., v);
+      CHECK(v.empty());
+      v = "x";
+      c.getValue(v);
+      CHECK(v.empty());
+      v = "x";
+      c.getValueAtTime(0., v);
+      CHECK(v.empty());
+#ifdef OFX_EXTENSIONS_VEGAS
+      // the Vegas key interpolation: NULL is eVegasInterpolationUnknown
+      OfxVegasKeyframeSuiteV1 vegasSuite = OfxVegasKeyframeSuiteV1();
+      vegasSuite.paramGetKeyInterpolation = nullGetKeyInterpolation;
+      OfxVegasKeyframeSuiteV1* savedVegas = OFX::Private::gVegasKeyframeSuite;
+      OFX::Private::gVegasKeyframeSuite = &vegasSuite;
+      CHECK(s.getKeyInterpolation(0.) == OFX::eVegasInterpolationUnknown);
+      OFX::Private::gVegasKeyframeSuite = savedVegas;
+#endif
+    }
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gParamSuite = savedParam;
+  }
+
 #ifdef __APPLE__
   // dyld never unloads an image that has thread-local variables (MachOAnalyzer::neverUnload()):
   // the Support library must have none, so that plug-ins built with it can be unloaded
@@ -241,6 +327,7 @@ void SupportLibraryTest::runRegressions()
   testEditBlockDestructorDoesNotThrow();
   testDefineParamTypeMismatchThrows();
   testSetPixelAspectRatio();
+  testNullStringParamValue();
 #ifdef __APPLE__
   testNoThreadLocalVariables();
 #endif
