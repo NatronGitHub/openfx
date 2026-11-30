@@ -2129,12 +2129,13 @@ namespace OFX {
   void 
     Clip::setLabels(const std::string &label, const std::string &shortLabel, const std::string &longLabel)
   {
-    // (Natron extension: HostSupport notifies the host of each of the three labels, #401. The
-    // short and long labels go first, as before: HostSupport's clip instances don't reset them on
-    // a label write, unlike params and descriptors, ofxCore.h's kOfxPropLabel)
+    // the label first, as Param::setLabels(): a host may reset the short and long labels when the
+    // label is set (ofxCore.h, kOfxPropLabel: "Note that resetting this will also reset
+    // ::kOfxPropShortLabel and ::kOfxPropLongLabel"). HostSupport's clip instances don't (Natron
+    // extension; it notifies the host of each of the three labels, #401)
+    setLabel(label);
     _clipProps.propSetString(kOfxPropShortLabel, shortLabel, false);
     _clipProps.propSetString(kOfxPropLongLabel, longLabel, false);
-    setLabel(label);
   }
 
   /** @brief set the secretness of the param, defaults to false */
