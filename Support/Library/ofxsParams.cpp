@@ -2312,10 +2312,11 @@ namespace OFX {
     }
 #  endif
     if(!OFX::Private::gVegasKeyframeSuite) throwHostMissingSuiteException("vegasKeyframeSuite");
-    char *cStr;
+    char *cStr = nullptr;
     OfxStatus stat = OFX::Private::gVegasKeyframeSuite->paramGetKeyInterpolation(_paramHandle, time, &cStr);
     throwSuiteStatusException(stat); 
-    return mapToInterpolationEnum(cStr);
+    // a host may return NULL (std::string(NULL) is undefined behaviour)
+    return cStr ? mapToInterpolationEnum(cStr) : eVegasInterpolationUnknown;
   }
   
   /** @brief sets the interpolation type of a key at the given time */
@@ -3380,15 +3381,16 @@ namespace OFX {
   /** @brief get value */
   void StringParam::getValue(std::string &v) const
   {
-    char *cStr;
+    char *cStr = nullptr;
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValue(_paramHandle, &cStr);
     throwSuiteStatusException(stat);
 # ifdef DEBUG
-    if (!is_utf8(cStr)) {
+    if (cStr && !is_utf8(cStr)) {
       std::cout << "Warning: string param '" << getName() << "' contains a non-UTF-8 string: " << cStr << std::endl;
     }
 # endif
-    v = cStr;
+    // a host may return NULL, read as "" (as propGetString does)
+    v = cStr ? cStr : "";
   }
 
   /** @brief get the value at a time */
@@ -3399,15 +3401,16 @@ namespace OFX {
       throwSuiteStatusException(kOfxStatErrValue);
     }
 #  endif
-    char *cStr;
+    char *cStr = nullptr;
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValueAtTime(_paramHandle, t, &cStr);
     throwSuiteStatusException(stat);
 # ifdef DEBUG
-    if (!is_utf8(cStr)) {
+    if (cStr && !is_utf8(cStr)) {
       std::cout << "Warning: string param '" << getName() << "' contains a non-UTF-8 string: " << cStr << std::endl;
     }
 # endif
-    v = cStr;
+    // a host may return NULL, read as "" (as propGetString does)
+    v = cStr ? cStr : "";
   }
 
   /** @brief set value */
@@ -3843,10 +3846,11 @@ namespace OFX {
   /** @brief get value */
   void CustomParam::getValue(std::string &v) const
   {
-    char *cStr;
+    char *cStr = nullptr;
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValue(_paramHandle, &cStr);
     throwSuiteStatusException(stat);
-    v = cStr;
+    // a host may return NULL, read as "" (as propGetString does)
+    v = cStr ? cStr : "";
   }
 
   /** @brief get the value at a time */
@@ -3857,10 +3861,11 @@ namespace OFX {
       throwSuiteStatusException(kOfxStatErrValue);
     }
 #  endif
-    char *cStr;
+    char *cStr = nullptr;
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValueAtTime(_paramHandle, t, &cStr);
     throwSuiteStatusException(stat);
-    v = cStr;
+    // a host may return NULL, read as "" (as propGetString does)
+    v = cStr ? cStr : "";
   }
 
   /** @brief set value */
