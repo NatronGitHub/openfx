@@ -613,14 +613,6 @@ namespace OFX {
   ParamInteract::ParamInteract(OfxInteractHandle handle, ImageEffect* effect):Interact(handle), _effect(effect)
   {}
 
-  OfxPointI ParamInteract::getInteractSize() const
-  {
-    OfxPointI ret = {0, 0};
-    _interactProperties.propGetIntN(kOfxParamPropInteractSize, &ret.x, 2);
-
-    return ret;
-  }
-
   namespace Private {
 
     /** @brief fetches our pointer out of the props on the handle */

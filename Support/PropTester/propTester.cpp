@@ -35,7 +35,7 @@ public:
   }
   virtual bool draw(const OFX::DrawArgs &args)
   {
-    OfxPointI size = getInteractSize();
+    OfxPointD size = _param->getInteractSize();
     glBegin (GL_POLYGON);
     
     glColor3f (0.0f, 0.0f, 0.0f);

@@ -742,10 +742,6 @@ namespace OFX {
   public:
     ParamInteract(OfxInteractHandle handle, ImageEffect* effect);
     virtual ~ParamInteract() {}
-    double getInteractSizeAspect() const;
-    OfxPointI getInteractMinimumSize() const;
-    OfxPointI getInteractPreferredSize() const;
-    OfxPointI getInteractSize() const;
   protected:
     ImageEffect* _effect;
   };

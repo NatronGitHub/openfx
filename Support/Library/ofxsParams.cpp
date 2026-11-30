@@ -2139,6 +2139,14 @@ namespace OFX {
     return OFX::Private::propGetIntOr(_paramProps, kOfxParamPropUseHostOverlayHandle, 0) != 0;
   }
 
+  OfxPointD Param::getInteractSize() const
+  {
+    // "If not this is set to (0,0)" (OFX 1.5.1 ofxParam.h; see ofxsParam.h)
+    OfxPointD size = { OFX::Private::propGetDoubleOr(_paramProps, kOfxParamPropInteractSize, 0., 0),
+                       OFX::Private::propGetDoubleOr(_paramProps, kOfxParamPropInteractSize, 0., 1) };
+    return size;
+  }
+
 #ifdef OFX_EXTENSIONS_NATRON
   /*Set the label of the parameter that should be displayed on the host viewport*/
   void Param::setInViewportLabel(const std::string& label)
