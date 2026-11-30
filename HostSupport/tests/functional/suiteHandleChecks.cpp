@@ -830,9 +830,11 @@ namespace {
   /// params): with the Natron extension that lets a plug-in change a clip instance's labels
   /// (standard OFX: "clip instance (read only)"), HostSupport calls the clip instance's setLabel()
   /// once for each write of kOfxPropLabel, kOfxPropShortLabel or kOfxPropLongLabel, so its last call
-  /// sees the three labels in the order of OFX::Clip::setLabels() (ofxsImageEffect.cpp: the short
-  /// and long labels, then the label) and in the reverse order. Without the short and long labels'
-  /// hooks, the label-first order leaves the host with the old short and long labels.
+  /// sees the three labels, in the order of OFX::Clip::setLabels() (ofxsImageEffect.cpp: the label,
+  /// then the short and long labels, #414) and in the reverse order (Support before #414). A clip
+  /// instance's label write leaves its short and long labels (no link, unlike descriptors and
+  /// params). Without the short and long labels' hooks, the label-first order would leave the host
+  /// with the old short and long labels.
   void checkClipInstanceLabelsSeenByHost(const OfxPropertySuiteV1 *ps)
   {
     ImageEffect::ClipDescriptor desc("Source");
@@ -843,15 +845,15 @@ namespace {
       clip.seenLabels.clear();
       return ps->propSetString(h, prop, 0, value) == kOfxStatOK && clip.labelCalls == calls && clip.seenLabels == seen;
     };
-    check("clip instance: propSetString(kOfxPropShortLabel): one setLabel() call, which sees the short label",
-          setAndSee(kOfxPropShortLabel, "Src", 1, "Source|Src|Source"));
-    check("clip instance: then propSetString(kOfxPropLongLabel): one setLabel() call, which sees the long label",
-          setAndSee(kOfxPropLongLabel, "Source image", 1, "Source|Src|Source image"));
-    check("clip instance: then propSetString(kOfxPropLabel): one setLabel() call, which sees the three labels",
-          setAndSee(kOfxPropLabel, "Input", 1, "Input|Src|Source image"));
-    check("clip instance: propSetString(kOfxPropLabel), then the short and long labels: the last setLabel() sees the three",
-          setAndSee(kOfxPropLabel, "In", 1, "In|Src|Source image") && setAndSee(kOfxPropShortLabel, "I", 1, "In|I|Source image") &&
-          setAndSee(kOfxPropLongLabel, "The input", 1, "In|I|The input"));
+    check("clip instance: propSetString(kOfxPropLabel): one setLabel() call, which sees the label",
+          setAndSee(kOfxPropLabel, "Input", 1, "Input|Source|Source"));
+    check("clip instance: then propSetString(kOfxPropShortLabel): one setLabel() call, which sees the short label",
+          setAndSee(kOfxPropShortLabel, "Src", 1, "Input|Src|Source"));
+    check("clip instance: then propSetString(kOfxPropLongLabel): one setLabel() call, which sees the three labels",
+          setAndSee(kOfxPropLongLabel, "Source image", 1, "Input|Src|Source image"));
+    check("clip instance: the short and long labels, then propSetString(kOfxPropLabel): the last setLabel() sees the three",
+          setAndSee(kOfxPropShortLabel, "I", 1, "Input|I|Source image") && setAndSee(kOfxPropLongLabel, "The input", 1, "Input|I|The input") &&
+          setAndSee(kOfxPropLabel, "In", 1, "In|I|The input"));
     // (a clip instance's label has no link to its short and long labels, see ClipDescriptor)
     check("clip instance: propReset(kOfxPropLabel): one setLabel() call, which sees the default label",
           [&] {

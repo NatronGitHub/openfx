@@ -27,6 +27,8 @@
     made before or after, or canonical, over a host's reset (Nuke: normalised);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
+  - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
+    whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
   - with OFX_EXTENSIONS_NATRON, OFX::Private::decodeNativeOverlayHandle(), which decodes the host's
     kNatronOfxPropNativeOverlays strings (ofxNatron.h) into ImageEffectHostDescription::nativeInteracts.
 
@@ -656,6 +658,47 @@ namespace {
   }
 
 #ifdef OFX_EXTENSIONS_NATRON
+  // A fake host for one clip instance: its labels in a map, and a label write resets the short and
+  // long labels, as ofxCore.h describes (kOfxPropLabel: "Note that resetting this will also reset
+  // ::kOfxPropShortLabel and ::kOfxPropLongLabel"). HostSupport's clip instances don't reset them.
+  std::map<std::string, std::string> gClipLabels;
+  OfxStatus clipSetString(OfxPropertySetHandle, const char* name, int, const char* v)
+  {
+    gClipLabels[name] = v;
+    if (std::string(name) == kOfxPropLabel) {
+      gClipLabels[kOfxPropShortLabel] = gClipLabels[kOfxPropLongLabel] = v;
+    }
+    return kOfxStatOK;
+  }
+  // (for the property validation of debug builds: the host has no other property)
+  OfxStatus clipGetDimension(OfxPropertySetHandle, const char*, int*) { return kOfxStatErrUnknown; }
+
+  // the constructor is protected; no effect instance
+  struct TestClip : public OFX::Clip {
+    explicit TestClip(OfxPropertySetHandle h) : OFX::Clip(nullptr, "Source", nullptr, h) {}
+  };
+
+  // Clip::setLabels() (Natron extension) writes the label first, as Param::setLabels(), so that a
+  // host that resets the short and long labels on a label write keeps the plug-in's (#414)
+  void testClipSetLabels()
+  {
+    OfxPropertySuiteV1 suite = OfxPropertySuiteV1();
+    suite.propSetString = clipSetString;
+    suite.propGetDimension = clipGetDimension;
+    OfxPropertySuiteV1* saved = OFX::Private::gPropSuite;
+    OFX::Private::gPropSuite = &suite;
+    int dummy = 0;
+    {
+      TestClip clip(reinterpret_cast<OfxPropertySetHandle>(&dummy));
+      clip.setLabels("Input", "In", "The input");
+      CHECK(gClipLabels[kOfxPropLabel] == "Input" && gClipLabels[kOfxPropShortLabel] == "In" &&
+            gClipLabels[kOfxPropLongLabel] == "The input");
+      clip.setLabel("Source"); // resets the short and long labels, on this host
+      CHECK(gClipLabels[kOfxPropShortLabel] == "Source" && gClipLabels[kOfxPropLongLabel] == "Source");
+    }
+    OFX::Private::gPropSuite = saved;
+  }
+
   typedef OFX::ImageEffectHostDescription::NativeOverlayHandle Handle;
 
   // decodeNativeOverlayHandle() (#219): ofxNatron.h's examples, '_' in names, bad strings refused
@@ -732,9 +775,10 @@ int main()
   testMutexWithoutMutexFunctions();
   testThreadScope();
 #ifdef OFX_EXTENSIONS_NATRON
+  testClipSetLabels();
   testDecodeNativeOverlayHandle();
 #else
-  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, decodeNativeOverlayHandle() not tested\n");
+  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels() and decodeNativeOverlayHandle() not tested\n");
 #endif
   runRegressions();
   const char* kinds[2] = { "functional", "regression" };

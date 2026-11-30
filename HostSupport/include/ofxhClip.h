@@ -111,9 +111,9 @@ namespace OFX {
         /// a clip descriptor
       class ClipDescriptor : public ClipBase {
         /// the short and long labels follow the label (Property::addLabelProperties()). Not on
-        /// clip instances, whose labels are read-only ("clip instance (read only)"); the Natron
-        /// extension that lets plug-ins change them (Support's Clip::setLabels) sets the short and
-        /// long labels before the label.
+        /// clip instances, whose labels are read-only ("clip instance (read only)"); with the Natron
+        /// extension that lets plug-ins change them, a label write leaves the short and long labels
+        /// (Support's Clip::setLabels writes the label first, as for params, #414).
         Property::LinkedPropertiesHook _labelHook;
       public:
         /// constructor; the labels default to the name
