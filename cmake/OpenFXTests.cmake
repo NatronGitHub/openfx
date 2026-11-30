@@ -21,6 +21,16 @@ file(TO_NATIVE_PATH "${_ofx_plugins}" _ofx_plugins_native)
 # the pytest selection of every run that has no GPU API (OpenGL included); the opencl, metal and cuda
 # ones are run apart, where the build and the machine have them
 set(_ofx_cpu_marker "not opencl and not metal and not cuda")
+# the shell of the shell scripts: the bash of their #! line, /bin/bash, not the first one on the PATH
+# when ctest runs (Homebrew's on a Mac whose PATH has it first, #416), so that CI and local runs use
+# the same one. Windows: MSYS2's bash, found once at configure time, which CI runs in the MSYS2 shell
+# (its PATH starts with MSYS2's directories). Not found: the tests fail (OFX_BASH-NOTFOUND), they
+# aren't left out
+if(WIN32)
+  find_program(OFX_BASH bash DOC "bash, for the shell script tests (MSYS2's)")
+else()
+  find_program(OFX_BASH bash PATHS /bin NO_DEFAULT_PATH DOC "bash, for the shell script tests (/bin/bash, their #! line)")
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # the GLX runs, on an X server of their own (Xvfb)
   find_program(OFX_XVFB_RUN xvfb-run DOC "xvfb-run, for the GLX tests (Linux)")
@@ -58,7 +68,7 @@ endif()
 # binary with a thread-local variable must be reported (https://github.com/NatronGitHub/openfx/issues/385).
 if(TARGET plugin-unload-test)
   _ofx_test(cpp-plugin-unload-test LABELS cpp regression
-    COMMAND bash "${PROJECT_SOURCE_DIR}/Support/tests/regression/plugin-unload-test.sh"
+    COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/Support/tests/regression/plugin-unload-test.sh"
       $<TARGET_FILE:plugin-unload-test> "${_ofx_plugins}"
       $<TARGET_FILE:thread-scope-test> $<TARGET_FILE:thread-scope-test-default>)
   _ofx_test(cpp-plugin-unload-test-thread-local LABELS cpp regression
@@ -122,12 +132,12 @@ if(TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
     # make-build-test.sh); the outputs are in <build>/checks
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
     _ofx_test(script-hostdemo-checks LABELS script functional
-      COMMAND bash "${PROJECT_SOURCE_DIR}/.github/scripts/hostdemo-checks.sh" $<TARGET_FILE_DIR:hostDemo> "${_ofx_plugins}"
+      COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/.github/scripts/hostdemo-checks.sh" $<TARGET_FILE_DIR:hostDemo> "${_ofx_plugins}"
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
   elseif(TARGET ofxh)
     # Windows (MSYS2's bash): ofxhost.hostdemo against hostDemo.exe; the outputs are in <build>/smoke
     _ofx_test(script-windows-hostdemo-smoke LABELS script functional
-      COMMAND bash "${PROJECT_SOURCE_DIR}/.github/scripts/windows-hostdemo-smoke.sh" "${CMAKE_BINARY_DIR}")
+      COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/.github/scripts/windows-hostdemo-smoke.sh" "${CMAKE_BINARY_DIR}")
   endif()
 endif()
 
