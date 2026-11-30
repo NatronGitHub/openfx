@@ -1191,6 +1191,7 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
     write: plugin
     props:
       - OfxParamPropDoubleType
+      - OfxParamPropDefaultCoordinateSystem
       - ParamsCommon_REF
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF
@@ -1205,6 +1206,7 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
       - OfxParamInterpType
       - OfxParamPropShowTimeMarker
       - OfxParamPropDoubleType
+      - OfxParamPropDefaultCoordinateSystem
       - ParamsCommon_REF
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF
@@ -1254,7 +1256,7 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
     - OfxParamPropInteractSizeAspect
     - OfxParamPropInteractMinimumSize
     - OfxParamPropInteractPreferedSize
-    - OfxParamPropHasHostOverlayHandle
+    - OfxParamPropHasHostOverlayHandle | write=host
     - kOfxParamPropUseHostOverlayHandle
 */
 

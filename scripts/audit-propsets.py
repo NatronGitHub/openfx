@@ -137,14 +137,8 @@ def expand(entries, sets):
         if e.endswith('_REF'):
             out.update(expand(sets.get(e[:-4] + '_DEF', []), sets))
             continue
-        name, _, ann = e.partition('|')
-        a = {}
-        for kv in ann.split(','):
-            kv = kv.strip()
-            if '=' in kv:
-                k, v = kv.split('=', 1)
-                a[k.strip()] = v.strip()
-        out[name.strip()] = a
+        name, a = u.parse_prop_entry(e)
+        out[name] = a
     return out
 
 
