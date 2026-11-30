@@ -1550,7 +1550,8 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
   bool usedOpenGL = false, cpuRetry = false, usedGPU = false;
   const bool gpuDone = gpuApi != NULL;
   if (gpuNone) {
-    std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\"), "
+    std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
+                 "or a GPU render \"needed\"), "
                  "and hostDemo has no " << gpuApi << " device it can use" << std::endl;
     stat = kOfxStatFailed;
   } else if (gpuDone) {
@@ -1593,8 +1594,8 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
       stat = kOfxStatFailed;
     }
   } else if (mode == GL::RenderMode::None) {
-    std::cerr << "Error: the plug-in needs OpenGL (kOfxImageEffectPropOpenGLRenderSupported \"needed\"), "
-                 "and hostDemo has no OpenGL context for it" << std::endl;
+    std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
+                 "or a GPU render \"needed\"), and hostDemo has no OpenGL context it can use" << std::endl;
     stat = kOfxStatFailed;
   } else
 #else

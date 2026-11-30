@@ -178,6 +178,7 @@ namespace OFX {
         , _dimension(dimension)
         , _pluginReadOnly(pluginReadOnly) 
         , _getHook(NULL)
+        , _setByPlugin(false)
       {
       }
 
@@ -187,6 +188,7 @@ namespace OFX {
         , _dimension(other._dimension)
         , _pluginReadOnly(other._pluginReadOnly) 
         , _getHook(NULL)
+        , _setByPlugin(other._setByPlugin)
       {
       }
       
@@ -225,9 +227,13 @@ namespace OFX {
           static std::set<std::string> warned; // only touched when the warn policy is set
           // plug-ins may write read-only properties from several threads (e.g. render threads)
           static std::mutex warnedMutex;
-          std::lock_guard<std::mutex> lock(warnedMutex);
-          if (warned.insert(prop->getName()).second) {
-            std::cerr << "OFX: warning: a plug-in wrote the read-only property " << prop->getName() << std::endl;
+          bool first;
+          {
+            std::lock_guard<std::mutex> lock(warnedMutex);
+            first = warned.insert(prop->getName()).second;
+          }
+          if (first) {
+            logMessage(LogLevel::Warning, "OFX: warning: a plug-in wrote the read-only property " + prop->getName());
           }
           return false;
         }
@@ -338,6 +344,11 @@ namespace OFX {
         }
       }
 
+      /// the property that the plug-in is setting or resetting through the property suite on this
+      /// thread (innermost; nullptr if none): LinkedPropertiesHook follows those writes only,
+      /// and they make the property isSetByPlugin()
+      static thread_local const Property *gPluginWrite = nullptr;
+
       /// set one value
       template<class T> void PropertyTemplate<T>::setValue(const typename T::Type &value, int index) OFX_EXCEPTION_SPEC 
       {
@@ -350,6 +361,7 @@ namespace OFX {
           _value.resize(index+1);
         }
         _value[index] = value;
+        _setByPlugin = gPluginWrite == this;
 
         notify(true, index);
       }
@@ -372,6 +384,7 @@ namespace OFX {
         for (int i=0;i<count;i++) {
           _value[i] = value[i];
         }
+        _setByPlugin = gPluginWrite == this;
         
         notify(false, count);
       }
@@ -394,6 +407,7 @@ namespace OFX {
 
       template <class T> void PropertyTemplate<T>::reset() OFX_EXCEPTION_SPEC 
       {
+        _setByPlugin = false;
         if (_getHook) {
           _getHook->reset(_name);
           int dim = getDimension();
@@ -559,10 +573,6 @@ namespace OFX {
           _props.erase(t);
         }
       }
-
-      /// the property that the plug-in is setting or resetting through the property suite on this
-      /// thread (innermost; nullptr if none): LinkedPropertiesHook follows those writes only
-      static thread_local const Property *gPluginWrite = nullptr;
 
       /// (an automatic object) prop is being written by the plug-in while it lives
       class PluginWriteScope {

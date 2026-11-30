@@ -1,10 +1,15 @@
 """What ofxh's OpenCL, Metal and CUDA renders share (#370, #379, #388): a plug-in without the API renders on the CPU,
-a failed GPU render is retried on the CPU only if the plug-in can render there, "needed" counts as support, and the
-RenderSession checks the host's support itself. Each test runs once per API (the api fixture), with its API's marker
-(opencl, metal, cuda), so that CI's -m opencl (PoCL step), -m metal (macOS job) and -m "not opencl and not metal and
-not cuda" select them as they select the tests of test_opencl.py, test_metal.py and test_cuda.py: each case needs a
-device of its API, and GPUGain built with it.
+a failed GPU render is retried on the CPU only if the plug-in can render there, "needed" counts as support and refuses
+the CPU (#418; test_needed_cpu_rule and test_needed_warning_once, which need no device, have OpenGL too), and the
+RenderSession checks the host's support itself. Each other test runs once per API (the api fixture), with its API's
+marker (opencl, metal, cuda), so that CI's -m opencl (PoCL step), -m metal (macOS job) and -m "not opencl and not
+metal and not cuda" select them as they select the tests of test_opencl.py, test_metal.py and test_cuda.py: each case
+needs a device of its API, and GPUGain built with it.
 """
+
+import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -12,6 +17,10 @@ import pytest
 ofxh = pytest.importorskip("ofxh")
 from ofxh_helpers import (EXPECTED, GPU_APIS, INVERT, OK, SOURCE, WINDOW, gpu_device, gpu_instance,  # noqa: E402
                           instance, kCPU, render)
+
+# the render support properties whose "needed" refuses the CPU (ImageEffect::canRenderOnCPU())
+NEEDED_PROPS = ("OfxImageEffectPropOpenGLRenderSupported", "OfxImageEffectPropCudaRenderSupported",
+                "OfxImageEffectPropMetalRenderSupported", "OfxImageEffectPropOpenCLRenderSupported")
 
 
 def _apis(*names):
@@ -66,18 +75,90 @@ def test_cpu_retry(api, cpu):
 def test_needed(api):
     """The buffers support property "needed" (a value of upstream main's @propdef of
     kOfxImageEffectPropOpenCLRenderSupported and kOfxImageEffectPropMetalRenderSupported) counts as support, also
-    when the other path (OpenCL Images, Metal textures) is preferred but not supported; the CPU fallback is still
-    decided by kOfxImageEffectPropCPURenderSupported alone: with it "false", still the GPU mode (and None without a
-    device: the C++ render checks). (#370, #379, #376)"""
-    with gpu_instance(api, {"Source": SOURCE}) as inst:
+    when the other path (OpenCL Images, Metal textures) is preferred but not supported, whatever
+    kOfxImageEffectPropCPURenderSupported says; but it refuses the CPU (#418): a failed render isn't retried on the
+    CPU (None without a device: the C++ render checks and test_needed_cpu_rule). (#370, #379, #376)"""
+    with gpu_instance(api, {}) as inst:
         inst.props[api.support] = ["needed"]
         inst.props[api.other] = ["false"]
         assert inst.render_mode(**{api.name: True, api.prefer: True}) == f"{api.name}-buffers"
+        inst.props[kCPU] = ["false"]
+        assert inst.render_mode(**{api.name: True}) == f"{api.name}-buffers"
+        inst.props[kCPU] = ["true"]
+        assert not inst.can_render_on_cpu()  # (the host's "true", as the default)
+        # GPUGain without a source: kOfxStatGPURenderFailed, and no CPU retry
+        assert inst.begin_sequence_render_action(0., 0., **api.kw()) in OK
+        stat, _ = inst.render_action(0., WINDOW, **api.kw())
+        assert stat == ofxh.Stat.GPURenderFailed and api.result(inst) == "failed"
+        assert inst.end_sequence_render_action(0., 0., **api.kw()) in OK
+    with gpu_instance(api, {"Source": SOURCE}) as inst:
+        inst.props[api.support] = ["needed"]
         stat, gpu = render(inst, **api.kw())
         assert stat == ofxh.Stat.OK and api.result(inst) == "ok"
         np.testing.assert_allclose(gpu, EXPECTED, atol=1e-6)
-        inst.props[kCPU] = ["false"]
-        assert inst.render_mode(**{api.name: True}) == f"{api.name}-buffers"
+
+
+def test_needed_cpu_rule(plugin_dir):
+    """HostSupport's reading of "needed" (#418): kOfxImageEffectPropOpenGLRenderSupported "needed" means that the
+    plug-in "has to have OpenGL support, without which it cannot work" (ofxGPURender.h), and upstream main's
+    @propdefs list "needed" for CUDA, Metal and OpenCL Buffers too (the prose defines it for OpenGL only):
+    can_render_on_cpu() is false, and render_mode() without a GPU "none", with the default or the host's
+    kOfxImageEffectPropCPURenderSupported "true" and with the plug-in's "false"; with the plug-in's own "true"
+    (PropertySet.set_as_plugin(), as its propSetString), the CPU. "true" keeps the CPU. No device: Invert, with the
+    properties set on its instance. (The warning: test_needed_warning_once.)"""
+    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+
+    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False)
+    with instance(INVERT, {"Source": SOURCE}) as inst:
+        for prop in NEEDED_PROPS:
+            inst.props[prop] = ["needed"]
+            assert not inst.can_render_on_cpu(), prop
+            assert inst.render_mode(opengl=False) == "none", prop
+            inst.props.set_as_plugin(kCPU, ["false"])
+            assert not inst.can_render_on_cpu(), prop
+            inst.props.set_as_plugin(kCPU, "true")
+            assert inst.can_render_on_cpu() and inst.render_mode(opengl=False) == "cpu", prop
+            inst.props[kCPU] = ["true"]  # the host's write: no longer the plug-in's value
+            assert not inst.can_render_on_cpu(), prop
+            inst.props[prop] = ["true"]
+            assert inst.can_render_on_cpu() and inst.render_mode(opengl=False) == "cpu", prop
+            inst.props[prop] = ["false"]
+
+
+# (run by test_needed_warning_once in a Python of its own: argv[1] is the plug-in directory)
+_WARNING_SCRIPT = """
+import sys
+import minimal_host
+import ofxh
+ofxh.init(minimal_host.Host(), [sys.argv[1]], use_env_path=False)
+inst = ofxh.create_instance(ofxh.get_plugin(%r), "filter", minimal_host.Instance({}))
+for prop in %r:
+    inst.props[prop] = ["needed"]
+    inst.props.set_as_plugin(%r, ["true"])
+    assert inst.can_render_on_cpu() and inst.can_render_on_cpu()
+    inst.props[prop] = ["false"]
+inst.close()
+ofxh.shutdown()
+"""
+
+
+def test_needed_warning_once(plugin_dir):
+    """The exception of test_needed_cpu_rule (a "needed" plug-in whose own kOfxImageEffectPropCPURenderSupported is
+    "true") warns on stderr once per plug-in (identifier and version), whatever the number of calls and properties,
+    naming both properties and the outcome. In a Python process of its own: the warning is once per process, so the
+    count doesn't depend on the other tests."""
+    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+
+    env = dict(os.environ)
+    paths = [os.path.dirname(ofxh.__file__), os.path.dirname(minimal_host.__file__), env.get("PYTHONPATH", "")]
+    env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
+    script = _WARNING_SCRIPT % (INVERT, NEEDED_PROPS, kCPU)
+    r = subprocess.run([sys.executable, "-c", script, plugin_dir], env=env, capture_output=True, text=True,
+                       timeout=120, check=False)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.count(f"OFX: warning: {INVERT} ") == 1, r.stderr
+    assert ('kOfxImageEffectPropOpenGLRenderSupported is "needed"' in r.stderr and
+            'kOfxImageEffectPropCPURenderSupported to "true": CPU renders are allowed' in r.stderr), r.stderr
 
 
 @pytest.mark.parametrize("api, mode", [

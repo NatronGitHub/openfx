@@ -80,12 +80,15 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropMetalRenderSupported is
       /// "true") and textures (hostTextures: likewise with kOfxImageEffectPropMetalTextureSupported).
       /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true", or
-      /// "needed", which is treated as "true"); Textures if its
+      /// "needed": it renders with Metal buffers, and can't render on the CPU, HostSupport's
+      /// reading of upstream main's @propdef, as the spec's prose defines "needed" for OpenGL only);
+      /// Textures if its
       /// kOfxImageEffectPropMetalTextureSupported is "true" and the output and the connected inputs
       /// are RGBA or Alpha ("a host MUST NOT pass ::kOfxImageComponentRGB images as textures"); if
       /// both, Textures if preferTextures ("both: the host chooses one of the two per action");
-      /// else the CPU if ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported
-      /// alone: a plug-in that can't render on the CPU sets it to "false"); else None.
+      /// else the CPU if ImageEffect::canRenderOnCPU() (its kOfxImageEffectPropCPURenderSupported
+      /// isn't "false", and no render support property is "needed" unless the plug-in set
+      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); else None.
       /// After a failed Metal render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures,

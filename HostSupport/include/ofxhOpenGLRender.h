@@ -63,8 +63,10 @@ namespace OFX {
       };
 
       /// The mode of the next render of effect, with an OpenGL context (hostHasOpenGL) or not:
-      /// OpenGL if both can; else the CPU if the plug-in can (not "needed", and its
-      /// kOfxImageEffectPropCPURenderSupported isn't "false"); else None. Also the retry
+      /// OpenGL if both can; else the CPU if the plug-in can (ImageEffect::canRenderOnCPU(): its
+      /// kOfxImageEffectPropCPURenderSupported isn't "false", and no render support property is
+      /// "needed" unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself, with
+      /// a warning); else None. Also the retry
       /// after a failed OpenGL render: chooseRenderMode(effect, false).
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       /// Pass hostHasOpenGL false for an instance whose Attachment::failed().
@@ -88,8 +90,7 @@ namespace OFX {
 
       /// After an OpenGL action of effect in session that returned st: the host may render it again
       /// on the CPU. OpenGL failed (gpuFailed()), and the plug-in can render on the CPU
-      /// (chooseRenderMode(effect, false) is RenderMode::CPU: not "needed", and
-      /// kOfxImageEffectPropCPURenderSupported isn't "false")
+      /// (chooseRenderMode(effect, false) is RenderMode::CPU: ImageEffect::canRenderOnCPU())
       bool cpuRetryAllowed(const ImageEffect::Instance &effect, const RenderSession &session, OfxStatus st);
 
       /// The OpenGL contexts an instance is attached to. The host keeps one per instance, and

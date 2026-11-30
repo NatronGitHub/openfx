@@ -869,9 +869,10 @@ namespace {
 
     // the session's precondition: "If a plug-in and host have both set
     // kOfxImageEffectPropCudaRenderSupported="true"" (else 0 and no stream in the inArgs); "needed"
-    // (upstream main's @propdef of kOfxImageEffectPropCudaRenderSupported): CUDA, and nothing
-    // inferred about the CPU; and the CPU retry: kOfxStatGPURenderFailed (GPUGain without a
-    // source), unless the plug-in can't render on the CPU
+    // (upstream main's @propdef of kOfxImageEffectPropCudaRenderSupported): CUDA, and no CPU render
+    // or retry unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself
+    // (#418); and the CPU retry: kOfxStatGPURenderFailed (GPUGain without a source), unless the
+    // plug-in can't render on the CPU
     GPUChecks::checkRules({
       { "a session for a plug-in without CUDA: not CUDA (0 and no stream in the inArgs), nothing copied", { { &props, cuda, "false" } },
         [&] {
@@ -882,8 +883,11 @@ namespace {
         [&] { render(instance, device, true, "ramp"); return instance.args == expectedArgs(0, false, nullptr, ctx); } },
       { "chooseRenderMode(plug-in \"needed\") = CUDA", { { &props, cuda, "needed" } },
         [&] { return CU::chooseRenderMode(instance, true) == CU::RenderMode::CUDA; } },
-      { "chooseRenderMode(plug-in \"needed\", no CUDA) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
-        { { &props, cuda, "needed" } }, [&] { return CU::chooseRenderMode(instance, false) == CU::RenderMode::CPU; } },
+      { "chooseRenderMode(plug-in \"needed\", no CUDA) = None (the host's CPU \"true\" doesn't count)",
+        { { &props, cuda, "needed" } }, [&] { return CU::chooseRenderMode(instance, false) == CU::RenderMode::None; } },
+      { "chooseRenderMode(plug-in \"needed\" and the plug-in's CPU \"true\", no CUDA) = CPU (a warning)",
+        { { &props, cuda, "needed" }, { &props, cpu, "true", true } },
+        [&] { return CU::chooseRenderMode(instance, false) == CU::RenderMode::CPU; } },
       // "needed" and no CPU render: CUDA when the host can, else nothing (no CPU fallback, #376)
       { "chooseRenderMode(plug-in \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = CUDA",
         { { &props, cuda, "needed" }, { &props, cpu, "false" } },
@@ -905,6 +909,17 @@ namespace {
         [&] {
           const RenderResult n = render(instance, device, true, "none");
           return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with \"needed\": no CPU retry", { { &props, cuda, "needed" } },
+        [&] {
+          const RenderResult n = render(instance, device, true, "none");
+          return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with \"needed\" and the plug-in's CPU \"true\": the CPU retry allowed",
+        { { &props, cuda, "needed" }, { &props, cpu, "true", true } },
+        [&] {
+          const RenderResult n = render(instance, device, true, "none");
+          return n.failed && n.cpuRetry;
         } },
     });
     // the CPU retry after a failed stream or an allocation failure

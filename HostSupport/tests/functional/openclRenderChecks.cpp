@@ -685,7 +685,8 @@ namespace {
     // have both set kOfxImageEffectPropOpenCLRenderSupported="true" or have both set
     // kOfxImageEffectPropOpenCLSupported="true"": a session for a mode one of them doesn't support
     // isn't ok(), and the actions get 0 and no queue; "needed" (upstream main's @propdef of
-    // kOfxImageEffectPropOpenCLRenderSupported): Buffers, and nothing inferred about the CPU; and
+    // kOfxImageEffectPropOpenCLRenderSupported): Buffers, and no CPU render or retry unless the
+    // plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (#418); and
     // GPUGain without a source: kOfxStatGPURenderFailed with OpenCL ("the GPU kernels need a
     // source image: let the host render on the CPU"), then the CPU retry, unless the plug-in
     // can't render on the CPU
@@ -699,9 +700,16 @@ namespace {
         [&] { render(in, device, CL::RenderMode::Buffers, "ramp"); return in.args == expectedArgs(0, nullptr); } },
       { "chooseRenderMode(plug-in Buffers \"needed\") = Buffers", { { &props, buffers, "needed" } },
         [&] { return CL::chooseRenderMode(in, true, false) == CL::RenderMode::Buffers; } },
-      { "chooseRenderMode(plug-in Buffers \"needed\", no OpenCL) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
+      // "needed" can't render on the CPU (#418), unless the plug-in set the CPU to "true" itself
+      { "chooseRenderMode(plug-in Buffers \"needed\", no OpenCL) = None (the default CPU \"true\" doesn't count)",
         { { &props, buffers, "needed" } },
+        [&] { return CL::chooseRenderMode(in, false, false) == CL::RenderMode::None; } },
+      { "chooseRenderMode(plug-in Buffers \"needed\" and the plug-in's CPU \"true\", no OpenCL) = CPU (a warning)",
+        { { &props, buffers, "needed" }, { &props, cpu, "true", true } },
         [&] { return CL::chooseRenderMode(in, false, false) == CL::RenderMode::CPU; } },
+      { "chooseRenderMode(plug-in Buffers \"needed\", host Images only) = Images (Images \"true\")",
+        { { &props, buffers, "needed" } },
+        [&] { return CL::chooseRenderMode(in, false, true) == CL::RenderMode::Images; } },
       { "a Buffers render of a plug-in that says \"needed\": OpenCL, the expected pixels", { { &props, buffers, "needed" } },
         [&] {
           const RenderResult n = render(in, device, CL::RenderMode::Buffers, "ramp");
@@ -716,6 +724,17 @@ namespace {
         [&] {
           const RenderResult n = render(in, device, CL::RenderMode::Buffers, "none");
           return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with Buffers \"needed\": no CPU retry", { { &props, buffers, "needed" } },
+        [&] {
+          const RenderResult n = render(in, device, CL::RenderMode::Buffers, "none");
+          return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with Buffers \"needed\" and the plug-in's CPU \"true\": the CPU retry allowed",
+        { { &props, buffers, "needed" }, { &props, cpu, "true", true } },
+        [&] {
+          const RenderResult n = render(in, device, CL::RenderMode::Buffers, "none");
+          return n.failed && n.cpuRetry;
         } },
     });
     instance->destroyInstanceAction();

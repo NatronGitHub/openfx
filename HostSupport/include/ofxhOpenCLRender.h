@@ -71,11 +71,15 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropOpenCLRenderSupported is
       /// "true") and Images (hostImages: likewise with kOfxImageEffectPropOpenCLSupported, and the
       /// device's DeviceInfo::imageSupport). Buffers or Images if the plug-in can too (its property
-      /// is "true"; for Buffers also "needed", which is treated as "true"), Images only if
+      /// is "true"; for Buffers also "needed": it renders with OpenCL Buffers, and can't render
+      /// on the CPU, HostSupport's reading of upstream main's @propdef, as the spec's prose defines
+      /// "needed" for OpenGL only), Images only if
       /// the output and the connected inputs are RGBA (the clips' components: the session's
       /// OpenCL Images are CL_RGBA); if both, Images if preferImages ("If both host and plug-in
-      /// support both, it is up to the host which it uses"); else the CPU if ImageEffect::canRenderOnCPU() (kOfxImageEffectPropCPURenderSupported
-      /// alone: a plug-in that can't render on the CPU sets it to "false"); else None.
+      /// support both, it is up to the host which it uses"); else the CPU if
+      /// ImageEffect::canRenderOnCPU() (its kOfxImageEffectPropCPURenderSupported isn't "false", and
+      /// no render support property is "needed" unless the plug-in set
+      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); else None.
       /// After a failed OpenCL render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostImages,

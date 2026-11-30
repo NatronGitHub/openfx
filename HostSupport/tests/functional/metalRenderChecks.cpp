@@ -599,7 +599,8 @@ namespace {
     // the session's precondition, kOfxImageEffectPropMetalEnabled only "If a plug-in and host have
     // both set kOfxImageEffectPropMetalRenderSupported="true"": a session that one of them doesn't
     // support isn't ok(), and the actions get 0 and no queue; "needed" (upstream main's @propdef of
-    // kOfxImageEffectPropMetalRenderSupported): Metal, and nothing inferred about the CPU; and
+    // kOfxImageEffectPropMetalRenderSupported): Metal, and no CPU render or retry unless the
+    // plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (#418); and
     // GPUGain without a source: kOfxStatGPURenderFailed with Metal ("the GPU kernels need a source
     // image: let the host render on the CPU"), then the CPU retry, unless the plug-in can't render
     // on the CPU
@@ -612,8 +613,11 @@ namespace {
         [&] { render(in, device, MTL::RenderMode::Buffers, "ramp"); return in.args == expectedArgs(0, nullptr); } },
       { "chooseRenderMode(plug-in \"needed\") = Buffers", { { &props, metal, "needed" } },
         [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
-      { "chooseRenderMode(plug-in \"needed\", no Metal) = CPU (kOfxImageEffectPropCPURenderSupported decides)",
+      { "chooseRenderMode(plug-in \"needed\", no Metal) = None (the default CPU \"true\" doesn't count)",
         { { &props, metal, "needed" } },
+        [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::None; } },
+      { "chooseRenderMode(plug-in \"needed\" and the plug-in's CPU \"true\", no Metal) = CPU (a warning)",
+        { { &props, metal, "needed" }, { &props, cpu, "true", true } },
         [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::CPU; } },
       // "needed" and no CPU render: Metal when the host can, else nothing (no CPU fallback, #376)
       { "chooseRenderMode(plug-in \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = Buffers",
@@ -635,6 +639,17 @@ namespace {
         [&] {
           const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
           return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with \"needed\": no CPU retry", { { &props, metal, "needed" } },
+        [&] {
+          const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
+          return n.failed && !n.cpuRetry;
+        } },
+      { "the same, with \"needed\" and the plug-in's CPU \"true\": the CPU retry allowed",
+        { { &props, metal, "needed" }, { &props, cpu, "true", true } },
+        [&] {
+          const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
+          return n.failed && n.cpuRetry;
         } },
     });
     instance->destroyInstanceAction();
