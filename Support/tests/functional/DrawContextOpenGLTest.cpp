@@ -986,13 +986,15 @@ static void testOpenGL()
   }
   CHECK(dc.drawText("", pt(5, 40)));
 
-  // the standard colours, and the errors (as the DrawSuite statuses)
+  // the standard colours, and the errors (as the DrawSuite statuses; the invalid values stay within
+  // the enums' range of values, 0 to 7 ([dcl.enum]/8): converting 42 to them is undefined in C++,
+  // [expr.static.cast]/10)
   OfxRGBAColourF c;
   CHECK(dc.getColour(kOfxStandardColourOverlayText, c) && c.a == 1.f);
-  CHECK(!dc.getColour((OfxStandardColour)42, c));
-  CHECK(!dc.setLineStipple((OfxDrawLineStipplePattern)42));
+  CHECK(!dc.getColour((OfxStandardColour)7, c));
+  CHECK(!dc.setLineStipple((OfxDrawLineStipplePattern)7));
   CHECK(!dc.setLineWidth(-1.f));
-  CHECK(!dc.draw((OfxDrawPrimitive)42, rect, 2));
+  CHECK(!dc.draw((OfxDrawPrimitive)7, rect, 2));
   CHECK(!dc.draw(kOfxDrawPrimitiveRectangle, rect, 1));
   CHECK(!dc.draw(kOfxDrawPrimitiveRectangle, tri, 3));
   CHECK(!dc.draw(kOfxDrawPrimitivePolygon, rect, 2));
