@@ -131,6 +131,12 @@ def render(plugin_dirs, plugin_id, inputs, time=0., use_env_path=True):
             r = ofxh.canonical_to_pixel(rod, (1., 1.), inst.clip("Output").aspect_ratio)
             p = inst.project_pixel_rect()
             window = (max(r[0], p[0]), max(r[1], p[1]), min(r[2], p[2]), min(r[3], p[3]))
+            # this host renders on the CPU: not a plug-in whose kOfxImageEffectPropCPURenderSupported is
+            # "false", or that "needs" a GPU render (ImageEffect::canRenderOnCPU())
+            if not inst.can_render_on_cpu():
+                raise RuntimeError(f"{plugin_id}: the plug-in can't render on the CPU "
+                                   '(kOfxImageEffectPropCPURenderSupported "false", or a GPU render "needed"), '
+                                   "and this host renders on the CPU only")
             _check("beginSequenceRender", inst.begin_sequence_render_action(time, time))
             stat, outputs = inst.render_action(time, window)  # {plane: image}
             _check("render", stat)
