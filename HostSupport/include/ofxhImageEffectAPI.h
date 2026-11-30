@@ -212,7 +212,8 @@ namespace OFX {
         /// handle the case where the info needs filling in from the file.  runs the "describe" action on the plugin.
         void loadFromPlugin(Plugin *p) const;
 
-        /// hook run before deleting the ImageEffect
+        /// hook run before deleting the ImageEffect: tells the host (Host::loadingStatus(false,
+        /// ...)); it doesn't unload the plug-in (loadFromPlugin() does, after the scan's Describe)
         void unloadPlugin(Plugin *p) const;
 
         /// handler for preparing to read in a chunk of XML from the cache, set up context to do this

@@ -24,11 +24,14 @@ namespace OFX {
   namespace Host {
     namespace GPU {
 
-      /// the plug-in's prop (a render support property of ofxGPURender.h) is "true", or "needed":
-      /// an OpenGL-era value, which upstream main's @propdef lists for CUDA, Metal and OpenCL too
-      /// but the spec's prose doesn't define for them. HostSupport treats it as "true": the host
-      /// still tries the GPU, and kOfxImageEffectPropCPURenderSupported alone decides whether it may
-      /// fall back to the CPU (#376)
+      /// the plug-in's prop (a render support property of ofxGPURender.h) is "true", or "needed".
+      /// "needed" is defined for OpenGL ("this means that an plug-in has to have OpenGL support,
+      /// without which it cannot work", kOfxImageEffectPropOpenGLRenderSupported); upstream main's
+      /// @propdefs list it for CUDA, Metal and OpenCL Buffers (and CUDA streams) too, without
+      /// prose. HostSupport's interpretation (#376, #418): the plug-in renders with the API, as
+      /// with "true", and it can't render on the CPU (ImageEffect::canRenderOnCPU(): unless it set
+      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); for CUDA streams,
+      /// "true" (cudaStreamsSupported())
       inline bool pluginSupports(const ImageEffect::Instance &effect, const char *prop)
       {
         const std::string &v = effect.getProps().getStringProperty(prop);

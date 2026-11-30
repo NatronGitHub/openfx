@@ -46,6 +46,7 @@
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "ofxGPURender.h"
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 
@@ -1041,6 +1042,128 @@ namespace {
     return r && std::string(r) == "1";
   }
 
+  /// ImageEffect::canRenderOnCPU() (#418), the CPU rule of the four GPU components'
+  /// chooseRenderMode() and cpuRetryAllowed(), on instances of plugin (Invert, which doesn't set
+  /// kOfxImageEffectPropCPURenderSupported). "needed" (kOfxImageEffectPropOpenGLRenderSupported:
+  /// "this means that an plug-in has to have OpenGL support, without which it cannot work";
+  /// upstream main's @propdefs list it for CUDA, Metal and OpenCL Buffers): no CPU render with the
+  /// default "true", the host's "true", the plug-in's "false" or after its propReset; the CPU with
+  /// the plug-in's own "true" (Property::isSetByPlugin()), and one Warning (setLogHook()) for the
+  /// plug-in, whatever the number of calls and properties. "true" keeps the CPU; CUDA streams,
+  /// OpenCL Images and Metal textures "needed" say nothing about the CPU. The plug-in's write
+  /// reaches the instances through the context descriptor (Describe, DescribeInContext) and a
+  /// copy; a new Load and Describe (createInstance() after kOfxActionUnload) starts from a fresh
+  /// descriptor. (A plug-in read from the plug-in cache isn't checked here: its descriptor has the
+  /// cache's values, written by the host, so not the plug-in's, and createInstance() describes
+  /// it with the same Load and Describe.) The warning goes through setLogHook()'s hook (installed
+  /// here, then removed), not std::cerr. The program's first canRenderOnCPU() of this plug-in with
+  /// an explicit CPU "true" (the warning is once per plug-in), with no other instance of the
+  /// plug-in (it unloads it).
+  void checkCPURenderRule(ImageEffect::PluginCache &cache, ImageEffect::ImageEffectPlugin *plugin)
+  {
+    const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+    const char *const cpu = kOfxImageEffectPropCPURenderSupported;
+    auto pluginSet = [&](const ImageEffect::Instance *i) {
+      const Property::Property *p = i ? i->getProps().fetchProperty(cpu) : nullptr;
+      return p && p->isSetByPlugin();
+    };
+    /// HostSupport's messages (setLogHook()) go to lines, and std::cerr to cerr (which must stay
+    /// empty), while it lives
+    struct Capture {
+      std::vector<std::pair<LogLevel, std::string>> lines;
+      std::ostringstream cerr;
+      std::streambuf *saved = std::cerr.rdbuf(cerr.rdbuf());
+      Capture() { setLogHook(&Capture::hook, this); }
+      ~Capture() { setLogHook(nullptr, nullptr); std::cerr.rdbuf(saved); }
+      static void hook(LogLevel level, const std::string &message, void *user)
+      {
+        static_cast<Capture *>(user)->lines.emplace_back(level, message);
+      }
+    } capture;
+    std::unique_ptr<ImageEffect::Instance> instance(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
+    check("CPU rule: an instance", instance != nullptr);
+    if (!instance) {
+      return;
+    }
+    Property::Set &props = instance->getProps();
+    OfxPropertySetHandle h = props.getHandle();
+    for (const char *p : { kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
+                           kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported }) {
+      const std::string name = std::string(p) + " \"needed\"";
+      props.setStringProperty(p, "needed");
+      check(name + ", the default CPU \"true\": no CPU render", !pluginSet(instance.get()) && !ImageEffect::canRenderOnCPU(*instance));
+      props.setStringProperty(cpu, "true");
+      check(name + ", the host's CPU \"true\": no CPU render", !ImageEffect::canRenderOnCPU(*instance));
+      ps->propSetString(h, cpu, 0, "false");
+      check(name + ", the plug-in's CPU \"false\": no CPU render", pluginSet(instance.get()) && !ImageEffect::canRenderOnCPU(*instance));
+      ps->propSetString(h, cpu, 0, "true");
+      check(name + ", the plug-in's CPU \"true\": the CPU", ImageEffect::canRenderOnCPU(*instance) && ImageEffect::canRenderOnCPU(*instance));
+      ps->propReset(h, cpu);
+      check(name + ", the plug-in's propReset of the CPU (\"true\"): no CPU render",
+            props.getStringProperty(cpu) == "true" && !pluginSet(instance.get()) && !ImageEffect::canRenderOnCPU(*instance));
+      ps->propSetString(h, cpu, 0, "true");
+      props.setStringProperty(cpu, "true");
+      check(name + ", the host's CPU \"true\" after the plug-in's: no CPU render", !ImageEffect::canRenderOnCPU(*instance));
+      props.setStringProperty(p, "true");
+      check(std::string(p) + " \"true\", the default CPU \"true\": the CPU", ImageEffect::canRenderOnCPU(*instance));
+      props.setStringProperty(p, "false");
+    }
+    for (const char *p : { kOfxImageEffectPropCudaStreamSupported, kOfxImageEffectPropOpenCLSupported,
+                           kOfxImageEffectPropMetalTextureSupported }) {
+      props.setStringProperty(p, "needed");
+      check(std::string(p) + " \"needed\", the default CPU \"true\": the CPU (no CPU aspect)", ImageEffect::canRenderOnCPU(*instance));
+      props.setStringProperty(p, "false");
+    }
+    instance.reset();
+    const std::string warning = "OFX: warning: " + plugin->getIdentifier() + " ";
+    std::string log;
+    size_t warnings = 0;
+    for (const auto &l : capture.lines) {
+      log += l.second + "\n";
+      if (l.first == LogLevel::Warning && l.second.compare(0, warning.size(), warning) == 0) {
+        ++warnings;
+      }
+    }
+    check("CPU rule: one Warning for the plug-in through setLogHook()'s hook, naming both properties and the outcome, "
+          "nothing on std::cerr (" + log + capture.cerr.str() + ")",
+          warnings == 1 && log.find("kOfxImageEffectPropOpenGLRenderSupported is \"needed\"") != std::string::npos &&
+          log.find("kOfxImageEffectPropCPURenderSupported to \"true\": CPU renders are allowed") != std::string::npos &&
+          capture.cerr.str().empty());
+
+    // the plug-in's write on its context descriptor (Describe or DescribeInContext): the instances
+    // and their copies have it
+    ImageEffect::Descriptor *desc = plugin->getContext(kOfxImageEffectContextFilter);
+    check("CPU rule: the filter descriptor", desc != nullptr);
+    if (!desc) {
+      return;
+    }
+    ps->propSetString(desc->getProps().getHandle(), cpu, 0, "true");
+    instance.reset(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
+    check("the descriptor's CPU \"true\" set by the plug-in: the instance's is the plug-in's", pluginSet(instance.get()));
+    TestEffectInstance *t = dynamic_cast<TestEffectInstance *>(instance.get());
+    check("CPU rule: the instance is a TestEffectInstance (TestHost::newInstance())", t != nullptr);
+    if (t) {
+      const TestEffectInstance copy(*t);
+      check("the descriptor's CPU \"true\" set by the plug-in: a copy of the instance's is the plug-in's", pluginSet(&copy));
+    }
+    instance.reset();
+    // a new Load and Describe start from a fresh descriptor: nothing of an earlier load is the
+    // plug-in's (Invert doesn't set the CPU). loadFromPlugin() (the scan's: the plug-in is loaded,
+    // so no Describe) ends with kOfxActionUnload
+    if (ImageEffect::gImageEffectHost->keepPluginsLoadedAfterScan()) {
+      std::printf("skipped: the CPU rule after kOfxActionUnload (OFX_HOSTDEMO_KEEP_LOADED: no unload)\n");
+      return;
+    }
+    const Property::Property *base = plugin->getDescriptor().getProps().fetchProperty(cpu);
+    ps->propSetString(plugin->getDescriptor().getProps().getHandle(), cpu, 0, "true");
+    cache.loadFromPlugin(plugin);
+    check("the base descriptor's CPU \"true\" set by the plug-in, then kOfxActionUnload: still the plug-in's",
+          base && base->isSetByPlugin());
+    instance.reset(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
+    check("createInstance(): Load and Describe again: the descriptor's and a new instance's CPU aren't the plug-in's",
+          instance && base && !base->isSetByPlugin() && !pluginSet(instance.get()));
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -1101,6 +1224,9 @@ namespace {
       Regression::abort(host, descriptor, nullptr);
     }
     delete instance;
+    if (plugin) {
+      checkCPURenderRule(imageEffectPluginCache, plugin);
+    }
     PluginCache::clearPluginCache();
     if (!snapshot.xml.empty()) {
       Regression::changedBinary(host, snapshot, pluginId);

@@ -347,7 +347,7 @@ void PluginBinary::loadPluginInfo(PluginCache *cache) try {
           return;
         }
       } else {
-        std::cerr << "OFX: " << _filePath << ": no host to pass to OfxSetHost (call PluginCache::setScanHost() before the scan)" << std::endl;
+        logMessage(LogLevel::Error, "OFX: " + _filePath + ": no host to pass to OfxSetHost (call PluginCache::setScanHost() before the scan)");
       }
     }
   }
@@ -370,7 +370,7 @@ void PluginBinary::loadPluginInfo(PluginCache *cache) try {
     for (int i=0;i<pluginCount;i++) {
       OfxPlugin *plug = (*_getPluginFunc)(i);
       if (!plug || !plug->pluginApi || !plug->pluginIdentifier || !plug->setHost || !plug->mainEntry) {
-        std::cerr << "OFX: " << _filePath << ": OfxGetPlugin(" << i << ") returned an invalid plug-in, ignoring it" << std::endl;
+        logMessage(LogLevel::Warning, "OFX: " + _filePath + ": OfxGetPlugin(" + std::to_string(i) + ") returned an invalid plug-in, ignoring it");
         continue;
       }
       
@@ -507,9 +507,9 @@ PluginHandle::PluginHandle(Plugin *p, OFX::Host::Host *host)
     if (!matchesCached(op, *p)) {
       op = findPlugin(getPlug, n, *p);
       // also if found: the cache is stale, and hides the binary's new plug-ins
-      std::cerr << "OFX: stale plug-in cache: " << _b->getFilePath() << (op ? " has " : " no longer has ")
-                << p->getRawIdentifier() << " " << p->getVersionMajor() << "." << p->getVersionMinor()
-                << (op ? " at another index" : "") << "; clear the OpenFX plug-in cache" << std::endl;
+      logMessage(LogLevel::Warning, "OFX: stale plug-in cache: " + _b->getFilePath() + (op ? " has " : " no longer has ") +
+                 p->getRawIdentifier() + " " + std::to_string(p->getVersionMajor()) + "." + std::to_string(p->getVersionMinor()) +
+                 (op ? " at another index" : "") + "; clear the OpenFX plug-in cache");
     }
     if (op) {
       _op = op;
@@ -835,7 +835,7 @@ void PluginCache::scanPluginFiles()
   if (!_staticBinary) {
     _staticBinary = new PluginBinary(_hostAppBinFilePath, &OfxGetNumberOfPlugins,&OfxGetPlugin,this, 0, 0);
     if (_staticBinary->isInvalid()) {
-      std::cerr << "WARNING: ignoring statically linked plug-ins because host application binary file path (" << _hostAppBinFilePath << ") is wrongly set" << std::endl;
+      logMessage(LogLevel::Warning, "WARNING: ignoring statically linked plug-ins because host application binary file path (" + _hostAppBinFilePath + ") is wrongly set");
       delete _staticBinary;
       _staticBinary = 0;
     } else {
@@ -891,8 +891,7 @@ void PluginCache::scanPluginFiles()
           _plugins.push_back(plug);
           api.confirmPlugin(plug, _pluginPath);
         } else {
-          std::cerr << "ignoring plugin " << plug->getIdentifier() <<
-            " as unsupported (" << reason << ")" << std::endl;
+          logMessage(LogLevel::Warning, "ignoring plugin " + plug->getIdentifier() + " as unsupported (" + reason + ")");
         }
       }
 

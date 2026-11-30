@@ -248,10 +248,12 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   the host then sets kOfxImageEffectPropOpenCLRenderSupported (Buffers) to "true", and
   kOfxImageEffectPropOpenCLSupported (Images) too if the device has images. A plug-in that supports
   Buffers ("true" or "needed") gets OpenCL buffers; one with Images only gets OpenCL images if its clips
-  are RGBA; the others render on the CPU. Without a device it warns and renders on the CPU. After an
+  are RGBA; the others render on the CPU if they can (else the render fails). Without a device it warns and
+  renders on the CPU if the plug-in can. After an
   OpenCL failure (an image that couldn't be copied, kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory,
-  kOfxStatErrMemory), the frame is rendered again on the CPU if kOfxImageEffectPropCPURenderSupported
-  isn't "false". Not with `--ofx14`. In Python: `extra_args=["--gpu=opencl"]`; the ofxh module's
+  kOfxStatErrMemory), the frame is rendered again on the CPU if the plug-in can (ofxh's
+  `can_render_on_cpu()`: kOfxImageEffectPropCPURenderSupported isn't "false", and no GPU render is "needed"
+  unless the plug-in set the CPU to "true" itself). Not with `--ofx14`. In Python: `extra_args=["--gpu=opencl"]`; the ofxh module's
   `opencl_devices()`, `init(opencl=True, opencl_device=(platform, device))`, `opencl_device()`,
   `render_mode(opencl=True, prefer_images=...)` ("opencl-buffers", "opencl-images", "cpu" or "none"),
   `opencl="buffers"` or `"images"` on the render actions (refused unless `render_mode()` is that mode),
@@ -260,7 +262,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   Metal device of openfx::HostSupportMetal: the host sets kOfxImageEffectPropMetalRenderSupported (buffers) and
   kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true" or
   "needed") gets Metal buffers; one with textures only gets Metal textures if its clips are RGBA or Alpha; the
-  others render on the CPU. Not with `--ofx14`. In Python: `extra_args=["--gpu=metal"]`; the ofxh module's
+  others render on the CPU if they can (else the render fails). Not with `--ofx14`. In Python: `extra_args=["--gpu=metal"]`; the ofxh module's
   `metal_devices()`, `init(metal=True, metal_device=index)`, `metal_device()`, `render_mode(metal=True,
   prefer_textures=...)` ("metal-buffers", "metal-textures", "cpu" or "none"), `metal="buffers"` or `"textures"`
   on the render actions (refused unless `render_mode()` is that mode), `metal_result` and `metal_error`.

@@ -46,7 +46,8 @@ void Binary::load()
 #endif
   if (_dlHandle == 0) {
 #if defined (UNIX)
-    std::cerr << "couldn't open library " << _binaryPath << " because " << dlerror() << std::endl;
+    const char *why = dlerror();
+    OFX::Host::logMessage(OFX::Host::LogLevel::Error, "couldn't open library " + _binaryPath + " because " + (why ? why : "(no dlerror)"));
 #else
     LPVOID lpMsgBuf = NULL;
     DWORD err = GetLastError();
@@ -61,7 +62,8 @@ void Binary::load()
       (LPSTR) &lpMsgBuf,
       0, NULL);
 
-    std::cerr << "couldn't open library " << _binaryPath << " because " << (char*)lpMsgBuf << " was returned" << std::endl;
+    OFX::Host::logMessage(OFX::Host::LogLevel::Error, "couldn't open library " + _binaryPath + " because " +
+                          (lpMsgBuf ? (const char *)lpMsgBuf : "(no message)") + " was returned");
     if (lpMsgBuf != NULL) {
       LocalFree(lpMsgBuf);
     }

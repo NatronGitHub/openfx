@@ -558,8 +558,9 @@ describe(OfxImageEffectHandle  effect)
 
   // We support Metal buffer render, and render on the CPU otherwise: "true" (ofxGPURender.h: "the
   // host or plug-in can support Metal buffer render"; a plug-in that can't render on the CPU also
-  // sets kOfxImageEffectPropCPURenderSupported to "false"; "needed", an OpenGL-era value, is
-  // treated as "true"). Not Metal textures (kOfxImageEffectPropMetalTextureSupported, "false" by
+  // sets kOfxImageEffectPropCPURenderSupported to "false"; "needed", an OpenGL-era value, means for
+  // HostSupport that it renders with Metal and not on the CPU, unless it also sets
+  // kOfxImageEffectPropCPURenderSupported to "true"). Not Metal textures (kOfxImageEffectPropMetalTextureSupported, "false" by
   // default): the host passes buffers or CPU memory.
   // An OFX 1.4 host may not know this property (kOfxStatErrUnknown): the status is ignored, the
   // plug-in renders on the CPU there.

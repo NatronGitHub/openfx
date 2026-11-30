@@ -75,10 +75,14 @@ namespace GPUChecks {
   }
 
   /// a string property value of a rule table's row: set while the row is checked, then put back
+  /// (by the host, which clears Property::isSetByPlugin()). byPlugin: set as the plug-in would,
+  /// through the property suite, so that it is Property::isSetByPlugin() (e.g. an explicit
+  /// kOfxImageEffectPropCPURenderSupported "true", ImageEffect::canRenderOnCPU())
   struct Setting {
     Property::Set *set;
     const char *name;
     std::string value;
+    bool byPlugin = false;
   };
 
   /// a row of a rule table: its settings, and what must then hold
@@ -99,9 +103,14 @@ namespace GPUChecks {
     public:
       explicit Applied(const std::vector<Setting> &settings) : _settings(settings)
       {
+        const auto *ps = static_cast<const OfxPropertySuiteV1 *>(Property::GetSuite(1));
         for (const Setting &s : _settings) {
           _saved.push_back(s.set->getStringProperty(s.name));
-          s.set->setStringProperty(s.name, s.value);
+          if (s.byPlugin) {
+            ps->propSetString(s.set->getHandle(), s.name, 0, s.value.c_str());
+          } else {
+            s.set->setStringProperty(s.name, s.value);
+          }
         }
       }
       ~Applied()

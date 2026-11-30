@@ -652,6 +652,54 @@ static bool setProp(OH::Property::Set &s, const std::string &name, nb::handle va
   return true;
 }
 
+/// sets the values of s's property name as the plug-in would: through the property suite
+/// (propSetIntN, propSetDoubleN, propSetStringN), so that it is Property::isSetByPlugin(). A test
+/// hook, e.g. for an explicit kOfxImageEffectPropCPURenderSupported (ImageEffect::canRenderOnCPU())
+static void setPropAsPlugin(OH::Property::Set &s, const std::string &name, nb::handle value)
+{
+  const OH::Property::Property *p = fetchProp(s, name);
+  std::vector<nb::handle> v;
+  if (nb::isinstance<nb::tuple>(value) || nb::isinstance<nb::list>(value)) {
+    for (nb::handle x : value) {
+      v.push_back(x);
+    }
+  } else {
+    v.push_back(value);
+  }
+  const auto *ps = static_cast<const OfxPropertySuiteV1 *>(OH::Property::GetSuite(1));
+  OfxPropertySetHandle h = s.getHandle();
+  const int n = static_cast<int>(v.size());
+  OfxStatus st = kOfxStatErrUnsupported;
+  if (p->getType() == OH::Property::eInt) {
+    std::vector<int> x;
+    for (nb::handle e : v) {
+      x.push_back(nb::cast<int>(e));
+    }
+    st = ps->propSetIntN(h, name.c_str(), n, x.data());
+  } else if (p->getType() == OH::Property::eDouble) {
+    std::vector<double> x;
+    for (nb::handle e : v) {
+      x.push_back(nb::cast<double>(e));
+    }
+    st = ps->propSetDoubleN(h, name.c_str(), n, x.data());
+  } else if (p->getType() == OH::Property::eString) {
+    std::vector<std::string> x;
+    for (nb::handle e : v) {
+      x.push_back(nb::cast<std::string>(e));
+    }
+    std::vector<const char *> c;
+    for (const std::string &e : x) {
+      c.push_back(e.c_str());
+    }
+    st = ps->propSetStringN(h, name.c_str(), n, c.data());
+  } else {
+    raiseError(PyExc_TypeError, "PropertySet.set_as_plugin(" + name + "): not an int, double or string property");
+  }
+  if (st != kOfxStatOK) {
+    raiseError(PyExc_ValueError, "PropertySet.set_as_plugin(" + name + "): status " + std::to_string(st));
+  }
+}
+
 static std::vector<std::string> shortNames(const char *kind, const std::vector<std::string> &v)
 {
   std::vector<std::string> r;
@@ -1288,6 +1336,15 @@ static void bindPropertySet(nb::module_ &m)
       checkThread("PropertySet[]=", true);
       scoped("PropertySet[]=", [&] { return setProp(v.get(), name, value); });
     })
+    .def("set_as_plugin", [](const PropertySetView &v, const std::string &name, nb::handle value) {
+      checkThread("PropertySet.set_as_plugin()", true);
+      setPropAsPlugin(v.get(), name, value);
+    }, "name"_a, "values"_a,
+       "Set the values (as props[name] = values) as the plug-in would, through the property suite\n"
+       "(propSetIntN, propSetDoubleN, propSetStringN), so that HostSupport sees the plug-in's own value\n"
+       "(Property::isSetByPlugin()), e.g. an explicit kOfxImageEffectPropCPURenderSupported \"true\"\n"
+       "(can_render_on_cpu()). props[name] = values is the host's write. Int, double and string\n"
+       "properties; ValueError with the suite's status if it refuses (e.g. a read-only property).")
     .def("__delitem__", [](const PropertySetView &v, const std::string &name) {
       checkThread("del PropertySet[]", true);
       OH::Property::Set &s = v.get();
@@ -2022,8 +2079,11 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
        "the host's OpenGL context if opengl (unless Attached or Detached failed), else as without one.")
     .def("can_render_on_cpu", [](InstanceBase &s) { return OHIE::canRenderOnCPU(*s.get()); },
        "Whether the plug-in can render on the CPU (HostSupport's ImageEffect::canRenderOnCPU(): its\n"
-       "kOfxImageEffectPropCPURenderSupported isn't \"false\"), the rule of the CPU retry after a GPU\n"
-       "render that wasn't sent or failed.")
+       "kOfxImageEffectPropCPURenderSupported isn't \"false\", and none of its OpenGL, CUDA, Metal and\n"
+       "OpenCL Buffers render support properties is \"needed\", unless the plug-in set\n"
+       "kOfxImageEffectPropCPURenderSupported to \"true\" itself (PropertySet.set_as_plugin()), which\n"
+       "warns once per plug-in through HostSupport's log, stderr by default), the rule of\n"
+       "render_mode()'s \"cpu\" and of the CPU retry after a GPU render that wasn't sent or failed.")
 #ifdef OFXH_CUDA
     .def_prop_ro("cuda_error", [](InstanceBase &s) { return s.get()->_cuError; },
        "The error that stopped the last action with cuda (an exception, as hostDemo's \"Error: CUDA\n"

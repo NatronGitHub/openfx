@@ -207,6 +207,7 @@ namespace OFX {
         bool         _pluginReadOnly;           ///< set is forbidden through suite: value may still change between get() calls
         std::vector<NotifyHook *> _notifyHooks; ///< hooks to call whenever the property is set
         GetHook                  *_getHook;     ///< if we are not storing props locally, they are stored via fetching from here
+        bool         _setByPlugin;              ///< see isSetByPlugin()
 
         friend class Set;
       public :
@@ -229,6 +230,17 @@ namespace OFX {
 
         /// change the state of readonlyness
         void setPluginReadOnly(bool v) {_pluginReadOnly = v;}
+
+        /// the value is the plug-in's: its last write was the plug-in's propSet* or propSetN*
+        /// through the property suite. A write by the host's C++ (setValue(), setValueN(),
+        /// Set::set*Property()) or a reset (reset(), the plug-in's propReset) clears it; a copy
+        /// keeps it (a context descriptor, an instance and its copies have their descriptor's).
+        /// It tells a value the plug-in chose from the default, e.g. an explicit
+        /// kOfxImageEffectPropCPURenderSupported (ImageEffect::canRenderOnCPU()): a host that writes
+        /// that value itself (e.g. from its own cache) loses the plug-in's. Not synchronised, as the
+        /// values: read it after the plug-in's actions that may write it (describe, instance
+        /// changed), e.g. on the main thread or at render time.
+        bool isSetByPlugin() const { return _setByPlugin; }
 
         /// override this to return a clone of the property
         virtual Property *deepCopy() const = 0;

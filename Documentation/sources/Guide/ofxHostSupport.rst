@@ -117,6 +117,17 @@ the optional ``OfxSetHost`` entry point of OFX 1.5 is called, and whether
 the scanned plug-ins stay loaded. Their documentation in ``ofxhHost.h``
 explains the effects on the cache.
 
+HostSupport's own messages (scan and cache problems, Load and Describe
+failures, plug-in mistakes such as a write to a read-only property) go to
+``std::cerr``, unless the host installs a process-wide hook with
+``OFX::Host::setLogHook()`` (``ofxhUtilities.h``), for example to show them
+in its log window. Install it before the scan (earlier messages go to
+``std::cerr``); ``setLogHook(nullptr, nullptr)`` may be called at any
+time, and once it returns the old hook is never called again. The hook may
+be called from render threads: it must be thread-safe, and must not wait for
+another thread or take a host lock that a thread calling HostSupport may
+hold. The GPU components have their own ``Hooks::log``.
+
 The Classes a Host Derives From
 ===============================
 
@@ -505,8 +516,8 @@ failed:
   texture.
 
 Then ``cpuRetryAllowed()`` says whether the host may render again on the
-CPU: the plug-in can (its OpenGL property isn't ``"needed"``, and
-:c:macro:`kOfxImageEffectPropCPURenderSupported` isn't ``"false"``).
+CPU: the plug-in can (``ImageEffect::canRenderOnCPU()``, the rule of
+"needed" below).
 
 A context serves one render action at a time: effects "can use the
 graphics context as they see fit", with render passes "interleaved with
@@ -588,15 +599,31 @@ re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the
 plug-in can, after ``gpuFailed()`` (the same names in each GPU component's
 namespace, so that a host calls them unqualified for all of them). The rule
 is the OpenGL one, ``ImageEffect::gpuRenderFailed()``
-and ``ImageEffect::canRenderOnCPU()`` in ``ofxhImageEffect.h``; OpenGL adds
-that a plug-in whose :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` is
-``"needed"`` has no CPU render. ``"needed"`` is an OpenGL-era value:
-upstream's property definitions list it for CUDA, Metal and OpenCL too, but
-the spec's prose doesn't define it for these APIs. HostSupport treats it
-as ``"true"`` for them (and for CUDA streams): the host still
-tries the GPU, and only :c:macro:`kOfxImageEffectPropCPURenderSupported`
-decides whether it may fall back to the CPU, so a plug-in that can't
-render on the CPU also sets it to ``"false"``.
+and ``ImageEffect::canRenderOnCPU()`` in ``ofxhImageEffect.h``.
+
+``"needed"`` is defined for OpenGL: "only for plug-ins, this means that an
+plug-in has to have OpenGL support, without which it cannot work"
+(:c:macro:`kOfxImageEffectPropOpenGLRenderSupported`). Upstream's property
+definitions list it for CUDA, Metal and OpenCL Buffers (and CUDA streams)
+too, but the spec's prose doesn't define it for these APIs. HostSupport's
+reading of those ``@propdef``\ s (#418; reported upstream as ASWF openfx
+#295) is the OpenGL one for all four: the plug-in renders
+with the API, as with ``"true"``, and it can't render on the CPU, so
+``chooseRenderMode()`` gives the GPU mode or ``None``, and
+``cpuRetryAllowed()`` is false. Except: a plug-in that also set
+:c:macro:`kOfxImageEffectPropCPURenderSupported` to ``"true"`` itself (not
+the default ``"true"``: HostSupport records the plug-in's own writes,
+``Property::isSetByPlugin()``) may render on the CPU, and a warning goes to
+the HostSupport log once per plug-in, since the two properties contradict
+each other. A host that writes :c:macro:`kOfxImageEffectPropCPURenderSupported`
+itself (for example from its own cache of the descriptors) clears the
+plug-in's ``"true"``, and the exception no longer applies. The flag is not
+synchronised, like the property values: hosts read it after the actions in
+which the plug-in may write it (Describe, DescribeInContext, InstanceChanged),
+as they read the other properties. With ``"true"``, :c:macro:`kOfxImageEffectPropCPURenderSupported`
+(default ``"true"``) decides the CPU fallback. For CUDA streams,
+``"needed"`` is ``"true"``; OpenCL Images and Metal textures have no
+``"needed"``.
 ``HostSupport/tests/functional/openclRenderChecks.cpp`` runs a render
 with the GPUGain sample.
 

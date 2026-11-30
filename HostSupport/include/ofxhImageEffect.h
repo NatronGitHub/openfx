@@ -611,8 +611,20 @@ namespace OFX {
       /// ("GPU render failed in a non-memory-related way"), kOfxStatGPUOutOfMemory ("GPU render ran
       /// out of memory") or kOfxStatErrMemory (ofxGPURender.h)
       bool gpuRenderFailed(OfxStatus st);
-      /// the plug-in can render on the CPU: its kOfxImageEffectPropCPURenderSupported isn't "false"
-      /// ("the host or plug-in does not support CPU rendering", ofxGPURender.h, OFX 1.5.1)
+      /// the plug-in can render on the CPU, the rule of the GPU components' chooseRenderMode() and
+      /// cpuRetryAllowed(): its kOfxImageEffectPropCPURenderSupported isn't "false" ("the host or
+      /// plug-in does not support CPU rendering", ofxGPURender.h, OFX 1.5.1), and none of its
+      /// kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
+      /// kOfxImageEffectPropMetalRenderSupported and kOfxImageEffectPropOpenCLRenderSupported is
+      /// "needed" ("this means that an plug-in has to have OpenGL support, without which it cannot
+      /// work", ofxGPURender.h; upstream main's @propdefs list "needed" for the other three, and
+      /// HostSupport reads it the same way, #418). Except: a plug-in that said "needed" and set
+      /// kOfxImageEffectPropCPURenderSupported to "true" itself (Property::isSetByPlugin(), not
+      /// the default "true") may render on the CPU, and a Warning goes to setLogHook()'s hook
+      /// (ofxhUtilities.h; default std::cerr), once per plug-in (identifier and version), as the two
+      /// properties contradict each other.
+      /// (kOfxImageEffectPropCudaStreamSupported "needed" is "true": cudaStreamsSupported(). OpenCL
+      /// Images and Metal textures have no "needed".)
       bool canRenderOnCPU(const Instance &effect);
       /// the host descriptor (gImageEffectHost) and the plug-in both support CUDA streams: their
       /// kOfxImageEffectPropCudaStreamSupported is "true" (for the plug-in, also "needed", a value

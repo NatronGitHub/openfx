@@ -9,7 +9,45 @@
 #include <windows.h>
 #endif
 
+#include <iostream>
+#include <mutex>
+
 namespace OFX {
+
+  namespace Host {
+    /// setLogHook()'s hook and user, and the lock of logMessage()
+    struct LogState {
+      std::mutex mutex;
+      LogHook hook = nullptr;
+      void *user = nullptr;
+    };
+
+    /// never destroyed: usable from static destructors too
+    static LogState &logState()
+    {
+      static LogState *state = new LogState;
+      return *state;
+    }
+
+    void setLogHook(LogHook hook, void *user)
+    {
+      LogState &s = logState();
+      std::lock_guard<std::mutex> lock(s.mutex);
+      s.hook = hook;
+      s.user = user;
+    }
+
+    void logMessage(LogLevel level, const std::string &message)
+    {
+      LogState &s = logState();
+      std::lock_guard<std::mutex> lock(s.mutex);
+      if (s.hook) {
+        s.hook(level, message, s.user);
+      } else {
+        std::cerr << message << std::endl;
+      }
+    }
+  }
 
   /// rank of a bit depth, from shallowest to deepest (-1 if unknown)
   static int BitDepthRank(const std::string &s)

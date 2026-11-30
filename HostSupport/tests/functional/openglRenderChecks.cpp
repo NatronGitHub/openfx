@@ -2003,8 +2003,10 @@ namespace {
     check("getClipPreferences", instance->getClipPreferences());
 
     // chooseRenderMode() (#362): Examples/OpenGL says "needed"; with "true": OpenGL if the host
-    // has it, else the CPU; "needed" without OpenGL: None; "false": the CPU, or None if the
-    // plug-in can't render on the CPU either
+    // has it, else the CPU; "needed" without OpenGL: None, unless the plug-in set
+    // kOfxImageEffectPropCPURenderSupported to "true" itself (#418: then the CPU, with a warning;
+    // not the host's "true"); "false": the CPU, or None if the plug-in can't render on the CPU
+    // either
     Property::Set &props = instance->getProps();
     const char *const gl = kOfxImageEffectPropOpenGLRenderSupported, *const cpu = kOfxImageEffectPropCPURenderSupported;
     check("chooseRenderMode(\"needed\", OpenGL) = OpenGL (Examples/OpenGL's own \"needed\")",
@@ -2015,6 +2017,17 @@ namespace {
       { "chooseRenderMode(\"true\", no OpenGL) = CPU", { { &props, gl, "true" } },
         [&] { return GL::chooseRenderMode(*instance, false) == GL::RenderMode::CPU; } },
       { "chooseRenderMode(\"needed\", no OpenGL) = None", { { &props, gl, "needed" } },
+        [&] { return GL::chooseRenderMode(*instance, false) == GL::RenderMode::None; } },
+      { "chooseRenderMode(\"needed\", the host's CPU \"true\", no OpenGL) = None", { { &props, gl, "needed" }, { &props, cpu, "true" } },
+        [&] { return GL::chooseRenderMode(*instance, false) == GL::RenderMode::None; } },
+      { "chooseRenderMode(\"needed\", the plug-in's CPU \"true\", no OpenGL) = CPU (a warning)",
+        { { &props, gl, "needed" }, { &props, cpu, "true", true } },
+        [&] { return GL::chooseRenderMode(*instance, false) == GL::RenderMode::CPU; } },
+      { "chooseRenderMode(\"needed\", the plug-in's CPU \"true\", OpenGL) = OpenGL",
+        { { &props, gl, "needed" }, { &props, cpu, "true", true } },
+        [&] { return GL::chooseRenderMode(*instance, true) == GL::RenderMode::OpenGL; } },
+      { "chooseRenderMode(\"needed\", the plug-in's CPU \"false\", no OpenGL) = None",
+        { { &props, gl, "needed" }, { &props, cpu, "false", true } },
         [&] { return GL::chooseRenderMode(*instance, false) == GL::RenderMode::None; } },
       { "chooseRenderMode(\"false\", OpenGL) = CPU", { { &props, gl, "false" } },
         [&] { return GL::chooseRenderMode(*instance, true) == GL::RenderMode::CPU; } },

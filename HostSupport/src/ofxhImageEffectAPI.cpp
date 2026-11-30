@@ -256,7 +256,7 @@ namespace OFX {
           // OfxSetHost refused this host (silently: "it's not for this Host and it should be
           // skipped silently"), or the binary could not be loaded or no longer has this plug-in
           if (!binary->setHostFailed()) {
-            std::cerr << "OFX: " << getIdentifier() << ": cannot get the plug-in from " << binary->getFilePath() << std::endl;
+            logMessage(LogLevel::Error, "OFX: " + getIdentifier() + ": cannot get the plug-in from " + binary->getFilePath());
           }
           return loadFailed();
         }
@@ -273,7 +273,7 @@ namespace OFX {
         } CatchAllSetStatus(stat, gImageEffectHost, op, kOfxActionLoad);
 
         if (stat != kOfxStatOK && stat != kOfxStatReplyDefault) {
-          std::cerr << "OFX: " << getIdentifier() << ": " << kOfxActionLoad << " failed (" << StatStr(stat) << ")" << std::endl;
+          logMessage(LogLevel::Error, "OFX: " + getIdentifier() + ": " + kOfxActionLoad + " failed (" + StatStr(stat) + ")");
           return loadFailed();
         }
 
@@ -302,7 +302,7 @@ namespace OFX {
         } CatchAllSetStatus(stat, gImageEffectHost, op, kOfxActionDescribe);
 
         if (stat != kOfxStatOK && stat != kOfxStatReplyDefault) {
-          std::cerr << "OFX: " << getIdentifier() << ": " << kOfxActionDescribe << " failed (" << StatStr(stat) << ")" << std::endl;
+          logMessage(LogLevel::Error, "OFX: " + getIdentifier() + ": " + kOfxActionDescribe + " failed (" + StatStr(stat) + ")");
           if (previousProps.get()) {
             try {
               // not the pointers: they are reset below
@@ -539,7 +539,7 @@ namespace OFX {
         ImageEffectPlugin *p = dynamic_cast<ImageEffectPlugin*>(op);
         assert(p);
         if (!p) {
-          std::cerr << "bad handle for plugin " << op->getIdentifier() << std::endl;
+          logMessage(LogLevel::Error, "bad handle for plugin " + op->getIdentifier());
           return;
         }
 

@@ -62,6 +62,28 @@ namespace OFX {
       Info,     ///< the chosen renderer or device
       Debug     ///< details, e.g. a renderer that listRenderers() couldn't open
     };
+
+    /// receives the messages of core HostSupport (setLogHook()): a line without its newline, and
+    /// the user pointer given to setLogHook()
+    typedef void (*LogHook)(LogLevel level, const std::string &message, void *user);
+
+    /// Where core HostSupport's messages go (the plug-in scan and cache, Load and Describe
+    /// failures, a plug-in's write of a read-only property, a "needed" plug-in that set
+    /// kOfxImageEffectPropCPURenderSupported to "true", ImageEffect::canRenderOnCPU()): hook, or
+    /// std::cerr (the default, and with hook nullptr). Process-wide. Messages logged before the
+    /// call go to std::cerr: install the hook before the plug-in scan. The hook may be called
+    /// from any thread, render threads included: it must be thread-safe, must not throw, must not
+    /// call setLogHook() or anything that logs, must not wait for another thread that may itself
+    /// log, and must not take a host lock that a thread calling HostSupport may hold (each would
+    /// deadlock). It is called with a lock held, which setLogHook() takes too: setLogHook() may be
+    /// called at any time (e.g. setLogHook(nullptr, nullptr) at shutdown), waits for a call in
+    /// progress, and once it returns the previous hook and its user are never used again. The
+    /// hook's state outlives static destructors. (The GPU components log through their own
+    /// Hooks::log.)
+    void setLogHook(LogHook hook, void *user);
+
+    /// sends message to the hook of setLogHook(), or to std::cerr
+    void logMessage(LogLevel level, const std::string &message);
   }
 
   /// class that is a std::vector of std::strings
