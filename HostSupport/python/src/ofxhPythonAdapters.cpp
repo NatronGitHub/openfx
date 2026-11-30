@@ -1402,6 +1402,12 @@ OfxRectD PyClipInstance::pluginRoD(OfxTime time, int view) const
   return rod(time, view);
 }
 
+void PyClipInstance::notify(const std::string &name, bool isSingle, int indexOrN) OFX_EXCEPTION_SPEC
+{
+  OHIE::ClipInstance::notify(name, isSingle, indexOrN);
+  callPython(Void(), [&] { _py.attr("changed")(name); });
+}
+
 // ---------------------------------------------------------------------------------------------
 // PyEffectInstance
 

@@ -492,6 +492,10 @@ public:
   void setView(int view) override;
 #endif
   OfxRectD getRegionOfDefinition(OfxTime time) const override;
+  /// the plug-in's (and the host's) writes of the clip's labels, secretness and hint, which have
+  /// ClipInstance's notify hook (Natron extension): changed(property name) of the Python clip,
+  /// after HostSupport's setLabel(), setSecret() or setHint(), as the parameters' notify()
+  void notify(const std::string &name, bool isSingle, int indexOrN) OFX_EXCEPTION_SPEC override;
 
 private:
   /// make the C++ image of what get_image() returned (raises if it isn't a valid image). frame:
