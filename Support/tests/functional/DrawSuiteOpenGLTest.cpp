@@ -287,8 +287,12 @@ static void testStateSetters()
   CHECK(standardColour(kOfxStandardColourOverlayMarqueeFG, &c) == kOfxStatOK && c.r == 0.5f && c.a == 1.f);
   CHECK(standardColour(kOfxStandardColourOverlayMarqueeBG, &c) == kOfxStatOK && c.b == 1.f && c.a == 0.4f);
   CHECK(standardColour(kOfxStandardColourOverlayText, &c) == kOfxStatOK && c.r == 1.f && c.g == 1.f && c.a == 1.f);
+  // the invalid values, here and below, stay within the range of values of the DrawSuite enums
+  // (0 to 7, [dcl.enum]/8): converting -1, 9 or 17 to them is undefined in C++
+  // ([expr.static.cast]/10; UBSan, #433). So the lower-bound checks (e.g. in
+  // OFX::DrawSuiteOpenGL's setLineStipple, and in HostSupport's DrawSuite getColour and
+  // setLineStipple, ofxhInteract.cpp) can't be reached from C++ without UB: they are for C callers.
   CHECK(standardColour((OfxStandardColour)7, &c) == kOfxStatErrValue);
-  CHECK(standardColour((OfxStandardColour)-1, &c) == kOfxStatErrValue);
   CHECK(standardColour(kOfxStandardColourOverlayText, NULL) == kOfxStatErrValue);
 
   State s = makeState();
@@ -302,7 +306,7 @@ static void testStateSetters()
   CHECK(setLineWidth(s, 0.f) == kOfxStatOK && s.lineWidth == 0.f);
   CHECK(setLineStipple(s, kOfxDrawLineStipplePatternDotDash) == kOfxStatOK && s.stipple == kOfxDrawLineStipplePatternDotDash);
   CHECK(setLineStipple(s, (OfxDrawLineStipplePattern)5) == kOfxStatErrValue && s.stipple == kOfxDrawLineStipplePatternDotDash);
-  CHECK(setLineStipple(s, (OfxDrawLineStipplePattern)-1) == kOfxStatErrValue);
+  CHECK(setLineStipple(s, (OfxDrawLineStipplePattern)7) == kOfxStatErrValue);
 
   CHECK(stipplePattern(kOfxDrawLineStipplePatternSolid) == 0xFFFF);
   CHECK(stipplePattern(kOfxDrawLineStipplePatternDot) == 0x3333);
@@ -333,7 +337,7 @@ static void testStatuses()
     { kOfxDrawPrimitiveRectangle, 3, false, kOfxStatErrValue }, { kOfxDrawPrimitiveEllipse, 2, false, kOfxStatOK },
     { kOfxDrawPrimitiveEllipse, 1, false, kOfxStatErrValue }, { kOfxDrawPrimitiveEllipse, 3, false, kOfxStatErrValue },
     { kOfxDrawPrimitiveLineStrip, 2, true, kOfxStatErrValue }, { kOfxDrawPrimitiveEllipse, 2, true, kOfxStatErrValue },
-    { 6, 2, false, kOfxStatErrValue }, { -1, 2, false, kOfxStatErrValue },
+    { 6, 2, false, kOfxStatErrValue }, { 7, 2, false, kOfxStatErrValue },
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
     const Case &c = cases[i];
@@ -831,13 +835,13 @@ static void testHostHelper()
     // statuses
     CHECK(ds.setColour(NULL) == kOfxStatErrValue);
     CHECK(ds.setLineWidth(-1.f) == kOfxStatFailed);
-    CHECK(ds.setLineStipple((OfxDrawLineStipplePattern)9) == kOfxStatErrValue);
+    CHECK(ds.setLineStipple((OfxDrawLineStipplePattern)7) == kOfxStatErrValue);
     OfxRGBAColourF c;
     CHECK(ds.getColour(kOfxStandardColourOverlaySelected, &c) == kOfxStatOK && c.r == 1.f && c.g == 0.f);
     CHECK(ds.getColour((OfxStandardColour)7, &c) == kOfxStatErrValue);
     gCalls.clear();
     CHECK(ds.drawPrimitive(kOfxDrawPrimitiveLines, line, 1) == kOfxStatErrValue);
-    CHECK(ds.drawPrimitive((OfxDrawPrimitive)17, line, 2) == kOfxStatErrValue);
+    CHECK(ds.drawPrimitive((OfxDrawPrimitive)7, line, 2) == kOfxStatErrValue);
     CHECK(ds.drawText(NULL, &pos, 0) == kOfxStatErrValue);
     CHECK(ds.drawText("A", NULL, 0) == kOfxStatErrValue);
     CHECK(ds.drawText("", &pos, 0) == kOfxStatOK);
