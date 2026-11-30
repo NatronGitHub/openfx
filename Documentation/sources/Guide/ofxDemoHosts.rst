@@ -426,6 +426,32 @@ Run it on a NumPy image (``.npy``, bottom-up rows, as OFX images):
    PYTHONPATH=build/HostSupport/python python HostSupport/examples/python/minimal_host.py \
        build/Plugins net.sf.openfx.invertPlugin in.npy out.npy
 
+HostSupport's own messages (``OFX::Host::setLogHook()``, see
+:ref:`hostSupportGuide`) go to ``stderr``, unless the host gives them to a
+Python function with ``ofxh.set_log_hook(hook)``: ``hook(level, message)``,
+``level`` ``"error"``, ``"warning"``, ``"info"`` or ``"debug"``, e.g. to
+send them to the ``logging`` module:
+
+.. code-block:: python
+
+   import logging
+   LEVELS = {"error": logging.ERROR, "warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
+   ofxh.set_log_hook(lambda level, message: logging.getLogger("ofxh").log(LEVELS[level], message))
+
+HostSupport may log on any thread, with a lock held that the hook can't
+wait on, so the messages are queued and the hook is called later, in
+order, on the main thread with the GIL (``Py_AddPendingCall()``): when the
+main thread next runs Python bytecode, e.g. as ``init()`` or an action
+returns, but not while it waits in C code (``Thread.join()``,
+``Future.result()``, a Qt event loop). If the pending call can't be added,
+the messages wait for the next message, ``set_log_hook()`` or the exit.
+``set_log_hook()`` first delivers the messages already logged to the
+previous hook (unless a delivery is running, e.g. the hook itself called
+it: that delivery goes on with the new hook); a message logged on another
+thread meanwhile may reach either hook. ``set_log_hook(None)`` (also done
+at exit) gives them back to ``stderr``. An exception of the hook goes to
+``sys.unraisablehook``.
+
 Rendering from Tests: ``ofxhost.render()``
 ------------------------------------------
 
