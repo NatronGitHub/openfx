@@ -2285,7 +2285,11 @@ static void bindClipInstance(nb::module_ &m)
     "property, a class attribute or an instance attribute. Depths, components, premultiplications and\n"
     "fields are short names (byte, rgba, premult, none...; the OFX strings are accepted too).\n\n"
     "The output clip gives one image per render action: the first one get_image() returns, to every\n"
-    "fetch of the render, whatever its view (e.g. a Vegas stereoscopic fetch of another view).",
+    "fetch of the render, whatever its view (e.g. a Vegas stereoscopic fetch of another view).\n\n"
+    "changed(prop_name): a property of the clip changed, as Param.changed(): with the Natron extension,\n"
+    "the plug-in (or the host, with props[name] = ...) set its label, short or long label, secretness\n"
+    "or hint (kOfxPropLabel, kOfxPropShortLabel, kOfxPropLongLabel, kOfxParamPropSecret,\n"
+    "kOfxParamPropHint), once per write; default: nothing.",
     nb::dynamic_attr());
   clip.def(nb::init<>())
     // --- callbacks (defaults)
@@ -2324,7 +2328,8 @@ static void bindClipInstance(nb::module_ &m)
        "The RoD in canonical coordinates. The default: the effect's RoD for the output, the project for\n"
        "a connected input, (0, 0, 0, 0) for a disconnected one. The output's default runs the plug-in's\n"
        "RoD action: a plug-in's worker thread that asks for it is refused (RuntimeError, so its call\n"
-       "fails), as it would run the action concurrently with the one in progress.");
+       "fails), as it would run the action concurrently with the one in progress.")
+    .def("changed", [](ClipBase &, const std::string &) {}, "prop_name"_a);
   overridable(clip, "connected", [](ClipBase &) { return nb::cast(true); });
   overridable(clip, "unmapped_bit_depth", [](ClipBase &) { return nb::cast(std::string("byte")); });
   overridable(clip, "unmapped_components", [](ClipBase &) { return nb::cast(std::string("rgba")); });
