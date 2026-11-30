@@ -1399,6 +1399,107 @@ namespace {
   }
 }
 
+namespace {
+  /// the value at time t of the TestString, TestStrChoice and TestBytesValue params: the frame, then
+  /// padding (longer than a short-string buffer, so that a shared buffer would be reallocated)
+  std::string valueAt(OfxTime t) { return std::to_string((int)t) + std::string(64, '.'); }
+
+  template <class Base> class TestStringValue : public Base {
+  public:
+    TestStringValue(Param::Descriptor &d, Param::SetInstance *s) : Base(d, s) {}
+    virtual OfxStatus get(std::string &v) { v = valueAt(0.); return kOfxStatOK; }
+    virtual OfxStatus get(OfxTime t, std::string &v) { v = valueAt(t); return kOfxStatOK; }
+    virtual OfxStatus set(const char *) { return kOfxStatOK; }
+    virtual OfxStatus set(OfxTime, const char *) { return kOfxStatOK; }
+  };
+
+  class TestBytesValue : public Param::BytesInstance {
+  public:
+    TestBytesValue(Param::Descriptor &d, Param::SetInstance *s) : Param::BytesInstance(d, s) {}
+    virtual OfxStatus get(std::vector<unsigned char> &v) { return get(0., v); }
+    virtual OfxStatus get(OfxTime t, std::vector<unsigned char> &v)
+    {
+      const std::string s = valueAt(t);
+      v.assign(s.begin(), s.end());
+      return kOfxStatOK;
+    }
+    virtual OfxStatus set(const unsigned char *, size_t) { return kOfxStatOK; }
+    virtual OfxStatus set(OfxTime, const unsigned char *, size_t) { return kOfxStatOK; }
+  };
+
+  /// whether paramGetValueAtTime of a string-valued param (a const char *) or a bytes param (an
+  /// OfxBytes) at t gives valueAt(t), still intact after a yield (the other threads' reads)
+  bool readsValueAt(const OfxParameterSuiteV1 *ps, OfxParamHandle h, bool bytes, OfxTime t)
+  {
+    OfxStatus st = kOfxStatFailed;
+    const char *data = NULL;
+    size_t length = 0;
+    if (bytes) {
+      OfxBytes b = { NULL, 0 };
+      st = ps->paramGetValueAtTime(h, t, &b);
+      data = (const char *)b.data;
+      length = b.length;
+    } else {
+      st = ps->paramGetValueAtTime(h, t, &data);
+      length = data ? std::strlen(data) : 0;
+    }
+    std::this_thread::yield();
+    return st == kOfxStatOK && data && std::string(data, length) == valueAt(t);
+  }
+
+  /// Concurrent reads of one string, custom, string-choice or bytes param (#422): "a main and render
+  /// thread may both simultaneously attempt to access a parameter from a single effect instance. The
+  /// locking should ... not block on read/read access" (ofxThreadSafety.rst), and a returned value
+  /// string is valid "until the next OFX API function is called" (ofxCoreAPI.rst). Four threads read
+  /// the param at their own time: each must get its own value, intact after the others' reads (a
+  /// value the plug-in still holds while the others read). With one buffer per param, the threads
+  /// wrote it at once (a data race, which ThreadSanitizer shows), and a thread could read another's
+  /// value.
+  void checkConcurrentValueReads(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc, TestSetInstance &setInst)
+  {
+    struct Case { const char *type, *name; bool bytes; };
+    const Case cases[] = { { kOfxParamTypeString, "concurrentString", false },
+                           { kOfxParamTypeCustom, "concurrentCustom", false },
+                           { kOfxParamTypeStrChoice, "concurrentStrChoice", false },
+                           { kOfxParamTypeBytes, "concurrentBytes", true } };
+    for (const Case &c : cases) {
+      Param::Descriptor *d = setDesc.paramDefine(c.type, c.name);
+      check((std::string("concurrent reads: paramDefine(") + c.type + ")").c_str(), d != NULL);
+      if (!d) {
+        continue;
+      }
+      std::unique_ptr<Param::Instance> inst;
+      if (c.bytes) {
+        inst.reset(new TestBytesValue(*d, &setInst));
+      } else if (std::string(c.type) == kOfxParamTypeStrChoice) {
+        inst.reset(new TestStringValue<Param::StrChoiceInstance>(*d, &setInst));
+      } else if (std::string(c.type) == kOfxParamTypeCustom) {
+        inst.reset(new TestStringValue<Param::CustomInstance>(*d, &setInst));
+      } else {
+        inst.reset(new TestStringValue<Param::StringInstance>(*d, &setInst));
+      }
+      const OfxParamHandle h = inst->getHandle();
+      std::atomic<int> bad(0);
+      std::vector<std::thread> readers;
+      for (int t = 1; t <= 4; ++t) {
+        readers.emplace_back([&, t] {
+          for (int i = 0; i < 2000; ++i) {
+            if (!readsValueAt(ps, h, c.bytes, (OfxTime)t)) {
+              ++bad;
+            }
+          }
+        });
+      }
+      for (auto &r : readers) {
+        r.join();
+      }
+      check((std::string("concurrent reads of a ") + c.type + " param by four threads at their own times: each "
+             "gets its own value, intact while the others read").c_str(),
+            bad == 0 && readsValueAt(ps, h, c.bytes, 0.));
+    }
+  }
+}
+
 int main()
 {
   // only the plug-ins of OFX_PLUGIN_PATH (checkEffectInstance()); before the first getPluginCache()
@@ -1466,6 +1567,9 @@ int main()
   }
 
   Regression::bytesDefault(propSuite, setDesc, setInst);
+
+  // concurrent reads of string-valued and bytes params (#422)
+  checkConcurrentValueReads(ps, setDesc, setInst);
 
   // the interact suite and the DrawSuite (no plug-in needed: a test interact)
   checkInteractSuites();

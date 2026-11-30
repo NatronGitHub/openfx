@@ -9,6 +9,8 @@
 #include <map>
 #include <list>
 #include <vector>
+#include <mutex>
+#include <thread>
 #include "ofxhMemory.h" // OFX::Host::auto_ptr (std::unique_ptr)
 #include <cstdarg>
 
@@ -35,6 +37,42 @@ namespace OFX {
 
       /// fetch the param suite
       const void *GetSuite(int version);
+
+      /// Per-thread storage of the value that getV() returns by pointer (the char* of the string,
+      /// string-choice and custom params, the OfxBytes data of the bytes params): one slot per
+      /// thread, per parameter instance.
+      ///
+      /// The spec lets several threads read a parameter at once: "a main and render thread may
+      /// both simultaneously attempt to access a parameter from a single effect instance. The
+      /// locking should ... not block on read/read access" (ofxThreadSafety.rst), and a value string
+      /// returned by the host is valid "until the next OFX API function is called" (ofxCoreAPI.rst,
+      /// "Strings"). One buffer per parameter would be written by two readers at once (#422).
+      ///
+      /// What HostSupport guarantees: the pointer that getV() gives a thread points into that
+      /// thread's slot, which only that thread writes. It stays valid until the same thread's next
+      /// getV() on the same parameter (or the parameter's destruction), whatever other threads read
+      /// in the meantime. The lock is held only to find or add the slot, not while the value is
+      /// fetched. A slot is kept for each thread that has read the parameter, until the parameter
+      /// is destroyed, with its capacity (the largest value it held, e.g. of a bytes param); a
+      /// thread id reused by a new thread reuses its slot.
+      template <class T>
+      class PerThreadValue {
+      public:
+        PerThreadValue() = default;
+        PerThreadValue(const PerThreadValue &) = delete;
+        PerThreadValue &operator=(const PerThreadValue &) = delete;
+
+        /// the calling thread's slot (empty the first time)
+        T &forThisThread()
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _values[std::this_thread::get_id()];
+        }
+
+      private:
+        std::mutex _mutex;
+        std::map<std::thread::id, T> _values; ///< (a std::map: adding a slot doesn't move the others)
+      };
 
       bool isColourParam(const std::string &paramType);
 
@@ -427,7 +465,7 @@ namespace OFX {
       };
 
       class StrChoiceInstance : public Instance, public KeyframeParam {
-        std::string _returnValue; ///< location to hold temporary return value. Should delegate this to implementation!!!
+        PerThreadValue<std::string> _returnValue; ///< what getV() returns, per thread (see PerThreadValue)
         ChoiceOrderHook _choiceOrder;
       public:
         StrChoiceInstance(Descriptor& descriptor, Param::SetInstance* instance = 0);
@@ -723,7 +761,7 @@ namespace OFX {
       };
 
       class StringInstance : public Instance, public KeyframeParam {
-        std::string _returnValue; ///< location to hold temporary return value. Should delegate this to implementation!!!
+        PerThreadValue<std::string> _returnValue; ///< what getV() returns, per thread (see PerThreadValue)
       public:
         StringInstance(Descriptor& descriptor, Param::SetInstance* instance = 0) : Instance(descriptor,instance) {}
 
@@ -732,14 +770,14 @@ namespace OFX {
         virtual OfxStatus set(const char*) = 0;
         virtual OfxStatus set(OfxTime time, const char*) = 0;
 
-        /// implementation of var args function
-        /// Be careful: the char* is only valid until next API call
-        /// see http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#ArchitectureStrings
+        /// implementation of var args function. The char* points to this thread's PerThreadValue
+        /// slot: valid until this thread's next getV() on this param (the spec: "until the next OFX
+        /// API function is called", ofxCoreAPI.rst)
         virtual OfxStatus getV(va_list arg);
 
-        /// implementation of var args function
-        /// Be careful: the char* is only valid until next API call
-        /// see http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#ArchitectureStrings
+        /// implementation of var args function. The char* points to this thread's PerThreadValue
+        /// slot: valid until this thread's next getV() on this param (the spec: "until the next OFX
+        /// API function is called", ofxCoreAPI.rst)
         virtual OfxStatus getV(OfxTime time, va_list arg);
 
         /// implementation of var args function
@@ -753,8 +791,9 @@ namespace OFX {
       ///
       /// The value is passed through the parameter suite as an OfxBytes struct:
       /// - paramGetValue(param, OfxBytes *bytes): the host fills *bytes. The data pointer
-      ///   belongs to the host and, like strings, is only valid until the next call on this
-      ///   param (it points to storage owned by this instance);
+      ///   belongs to the host and, like strings, is only valid until the calling thread's next
+      ///   paramGetValue on this param (it points to this thread's slot of storage owned by this
+      ///   instance, see PerThreadValue);
       /// - paramSetValue(param, const OfxBytes *bytes): the host copies bytes->length bytes
       ///   from bytes->data. A NULL OfxBytes pointer, or a zero length, sets an empty value.
       /// The default (kOfxParamPropDefault) is "pointer to OfxBytes struct of one dimension,
@@ -768,7 +807,7 @@ namespace OFX {
         std::vector<unsigned char> _defaultValue; ///< copy of the default value
         OfxBytes _bytesDefault;                   ///< what kOfxParamPropDefault points to: _defaultValue, or nothing
         bool _copyingDefault;                     ///< kOfxParamPropDefault is being pointed to _bytesDefault
-        std::vector<unsigned char> _returnValue;  ///< storage for the data returned by getV
+        PerThreadValue<std::vector<unsigned char> > _returnValue; ///< what getV() returns, per thread (see PerThreadValue)
         // not copyable: the default property points to _bytesDefault
         BytesInstance(const BytesInstance &);
         BytesInstance &operator=(const BytesInstance &);
