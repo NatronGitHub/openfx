@@ -276,8 +276,9 @@ unset(_ofx_check_bundle)
 # - OFX_OPTFLAG is added to the compile options of the release configurations (not with MSVC).
 # - RPATH and OFX_PLUGIN_RPATH are ignored on Windows.
 # - DEBUG is defined in Debug builds; CXX_STANDARD is ${OFX_CXX_STANDARD}, without GNU
-#   extensions; /bigobj (MSVC) or -Wa,-mbig-obj (MinGW gcc) for large translation units (not in
-#   Makefile.master). The MinGW runtime DLLs are bundled by the installers, as with the Makefiles.
+#   extensions; /bigobj (MSVC) or -Wa,-mbig-obj (MinGW and Cygwin gcc) for large translation
+#   units (as Makefile.master). The MinGW runtime DLLs are bundled by the installers, as with the
+#   Makefiles.
 # - macOS: the installed binary is signed ad hoc again, since install_name_tool (which adds the
 #   install rpath) invalidates the signature that Xcode builds have.
 # Link the plug-in with openfx::Support (C++ Support library) or openfx::Api (C API only).
@@ -412,7 +413,7 @@ function(add_ofx_plugin TARGET)
                                              CXX_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
-  elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  elseif((MINGW OR CYGWIN) AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${TARGET} PRIVATE -Wa,-mbig-obj) # (clang's assembler has no -mbig-obj)
   endif()
 
@@ -1394,7 +1395,7 @@ function(_ofx_group_object_settings TARGET)
   ofx_target_optflag(${TARGET})
   if(MSVC)
     target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
-  elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  elseif((MINGW OR CYGWIN) AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${TARGET} PRIVATE -Wa,-mbig-obj)
   endif()
 endfunction()

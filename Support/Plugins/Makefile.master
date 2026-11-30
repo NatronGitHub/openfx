@@ -234,7 +234,16 @@ uninstall:
     ARCH = MacOS
   endif
 
-  CXXFLAGS := $(DEBUGFLAG) $(CPPFLAGS) -I$(PATHTOROOT)/../include -I$(PATHTOROOT)/include -I$(PATHTOROOT)/Plugins/include $(BITSFLAG) -fvisibility=hidden $(CXXFLAGS_ADD) $(CXXFLAGS_EXTRA)
+  # MinGW-w64 and Cygwin (COFF): a translation unit with more than 2^16 sections (e.g. SupportExt's
+  # ofxsTransform3x3.cpp) needs the big object format; with GCC only, since clang's assembler has no
+  # -mbig-obj (as add_ofx_plugin, cmake/OpenFX.cmake)
+  BIGOBJFLAG :=
+  ifneq ($(MINGW_OS)$(filter CYGWIN%,$(OS)),)
+    ifeq ($(findstring clang,$(shell $(CXX) --version 2>/dev/null)),)
+      BIGOBJFLAG := -Wa,-mbig-obj
+    endif
+  endif
+  CXXFLAGS := $(DEBUGFLAG) $(CPPFLAGS) -I$(PATHTOROOT)/../include -I$(PATHTOROOT)/include -I$(PATHTOROOT)/Plugins/include $(BITSFLAG) $(BIGOBJFLAG) -fvisibility=hidden $(CXXFLAGS_ADD) $(CXXFLAGS_EXTRA)
   # C++17, which the Support library requires (Apple clang defaults to C++14), unless CXX,
   # CXXFLAGS_ADD or CXXFLAGS_EXTRA already has a -std option. CXXSTD chooses the standard, as a
   # bare name (`make CXXSTD=c++20`, as openfx-arena and openfx-gmic pass it) or as the whole flag
