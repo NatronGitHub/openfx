@@ -15,6 +15,16 @@ test "$n" -ge 5
 # hostDemo runs are deterministic: only the plug-ins in OFX_PLUGIN_PATH, no plug-in
 # cache, nothing on stdout but the plug-in messages.
 hostdemo() { OFX_PLUGIN_PATH="$dirs" "$hostDemo" --no-std-paths --no-cache --quiet "$@"; }
+# Filters stdin to stdout, without what the Support library's debug builds (DEBUG) print on stdout,
+# which --quiet can't silence (the plug-ins print it): where a plug-in's log is (ofxsLog.cpp), and
+# "Throwing suite exception! ..." with its call stack (ofxsCore.cpp: the backtrace_symbols() lines,
+# macOS and Linux, dropped only right after that line). The same kinds of lines as
+# ofxhost.testing._SUPPORT_DEBUG; unlike it, this drops the Throwing line. Release builds print none.
+without_support_debug() {
+  awk '/^INFO: OFX Log is ".*", working directory is ".*"$/ {next}
+       /^Throwing suite exception! / {bt=1; next}
+       bt && (/^[0-9]+ +.* 0x[0-9a-f]+ / || /\[0x[0-9a-f]+\]$/) {next}
+       {bt=0; print}'; }
 # run hostDemo, which must succeed; the log is printed on failure
 run() { local log=$1; shift; hostdemo "$@" > "$log" 2>&1 || { echo "hostDemo $*: failed"; cat "$log"; exit 1; }; }
 # run hostDemo, which must fail with a message matching the regexp $2
@@ -114,9 +124,11 @@ fi
 
 # An Alpha clip: the basic plug-in (general context) scales the Source by scale=2, modulated by
 # its Mask, an Alpha clip. A Mask whose alpha is 0 (and RGB is 1: the Alpha image must take the
-# alpha) scales no pixel. --quiet prints nothing on stdout.
+# alpha) scales no pixel. --quiet prints nothing on stdout (but a debug build's Support lines).
 basic="-p net.sf.openfx.basicPlugin -c general -d float -i Source=solid:0.5,0.25,0.125,1 scale=2"
-test -z "$(hostdemo $basic -i Mask=solid:1,1,1,0 -o BasicMask0 2>/dev/null)" || { echo "hostDemo --quiet: output on stdout"; exit 1; }
+out=$(hostdemo $basic -i Mask=solid:1,1,1,0 -o BasicMask0 2>quiet-stderr.log | without_support_debug) ||
+  { echo "hostDemo --quiet: failed"; cat quiet-stderr.log; exit 1; }
+test -z "$out" || { echo "hostDemo --quiet: output on stdout:"; echo "$out"; exit 1; }
 for k in $views; do
   expect BasicMask0.0$(vsfx $k).ppm "$(hist BasicMask0.0$(vsfx $k).ppm)" "720 576
 414720 128 64 32"

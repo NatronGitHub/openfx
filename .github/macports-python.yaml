@@ -1,5 +1,5 @@
 # MacPorts for the jobs that build the ofxh module (build.yml's macOS job, extended.yml's
-# macos-ofxh): the build tools of macports.yaml,
+# macOS CMake jobs and macos-ofxh): the build tools of macports.yaml,
 # expat, and Python 3.11 with nanobind, scikit-build-core, NumPy and pytest
 version: '2.11.5'
 prefix: '/opt/local'

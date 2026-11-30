@@ -56,6 +56,9 @@ With CMake, two options of the top-level ``CMakeLists.txt`` build them
   or later and `nanobind <https://github.com/wjakob/nanobind>`__ (found
   through ``python -m nanobind --cmake_dir``, or ``nanobind_DIR``).
   ``ofxhost`` and ``ofxh`` also need NumPy, and the tests pytest.
+- ``OFX_TEST_OFXH_PYTHON`` (the absolute path of a Python, in a build
+  without ``OFX_PYTHON_BINDINGS``) registers the pytest tests against the
+  ``ofxh`` module installed in that Python (see `Running the Tests`_).
 
 .. code-block:: sh
 
@@ -495,7 +498,12 @@ and per GPU selection: ``py-ofxh-*`` for the ``ofxh`` bindings
 (``HostSupport/python/tests``), ``py-ofxhost-*`` for both hosts
 (``HostSupport/examples/python/tests``), ``py-plugins-*`` for the sample
 plug-ins (``Support/Plugins/tests``). pytest runs with the Python of the
-build (``Python_EXECUTABLE``), which needs pytest and NumPy.
+build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
+``OFX_PYTHON_BINDINGS`` can test an installed ``ofxh`` module (``pip install
+./HostSupport/python``) instead: ``-DOFX_TEST_OFXH_PYTHON=<the absolute
+path of its Python>`` registers the same pytest suites, with that Python and
+this build's plug-ins and hostDemo (CMake warns if the path doesn't exist,
+and ignores the variable with ``OFX_PYTHON_BINDINGS``).
 
 .. code-block:: sh
 
@@ -512,7 +520,10 @@ the build has what it runs (its program, the plug-ins built with its GPU
 API); one that finds no device or OpenGL context skips its checks, unless
 ``OFXH_REQUIRE=1`` (and ``OFXH_REQUIRE_OPENGL=1`` for the pytest OpenGL
 tests), which CI sets: these settings are read from ctest's environment.
-``.github/workflows/build.yml`` shows which labels each CI job runs.
+``.github/workflows/build.yml`` shows which labels each CI job runs. The
+weekly ``extended.yml`` CMake jobs run the same labels as build.yml's job of
+their platform, except: opencl (PoCL) only in its Linux Debug job, and on
+MSVC only cpp (no example hosts there).
 
 To run pytest by hand, for example on one file or with ``-k``,
 ``ctest --test-dir build -N -V -R <name>`` prints a test's command, its

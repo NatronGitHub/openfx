@@ -629,7 +629,7 @@ namespace {
     CHECK(OFX::MultiThread::ThreadScope<WindowScope>::current() == nullptr);
 
     // several threads in nested scopes at once, each sees its own values
-    const int nThreads = 8;
+    static constexpr int nThreads = 8;
     std::atomic<int> inside(0);
     std::vector<std::thread> threads;
     for (int i = 0; i < nThreads; ++i) {
