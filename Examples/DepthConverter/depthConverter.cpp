@@ -268,8 +268,8 @@ class ProcessPix : public Processor {
               dstPix[c] = srcPix[c] * scaleF;
             else if (srcIsFloat) 
               dstPix[c] = Clamp(srcPix[c] * scaleF, 0, kDstMax);
-            else
-              dstPix[c] = Clamp(srcPix[c] * kDstMax/kSrcMax, 0, kDstMax);	    
+            else // in 64 bits: 65535 * 65535 overflows an int
+              dstPix[c] = Clamp(static_cast<long long>(srcPix[c]) * kDstMax / kSrcMax, 0, kDstMax);
           }
           srcPix += nComponents;
         }

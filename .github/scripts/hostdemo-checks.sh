@@ -108,7 +108,8 @@ done
 # The DepthConverter example (Examples/DepthConverter, CMake builds only) must address whole RGBA
 # pixels, not components: on the ramp (x + 0.5) / 720 it gives back the ramp, i.e.
 # round((2x + 1) * 255 / 1440) in the 8-bit PPM, at every depth (hostDemo has no multiple clip
-# depths: the output depth is the input's)
+# depths: the output depth is the input's). In shorts, the ramp's right half (> 32768) caught an
+# int overflow in 65535 * 65535 that unoptimised clang builds showed (#428).
 if grep -q "^Plug-in:uk.co.thefoundry.DepthConverterExample$" cachedemo.log; then
   for d in byte short float; do
     run hostdemo-depthconverter-$d.log -p uk.co.thefoundry.DepthConverterExample -d $d -i Source=ramp --frames 0 -o DepthConverter-$d
