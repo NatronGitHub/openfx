@@ -12,6 +12,7 @@
 #include "ofxOpenGLRender.h"
 
 #include <algorithm>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -584,10 +585,26 @@ namespace OFX {
             _failed = true; // an image, but not one a texture can have
             return nullptr;
           }
-          std::unique_ptr<Texture> texture(new Texture(context(), rect.bounds,
-                                                       textureDepth(_attachment._effect, requestedDepth, rect.depth),
-                                                       rect.components));
-          texture->upload(rect);
+          std::unique_ptr<Texture> texture;
+          try {
+            texture.reset(new Texture(context(), rect.bounds, textureDepth(_attachment._effect, requestedDepth, rect.depth),
+                                      rect.components));
+            texture->upload(rect);
+          } catch (const std::bad_alloc &e) {
+            // out of OpenGL or host memory, or larger than GL_MAX_TEXTURE_SIZE (Texture::TooLarge):
+            // clipLoadTexture's "kOfxStatErrMemory - not enough OpenGL memory was available for the
+            // effect to load the texture. The plug-in should abort the GL render and return
+            // kOfxStatErrMemory, after which the host can decide to retry the operation with CPU
+            // based processing." (ofxGPURender.h; #430). An input failure too, for a plug-in that
+            // renders anyway
+            _failed = true;
+            if (context().hooks().log) {
+              // (TooLarge's what() has the size and the limit; a plain std::bad_alloc's, nothing)
+              context().hooks().log(LogLevel::Error, std::string(e.what()) + " (clip " + clip.getName() +
+                                    ": out of OpenGL or host memory, or larger than GL_MAX_TEXTURE_SIZE)");
+            }
+            throw;
+          }
           Texture &t = *texture;
           return new Handle(*this, clip, *image, t, std::move(texture));
         } catch (const std::runtime_error &e) {

@@ -19,7 +19,7 @@
 ///   another thread gets another context or none, and a render with the same key waits), the
 ///   texture lifetime of clipFreeTexture, the cleanup of textures the plug-in didn't free, and
 ///   chooseRenderMode(); kOfxStatGLOutOfMemory and clipLoadTexture's kOfxStatErrMemory (the CPU
-///   retry), clipLoadTexture with each explicit format and a region (and the formats it refuses),
+///   retry; also for an input larger than GL_MAX_TEXTURE_SIZE), clipLoadTexture with each explicit format and a region (and the formats it refuses),
 ///   kOfxImageEffectPropOpenGLRenderSupported switched in kOfxActionInstanceChanged, and
 ///   flushResources (ContextPool::releaseIdle(), the suite's C boundary);
 /// - the renderer selection: a context on each renderer of listRenderers(), by its id;
@@ -1911,6 +1911,62 @@ namespace {
     const OfxImageEffectOpenGLRenderSuiteV1 *suite =
       static_cast<const OfxImageEffectOpenGLRenderSuiteV1 *>(host.fetchSuite(kOfxOpenGLRenderSuite, 1));
     const OfxPropertySuiteV1 *ps = static_cast<const OfxPropertySuiteV1 *>(host.fetchSuite(kOfxPropertySuite, 1));
+
+    // an input wider than the context's GL_MAX_TEXTURE_SIZE: not enough OpenGL memory too,
+    // kOfxStatErrMemory, not kOfxStatFailed, which is for an image that "does not exist in the
+    // clip at the indicated time and/or region" (clipLoadTexture; #430): a load of the whole
+    // input (an explicit region: the render action's own loads get the render window's images)
+    const int maxSize = context.info().maxTextureSize;
+    if (maxSize > 0) {
+      const double par = instance.getProjectPixelAspectRatio(); // ("rod:" and the region are canonical)
+      const double width = std::ceil((maxSize + 1) * par) + 1.;
+      const std::string wide = "rod:0,0," + std::to_string(static_cast<long>(width)) + ",1";
+      const OfxRectD whole = { 0., 0., width, 1. };
+      OfxStatus loadStatus = kOfxStatOK;
+      bool noTexture = false, inputFailed = false, cpuRetry = false;
+      r = glRender(instance, attachment, context, window, wide, false,
+                   [&](GL::RenderSession &session, MyHost::MyClipInstance &source) {
+        OfxPropertySetHandle tex = reinterpret_cast<OfxPropertySetHandle>(&source); // (must be set to NULL)
+        loadStatus = suite->clipLoadTexture(source.getHandle(), 0., nullptr, &whole, &tex);
+        noTexture = tex == nullptr;
+        inputFailed = session.inputFailed();
+        cpuRetry = GL::cpuRetryAllowed(instance, session, loadStatus);
+      });
+      check("an input texture larger than GL_MAX_TEXTURE_SIZE: clipLoadTexture's kOfxStatErrMemory, no texture, "
+            "an input failure, the CPU retry allowed",
+            r.status == kOfxStatOK && loadStatus == kOfxStatErrMemory && noTexture && inputFailed && cpuRetry);
+
+      // the output: a render window wider than the limit, in setOutput(): std::bad_alloc (the host's
+      // CPU retry), whose what() says why (Texture::TooLarge), as the hosts print it
+      const OfxPointD one = { 1., 1. };
+      const OfxRectI wideWindow = { 0, 0, maxSize + 2, 1 };
+      std::map<ImageEffect::ClipInstance *, OfxRectD> rois;
+      instance.setRenderState(one, wideWindow, rois);
+      MyHost::MyClipInstance *output = dynamic_cast<MyHost::MyClipInstance *>(instance.getClip(kOfxImageEffectOutputClipName));
+      output->releaseOutputImage();
+      ImageEffect::Image *outputImage = output->getImage(0., nullptr);
+      std::string what;
+      bool badAlloc = false;
+      if (outputImage) {
+        GL::CurrentContext current(context);
+        GL::RenderSession session(attachment, current);
+        try {
+          session.setOutput(*outputImage, wideWindow);
+        } catch (const std::bad_alloc &e) {
+          badAlloc = true;
+          what = e.what();
+        } catch (const std::exception &e) {
+          what = e.what();
+        }
+        outputImage->releaseReference();
+      }
+      instance.clearRenderState();
+      check("an output render window larger than GL_MAX_TEXTURE_SIZE: setOutput() throws std::bad_alloc, whose what() "
+            "is \"OpenGL: no texture of size WxH (GL_MAX_TEXTURE_SIZE n)\" (got \"" + what + "\")",
+            badAlloc && what == "OpenGL: no texture of size " + std::to_string(maxSize + 2) + "x1 (GL_MAX_TEXTURE_SIZE " +
+                                std::to_string(maxSize) + ")");
+    }
+
     std::vector<std::pair<std::string, bool>> results;
     const OfxRectD region = { 8., 4., 24., 20. };
     r = glRender(instance, attachment, context, window, "checker:5", false,

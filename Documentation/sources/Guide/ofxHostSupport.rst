@@ -512,9 +512,11 @@ failed:
   ``OpenGL::flushResources(pool)`` and render with OpenGL again);
 - it returned :c:macro:`kOfxStatErrMemory` after ``clipLoadTexture`` did
   ("after which the host can decide to retry the operation with CPU based
-  processing");
+  processing"), as ``clipLoadTexture`` does when OpenGL is out of memory or
+  the input is larger than the context's ``GL_MAX_TEXTURE_SIZE``;
 - or ``RenderSession::inputFailed()``: an input couldn't be given as a
-  texture.
+  texture (also after that :c:macro:`kOfxStatErrMemory`, for a plug-in that
+  renders anyway).
 
 Then ``cpuRetryAllowed()`` says whether the host may render again on the
 CPU: the plug-in can (``ImageEffect::canRenderOnCPU()``, the rule of

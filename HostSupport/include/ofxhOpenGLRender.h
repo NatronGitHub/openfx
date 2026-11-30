@@ -182,7 +182,9 @@ namespace OFX {
         /// Sets the output of the render: a cleared texture of renderWindow (within image's
         /// bounds) with image's depth and components, bound as the render target, with the
         /// viewport on it (the matrices are left to the plug-in); readOutput() copies it to image.
-        /// image must outlive the session.
+        /// image must outlive the session. Throws std::bad_alloc if OpenGL is out of memory
+        /// (Texture::TooLarge for a render window larger than GL_MAX_TEXTURE_SIZE), and
+        /// std::runtime_error for the other errors (Texture's).
         Texture &setOutput(ImageEffect::Image &image, const OfxRectI &renderWindow);
         /// the output texture, nullptr before setOutput()
         Texture *output() const { return _output.get(); }
@@ -203,14 +205,17 @@ namespace OFX {
         /// state changes (bound textures, program, enables, matrices) are the nested plug-in's,
         /// and only the framebuffer and the viewport are restored after it.
         /// nullptr if there is no image or no output (clipLoadTexture: kOfxStatFailed); throws
-        /// std::bad_alloc if OpenGL is out of memory (kOfxStatErrMemory).
+        /// std::bad_alloc if OpenGL is out of memory, or the image is larger than the context's
+        /// GL_MAX_TEXTURE_SIZE (kOfxStatErrMemory: the plug-in "should abort the GL render", and
+        /// the host may retry on the CPU), also an input failure (inputFailed()).
         ImageEffect::Texture *loadTexture(ImageEffect::ClipInstance &clip, OfxTime time, const char *format,
                                           const OfxRectD *region);
-        /// A clip had an image that couldn't be given as a texture (an OpenGL error, no texture
-        /// format), or the context was lost (it couldn't be made current again after
+        /// A clip had an image that couldn't be given as a texture (an OpenGL error, out of
+        /// OpenGL memory, no texture format), or the context was lost (it couldn't be made current again after
         /// getImage(): the rest of the plug-in's render ran without a current context, and the
         /// session leaves their OpenGL names undeleted): loadTexture() returned nullptr, so the plug-in
-        /// rendered with a black input (clipLoadTexture's kOfxStatFailed). Drop this output, or
+        /// rendered with a black input (clipLoadTexture's kOfxStatFailed), or threw std::bad_alloc
+        /// (kOfxStatErrMemory), for a plug-in that renders anyway. Drop this output, or
         /// render it again on the CPU. (Unlike Attachment::failed(), it concerns this render only.)
         bool inputFailed() const { return _failed; }
         /// the texture handles not freed (clipFreeTexture) yet (a diagnostic, for tests)
