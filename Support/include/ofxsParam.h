@@ -347,6 +347,24 @@ namespace OFX {
         bool getHostHasNativeOverlayHandle() const;
         
         void setUseHostNativeOverlayHandle(bool use);
+
+        /** @brief kOfxParamPropInteractSizeAspect: the preferred aspect ratio (x size/y size) of
+            the param's custom interface. OFX 1.5.1 ofxParam.h: "If set to anything other than 0.0,
+            the custom interface for this parameter will be of a size with this aspect ratio",
+            "double x 1", on the "plugin parameter descriptor (read/write) and instance (read
+            only)", as are the two sizes below (all params but groups and pages). */
+        void setInteractSizeAspect(double aspect);
+
+        /** @brief kOfxParamPropInteractMinimumSize: the minimum size of the param's custom
+            interface, in screen pixels. OFX 1.5.1: "Any custom interface will not be less than
+            this size", "double x 2", "Default - 10,10". */
+        void setInteractMinimumSize(const OfxPointD &size);
+
+        /** @brief kOfxParamPropInteractPreferedSize: the preferred size of the param's custom
+            interface, in screen pixels. OFX 1.5.1: "A host should attempt to set a parameter's
+            custom interface on a parameter to be this size if possible", "int x 2",
+            "Default - 10,10". */
+        void setInteractPreferredSize(const OfxPointI &size);
     };
 
     ////////////////////////////////////////////////////////////////////////////////

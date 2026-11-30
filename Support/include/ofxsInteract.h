@@ -729,9 +729,6 @@ namespace OFX {
   public:
     ParamInteractDescriptor():InteractDescriptor(){}
     virtual ~ParamInteractDescriptor() {}
-    void setInteractSizeAspect(double asp);
-    void setInteractMinimumSize(int x, int y);
-    void setInteractPreferredSize(int x, int y);
     virtual void setParamName(const std::string& pName) { _paramName = pName; }
   protected:
     std::string _paramName;

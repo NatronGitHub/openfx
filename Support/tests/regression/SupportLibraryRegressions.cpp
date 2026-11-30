@@ -11,6 +11,8 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "../SupportLibraryTest.h"
 #include "ofxsInteract.h"
@@ -349,6 +351,93 @@ namespace {
     OFX::Private::gParamSuite = savedParam;
   }
 
+  // the interact size writes to gSizeProps (a param descriptor's property set): each property's
+  // type ("double" or "int") and values; a write to another property set fails, and every write
+  // returns gSizeWriteStatus (a host without the properties) unless it is kOfxStatOK
+  int gSizeProps = 0;
+  OfxStatus gSizeWriteStatus = kOfxStatOK;
+  std::map<std::string, std::pair<std::string, std::vector<double> > > gSizeWrites;
+  OfxStatus sizeWrite(OfxPropertySetHandle h, const char* name, const char* type, int count, const double* v)
+  {
+    if (h != reinterpret_cast<OfxPropertySetHandle>(&gSizeProps)) {
+      return kOfxStatErrBadHandle;
+    }
+    if (gSizeWriteStatus != kOfxStatOK) {
+      return gSizeWriteStatus;
+    }
+    gSizeWrites[name] = std::make_pair(std::string(type), std::vector<double>(v, v + count));
+    return kOfxStatOK;
+  }
+  OfxStatus sizeSetDouble(OfxPropertySetHandle h, const char* name, int idx, double v)
+  {
+    return idx == 0 ? sizeWrite(h, name, "double", 1, &v) : kOfxStatErrBadIndex;
+  }
+  OfxStatus sizeSetDoubleN(OfxPropertySetHandle h, const char* name, int count, const double* v)
+  {
+    return sizeWrite(h, name, "double", count, v);
+  }
+  OfxStatus sizeSetInt(OfxPropertySetHandle h, const char* name, int idx, int v)
+  {
+    const double d = v;
+    return idx == 0 ? sizeWrite(h, name, "int", 1, &d) : kOfxStatErrBadIndex;
+  }
+  OfxStatus sizeSetIntN(OfxPropertySetHandle h, const char* name, int count, const int* v)
+  {
+    const std::vector<double> d(v, v + count);
+    return sizeWrite(h, name, "int", count, d.data());
+  }
+
+  // the constructor is protected; eDummyParam has no property validation
+  struct TestSizeParamDescriptor : public OFX::ParamDescriptor {
+    TestSizeParamDescriptor() : OFX::ParamDescriptor("p", OFX::eDummyParam, reinterpret_cast<OfxPropertySetHandle>(&gSizeProps)) {}
+  };
+
+  /// #436: kOfxParamPropInteractSizeAspect ("double x 1"), kOfxParamPropInteractMinimumSize
+  /// ("double x 2") and kOfxParamPropInteractPreferedSize ("int x 2") are written to the param
+  /// descriptor, their "plugin parameter descriptor (read/write)" (OFX 1.5.1 ofxParam.h), by
+  /// ParamDescriptor's setters (ParamInteractDescriptor's wrote them to the interact descriptor,
+  /// where the spec doesn't put them: a host that follows the spec never saw them; Natron reads
+  /// them from there, NatronGitHub/Natron#2187). A host without the properties: no exception.
+  void testParamDescriptorInteractSize()
+  {
+    RegressionSection section;
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetDouble = sizeSetDouble;
+    propSuite.propSetDoubleN = sizeSetDoubleN;
+    propSuite.propSetInt = sizeSetInt;
+    propSuite.propSetIntN = sizeSetIntN;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    gSizeWrites.clear();
+    {
+      TestSizeParamDescriptor d;
+      d.setInteractSizeAspect(1.5);
+      d.setInteractMinimumSize({20.5, 30.5});
+      d.setInteractPreferredSize({100, 50});
+    }
+    typedef std::pair<std::string, std::vector<double> > Write;
+    CHECK(gSizeWrites.size() == 3);
+    CHECK(gSizeWrites[kOfxParamPropInteractSizeAspect] == Write("double", {1.5}));
+    CHECK(gSizeWrites[kOfxParamPropInteractMinimumSize] == Write("double", {20.5, 30.5}));
+    CHECK(gSizeWrites[kOfxParamPropInteractPreferedSize] == Write("int", {100., 50.}));
+    for (OfxStatus st : {kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
+      gSizeWriteStatus = st;
+      gSizeWrites.clear();
+      bool caught = false;
+      try {
+        TestSizeParamDescriptor d;
+        d.setInteractSizeAspect(1.5);
+        d.setInteractMinimumSize({20.5, 30.5});
+        d.setInteractPreferredSize({100, 50});
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(!caught && gSizeWrites.empty());
+    }
+    gSizeWriteStatus = kOfxStatOK;
+    OFX::Private::gPropSuite = savedProp;
+  }
+
 #ifdef __APPLE__
   // dyld never unloads an image that has thread-local variables (MachOAnalyzer::neverUnload()):
   // the Support library must have none, so that plug-ins built with it can be unloaded
@@ -381,6 +470,7 @@ void SupportLibraryTest::runRegressions()
   testSetPixelAspectRatio();
   testNullStringParamValue();
   testParamInteractSize();
+  testParamDescriptorInteractSize();
 #ifdef __APPLE__
   testNoThreadLocalVariables();
 #endif

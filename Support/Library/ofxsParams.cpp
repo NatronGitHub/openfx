@@ -381,6 +381,26 @@ namespace OFX {
     _paramProps.propSetInt(kOfxParamPropUseHostOverlayHandle, use, 0, false); // OFX 1.2
   }
 
+  void
+  ParamDescriptor::setInteractSizeAspect(double aspect)
+  {
+    _paramProps.propSetDouble(kOfxParamPropInteractSizeAspect, aspect, false);
+  }
+
+  void
+  ParamDescriptor::setInteractMinimumSize(const OfxPointD &size)
+  {
+    const double v[2] = { size.x, size.y };
+    _paramProps.propSetDoubleN(kOfxParamPropInteractMinimumSize, v, 2, false);
+  }
+
+  void
+  ParamDescriptor::setInteractPreferredSize(const OfxPointI &size)
+  {
+    const int v[2] = { size.x, size.y };
+    _paramProps.propSetIntN(kOfxParamPropInteractPreferedSize, v, 2, false);
+  }
+
   ////////////////////////////////////////////////////////////////////////////////
   // the base class for all params that can hold a value
 
