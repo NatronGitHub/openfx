@@ -23,12 +23,14 @@
   bindings they change.
 
   Create, use and destroy a Texture with its context current (CurrentContext). Errors throw:
-  std::bad_alloc when OpenGL is out of memory, std::runtime_error otherwise.
+  std::bad_alloc when OpenGL is out of memory (GL_OUT_OF_MEMORY, or Texture::TooLarge for a texture
+  larger than the context's GL_MAX_TEXTURE_SIZE), std::runtime_error otherwise.
 */
 
 #include "ofxCore.h"
 #include "ofxhOpenGLContext.h"
 
+#include <new>
 #include <string>
 
 namespace OFX {
@@ -63,6 +65,21 @@ namespace OFX {
       /// (bounds.x1, bounds.y1). Its contents are undefined until uploaded, cleared or rendered.
       class Texture {
       public:
+        /// thrown for a texture larger than the context's GL_MAX_TEXTURE_SIZE: out of OpenGL
+        /// memory for the spec (clipLoadTexture's kOfxStatErrMemory), so a std::bad_alloc, whose
+        /// what() is "OpenGL: no texture of size WxH (GL_MAX_TEXTURE_SIZE n)" (a fixed buffer:
+        /// copying the exception can't throw)
+        class TooLarge : public std::bad_alloc {
+        public:
+          TooLarge(int width, int height, int maxSize) noexcept;
+          const char *what() const noexcept override { return _what; }
+
+        private:
+          char _what[96];
+        };
+
+        /// throws TooLarge for bounds larger than GL_MAX_TEXTURE_SIZE, std::bad_alloc if OpenGL
+        /// is out of memory, std::runtime_error for other errors
         Texture(const Context &context, const OfxRectI &bounds, PixelDepth depth, Components components);
         ~Texture();
         Texture(const Texture &) = delete;

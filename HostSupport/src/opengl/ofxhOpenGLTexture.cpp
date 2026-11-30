@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <new>
 #include <stdexcept>
@@ -203,6 +204,12 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       // Texture
 
+      Texture::TooLarge::TooLarge(int width, int height, int maxSize) noexcept
+      {
+        std::snprintf(_what, sizeof(_what), "OpenGL: no texture of size %dx%d (GL_MAX_TEXTURE_SIZE %d)", width,
+                      height, maxSize);
+      }
+
       Texture::Texture(const Context &context, const OfxRectI &bounds, PixelDepth depth, Components components)
         : _context(context)
         , _bounds(bounds)
@@ -210,9 +217,15 @@ namespace OFX {
         , _components(components)
       {
         const int w = bounds.x2 - bounds.x1, h = bounds.y2 - bounds.y1;
-        if (w < 0 || h < 0 || (context.info().maxTextureSize > 0 &&
-                               (w > context.info().maxTextureSize || h > context.info().maxTextureSize))) {
+        if (w < 0 || h < 0) {
           throw std::runtime_error("OpenGL: no texture of size " + std::to_string(w) + "x" + std::to_string(h));
+        }
+        // larger than the context can hold: out of OpenGL memory, as GL_OUT_OF_MEMORY (checkGL()),
+        // so that clipLoadTexture returns kOfxStatErrMemory ("not enough OpenGL memory was
+        // available for the effect to load the texture", ofxGPURender.h; #430)
+        const int maxSize = context.info().maxTextureSize;
+        if (maxSize > 0 && (w > maxSize || h > maxSize)) {
+          throw TooLarge(w, h, maxSize);
         }
         const auto &d = depthInfo(depth);
         driver(_context, [&](const GLFunctions &gl) {
