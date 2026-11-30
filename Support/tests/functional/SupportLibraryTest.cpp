@@ -25,6 +25,10 @@
   - the double param descriptors' default coordinate system: no write while Plain or non-spatial;
     setDoubleType() to a spatial type writes the plug-in's setDefaultCoordinateSystem() choice,
     made before or after, or canonical, over a host's reset (Nuke: normalised);
+  - ImageEffectDescriptor::setSequentialRender(): the three values of
+    kOfxImageEffectInstancePropSequentialRender, read back by getSequentialRender(), and the bool
+    overload, another value as eSequentialRenderYes; a host without the property gives
+    eSequentialRenderNo (#437);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
@@ -470,6 +474,101 @@ namespace {
     OFX::Private::gPropSuite = saved;
   }
 
+  // A fake host for one effect descriptor: kOfxImageEffectInstancePropSequentialRender in
+  // gSequential, or absent (gHasSequential false, as on Resolve's and Nuke's effect descriptors)
+  int gEffectProps = 0;
+  bool gHasSequential = true;
+  int gSequential = 0;
+  OfxStatus seqGetPropertySet(OfxImageEffectHandle, OfxPropertySetHandle* h)
+  {
+    *h = reinterpret_cast<OfxPropertySetHandle>(&gEffectProps);
+    return kOfxStatOK;
+  }
+  OfxStatus seqGetParamSet(OfxImageEffectHandle, OfxParamSetHandle* h)
+  {
+    *h = NULL;
+    return kOfxStatOK;
+  }
+  OfxStatus seqSetInt(OfxPropertySetHandle h, const char* name, int idx, int v)
+  {
+    if (h != reinterpret_cast<OfxPropertySetHandle>(&gEffectProps) || idx != 0 ||
+        std::strcmp(name, kOfxImageEffectInstancePropSequentialRender) != 0 || !gHasSequential) {
+      return kOfxStatErrUnknown;
+    }
+    gSequential = v;
+    return kOfxStatOK;
+  }
+  OfxStatus seqGetInt(OfxPropertySetHandle h, const char* name, int idx, int* v)
+  {
+    if (h != reinterpret_cast<OfxPropertySetHandle>(&gEffectProps) || idx != 0 ||
+        std::strcmp(name, kOfxImageEffectInstancePropSequentialRender) != 0 || !gHasSequential) {
+      return kOfxStatErrUnknown;
+    }
+    *v = gSequential;
+    return kOfxStatOK;
+  }
+
+  // #437: ImageEffectDescriptor::setSequentialRender(SequentialRenderEnum) writes the three values of
+  // kOfxImageEffectInstancePropSequentialRender, "int X 1" (OFX 1.5.1 ofxImageEffect.h: 0 "does not
+  // need to be sequentially rendered", 1 "needs to be", 2 "best to render sequentially, but will
+  // still produce correct results if not"), and getSequentialRender() reads them back;
+  // setSequentialRender(bool), which plug-ins use, writes 0 or 1; another value from the host reads
+  // as eSequentialRenderYes. A host without the property (Resolve, Nuke) gives eSequentialRenderNo,
+  // without an exception.
+  void testSequentialRender()
+  {
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetInt = seqSetInt;
+    propSuite.propGetInt = seqGetInt;
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = seqGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    {
+      int dummy = 0;
+      OFX::ImageEffectDescriptor desc(reinterpret_cast<OfxImageEffectHandle>(&dummy));
+      const struct { OFX::SequentialRenderEnum v; int prop; } values[] = {
+        { OFX::eSequentialRenderIfPossible, 2 },
+        { OFX::eSequentialRenderYes, 1 },
+        { OFX::eSequentialRenderNo, 0 },
+      };
+      gHasSequential = true;
+      for (const auto& c : values) {
+        gSequential = -1;
+        desc.setSequentialRender(c.v);
+        CHECK(gSequential == c.prop);
+        CHECK(desc.getSequentialRender() == c.v);
+      }
+      desc.setSequentialRender(true);
+      CHECK(gSequential == 1 && desc.getSequentialRender() == OFX::eSequentialRenderYes);
+      desc.setSequentialRender(false);
+      CHECK(gSequential == 0 && desc.getSequentialRender() == OFX::eSequentialRenderNo);
+      // another value from the host is Yes, as nonzero was true for the former bool getter
+      for (int other : {3, -1}) {
+        gSequential = other;
+        CHECK(desc.getSequentialRender() == OFX::eSequentialRenderYes);
+      }
+
+      gHasSequential = false;
+      bool caught = false;
+      OFX::SequentialRenderEnum v = OFX::eSequentialRenderYes;
+      try {
+        desc.setSequentialRender(OFX::eSequentialRenderIfPossible);
+        desc.setSequentialRender(true);
+        v = desc.getSequentialRender();
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(!caught && v == OFX::eSequentialRenderNo);
+    }
+    gHasSequential = true;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+
   OfxStatus numCPUs4(unsigned int* n) { *n = 4; return kOfxStatOK; }
 
   struct CountingProcessor : public OFX::MultiThread::Processor {
@@ -772,6 +871,7 @@ int main()
   testPropertyDefaults();
   testUseHostNativeOverlayHandle();
   testDefaultCoordinateSystem();
+  testSequentialRender();
   testThreadSuiteWithoutFunctions();
   testMutexWithoutMutexFunctions();
   testThreadScope();
