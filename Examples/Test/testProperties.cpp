@@ -1193,7 +1193,7 @@ pluginMain(const char *action,  const void *handle, OfxPropertySetHandle inArgsH
     else {
       OFX::logError(true, "Unknown action '%s';", action);
     }
-  } catch (std::bad_alloc) {
+  } catch (const std::bad_alloc &) {
     // catch memory
     OFX::logError(true, "OFX Plugin Memory error;");
     stat = kOfxStatErrMemory;

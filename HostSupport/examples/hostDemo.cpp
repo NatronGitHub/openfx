@@ -2654,7 +2654,9 @@ static int run(int argc, char **argv)
       // whether BeginSequenceRender ran with OpenGL: EndSequenceRender does the same (the pair
       // shares kOfxImageEffectPropOpenGLEnabled); likewise with OpenCL, in the same mode, Metal and
       // CUDA
+#ifdef HOSTDEMO_OPENGL
       bool sequenceOpenGL = false;
+#endif
 #ifdef HOSTDEMO_OPENCL
       CL::RenderMode sequenceOpenCL = CL::RenderMode::CPU;
 #endif

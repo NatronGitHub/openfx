@@ -75,10 +75,10 @@ void demonstrateTypeSafety(OfxImageEffectHandle effect, const SuiteContainer& su
   PropertyAccessor props(effect, suites);
 
   // ✅ This compiles - MyHostViewerProcess is a string property
-  auto viewerProcess = props.get<myhost::PropId::MyHostViewerProcess>();
+  [[maybe_unused]] auto viewerProcess = props.get<myhost::PropId::MyHostViewerProcess>();
 
   // ✅ This compiles - MyHostNodeColor is an int property with dimension 3
-  auto colors = props.getAll<myhost::PropId::MyHostNodeColor>();
+  [[maybe_unused]] auto colors = props.getAll<myhost::PropId::MyHostNodeColor>();
   // colors is std::array<int, 3> because dimension is known at compile time
 
   // ✅ This compiles - setting an int array property
@@ -90,7 +90,7 @@ void demonstrateTypeSafety(OfxImageEffectHandle effect, const SuiteContainer& su
 
   // ✅ Standard OpenFX properties still work exactly as before
   props.set<PropId::OfxPropLabel>("My Effect");
-  auto label = props.get<PropId::OfxPropLabel>();
+  [[maybe_unused]] auto label = props.get<PropId::OfxPropLabel>();
 }
 
 // Example showing namespace flexibility
@@ -98,16 +98,16 @@ void demonstrateNamespaces(OfxImageEffectHandle effect, const SuiteContainer& su
   PropertyAccessor props(effect, suites);
 
   // Method 1: Fully qualified names (explicit and clear)
-  auto viewer1 = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
-  auto label1 = props.get<openfx::PropId::OfxPropLabel>();
+  [[maybe_unused]] auto viewer1 = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
+  [[maybe_unused]] auto label1 = props.get<openfx::PropId::OfxPropLabel>();
 
   // Method 2: Using namespace for convenience
   {
     using namespace myhost;
     // Note: with both namespaces in scope, an unqualified PropId is ambiguous,
     // so qualify it (myhost::PropId / openfx::PropId)
-    auto viewer2 = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
-    auto label2 = props.get<openfx::PropId::OfxPropLabel>();
+    [[maybe_unused]] auto viewer2 = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
+    [[maybe_unused]] auto label2 = props.get<openfx::PropId::OfxPropLabel>();
   }
 
   // Method 3: Mix and match as needed
@@ -120,10 +120,10 @@ void demonstrateDynamicAccess(OfxPropertySetHandle propSet, const OfxPropertySui
   PropertyAccessor props(propSet, propSuite);
 
   // For truly dynamic properties, the getRaw/setRaw methods still work
-  auto unknownProp = props.getRaw<const char*>("com.somehost.unknownProperty", 0, false);
+  [[maybe_unused]] auto unknownProp = props.getRaw<const char*>("com.somehost.unknownProperty", 0, false);
 
   // But when possible, use the type-safe methods with PropId enums
-  auto typeSafe = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
+  [[maybe_unused]] auto typeSafe = props.get<myhost::PropId::MyHostViewerProcess>(0, false);
 }
 
 /*

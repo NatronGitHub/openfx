@@ -974,7 +974,7 @@ pluginMain(const char *action,  const void *handle, OfxPropertySetHandle inArgs,
   else if(strcmp(action, kOfxImageEffectActionGetTimeDomain) == 0) {
     return getTemporalDomain(effect, inArgs, outArgs);
   }  
-  } catch (std::bad_alloc) {
+  } catch (const std::bad_alloc &) {
     // catch memory
     //std::cout << "OFX Plugin Memory error." << std::endl;
     return kOfxStatErrMemory;

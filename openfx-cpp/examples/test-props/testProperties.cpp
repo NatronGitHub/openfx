@@ -826,7 +826,7 @@ static OfxStatus pluginMain(const char *action, const void *handle,
     } else {
       Logger::error("Unknown action '{}'", action);
     }
-  } catch (std::bad_alloc) {
+  } catch (const std::bad_alloc &) {
     // catch memory
     Logger::error("OFX Plugin Memory error");
     stat = kOfxStatErrMemory;
