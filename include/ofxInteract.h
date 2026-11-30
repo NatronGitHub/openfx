@@ -871,12 +871,12 @@ These are the list of actions passed to an interact's entry point function. For 
     write: host
     props:
       - OfxPropEffectInstance
-      - OfxPropInstanceData
+      - OfxPropInstanceData | write=all
       - OfxInteractPropPixelScale
       - OfxInteractPropBackgroundColour
       - OfxInteractPropHasAlpha
       - OfxInteractPropBitDepth
-      - OfxInteractPropSlaveToParam
+      - OfxInteractPropSlaveToParam | write=plugin
       - OfxInteractPropSuggestedColour
 */
 
