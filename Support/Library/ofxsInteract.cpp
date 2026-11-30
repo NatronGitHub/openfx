@@ -593,23 +593,6 @@ namespace OFX {
   }
 #endif
 
-  void ParamInteractDescriptor::setInteractSizeAspect(double asp)
-  {
-    _props->propSetDouble(kOfxParamPropInteractSizeAspect , asp);
-  }
-
-  void ParamInteractDescriptor::setInteractMinimumSize(int x, int y)
-  {
-    double s[2] = {(double)x, (double)y};
-    _props->propSetDoubleN(kOfxParamPropInteractMinimumSize, s, 2);
-  }
-
-  void ParamInteractDescriptor::setInteractPreferredSize(int x, int y)
-  {
-    int s[2] = {x, y};
-    _props->propSetIntN(kOfxParamPropInteractPreferedSize, s, 2);
-  }
-
   ParamInteract::ParamInteract(OfxInteractHandle handle, ImageEffect* effect):Interact(handle), _effect(effect)
   {}
 

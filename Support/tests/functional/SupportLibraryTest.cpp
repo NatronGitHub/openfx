@@ -34,8 +34,9 @@
 
   The regression tests: a null action passed to the interact entry point; AutoMutexT's and
   EditBlock's destructors don't throw; define*Param() of an existing name with another type
-  throws; setPixelAspectRatio() doesn't write the host's PAR again; on macOS, this binary has no
-  thread-local variables (#385).
+  throws; setPixelAspectRatio() doesn't write the host's PAR again; ParamDescriptor's interact
+  size setters write the param descriptor (#436); on macOS, this binary has no thread-local
+  variables (#385).
 
   The null action through an image effect's entry point (OfxPlugin::mainEntry) is tested on a
   plug-in bundle, in Support/Plugins/tests/regression/test_entry_point.py.

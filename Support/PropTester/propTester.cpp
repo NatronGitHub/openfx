@@ -148,17 +148,15 @@ protected:
 template<int INSTANCECOUNT>
 class ColourInteractDescriptor : public OFX::DefaultParamInteractDescriptor<ColourInteractDescriptor<INSTANCECOUNT>, ColourInteract>
 {
-public:
-  using OFX::DefaultParamInteractDescriptor<ColourInteractDescriptor<INSTANCECOUNT>,ColourInteract>::setInteractSizeAspect;
-  using OFX::DefaultParamInteractDescriptor<ColourInteractDescriptor<INSTANCECOUNT>,ColourInteract>::setInteractMinimumSize;
-  using OFX::DefaultParamInteractDescriptor<ColourInteractDescriptor<INSTANCECOUNT>,ColourInteract>::setInteractPreferredSize;
-  virtual void describe()
-  {
-    setInteractSizeAspect(1.0);
-    setInteractMinimumSize(50, 50);
-    setInteractPreferredSize(100, 100);
-  }
 };
+
+// the interact size properties are on the param descriptor
+static void setColourInteractSize(OFX::ParamDescriptor &param)
+{
+  param.setInteractSizeAspect(1.0);
+  param.setInteractMinimumSize({50., 50.});
+  param.setInteractPreferredSize({100, 100});
+}
 
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -464,12 +462,14 @@ void PropTesterPluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc
   rgba2->setLabels("RGB Custom", "RGB Custom", "RGB Custom");
   rgba2->setDefault(0, 1, 1);
   rgba2->setInteractDescriptor(new ColourInteractDescriptor<0>);
+  setColourInteractSize(*rgba2);
   page1->addChild(*rgba2);
 
   RGBParamDescriptor *rgba3 = desc.defineRGBParam("rgbaCustom2");
   rgba3->setLabels("RGB Custom 2", "RGB Custom 2", "RGB Custom 2");
   rgba3->setDefault(1, 0, 1);
   rgba3->setInteractDescriptor(new ColourInteractDescriptor<1>);
+  setColourInteractSize(*rgba3);
   page1->addChild(*rgba3);
 
   page1->addChild(PageParamDescriptor::gSkipRow);
