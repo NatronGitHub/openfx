@@ -47,8 +47,8 @@ With CMake, two options of the top-level ``CMakeLists.txt`` build them
 
 - ``BUILD_EXAMPLE_HOSTS`` builds hostDemo and the other example programs
   of ``HostSupport/examples``, ``cacheDemo`` and ``propsetDump``, and the
-  check programs of ``HostSupport/tests`` (``suiteHandleChecks`` and the
-  GPU components' checks: functional checks in ``functional/``,
+  check programs of ``HostSupport/tests`` (``suiteHandleChecks``,
+  ``multiThreadChecks`` and the GPU components' checks: functional checks in ``functional/``,
   regression checks in ``regression/``). They are skipped when ``OFX_SUPPORTS_MULTITHREAD``
   is on, because they don't implement the multi-thread suite functions
   that option makes pure virtual.
@@ -451,6 +451,14 @@ it: that delivery goes on with the new hook); a message logged on another
 thread meanwhile may reach either hook. ``set_log_hook(None)`` (also done
 at exit) gives them back to ``stderr``. An exception of the hook goes to
 ``sys.unraisablehook``.
+
+The plug-ins' multi-thread suite (HostSupport's own) has one thread, unless
+``ofxh.set_num_threads(n)`` says more (``ofxh.num_threads()`` reads it): then
+``multiThread()`` runs the plug-in's function on up to ``n`` threads, the
+action's thread and new ones. The actions run without the GIL, and each
+callback takes it, so the plug-in's threads may call back into Python (a
+Python parameter's ``get()``, ``get_image()``): the callbacks run one at a
+time.
 
 Rendering from Tests: ``ofxhost.render()``
 ------------------------------------------
