@@ -310,7 +310,8 @@ A plug-in that can't render on the CPU
 render ``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a
 GPU API it can use. Without ``--gpu``, both hosts refuse its render with an
 error ("the plug-in can't render on the CPU"), and so do the Python hosts
-``minimal_host.py`` and ``ofxhost.graphhost``, which render on the CPU.
+``minimal_host.py``, which renders on the CPU, and ``ofxhost.graphhost``
+without a GPU API.
 
 Choosing and Listing GPU Devices
 --------------------------------
@@ -522,8 +523,11 @@ action:
    :language: python
    :pyobject: _Run.setup
 
-What it does at each step, its limits (one view, single-threaded renders,
-no interacts) and its command line are in the README's
+It renders with OpenGL, OpenCL, Metal or CUDA the plug-ins that can, as
+``--gpu`` does: the graph's ``"gpu"`` object, or the command line's
+``--gpu=API``, ``--gpu-renderer``, ``--gpu-device`` and ``--gpu-no-software``
+over it. What it does at each step, its limits (one view, single-threaded
+renders, no interacts) and its command line are in the README's
 `The sample host and its command line <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#the-sample-host-and-its-command-line>`__
 section. A graph is like a script: it chooses the plug-ins that run and
 the files they read and write, so only run the graphs you trust.

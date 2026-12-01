@@ -6,10 +6,11 @@
 the plug-ins, params a plug-in's parameters (-j: a one-node graph with their defaults), filter
 renders a plug-in on an image or a sequence, render runs a JSON graph (ofxhost.graph). Frames:
 "1-10", "0-20x2" (a step), or "1,3,5". -s NAME=VALUE: VALUE is JSON if it parses, else a string;
--s NAME presses a push button. Images: .pfm and .npy (ofxhost.imageio). The exit status is 0 if it
-worked, 1 if it failed ("error: ..." on stderr), 2 for a usage error. The ofxh module is imported
-after the command line is read: without PYTHONPATH, it is the one of the openfx build tree that
-holds the -b (or $OFX_PLUGIN_PATH) directories, if there is one.
+-s NAME presses a push button. GPU (filter, render): --gpu=API, --gpu-renderer, --gpu-device and
+--gpu-no-software, as ofxhost.hostdemo's, over the graph's "gpu". Images: .pfm and .npy (ofxhost.imageio).
+The exit status is 0 if it worked, 1 if it failed ("error: ..." on stderr), 2 for a usage error. The ofxh
+module is imported after the command line is read: without PYTHONPATH, it is the one of the openfx build
+tree that holds the -b (or $OFX_PLUGIN_PATH) directories, if there is one.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from . import plugin_dirs, sequences
 from .build import OfxhNotFound, import_ofxh
 from .constants import kOfxImageEffectSimpleSourceClipName
 from .imageio import check_format, read_image
-from .specs import parse_double
+from .specs import gpu_renderer_error, parse_double, parse_gpu_flag, parse_gpu_renderer
 
 __all__ = ["main", "parse_frames"]
 
@@ -95,6 +96,29 @@ def _scale(text: str) -> float:
     if not 0. < s <= 1.:
         raise argparse.ArgumentTypeError(f"invalid render scale {text!r}: it must be in (0, 1]")
     return s
+
+
+def _gpu_api(text: str) -> str:
+    """--gpu=API: "opengl", "opencl", "metal", "cuda", or "" for cpu (specs.parse_gpu_flag())."""
+    api = parse_gpu_flag(f"--gpu={text}")
+    if api is None:
+        raise argparse.ArgumentTypeError(f"invalid GPU API {text!r} (opengl, opencl, metal, cuda or cpu)")
+    return api
+
+
+def _gpu_renderer(text: str) -> str:
+    if parse_gpu_renderer(text) is None:
+        raise argparse.ArgumentTypeError(gpu_renderer_error(text))
+    return text
+
+
+def _gpu_overrides(args) -> dict:
+    """The GPU settings of the command line, for graphhost.run(gpu=...)."""
+    device = args.gpu_renderer if args.gpu_renderer is not None else args.gpu_device  # (not both: argparse)
+    out = {k: v for k, v in (("api", args.gpu), ("device", device)) if v is not None}
+    if args.gpu_no_software:
+        out["software"] = False
+    return out
 
 
 def _value(text: str):
@@ -190,7 +214,7 @@ def _run(args, graph) -> int:
         except (OSError, ValueError) as e:
             raise Failure(f"--save-graph {args.save_graph}: {e}") from None
     r = _graphhost().run(graph, args.bundles, frames=getattr(args, "frames", None), scale=getattr(args, "scale", None),
-                      use_env_path=True, report_path=getattr(args, "report", None))
+                         gpu=_gpu_overrides(args), use_env_path=True, report_path=getattr(args, "report", None))
     for f in r.files:
         print(f)
     if not r.ok:
@@ -211,28 +235,36 @@ def cmd_filter(args) -> int:
     except (OSError, ValueError) as e:
         raise Failure(str(e)) from None
     gh = _graphhost()
-    with gh.host(plugin_dirs(args.bundles), use_env_path=True):
-        plugin = _plugin(args.plugin)
-        context = _context(plugin, args.context)
-        d = plugin.descriptor(context)
-        clips = [c.name for c in d.clips if not c.is_output]
-        files = {p.name for p in d.params if gh.is_file_param(p, plugin.contexts)}
-        pid = plugin.id
-    params = {}
-    for s in args.set or []:
-        name, eq, value = s.partition("=")
-        params[name] = _value(value) if eq else None  # (no value: press a push button)
-        if name in files and isinstance(params[name], str):
-            params[name] = g.FilePath(params[name])  # (a file parameter: saved graphs rewrite it)
-    src = kOfxImageEffectSimpleSourceClipName if kOfxImageEffectSimpleSourceClipName in clips else \
-        (clips[0] if clips else None)
-    if src is None:
-        raise Failure(f"{pid} has no input clip")
-    node = g.Node(pid, context, params, inputs={src: g.Files(os.path.abspath(args.input))}, name=g.stem(pid))
-    graph = g.Graph.of(node, project=g.Project(size=(float(w), float(h)), pixel_aspect_ratio=1.,
-                                               frame_range=(0., 0.) if still else (float(fs[0]), float(fs[-1]))))
-    graph.outputs[node.name] = os.path.abspath(args.output)
-    return _run(args, graph)
+    overrides = _gpu_overrides(args)
+    gpu = g.Gpu().merged(overrides)
+    try:  # (with the GPU render: a plug-in that needs it is described only by a host that has it; the run's host
+        # is this one: one scan, one context)
+        with gh.host(plugin_dirs(args.bundles), use_env_path=True, gpu=gpu):
+            plugin = _plugin(args.plugin)
+            context = _context(plugin, args.context)
+            d = plugin.descriptor(context)
+            clips = [c.name for c in d.clips if not c.is_output]
+            files = {p.name for p in d.params if gh.is_file_param(p, plugin.contexts)}
+            pid = plugin.id
+            params = {}
+            for s in args.set or []:
+                name, eq, value = s.partition("=")
+                params[name] = _value(value) if eq else None  # (no value: press a push button)
+                if name in files and isinstance(params[name], str):
+                    params[name] = g.FilePath(params[name])  # (a file parameter: saved graphs rewrite it)
+            src = kOfxImageEffectSimpleSourceClipName if kOfxImageEffectSimpleSourceClipName in clips else \
+                (clips[0] if clips else None)
+            if src is None:
+                raise Failure(f"{pid} has no input clip")
+            node = g.Node(pid, context, params, inputs={src: g.Files(os.path.abspath(args.input))}, name=g.stem(pid))
+            frames = (0., 0.) if still else (float(fs[0]), float(fs[-1]))
+            graph = g.Graph.of(node, project=g.Project(size=(float(w), float(h)), pixel_aspect_ratio=1.,
+                                                       frame_range=frames),
+                               gpu=gpu if overrides else None)  # (--save-graph keeps them)
+            graph.outputs[node.name] = os.path.abspath(args.output)
+            return _run(args, graph)
+    except gh.GraphError as e:
+        raise Failure(str(e)) from None
 
 
 def _load(path: str) -> g.Graph:
@@ -280,6 +312,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--scale", type=_scale, help="the render scale, in (0, 1] (default: 1)")
     p.add_argument("--save-graph", metavar="G.json", help="also save the graph it renders")
     p.add_argument("--report", metavar="R.json", help="write the JSON report")
+    _gpu_arguments(p)
     p.set_defaults(func=cmd_filter, needs_host=False)
     p = sub.add_parser("render", help="run a JSON graph")
     p.add_argument("graph")
@@ -288,8 +321,27 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--report", metavar="R.json", help="write the JSON report")
     p.add_argument("--save-graph", metavar="G.json", help="save the graph (normalised) before rendering it")
     p.add_argument("--dump", action="store_true", help="print the graph as JSON, and don't render")
+    _gpu_arguments(p)
     p.set_defaults(func=cmd_render, needs_host=False)
     return ap
+
+
+def _gpu_arguments(p: argparse.ArgumentParser) -> None:
+    """The GPU options of filter and render: ofxhost.hostdemo's, and --gpu-device; over the graph's "gpu"."""
+    p.add_argument("--gpu", type=_gpu_api, metavar="API",
+                   help="render with opengl, opencl, metal or cuda the plug-ins that can (the others on the CPU), "
+                        "or cpu (default: the graph's, else cpu)")
+    # (both are the graph's "device": OpenGL's renderer is hostDemo's --gpu-renderer)
+    device = p.add_mutually_exclusive_group()
+    device.add_argument("--gpu-renderer", type=_gpu_renderer, metavar="BACKEND:ID",
+                        help="with --gpu=opengl: the renderer of the context (python -m ofxhost.hostdemo "
+                             "--gpu-renderers); the graph's gpu device")
+    device.add_argument("--gpu-device", metavar="ID",
+                        help="with --gpu=opencl, metal or cuda: the device, PLATFORM:DEVICE (OpenCL) or INDEX "
+                             "(python -m ofxhost.hostdemo --gpu-devices); the graph's gpu device")
+    p.add_argument("--gpu-no-software", action="store_true",
+                   help="with --gpu=opengl or opencl: refuse the software renderers and the OpenCL devices that "
+                        "aren't GPUs")
 
 
 def _import_host(bundles) -> None:

@@ -210,8 +210,9 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
     endif()
   endforeach()
   # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
-  # ofxhost's (OpenCL only: test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m
-  # ofxhost.hostdemo (test_hostdemo_cli.py)
+  # ofxhost's (the sample host's GPU renders, test_graphhost_gpu.py, and --gpu-no-software,
+  # test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m ofxhost.hostdemo
+  # (test_hostdemo_cli.py)
   set(_gpu_apis "")
   if(OFX_HOSTSUPPORT_OPENCL AND OFX_SUPPORTS_OPENCLRENDER)
     list(APPEND _gpu_apis opencl)
@@ -223,10 +224,8 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
     list(APPEND _gpu_apis cuda)
   endif()
   foreach(api ${_gpu_apis})
-    if(api STREQUAL "opencl")  # (ofxhost's only GPU test: --gpu-no-software, test_beyond_hostdemo.py)
-      _ofx_pytest(py-ofxhost-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
-        ARGS -m ${api} HostSupport/examples/python/tests)
-    endif()
+    _ofx_pytest(py-ofxhost-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
+      ARGS -m ${api} HostSupport/examples/python/tests)
     _ofx_pytest(py-ofxh-${api} LABELS ${api} ENVIRONMENT ${_ofxh_env} ARGS -m ${api} HostSupport/python/tests)
     if(TARGET hostDemo)
       _ofx_pytest(py-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_hostdemo_env}

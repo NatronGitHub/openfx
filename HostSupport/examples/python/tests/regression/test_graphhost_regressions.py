@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 import ofxhost
-from ofxhost.graph import Files, Graph, Node
+from ofxhost.graph import Files, Gpu, Graph, Node
 from ofxhost.testing import assert_close, require_ofxh
-from ofxhost_helpers import gradient_rgba, graph_output, run_graph, write_sequence
+from ofxhost_helpers import GPUGAIN, gradient_rgba, graph_output, require_gpu, run_graph, write_sequence
 
 require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 import ofxh  # noqa: E402
@@ -161,15 +161,24 @@ def test_sequence_frames_are_not_kept(sample_plugins, tmp_path, monkeypatch):
     assert {f: reads.count(f) for f in set(reads)} == {f"in.{f:04d}.pfm": 3 if f == 1 else 2 for f in range(1, 6)}
 
 
-def test_renders_outside_the_sequence(sample_plugins):
+@pytest.mark.parametrize("gpu", [None, "opengl"], ids=["cpu", "opengl"])
+def test_renders_outside_the_sequence(sample_plugins, gpu):
     """A render outside a begun sequence (here, for a push button pressed during the setup: the
     Tester's analyse fetches its Source, an Invert node, at each frame of its range) gets its own
     sequence: beginSequenceRender [t, t] (not sequential), the render, endSequenceRender, as
     kOfxImageEffectActionRender requires ("kOfxImageEffectActionBeginSequenceRender has been called
-    on the instance"). Review round 2 of #211 (af675639)."""
-    inv = Node(INVERT, inputs={"Source": "ramp"}, name="inv")
-    tester = Node(TESTER, params={"analyseButton": None}, inputs={"Source": inv}, name="t")
-    r = run_graph(Graph(nodes={"inv": inv, "t": tester}, outputs={"t": None}, frames=[0]), sample_plugins)
+    on the instance"). Review round 2 of #211 (af675639). With OpenGL (review of #452) the Source is
+    GPUGain (scale 0.5: not an identity), and its begin, render and end all get OpenGL. These fetches
+    don't nest in a GPU render: they come from the Tester's instanceChanged, not from inside another
+    render action (a fetch nested in a GPU render session is #457)."""
+    if gpu:
+        require_gpu(sample_plugins, gpu)
+        src = Node(GPUGAIN, params={"scale": 0.5}, inputs={"Source": "ramp"}, name="inv")
+    else:
+        src = Node(INVERT, inputs={"Source": "ramp"}, name="inv")
+    tester = Node(TESTER, params={"analyseButton": None}, inputs={"Source": src}, name="t")
+    r = run_graph(Graph(nodes={"inv": src, "t": tester}, outputs={"t": None}, frames=[0],
+                        gpu=Gpu(gpu) if gpu else None), sample_plugins)
     acts = r.report["nodes"]["inv"]["actions"]
     names = [a["action"] for a in acts]
     assert names[:2] == ["createInstance", "getClipPreferences"]
@@ -182,13 +191,21 @@ def test_renders_outside_the_sequence(sample_plugins):
     # then the planned sequence of the output's frame
     assert names[2 + 3 * 24:] == ["beginSequenceRender", "render", "endSequenceRender"]
     assert acts[2 + 3 * 24]["first"] == 0. and acts[2 + 3 * 24 + 1]["sequential"] is True
+    seqs = [a for a in acts if a["action"] in ("beginSequenceRender", "endSequenceRender")]
+    renders = r.report["nodes"]["inv"]["renders"]
+    if gpu:
+        assert len(seqs) == 2 * 25 and all(a["gpu"] for a in seqs)
+        assert len(renders) == 25 and all(x["gpu"] and not x["cpuRetry"] for x in renders)
+    else:
+        assert not any("gpu" in a for a in seqs) and not any("gpu" in x for x in renders)
 
 
 @pytest.mark.parametrize("prop, value", [("OfxImageEffectPropCPURenderSupported", "false"),
                                          ("OfxImageEffectPropOpenGLRenderSupported", "needed")],
                          ids=["cpu-false", "opengl-needed"])
 def test_no_render_of_a_plugin_that_cannot_render_on_the_cpu(sample_plugins, monkeypatch, prop, value):
-    """graphhost renders on the CPU: a plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or that
+    """graphhost renders on the CPU without a GPU API (with one: test_graphhost_gpu.py): a plug-in whose
+    kOfxImageEffectPropCPURenderSupported is "false", or that
     "needs" a GPU render, isn't rendered, it is an error (ImageEffect::canRenderOnCPU()); it was rendered on the CPU
     (#426). Invert, with the property set as the plug-in's in createInstance (no sample plug-in says so and
     describes itself to a host without OpenGL)."""

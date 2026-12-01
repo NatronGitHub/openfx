@@ -29,9 +29,9 @@ import numpy as np
 
 from . import DEPTHS, split_components
 from .rects import scale_pair
-from .specs import resolve_spec
+from .specs import GPU_NAMES, gpu_option_error, parse_gpu_device, parse_gpu_flag, parse_gpu_renderer, resolve_spec
 
-__all__ = ["Node", "Keys", "Files", "FilePath", "Project", "Graph", "topological_order", "load", "loads", "stem",
+__all__ = ["Node", "Keys", "Files", "FilePath", "Project", "Gpu", "Graph", "topological_order", "load", "loads", "stem",
            "json_value", "keys_of", "SCHEMA", "SCHEMA_VERSION"]
 
 SCHEMA = "ofxhost.graph"
@@ -161,6 +161,90 @@ class Project:
                    frame_range=_floats(d.get("frameRange", p.frame_range), 2, "frameRange"))
 
 
+@dataclasses.dataclass(frozen=True)
+class Gpu:
+    """The GPU render of the sample host (ofxhost.graphhost): "gpu" in the JSON.
+
+    The settings of ofxhost.hostdemo's options, with the same values; the default is the CPU.
+
+    Attributes:
+        api: "opengl", "opencl", "metal" or "cuda" (--gpu=API), "" for the CPU ("cpu" in the JSON, --gpu=cpu).
+        device: the API's renderer or device, as ofxhost.hostdemo lists them; "": the default. OpenGL: BACKEND:ID
+            (--gpu-renderers, and hostDemo's --gpu-renderer); OpenCL: PLATFORM:DEVICE, Metal and CUDA: INDEX
+            (--gpu-devices, and the graph host's --gpu-device).
+        software: with api "opengl" or "opencl", False refuses the software renderers and the OpenCL devices that
+            aren't GPUs (--gpu-no-software).
+    """
+    api: str = ""
+    device: str = ""
+    software: bool = True
+
+    def options(self) -> tuple[str, str]:
+        """(gpu_renderer, gpu_device) of the specs.gpu_* functions: OpenGL's device is its renderer."""
+        return (self.device, "") if self.api == "opengl" else ("", self.device)
+
+    def error(self) -> str:
+        """The first error of the settings, as ofxhost.hostdemo's of its options, or "" if there is none."""
+        if self.api == "cpu":
+            return 'api "cpu": the CPU is Gpu() (api "")'
+        if self.api != "opengl" and self.api not in ("", *GPU_NAMES):
+            return f"--gpu={self.api}: unknown GPU API (opengl, opencl, metal or cuda)"
+        if self.device and not self.api:
+            return "a GPU device needs a GPU API (--gpu=opengl for --gpu-renderer, opencl, metal or cuda for " \
+                   "--gpu-device)"
+        # (neutral wording: the device may be the graph's, --gpu-renderer or --gpu-device)
+        if self.api == "opengl" and self.device and parse_gpu_renderer(self.device) is None:
+            return f"GPU device '{self.device}': OpenGL's is BACKEND:ID (see --gpu-renderers)"
+        if self.api in GPU_NAMES and self.device and parse_gpu_device(self.api, self.device) is None:
+            form = "PLATFORM:DEVICE" if self.api == "opencl" else "INDEX"
+            return f"GPU device '{self.device}': {GPU_NAMES[self.api]}'s is {form} (see --gpu-devices)"
+        renderer, device = self.options()
+        return gpu_option_error(self.api, renderer, accept_software=self.software,
+                                gpu_device=device).removeprefix("Error: ")
+
+    def merged(self, overrides: Mapping) -> Gpu:
+        """These settings with overrides (the command line's): {"api", "device", "software": value}.
+
+        api takes the values of --gpu ("cpu", or "" as Gpu's, for none), device is a string, software a bool. An
+        api other than this one replaces all the settings (this device and software are this API's).
+
+        Raises:
+            ValueError: an unknown key, or a value of the wrong type, or an unknown api.
+        """
+        unknown = set(overrides) - {"api", "device", "software"}
+        if unknown:
+            raise ValueError(f"GPU settings: unknown key {sorted(unknown)[0]!r} (api, device, software)")
+        api = overrides.get("api", self.api)
+        api = (api or "cpu") if isinstance(api, str) else api  # (None, a number...: refused below)
+        if not isinstance(api, str) or parse_gpu_flag(f"--gpu={api}") is None:
+            raise ValueError(f"GPU settings: unknown api {api!r} (opengl, opencl, metal, cuda, or cpu)")
+        if not isinstance(overrides.get("device", ""), str) or not isinstance(overrides.get("software", True), bool):
+            raise ValueError("GPU settings: device is a string, software a bool")
+        api = parse_gpu_flag(f"--gpu={api}")
+        base = self if api == self.api else Gpu(api)
+        return dataclasses.replace(base, **{k: v for k, v in overrides.items() if k != "api"})
+
+    def to_json(self) -> dict:
+        return {"api": self.api or "cpu", "device": self.device or None, "software": self.software}
+
+    @classmethod
+    def from_json(cls, d: Mapping) -> Gpu:
+        known = ("api", "device", "software")
+        if not isinstance(d, Mapping) or set(d) - set(known):
+            raise ValueError(f'"gpu": an object with some of {", ".join(known)}')
+        api = d.get("api", "cpu")
+        if not isinstance(api, str) or parse_gpu_flag(f"--gpu={api}") is None:
+            raise ValueError(f'"gpu": "api" is opengl, opencl, metal, cuda or cpu, not {api!r}')
+        if d.get("device") is not None and not isinstance(d["device"], str):
+            raise ValueError(f'"gpu": "device" is a string or null, not {d["device"]!r}')
+        if not isinstance(d.get("software", True), bool):
+            raise ValueError(f'"gpu": "software" is true or false, not {d["software"]!r}')
+        gpu = cls(parse_gpu_flag(f"--gpu={api}"), d.get("device") or "", d.get("software", True))
+        if gpu.error():
+            raise ValueError(f'"gpu": {gpu.error()}')
+        return gpu
+
+
 def _number(v, what: str) -> float:
     if isinstance(v, bool) or not isinstance(v, numbers.Real) or not math.isfinite(v):
         raise ValueError(f"{what}: a finite number, not {v!r}")
@@ -211,7 +295,7 @@ class Graph:
     Attributes:
         nodes: name -> Node.
         outputs: output node name -> output file pattern, or None.
-        frames, scale, window, depth, project: the settings (None: the defaults).
+        frames, scale, window, depth, project, gpu: the settings (None: the defaults; gpu None: the CPU).
         base: the directory that relative paths are relative to (load(): the graph file's; None: the
             current directory).
     """
@@ -223,6 +307,7 @@ class Graph:
     depth: str = "float"
     project: Project | None = None
     base: str | None = None
+    gpu: Gpu | None = None
 
     @classmethod
     def of(cls, *outputs: Node, **settings) -> Graph:
@@ -230,7 +315,7 @@ class Graph:
 
         Args:
             *outputs: the output nodes (not written to files: Graph.outputs[name] is None).
-            **settings: the other fields of Graph (frames, scale, window, depth, project, base).
+            **settings: the other fields of Graph (frames, scale, window, depth, project, base, gpu).
 
         Returns:
             The Graph, its nodes in topological order. Nodes without a name get one from their
@@ -299,6 +384,8 @@ class Graph:
                          "renderScale": [float(s) for s in scale_pair(self.scale)],
                          "window": None if self.window is None else [int(v) for v in self.window],
                          "depth": self.depth}
+        if self.gpu is not None:
+            doc["gpu"] = self.gpu.to_json()
         doc["outputs"] = {name: None if f is None else path(os.fspath(f)) for name, f in self.outputs.items()}
         nodes = doc["nodes"] = {}
         for name, n in self.nodes.items():
@@ -365,7 +452,7 @@ def load(path: str | os.PathLike) -> Graph:
         return loads(f.read(), os.path.dirname(os.path.abspath(path)))
 
 
-_TOP_KEYS = ("schema", "schemaVersion", "project", "render", "outputs", "nodes")
+_TOP_KEYS = ("schema", "schemaVersion", "project", "render", "gpu", "outputs", "nodes")
 _NODE_KEYS = ("plugin", "version", "context", "params", "inputs")
 
 
@@ -432,7 +519,8 @@ def _from_json(doc, base) -> Graph:
         raise ValueError(f'"depth": one of {DEPTHS}, not {depth!r}')
     return Graph(nodes=nodes, outputs=dict(outputs), frames=frames,
                  scale=_floats(r.get("renderScale", [1., 1.]), 2, "renderScale"), window=window, depth=depth,
-                 project=Project.from_json(doc["project"]) if doc.get("project") is not None else None, base=base)
+                 project=Project.from_json(doc["project"]) if doc.get("project") is not None else None, base=base,
+                 gpu=Gpu.from_json(doc["gpu"]) if doc.get("gpu") is not None else None)
 
 
 def _param_json(v, path) -> Any:

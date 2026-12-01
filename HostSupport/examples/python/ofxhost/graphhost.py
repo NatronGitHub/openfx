@@ -11,7 +11,8 @@ Run a graph of plug-in instances (ofxhost.graph) over a frame sequence, in this 
 It is the template for a real host on ofxh (minimal_host.py is the minimal one): Host,
 ImageEffectInstance, ClipInstance and Param subclasses, and the actions in a host's order, as Natron
 calls them: the project load, time domains, sequence renders, frames needed and regions of
-interest, identities, image sequences and file parameters. README.md says what it does, why, and
+interest, identities, image sequences and file parameters; and the GPU renders (OpenGL, OpenCL, Metal,
+CUDA: the graph's "gpu", graph.Gpu), on the ofxh bindings' sessions. README.md says what it does, why, and
 its report; the command line is ofxhost.cli (python -m ofxhost render graph.json). A graph is like
 a script: it chooses the plug-ins that run and the files they read and write. Run only the graphs
 you trust.
@@ -27,7 +28,7 @@ import math
 import os
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -107,8 +108,11 @@ class Host(ofxh.Host):
         return ofxh.Stat.ReplyYes if message_type == "question" else ofxh.Stat.OK
 
 
+_host: tuple | None = None  # (the arguments of the host() that is open, what it yields)
+
+
 @contextlib.contextmanager
-def host(plugin_dirs: Sequence = (), use_env_path: bool = False):
+def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | None = None):
     """ofxh initialized with a Host, shut down at the end (a context manager).
 
     ofxh has one host per process: the in-process host's (ofxhost.inprocess) is shut down first.
@@ -116,10 +120,32 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False):
     Args:
         plugin_dirs: the plug-in directories.
         use_env_path: also $OFX_PLUGIN_PATH.
+        gpu: the GPU render (None: the CPU). With an API, ofxh makes its context or device before the scan, as
+            ofxhost.hostdemo --gpu=API: then the host descriptor says it supports that API's render. Without one,
+            the run renders on the CPU (a warning), unless the device (OpenGL's renderer) was chosen: then it is
+            an error, as hostDemo's --gpu-renderer.
+
+    Inside another host() with the same arguments (cli.py's filter: the scan, then the run), it is that host: the
+    runs inside one host share it, with its plug-in cache and its GPU context or device, and the GL state that
+    the plug-ins of a run leave on the context (HostSupport restores only the framebuffer and the viewport).
+
+    Yields:
+        What ofxh made for the API (specs.gpu_made(): the context's or device's facts, or {"error": why}), None
+        without.
 
     Raises:
         RuntimeError: another ofxh host is initialized.
+        GraphError: gpu is invalid, its API isn't in this ofxh build, or its chosen device can't be used.
     """
+    global _host
+    gpu = gpu or g.Gpu()
+    key = ([os.fspath(d) for d in plugin_dirs], use_env_path, gpu)
+    if _host is not None and _host[0] == key and ofxh.initialized():
+        yield _host[1]
+        return
+    error = gpu.error() or specs.gpu_build_error(gpu.api, ofxh.build_config).removeprefix("Error: ")
+    if error:
+        raise GraphError(f"the GPU render: {error}")
     if ofxh.initialized():
         backend = sys.modules.get("ofxhost.inprocess")
         if backend is not None and backend.session() is not None:
@@ -127,10 +153,26 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False):
         else:
             raise RuntimeError("an ofxh host is already initialized (ofxh has one host per process): "
                                "call ofxh.shutdown() first")
-    ofxh.init(Host(), [os.fspath(d) for d in plugin_dirs], use_std_paths=False, use_env_path=use_env_path)
     try:
-        yield
+        ofxh.init(Host(), [os.fspath(d) for d in plugin_dirs], use_std_paths=False, use_env_path=use_env_path,
+                  **specs.gpu_init_options(gpu.api, *gpu.options(), gpu.software))
+    except ValueError as e:
+        if getattr(e, "opengl_error", None) is None:
+            raise
+        raise GraphError(f"the GPU render: --gpu-renderer={gpu.device}: no OpenGL context ({e.opengl_error})") \
+            from None
+    try:
+        made = dict(specs.gpu_made(ofxh, gpu.api) or {"error": "unknown"}) if gpu.api else None
+        if made is not None and "error" in made:
+            what = "OpenGL context" if gpu.api == "opengl" else f"{specs.GPU_NAMES[gpu.api]} device"
+            if gpu.device:
+                option = "--gpu-renderer" if gpu.api == "opengl" else "--gpu-device"
+                raise GraphError(f"the GPU render: {option}={gpu.device}: no {what} ({made['error']})")
+            log.warning("--gpu=%s: no %s (%s): rendering on the CPU", gpu.api, what, made["error"])
+        _host = (key, made)
+        yield made
     finally:
+        _host = None
         ofxh.shutdown()
 
 
@@ -474,13 +516,15 @@ class _NodeState:
     planned: set = dataclasses.field(default_factory=set)  # the frames it will render (beginSequenceRender)
     sequential: bool = False  # its beginSequenceRender's
     seq: tuple | None = None  # (first, last) of its begun sequence render, None outside
+    seq_gpu: dict = dataclasses.field(default_factory=dict)  # the GPU option of its begun sequence ({}: none)
     last_render: float | None = None
     report: dict = dataclasses.field(default_factory=dict)
 
 
 class _Run:
-    def __init__(self, graph: g.Graph, frames, scale):
+    def __init__(self, graph: g.Graph, frames, scale, gpu: g.Gpu | None = None):
         self.graph = graph
+        self.gpu = gpu or g.Gpu()
         self.project = graph.project or g.Project()
         self.depth = graph.depth
         self.scale = rects.scale_pair(graph.scale if scale is None else scale)
@@ -769,11 +813,15 @@ class _Run:
         return ranges, rois
 
     def _render_action(self, ns: _NodeState, t: float, win, rs, view: int, rod, rec: dict) -> _Rendered:
-        """The render action, after the inputs it needs, in the node's sequence render or its own."""
+        """The render action, after the inputs it needs, in the node's sequence render or its own.
+
+        With the GPU API if the instance renders with it (specs.gpu_option(), after the inputs and the begin: they
+        may change it, e.g. a plug-in that sets its support property, or an attach that failed), else on the CPU,
+        which a plug-in that can't render on the CPU (ImageEffect::canRenderOnCPU():
+        kOfxImageEffectPropCPURenderSupported "false", or a GPU render "needed") can't use: an error.
+        """
         inst = ns.instance
-        if not inst.can_render_on_cpu():  # (ImageEffect::canRenderOnCPU(): this host renders on the CPU)
-            raise GraphError(f"{ns.name}: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported "
-                             '"false", or a GPU render "needed"), and graphhost renders on the CPU only')
+        self._gpu_or_cpu(ns)  # (before the inputs render: a plug-in that can't render fails first)
         inst.window = win
         try:
             self._render_inputs(ns, t, win, rs, view)
@@ -782,25 +830,24 @@ class _Run:
             # button, a fetch that wasn't planned), the render gets its own sequence, [t, t], not
             # sequential, as Natron's analysis renders
             covered = ns.seq is not None and ns.seq[0] - 1e-9 <= t <= ns.seq[1] + 1e-9
+            seq_gpu: dict = {}  # (the GPU option of its own sequence)
             if covered:  # sequential: the node's sequence is, and this render comes after its last one
                 sequential = ns.sequential and (ns.last_render is None or t > ns.last_render)
                 ns.last_render = t if ns.last_render is None else max(ns.last_render, t)
             else:
                 sequential = False
-                self.check(ns, "beginSequenceRender",
-                           self.call(ns, "beginSequenceRender", inst.begin_sequence_render_action, t, t, step=1.,
-                                     interactive=False, render_scale=rs, sequential=False),
-                           first=t, last=t, step=1., sequential=False)
+                seq_gpu = self.begin_sequence(ns, t, t, 1., rs, False)
             rec["sequential"] = sequential
             inst.render_rod = (float(t), view, rod)
             try:
-                st, planes = self.call(ns, "render", inst.render_action, t, win, rs, "none", sequential=sequential,
-                                       interactive_render=False, draft=False, view=view)
+                st, planes, used, retry = self._render_with(ns, self._gpu_or_cpu(ns), t, win, rs, view, sequential)
                 ns.report["actions"].append({"action": "render", "ok": int(st) == ofxh.Stat.OK,
                                              "status": status.name(st), "time": float(t), "sequential": sequential})
+                if self.gpu.api:
+                    rec.update(gpu=used, cpuRetry=retry)
             finally:
                 if not covered:
-                    _end_sequence(ns, t, t, 1., rs, sequential=False)
+                    self.end_sequence(ns, t, t, 1., rs, False, seq_gpu)
         finally:
             inst.rois = {}
             inst.window = inst.render_rod = None
@@ -811,16 +858,103 @@ class _Run:
                              + ("" if image is not None else ", no output image") + ")")
         return _Rendered(image.pixels, tuple(image.bounds))
 
+    def _gpu_or_cpu(self, ns: _NodeState) -> dict:
+        """The GPU option of the node's render now (specs.gpu_option(); {}: on the CPU).
 
-def _end_sequence(ns: _NodeState, first: float, last: float, step: float, rs, sequential: bool) -> None:
-    """endSequenceRender, into the report (a failure doesn't stop the run)."""
-    try:
-        st = ns.instance.end_sequence_render_action(first, last, step=step, interactive=False, render_scale=rs,
-                                                    sequential=sequential)
-    except ofxh.CallbackError:
-        st = ofxh.Stat.Failed
-    ns.report["actions"].append({"action": "endSequenceRender", "ok": status.succeeded(st),
-                                 "status": status.name(st)})
+        Raises:
+            GraphError: {}, and the plug-in can't render on the CPU.
+        """
+        option = specs.gpu_option(ns.instance, self.gpu.api)
+        if not option and not ns.instance.can_render_on_cpu():
+            raise GraphError(f"{ns.name}: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported "
+                             '"false", or a GPU render "needed"), and graphhost '
+                             + (f"has no {_API_NAMES[self.gpu.api]} render it can use" if self.gpu.api
+                                else "renders on the CPU (no GPU API)"))
+        return option
+
+    def _render_with(self, ns: _NodeState, option: dict, t: float, win, rs, view: int, sequential: bool) -> tuple:
+        """The render action, with the GPU option (_gpu_or_cpu(); {}: on the CPU), and on the CPU after it if the GPU
+        render wasn't sent (the instance couldn't be attached) or failed, and the plug-in can render on the CPU.
+
+        That is ofxh's rule (opengl_result, opencl_result...: "retry"), as hostDemo's: kOfxStatGPURenderFailed
+        (ofxGPURender.h: "If a plug-in returns kOfxStatGLRenderFailed, the host should retry the render with OpenGL
+        rendering disabled"), kOfxStatGPUOutOfMemory or kOfxStatErrMemory, or an input that couldn't be copied.
+
+        Returns:
+            (the status, the output planes, rendered on the GPU, rendered again on the CPU).
+        """
+        inst = ns.instance
+
+        def render(**gpu):
+            return self.call(ns, "render", inst.render_action, t, win, rs, "none", sequential=sequential,
+                             interactive_render=False, draft=False, view=view, **gpu)
+
+        st, planes = render(**option)
+        if not option:
+            return st, planes, False, False
+        api = next(iter(option))
+        result, error = getattr(inst, f"{api}_result"), getattr(inst, f"{api}_error")
+        if error:
+            log.error("%s: %s render at time %s: %s", ns.name, _API_NAMES[api], t, error)
+        if result == "retry" or (result == "not_sent" and inst.can_render_on_cpu()):
+            st, planes = render()
+            return st, planes, False, True
+        if result != "ok" and int(st) == ofxh.Stat.OK:
+            st = ofxh.Stat.Failed
+        return st, planes, result == "ok", False
+
+    def begin_sequence(self, ns: _NodeState, first: float, last: float, step: float, rs, sequential: bool) -> dict:
+        """beginSequenceRender, into the report; raises GraphError if it failed.
+
+        With the GPU option of the instance's renders (ofxGPURender.h: the plug-in "should check the property
+        kOfxImageEffectPropOpenGLEnabled passed as an in argument to the following actions, kOfxImageEffectActionRender,
+        kOfxImageEffectActionBeginSequenceRender, kOfxImageEffectActionEndSequenceRender", and the same of
+        kOfxImageEffectPropOpenCLEnabled), else, or if ofxh couldn't attach the instance (not sent), without.
+
+        Returns:
+            The GPU option it was sent with ({}: none), for its endSequenceRender.
+        """
+        inst = ns.instance
+        st, option = self.call(ns, "beginSequenceRender", _with_gpu, inst, inst.begin_sequence_render_action,
+                               specs.gpu_option(inst, self.gpu.api), first, last, step=step, interactive=False,
+                               render_scale=rs, sequential=sequential)
+        more = {"gpu": bool(option)} if self.gpu.api else {}
+        self.check(ns, "beginSequenceRender", st, first=first, last=last, step=step, sequential=sequential, **more)
+        return option
+
+    def end_sequence(self, ns: _NodeState, first: float, last: float, step: float, rs, sequential: bool,
+                     option: dict) -> None:
+        """endSequenceRender, into the report (a failure doesn't stop the run).
+
+        With its begin's GPU option, unless the instance no longer renders with it (a sticky CUDA error during a
+        render: ofxh would refuse it), as ofxhost.hostdemo's.
+        """
+        inst = ns.instance
+        if option and specs.gpu_option(inst, next(iter(option))) != option:
+            option = {}
+        try:
+            st, option = _with_gpu(inst, inst.end_sequence_render_action, option, first, last, step=step,
+                                   interactive=False, render_scale=rs, sequential=sequential)
+        except ofxh.CallbackError:
+            st = ofxh.Stat.Failed
+        ns.report["actions"].append({"action": "endSequenceRender", "ok": status.succeeded(st),
+                                     "status": status.name(st), **({"gpu": bool(option)} if self.gpu.api else {})})
+
+
+_API_NAMES = {"opengl": "OpenGL", **specs.GPU_NAMES}
+
+
+def _with_gpu(inst, action, option: dict, *args, **kw) -> tuple:
+    """A sequence action with the GPU option, else (or if ofxh couldn't attach the instance: not sent) without.
+
+    Returns:
+        (its status, the option it was sent with).
+    """
+    if option:
+        st = action(*args, **option, **kw)
+        if getattr(inst, f"{next(iter(option))}_result") != "not_sent":
+            return st, option
+    return action(*args, **kw), {}
 
 
 def _identity_time(ns: _NodeState, idr: dict) -> float:
@@ -950,7 +1084,7 @@ def _validate(graph: g.Graph, r: _Run) -> None:
 
 
 def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frames: Sequence[float] | None = None,
-        scale=None, use_env_path: bool = False, write: bool = True,
+        scale=None, gpu: Mapping | None = None, use_env_path: bool = False, write: bool = True,
         report_path: str | os.PathLike | None = None) -> Result:
     """Run a graph: make its instances (inputs first), then render its outputs at each frame.
 
@@ -962,6 +1096,8 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
         plugin_dirs: the plug-in directories (or .ofx.bundle paths).
         frames: the frames to render, instead of the graph's.
         scale: the render scale, s or (sx, sy), instead of the graph's.
+        gpu: GPU settings instead of the graph's (graph.Gpu.merged()): {"api", "device", "software": value},
+            e.g. the command line's {"api": "opengl"}; an api other than the graph's replaces all its settings.
         use_env_path: also the plug-ins of $OFX_PLUGIN_PATH.
         write: write the outputs' files.
         report_path: write the report there too (JSON), even after a failure.
@@ -983,12 +1119,13 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
                 graph = g.load(graph)
             except (json.JSONDecodeError, UnicodeDecodeError) as e:
                 raise GraphError(f"{os.fspath(graph)}: not a JSON graph ({e})") from None
-        r = _Run(graph, frames if frames is not None else graph.frames, scale)
+        r = _Run(graph, frames if frames is not None else graph.frames, scale, (graph.gpu or g.Gpu()).merged(gpu or {}))
         report.update(project=r.project.to_json(), renderScale=list(r.scale))
         _validate(graph, r)
         dirs = ofxhost.plugin_dirs(plugin_dirs)
-        with host(dirs, use_env_path):
-            report["host"] = {"name": ofxh.host().props[constants.kOfxPropName][0]}
+        with host(dirs, use_env_path, r.gpu) as made:
+            report["host"] = {"name": ofxh.host().props[constants.kOfxPropName][0],
+                              "gpu": dict(r.gpu.to_json(), made=made)}
             _execute(graph, r, report, images, written, write)
         report["ok"] = True
     except (GraphError, ValueError, OSError) as e:
@@ -1080,9 +1217,7 @@ def _render_frames(r: _Run, order: list[_NodeState], outs: list[_NodeState], fs:
             if not ns.planned:
                 continue
             first, last, step, ns.sequential = _sequence(ns.planned)
-            st = r.call(ns, "beginSequenceRender", ns.instance.begin_sequence_render_action, first, last, step=step,
-                        interactive=False, render_scale=r.scale, sequential=ns.sequential)
-            r.check(ns, "beginSequenceRender", st, first=first, last=last, step=step, sequential=ns.sequential)
+            ns.seq_gpu = r.begin_sequence(ns, first, last, step, r.scale, ns.sequential)
             begun.append(ns)
             ns.seq = (first, last)
         for t in fs:
@@ -1094,7 +1229,7 @@ def _render_frames(r: _Run, order: list[_NodeState], outs: list[_NodeState], fs:
         for ns in begun:
             ns.seq = None
             first, last, step, _ = _sequence(ns.planned)
-            _end_sequence(ns, first, last, step, r.scale, sequential=ns.sequential)
+            r.end_sequence(ns, first, last, step, r.scale, ns.sequential, ns.seq_gpu)
 
 
 def _output(r: _Run, ns: _NodeState, t: float, img: _Rendered | None, window, pattern: str | None,

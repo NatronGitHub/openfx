@@ -49,7 +49,8 @@ from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_p
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS,
                     SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, check_extra_args, frame_named_twice,
                     from_components,
-                    gpu_build_error, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool,
+                    gpu_build_error, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error, input_spec,
+                    not_found, parse_bool,
                     parse_double, parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n,
                     pattern, resolve_spec, valid_scale, valid_window)
 
@@ -1172,7 +1173,7 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
                 gpu_accept_software=job.gpu_accept_software)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
     if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
-        made = ofxh.opengl_context() if job.gpu == "opengl" else getattr(ofxh, f"{job.gpu}_device")()
+        made = gpu_made(ofxh, job.gpu)
         error = (made or {}).get("error")
         if error:
             what = "OpenGL context" if job.gpu == "opengl" else f"{GPU_NAMES[job.gpu]} device"
@@ -1372,7 +1373,7 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
         # with it (a sticky CUDA error during a frame): ofxh refuses End with it (ValueError), where hostDemo's
         # session refuses it, and End runs without it
         nonlocal seq_gpu
-        now = _gpu_option(inst, job.gpu)
+        now = gpu_option(inst, job.gpu)
         seq_gpu = now if begin or now == seq_gpu else {}
         if seq_gpu:
             api = next(iter(seq_gpu))
@@ -1401,20 +1402,6 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
             failed = True
     if failed:
         raise _Failed
-
-
-def _gpu_option(inst, gpu: str) -> dict:
-    """The GPU option of the instance's actions with --gpu=gpu, {} if it doesn't render with that API.
-
-    For example {"opengl": True}, {"opencl": "buffers"}, {"metal": "textures"} or {"cuda": True}, from
-    render_mode(); {} for a gpu that isn't one of the APIs (as without --gpu).
-    """
-    if gpu != "opengl" and gpu not in GPU_NAMES:
-        return {}
-    mode = inst.render_mode() if gpu == "opengl" else inst.render_mode(**{gpu: True})
-    if mode == gpu:  # ("opengl", "cuda")
-        return {gpu: True}
-    return {gpu: mode[len(gpu) + 1:]} if mode.startswith(gpu + "-") else {}
 
 
 def _render_frames(run: _Run, inst, out_clip, sequential: bool, renders: list) -> None:
