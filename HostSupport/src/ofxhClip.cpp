@@ -845,8 +845,8 @@ namespace OFX {
       // release the reference 
       void ImageBase::releaseReference()
       {
-        _referenceCount -= 1;
-        if(_referenceCount <= 0)
+        // (the value before the decrement: only the thread that drops the last reference deletes)
+        if (_referenceCount.fetch_sub(1) <= 1)
           delete this;
       }
 

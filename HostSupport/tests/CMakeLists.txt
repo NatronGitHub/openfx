@@ -20,6 +20,11 @@ endfunction()
 ofx_host_check(suiteHandleChecks functional/suiteHandleChecks.cpp regression/suiteHandleRegressions.cpp)
 target_link_libraries(suiteHandleChecks PRIVATE OfxHost)
 
+# functional checks of HostSupport's own multi-thread suite (ImageEffect::setNumThreads(), #451), with
+# Support/Plugins/MultiThread
+ofx_host_check(multiThreadChecks functional/multiThreadChecks.cpp)
+target_link_libraries(multiThreadChecks PRIVATE OfxHost)
+
 # checks of openfx::HostSupportOpenGL, with Examples/OpenGL (skipped without an OpenGL context,
 # unless OFXH_REQUIRE=1)
 if(OFX_HOSTSUPPORT_OPENGL)
@@ -51,5 +56,5 @@ if(OFX_HOSTSUPPORT_CUDA)
 endif()
 
 if(OFX_INSTALL) # (OFF under add_subdirectory(openfx))
-	install(TARGETS suiteHandleChecks RUNTIME DESTINATION bin)
+	install(TARGETS suiteHandleChecks multiThreadChecks RUNTIME DESTINATION bin)
 endif()

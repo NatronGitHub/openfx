@@ -94,6 +94,12 @@ if(BUILD_EXAMPLE_PLUGINS)
     _ofx_test(cpp-suiteHandleChecks LABELS cpp functional regression COMMAND suiteHandleChecks
       ENVIRONMENT "OFXH_REQUIRE=1" "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
   endif()
+  # HostSupport's own multi-thread suite (ImageEffect::setNumThreads(), #451): the suite's contract,
+  # and Support/Plugins/MultiThread rendered with 1 and 4 threads (OFXH_REQUIRE=1: the plug-in is needed)
+  if(TARGET multiThreadChecks)
+    _ofx_test(cpp-multiThreadChecks LABELS cpp functional COMMAND multiThreadChecks
+      ENVIRONMENT "OFXH_REQUIRE=1" "OFX_PLUGIN_PATH=${_ofx_plugins_native}")
+  endif()
   # openfx::HostSupportOpenGL: Linux with EGL, macOS with CGL, Windows with WGL (CI runs it there on
   # Mesa, outside ctest: build.yml); and Linux with GLX under xvfb-run
   if(TARGET openglRenderChecks)

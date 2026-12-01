@@ -165,7 +165,8 @@ namespace OFX {
       /// RenderSession, as it carries the session itself (see RenderSession): the plug-in isn't
       /// told the host's device, and on a thread with no current context the CUDA runtime uses
       /// device 0. (HostSupport's own multi-thread suite, without OFX_SUPPORTS_MULTITHREAD, runs
-      /// them on the calling thread, where the session's context is current.)
+      /// them on the calling thread during a GPU render, where the session's context is current:
+      /// see ImageEffect::setNumThreads().)
       class ContextScope {
       public:
         explicit ContextScope(const Device &device);
