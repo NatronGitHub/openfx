@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
@@ -61,6 +62,7 @@ static const char *kModuleDoc =
   "but a binary the system doesn't unload keeps its static state. init(profile=\"ofx14\") is an OFX\n"
   "1.4 host (hostDemo's --ofx14).\n\n"
   "HostSupport's own messages go to stderr, or to the function of set_log_hook().\n\n"
+  "The plug-ins' multi-thread suite runs on one thread, unless set_num_threads() says more.\n\n"
   "HostSupport/examples/python/ofxhost has hostDemo's test host on ofxh (ofxhost.render(...,\n"
   "backend=\"inprocess\"), with hostDemo's JSON report).";
 
@@ -2859,6 +2861,24 @@ static void bindFunctions(nb::module_ &m)
         "a delivery is running (the hook called it, or another thread did meanwhile): that delivery then\n"
         "goes on with the new hook; and a message logged on another thread during the call may reach either\n"
         "hook. An exception of the hook goes to sys.unraisablehook. Reset at exit, after shutdown().");
+  m.def("set_num_threads", [](long long n) {
+    requireNoAction("ofxh.set_num_threads()");
+    if (n < 1 || n > std::numeric_limits<unsigned int>::max()) {
+      raiseError(PyExc_ValueError, "set_num_threads(" + std::to_string(n) + "): the thread count must be between 1 and " +
+                                   std::to_string(std::numeric_limits<unsigned int>::max()));
+    }
+    OHIE::setNumThreads(static_cast<unsigned int>(n));
+  }, "n"_a,
+        "The number of threads of the multi-thread suite (OfxMultiThreadSuiteV1, HostSupport's\n"
+        "OFX::Host::ImageEffect::setNumThreads()): multiThreadNumCPUs() gives n, and multiThread(func,\n"
+        "nThreads) runs func on min(nThreads, n) threads, the action's thread and new ones; during a GPU\n"
+        "render, on the action's thread only. The new threads have the platform's default stack size:\n"
+        "512 KB on macOS, 1 MB on Windows, `ulimit -s` on Linux (NatronGitHub/openfx#458). Default 1.\n"
+        "Process-wide, whether a host is initialized or not; not in an action or a callback. The plug-in's\n"
+        "threads may call back into Python (the callbacks take the GIL; the actions run without it) and\n"
+        "may call the bindings that run no action (see the module's docstring).");
+  m.def("num_threads", []() { return OHIE::getNumThreads(); },
+        "The number of threads of the multi-thread suite (set_num_threads()).");
   m.def("initialized", []() { return state().initialized; });
   m.def("profile", []() -> nb::object {
     return state().initialized ? nb::object(nb::str(state().profile.c_str())) : nb::none();
