@@ -1,5 +1,6 @@
-"""Shared helpers of the ofxh tests (HostSupport/python/tests): the ofxh module, and the GPU
-render APIs (OpenCL, Metal, CUDA) of the test_opencl, test_metal, test_cuda and test_gpu_apis modules.
+"""Shared helpers of the ofxh tests (HostSupport/python/tests): the ofxh module, the GPU
+render APIs (OpenCL, Metal, CUDA) of the test_opencl, test_metal, test_cuda and test_gpu_apis modules, and the runs
+of hostDemo that the tests compare with.
 
 conftest.py imports it (pytest puts this directory on sys.path), and so do the test modules, after their
 pytest.importorskip("ofxh").
@@ -7,7 +8,9 @@ pytest.importorskip("ofxh").
 
 import contextlib
 import dataclasses
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -126,3 +129,42 @@ def render(inst, **kw):
     assert inst.end_sequence_render_action(0., 0., **kw) in OK
     out = outputs.get("Colour")
     return stat, (np.array(out.pixels) if out is not None else None)
+
+
+# --- hostDemo, to compare with ---------------------------------------------------------------------
+
+def run_hostdemo(hostdemo, plugin_dir, args, cwd: Path) -> None:
+    """Run hostDemo with args on the plug-ins of plugin_dir only (no standard paths, no plug-in cache), in cwd;
+    it must succeed."""
+    env = dict(os.environ, OFX_PLUGIN_PATH=str(plugin_dir))
+    p = subprocess.run([str(hostdemo), "--no-std-paths", "--no-cache", "--quiet", *args], cwd=cwd, env=env,
+                       capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    assert p.returncode == 0, f"hostDemo {args}: exit status {p.returncode}\n{p.stderr}"
+
+
+def hostdemo_describe(hostdemo, plugin_dir, plugin_id, cwd: Path, *extra) -> dict:
+    """hostDemo's --describe JSON of plugin_id (with the options extra)."""
+    run_hostdemo(hostdemo, plugin_dir, ["-p", plugin_id, "--describe", "d.json", *extra], cwd)
+    return json.loads((cwd / "d.json").read_text())
+
+
+def hostdemo_output(hostdemo, plugin_dir, plugin_id, source, cwd: Path, *extra) -> np.ndarray:
+    """hostDemo's render of plugin_id at frame 0 (with the options extra) on a float RGBA source (top-down, written as
+    PFM files): its first output (the first view), float32, top-down, with its alpha."""
+    from ofxhost.pfm import alpha_path, merge_alpha, read_pfm, write_pfm_files
+    spec = "file:" + "+".join(write_pfm_files(cwd / "in.pfm", source))
+    run_hostdemo(hostdemo, plugin_dir, ["-p", plugin_id, "-i", f"Source={spec}", "--frames", "0", "--format", "pfm",
+                                        "-o", "out", *extra], cwd)
+    colours = sorted(p for p in cwd.glob("out.0*.pfm") if not p.name.endswith(".alpha.pfm"))
+    assert colours, f"hostDemo wrote no output in {cwd}: {sorted(p.name for p in cwd.iterdir())}"
+    first = str(colours[0])
+    alpha = alpha_path(first)
+    return merge_alpha(read_pfm(first), read_pfm(alpha) if os.path.exists(alpha) else None)
+
+
+def host_descriptor() -> dict:
+    """The lists of hostDemo's host descriptor (HostSupport/examples/tests/host_descriptor.json, the one file that the
+    hostDemo suite checks hostDemo's source against): {property: the values} (#449)."""
+    from ofxhost import constants as k
+    doc = json.loads((REPO_ROOT / "HostSupport" / "examples" / "tests" / "host_descriptor.json").read_text())
+    return {getattr(k, p): tuple(getattr(k, v) for v in values) for p, values in doc.items() if p != "comment"}

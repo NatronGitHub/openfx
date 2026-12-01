@@ -183,13 +183,13 @@ def _commands(commands) -> list[Command]:
 # --- the worker -----------------------------------------------------------------------------
 
 def _session():
-    """The in-process backend's ofxh host (ofxhost.inprocess.Session), if it is imported and has one."""
+    """The in-process host's ofxh host (ofxhost.inprocess.Session), if it is imported and has one."""
     ip = sys.modules.get("ofxhost.inprocess")
     return ip.session() if ip is not None else None
 
 
 def _shutdown_host(state: dict) -> None:
-    """Shut the in-process backend's host down (if there is one), with the test hooks "unload" and "unload-crash"."""
+    """Shut the in-process host's host down (if there is one), with the test hooks "unload" and "unload-crash"."""
     if _session() is None:
         return
     hook = state.pop("unload_hook", None)
@@ -205,7 +205,7 @@ def _shutdown_host(state: dict) -> None:
 
 
 def _host_key(flags: set, args: Sequence[str]) -> tuple:
-    """The in-process backend's host settings that a command line needs.
+    """The in-process host's host settings that a command line needs.
 
     Returns:
         The (dirs, profile, options) that ofxhost.hostdemo.run() would give the host, in the current

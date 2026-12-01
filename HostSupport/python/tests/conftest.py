@@ -4,7 +4,7 @@ The ofxh module must be importable: set PYTHONPATH to the directory of the built
 (<build>/HostSupport/python); without it, the tests are skipped, unless OFXH_REQUIRE=1 (CI),
 which makes them fail. The sample plug-ins and hostDemo
 (to compare with) come from the same build directory as the module: <build>/Plugins and
-<build>/HostSupport/examples/hostDemo, unless $OFX_TEST_PLUGIN_PATH or $OFXHOST_HOSTDEMO are set.
+<build>/HostSupport/examples/hostDemo, unless $OFX_TEST_PLUGIN_PATH or $OFX_TEST_HOSTDEMO are set.
 The tests don't read OFX_PLUGIN_PATH (ofxh.init(..., use_env_path=False)), and hostDemo gets the
 same plug-in directory, so that both load the same binaries.
 
@@ -21,7 +21,7 @@ import pytest
 
 # (pytest puts this directory on sys.path: the shared helpers; they put ofxhost and minimal_host.py on it)
 from ofxh_helpers import ofxh
-from ofxhost.testing import _skip_or_fail, pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda, backends)
+from ofxhost.testing import _skip_or_fail, pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda)
 
 
 def _build_dir():
@@ -48,10 +48,13 @@ def plugin_dir():
 
 @pytest.fixture(scope="session")
 def hostdemo():
-    """hostDemo of the module's build (or $OFXHOST_HOSTDEMO)."""
-    env = os.environ.get("OFXHOST_HOSTDEMO")
+    """hostDemo ($OFX_TEST_HOSTDEMO, else the module's build's), for the tests that compare with it: skips the test
+    without it, or fails it with OFXH_REQUIRE=1."""
+    env = os.environ.get("OFX_TEST_HOSTDEMO")
     if env:
-        return Path(env)
+        if os.path.isfile(env) and os.access(env, os.X_OK):
+            return Path(env)
+        _skip_or_fail(f"OFX_TEST_HOSTDEMO={env}: no such program")
     exe = "hostDemo.exe" if sys.platform == "win32" else "hostDemo"
     examples = _build_dir() / "HostSupport" / "examples"
     for p in [examples / exe, *sorted(examples.glob(f"*/{exe}"))]:

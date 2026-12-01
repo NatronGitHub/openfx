@@ -111,7 +111,7 @@ class Host(ofxh.Host):
 def host(plugin_dirs: Sequence = (), use_env_path: bool = False):
     """ofxh initialized with a Host, shut down at the end (a context manager).
 
-    ofxh has one host per process: the in-process backend's (ofxhost.inprocess) is shut down first.
+    ofxh has one host per process: the in-process host's (ofxhost.inprocess) is shut down first.
 
     Args:
         plugin_dirs: the plug-in directories.

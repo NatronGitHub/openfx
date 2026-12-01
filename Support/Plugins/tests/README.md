@@ -1,11 +1,9 @@
 # Tests of the sample plug-ins
 
-pytest tests of the Support/Plugins samples, rendered by the demo host `hostDemo` through the
-`ofxhost` Python wrapper (see HostSupport/examples/python/README.md for its API and for
-hostDemo's inputs, report and describe JSON). Each test runs on both ofxhost backends (the
-`render` and `describe` fixtures of `conftest.py`): hostDemo in a subprocess, and in-process on
-the HostSupport Python bindings (`PYTHONPATH=<build>/HostSupport/python`; skipped if `ofxh` isn't
-built, and `OFXHOST_TEST_BACKENDS=subprocess` runs only hostDemo). Each file shows one testing pattern, named in
+pytest tests of the Support/Plugins samples, rendered by `ofxhost`, hostDemo's test host in Python on the
+HostSupport Python bindings (see HostSupport/examples/python/README.md for its API and for the inputs, report and
+describe JSON), through the `render` and `describe` fixtures of `conftest.py` (`PYTHONPATH=<build>/HostSupport/python`,
+or `pip install ./HostSupport/python`; skipped if `ofxh` isn't built). Each file shows one testing pattern, named in
 its docstring, and each test says what it checks, why, and the pull request or issue (`#N`: NatronGitHub/openfx)
 that added it. `functional/` has the tests of what the samples and the Support library must do; `regression/` the
 tests of past bugs, each naming its issue or pull request (a regression test stays as long as the bug could come
@@ -60,22 +58,25 @@ keep them if your tests may run with other suites that have test modules of the 
    OPENFX = REPO / "openfx"
    BUNDLE_DIRS = sorted(REPO.glob("*/*-release"))  # e.g. Misc/Linux-64-release/Misc.ofx.bundle
    ```
-3. Build hostDemo from your openfx submodule:
-   `make -C openfx/HostSupport && make -C openfx/HostSupport/examples`. ofxhost finds it in
-   `openfx/HostSupport/examples/*-release/`; set `OFXHOST_HOSTDEMO=/path/to/hostDemo` to use
-   another one.
+3. Install the ofxh module (the HostSupport Python bindings) from your openfx submodule:
+   `pip install ./openfx/HostSupport/python`, or build it with CMake (`-DOFX_PYTHON_BINDINGS=ON`) and set
+   `PYTHONPATH=<build>/HostSupport/python`.
 4. Run: `pip install numpy pytest` (Python 3.10 or later), then `python -m pytest -q tests`.
-   The tests are skipped if hostDemo or the bundles aren't built.
+   The tests are skipped if the ofxh module or the bundles aren't built.
 
-Use a few small images (hostDemo writes and reads them as PFM files), and compare with a
-formula or with another render rather than with stored reference images.
+Use a few small images, and compare with a formula or with another render rather than with stored reference
+images.
+
+The renders run in pytest's process (fast). A plug-in that crashes then ends the whole pytest run, and one that
+hangs hangs it: for plug-ins that may, render each in a worker process of its own, with a timeout, so that a crash or
+a hang fails that test only. In `conftest.py`:
+`functools.partial(ofxhost.render, bundles, isolate=True, timeout=120)` (and the same for `describe`).
 
 CI: don't add a job. Add a step to the existing Linux job, after the plug-ins are built:
 
 ```yaml
-      - name: Plug-in tests (hostDemo)
+      - name: Plug-in tests (ofxhost)
         run: |
-          make -C openfx/HostSupport && make -C openfx/HostSupport/examples
-          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q numpy pytest
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q numpy pytest ./openfx/HostSupport/python
           /tmp/venv/bin/python -m pytest -q -p no:cacheprovider tests
 ```

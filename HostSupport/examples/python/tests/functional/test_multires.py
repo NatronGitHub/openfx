@@ -1,10 +1,9 @@
 """kOfxImageEffectPropSupportsMultiResolution: hostDemo and ofxh report 1 (images of any size and offset). A plug-in
 that declares 0 (GPUGain), or every plug-in in a host that reports 0 (a Python host that sets 0; hostDemo --ofx11:
-HostSupport/examples/tests/functional/test_ofx11.py),
-gets every image in one frame, the project extent rooted at the origin: the output's RoD and every input's RoD and
-image are that frame, each input cropped where it extends beyond it and padded with black and transparent pixels
-where it falls short (ofxProcessingArch.rst: "pad images with an appropriate amount of black/transparent pixels to
-enable them to work"). (#359)
+HostSupport/examples/tests/functional/test_ofx11.py), gets every image in one frame, the project extent rooted at the
+origin: the output's RoD and every input's RoD and image are that frame, each input cropped where it extends beyond
+it and padded with black and transparent pixels where it falls short (ofxProcessingArch.rst: "pad images with an
+appropriate amount of black/transparent pixels to enable them to work"). (#359)
 """
 
 import ctypes
@@ -14,7 +13,7 @@ import pytest
 
 import ofxhost
 from ofxhost import constants as k
-from ofxhost.testing import selected_backends, suite_function, views
+from ofxhost.testing import require_ofxh, suite_function, views
 from ofxhost_helpers import (CLIP_GET_HANDLE, CLIP_GET_IMAGE, CLIP_GET_ROD, CLIP_HANDLE_FN, CLIP_RELEASE_IMAGE,
                              GET_IMAGE_FN, GET_INT_FN, GET_INT_N_FN, GET_POINTER_FN, IMAGE_EFFECT, PROP_GET_INT,
                              PROP_GET_INT_N, PROP_GET_POINTER, PROPERTY, RELEASE_FN, ROD_FN)
@@ -28,6 +27,7 @@ SRC = np.random.default_rng(5).random((16, 24, 4), dtype=np.float32)  # top-down
 AT = (100, 50, 124, 66)  # its pixel bounds: offset from the origin
 GAINS = np.array([0.5, 0.5, 0.5, 1.], np.float32)  # GPUGain's scale 0.5 (scaleA stays 1)
 
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 pytestmark = pytest.mark.usefixtures("tmp_cwd")
 
 
@@ -47,9 +47,9 @@ def _gpugain(sample_plugins, src, at, **kw):
                           frames=[0], params={"scale": 0.5}, **kw)
 
 
-def test_non_multires_plugin_gets_the_frame(backend, sample_plugins):
-    """GPUGain: its RoD (forced to the frame), render window and output are the frame; the input is padded, on
-    both backends (#359)."""
+def test_non_multires_plugin_gets_the_frame(sample_plugins):
+    """GPUGain: its RoD (forced to the frame), render window and output are the frame; the input is padded (#359;
+    hostDemo gives the same: HostSupport/examples/tests/functional/test_hostdemo_renders.py, the multires cases)."""
     r = _gpugain(sample_plugins, SRC, AT)
     keys = views().keys(0)
     assert len(r.report["renders"]) == len(keys)
@@ -74,9 +74,9 @@ BIG = np.random.default_rng(6).random((40, 40, 4), dtype=np.float32)  # larger t
     (SRC, (-10, -5, 14, 11), np.s_[0:11, 0:14], np.s_[5:, 10:]),
     (BIG, (700, 560, 740, 600), np.s_[560:576, 700:720], np.s_[:16, :20]),
 ], ids=["negative-offset", "beyond-the-top-right"])
-def test_input_beyond_the_frame_is_cropped(backend, sample_plugins, src, at, out_part, src_part):
+def test_input_beyond_the_frame_is_cropped(sample_plugins, src, at, out_part, src_part):
     """An input at negative coordinates, or one that extends beyond the frame (top right): the part outside the
-    frame is cropped, the rest of the frame is zeros, on both backends (#359)."""
+    frame is cropped, the rest of the frame is zeros, in this process (#359)."""
     r = _gpugain(sample_plugins, src, at)
     for key in views().keys(0):
         assert r.images[key].bounds == FRAME_PX
@@ -85,13 +85,12 @@ def test_input_beyond_the_frame_is_cropped(backend, sample_plugins, src, at, out
         assert np.all(out[~_in(out.shape, at)] == 0.)
 
 
-def test_multires_plugin_gets_inputs_as_they_are(backend, sample_plugins):
-    """Invert supports multiple resolutions, and so does the host: its RoD and output are those of its input, on
-    both backends; the in-process host reports kOfxImageEffectPropSupportsMultiResolution 1 (#359)."""
+def test_multires_plugin_gets_inputs_as_they_are(sample_plugins):
+    """Invert supports multiple resolutions, and so does the host: its RoD and output are those of its input; the
+    in-process host reports kOfxImageEffectPropSupportsMultiResolution 1 (#359)."""
     r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": ofxhost.Image(SRC, AT)}, depth="float", frames=[0])
-    if backend == "inprocess":
-        import ofxh
-        assert ofxh.host().props[k.kOfxImageEffectPropSupportsMultiResolution] == (1,)
+    import ofxh
+    assert ofxh.host().props[k.kOfxImageEffectPropSupportsMultiResolution] == (1,)
     keys = views().keys(0)
     assert [x["renderWindow"] for x in r.report["renders"]] == [list(AT)] * len(keys)
     for key in keys:
@@ -109,10 +108,6 @@ def _check_invert_padded(r, key):
     np.testing.assert_allclose(out[inside].reshape(16, 24, 4)[..., :3], 1. - _bottom_up(SRC)[..., :3], atol=1e-6)
 
 
-# the in-process backend only (a Python host that reports 0, or the images as the plug-in fetches them, ctypes):
-# the subprocess backend can never run these tests, so it isn't collected
-IN_PROCESS_ONLY = pytest.mark.parametrize("backend", [b for b in selected_backends() if b == "inprocess"],
-                                          indirect=True)
 
 
 # --- in-process: a Python host that reports 0, and the images as the plug-in fetches them (ctypes) -------------
@@ -155,14 +150,14 @@ def _render_seen(sample_plugins, monkeypatch, plugin, inputs, context="filter", 
         return original(self, time, view, bounds, plane)
 
     monkeypatch.setattr(inprocess._Clip, "get_image", get_image)
-    r = ofxhost.render(sample_plugins, plugin, context, inputs=inputs, depth="float", frames=[0], backend="inprocess",
+    r = ofxhost.render(sample_plugins, plugin, context, inputs=inputs, depth="float", frames=[0],
                        **kw)
     assert r.report["ok"] and seen
     return r, seen
 
 
 def _python_host_reports_0(monkeypatch):
-    """Make the in-process backend's host report kOfxImageEffectPropSupportsMultiResolution 0 (init_properties()).
+    """Make the in-process host's host report kOfxImageEffectPropSupportsMultiResolution 0 (init_properties()).
 
     The host is made again for the test; tmp_cwd's teardown (this module's pytestmark) shuts it down
     (inprocess.shutdown(), ofxh.shutdown()), so that the property doesn't leak into the next tests.
@@ -180,8 +175,7 @@ def _python_host_reports_0(monkeypatch):
     monkeypatch.setattr(inprocess._Host, "init_properties", init_properties)
 
 
-@IN_PROCESS_ONLY
-def test_cropped_and_padded_image(backend, sample_plugins, monkeypatch):
+def test_cropped_and_padded_image(sample_plugins, monkeypatch):
     """GPUGain's Source image, as the plug-in fetches it (ctypes, in-process): the frame, padded with zeros outside
     the input; its clip RoD is the frame (#359)."""
     _, seen = _render_seen(sample_plugins, monkeypatch, GPUGAIN, {"Source": ofxhost.Image(SRC, AT)},
@@ -193,8 +187,7 @@ def test_cropped_and_padded_image(backend, sample_plugins, monkeypatch):
     assert np.all(s["pixels"][~inside] == 0.)
 
 
-@IN_PROCESS_ONLY
-def test_image_as_it_is(backend, sample_plugins, monkeypatch):
+def test_image_as_it_is(sample_plugins, monkeypatch):
     """Invert's Source image, as the plug-in fetches it (ctypes, in-process): the input as it is (#359)."""
     _, seen = _render_seen(sample_plugins, monkeypatch, INVERT, {"Source": ofxhost.Image(SRC, AT)})
     s = seen["Source"]
@@ -202,9 +195,8 @@ def test_image_as_it_is(backend, sample_plugins, monkeypatch):
     np.testing.assert_array_equal(s["pixels"], _bottom_up(SRC))
 
 
-@IN_PROCESS_ONLY
-def test_host_reporting_0_pads_every_plugin(backend, sample_plugins, monkeypatch):
-    """A Python host that reports 0 (the in-process backend's, made to report 0): Invert gets the frame, padded; a
+def test_host_reporting_0_pads_every_plugin(sample_plugins, monkeypatch):
+    """A Python host that reports 0 (the in-process host's, made to report 0): Invert gets the frame, padded; a
     tile in the padding matches the full render (#359). (hostDemo --ofx11, which reports 0 too:
     HostSupport/examples/tests/functional/test_ofx11.py::test_host_reporting_0_pads_every_plugin.)"""
     _python_host_reports_0(monkeypatch)
@@ -223,8 +215,7 @@ MASK = np.random.default_rng(7).random((30, 10, 4), dtype=np.float32)
 TWO_INPUTS = {"Source": ofxhost.Image(SRC, AT), "Mask": ofxhost.Image(MASK, (300, 7, 310, 37))}  # sizes, offsets differ
 
 
-@IN_PROCESS_ONLY
-def test_python_host_reporting_0_two_inputs(backend, sample_plugins, monkeypatch):
+def test_python_host_reporting_0_two_inputs(sample_plugins, monkeypatch):
     """Basic (general context) with Source and Mask of different sizes and offsets, in a Python host that reports 0:
     both images and clip RoDs, as the plug-in fetches them (ctypes), are the frame (no fetch bounds: the whole frame),
     and so is the output's RoD (#359)."""
@@ -236,8 +227,7 @@ def test_python_host_reporting_0_two_inputs(backend, sample_plugins, monkeypatch
     assert r.report["renders"][0]["regionOfDefinition"]["rod"] == list(FRAME)
 
 
-@IN_PROCESS_ONLY
-def test_python_host_reporting_0_tile_gets_the_input_pixels(backend, sample_plugins, monkeypatch):
+def test_python_host_reporting_0_tile_gets_the_input_pixels(sample_plugins, monkeypatch):
     """A tile render (Invert supports tiles) in a Python host that reports 0: the Source image that Invert fetches
     with no region is the whole frame, with the input's pixels where the input is (outside the tile too), and
     zeros elsewhere (#359)."""

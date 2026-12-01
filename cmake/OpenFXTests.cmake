@@ -147,6 +147,7 @@ endif()
 # module of this tree (OFX_PYTHON_BINDINGS), or without it an installed one (OFX_TEST_OFXH_PYTHON,
 # e.g. pip install ./HostSupport/python: extended.yml's macos-ofxh job), tested against this tree's
 # plug-ins and hostDemo; its GPU selections follow this tree's options, which must be the module's
+# (the hostdemo suite checks that hostDemo's and the module's are: test_build_facts.py)
 set(OFX_TEST_OFXH_PYTHON "" CACHE FILEPATH
   "Without OFX_PYTHON_BINDINGS: the absolute path of a Python that has the ofxh module installed, for the pytest tests")
 if(OFX_TEST_OFXH_PYTHON)
@@ -157,7 +158,7 @@ if(OFX_TEST_OFXH_PYTHON)
       "the pytest tests registered with it will fail")
   endif()
 endif()
-if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
+if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
   # _ofx_pytest(NAME LABELS ... ENVIRONMENT ... ARGS <pytest arguments> [XVFB])
   function(_ofx_pytest name)
     cmake_parse_arguments(T "XVFB" "" "LABELS;ENVIRONMENT;ARGS" ${ARGN})
@@ -169,35 +170,42 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
       COMMAND ${launcher} "${OFX_PYTHON_EXECUTABLE}" -m pytest ${T_ARGS}
       WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   endfunction()
-  set(_ofx_test_paths "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}" "OFXHOST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  # the hostdemo suite needs hostDemo; the ofxh suite compares a few tests with it (they skip without
+  # it, or fail with OFXH_REQUIRE=1); ofxhost and plugins don't run it
+  set(_hostdemo "")
+  if(TARGET hostDemo)
+    set(_hostdemo "OFX_TEST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  endif()
   if(TARGET ofxh)
-    # the ofxh tests find the plug-ins and hostDemo from the module's build tree
-    set(_ofxh_env "PYTHONPATH=$<TARGET_FILE_DIR:ofxh>")
-    set(_ofxhost_env "${_ofxh_env}" ${_ofx_test_paths})
+    # the ofxh tests find the plug-ins from the module's build tree (hostDemo: its target's path, which
+    # is in a configuration directory with multi-config generators)
+    set(_ofxh_env "PYTHONPATH=$<TARGET_FILE_DIR:ofxh>" ${_hostdemo})
+    set(_ofxhost_env "${_ofxh_env}" "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}")
   else()
     # (an installed module has no build tree: this tree's plug-ins and hostDemo, for all the suites)
     set(OFX_PYTHON_EXECUTABLE "${OFX_TEST_OFXH_PYTHON}")
-    set(_ofxh_env ${_ofx_test_paths})
-    set(_ofxhost_env ${_ofx_test_paths})
+    set(_ofxhost_env "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}")
+    set(_ofxh_env ${_ofxhost_env} ${_hostdemo})
   endif()
-  # the hostDemo suite runs hostDemo and python -m ofxhost.hostdemo (this tree's ofxhost, with the
+  # the hostdemo suite runs hostDemo and python -m ofxhost.hostdemo (this tree's ofxhost, with the
   # ofxh module of PYTHONPATH) as subprocesses
-  set(_hostdemo_env ${_ofxhost_env} "OFX_TEST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  set(_hostdemo_env ${_ofxhost_env} ${_hostdemo})
   set(_cli HostSupport/examples/tests/functional/test_hostdemo_cli.py)
   foreach(dir functional regression)
-    _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}
-      ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
-    # (each render test runs with hostDemo and in-process on the ofxh module)
     _ofx_pytest(py-ofxhost-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/python/tests/${dir})
-    _ofx_pytest(py-hostdemo-${dir} LABELS ${dir} ENVIRONMENT ${_hostdemo_env}
-      ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/${dir})
     _ofx_pytest(py-plugins-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
       ARGS -m "${_ofx_cpu_marker}" Support/Plugins/tests/${dir})
+    _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
+    if(TARGET hostDemo)
+      _ofx_pytest(py-hostdemo-${dir} LABELS ${dir} ENVIRONMENT ${_hostdemo_env}
+        ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/${dir})
+    endif()
   endforeach()
   # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
-  # ofxhost's (OpenCL only: test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m ofxhost.hostdemo
-  # (test_hostdemo_cli.py)
+  # ofxhost's (OpenCL only: test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m
+  # ofxhost.hostdemo (test_hostdemo_cli.py)
   set(_gpu_apis "")
   if(OFX_HOSTSUPPORT_OPENCL AND OFX_SUPPORTS_OPENCLRENDER)
     list(APPEND _gpu_apis opencl)
@@ -209,13 +217,15 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
     list(APPEND _gpu_apis cuda)
   endif()
   foreach(api ${_gpu_apis})
-    _ofx_pytest(py-ofxh-${api} LABELS ${api} ENVIRONMENT ${_ofxh_env} ARGS -m ${api} HostSupport/python/tests)
     if(api STREQUAL "opencl")  # (ofxhost's only GPU test: --gpu-no-software, test_beyond_hostdemo.py)
       _ofx_pytest(py-ofxhost-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
         ARGS -m ${api} HostSupport/examples/python/tests)
     endif()
-    _ofx_pytest(py-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_hostdemo_env}
-      ARGS -m ${api} ${_cli})
+    _ofx_pytest(py-ofxh-${api} LABELS ${api} ENVIRONMENT ${_ofxh_env} ARGS -m ${api} HostSupport/python/tests)
+    if(TARGET hostDemo)
+      _ofx_pytest(py-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_hostdemo_env}
+        ARGS -m ${api} ${_cli})
+    endif()
   endforeach()
   # the OpenGL tests with GLX (Xvfb): ofxh's renderers of OFXH_OPENGL_BACKENDS, and hostDemo
   # --gpu-renderers (which lists GLX after EGL there)
@@ -223,7 +233,9 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
     _ofx_pytest(py-ofxh-opengl-glx XVFB LABELS functional opengl glx
       ENVIRONMENT "OFXH_OPENGL_BACKENDS=glx" ${_ofxh_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/functional/test_opengl.py)
-    _ofx_pytest(py-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_hostdemo_env}
-      ARGS -m "${_ofx_cpu_marker}" ${_cli} -k gpu)
+    if(TARGET hostDemo)
+      _ofx_pytest(py-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_hostdemo_env}
+        ARGS -m "${_ofx_cpu_marker}" ${_cli} -k gpu)
+    endif()
   endif()
 endif()

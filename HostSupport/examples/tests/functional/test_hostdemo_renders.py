@@ -2,8 +2,8 @@
 ofxhost.hostdemo: the same files, report, messages and exit status. This checks the HostSupport bindings, on which
 the Python host runs, against hostDemo (#207). (Moved from HostSupport/examples/python/tests/functional/
 test_backends.py, #449, where each case compared ofxhost.render() on hostDemo and in-process: the arrays are now PFM
-files, and each case id names the test it was. ofxhost.render() and its isolated run, which runs the command line of
-these cases in a worker, are compared there.)"""
+files, and each case id names the test it was. That file is now test_isolate.py, which compares ofxhost.render() in
+its process with its isolated run, the command line of these cases in a worker.)"""
 
 import os
 
@@ -92,6 +92,12 @@ RENDERS = [
           inputs=[("Source", np.zeros((48, 64, 3), np.float32))], context="general"),
     _case("choices", CHOICES, "--frames", "0", "-s", "red_choice=red: lots", "-s", "blue_choice=blue_0.5",
           inputs=[("Source", RGBA)]),
+    # test_multires.py's GPUGain cases (kOfxImageEffectPropSupportsMultiResolution 0): an input at an offset, at a
+    # negative offset, and beyond the frame's top right, padded and cropped to the frame (#359)
+    *[_case(f"multires-gpugain-{name}", GPUGAIN, "--frames", "0", "-s", "scale=0.5", inputs=[("Source", a, at)])
+      for name, a, at in (("offset", random_rgba(16, 24, seed=5), "@100,50"),
+                          ("negative-offset", random_rgba(16, 24, seed=5), "@-10,-5"),
+                          ("beyond-the-top-right", random_rgba(40, 40, seed=6), "@700,560"))],
     # test_ofx14: the OFX 1.4 host profile
     _case("ofx14", CHOICES, "--frames", "0", "--ofx14", "-s", "red_choice=2", inputs=[("Source", RGBA)]),
 ]

@@ -1,10 +1,10 @@
-"""ofxhost: render OFX plug-ins from Python, with the HostSupport demo host (hostDemo).
+"""ofxhost: render OFX plug-ins from Python, with hostDemo's test host in Python (ofxhost.inprocess).
 
-Two backends, with the same API and the same JSON report: "subprocess" (the default) runs hostDemo
-in its own process and temporary directory, so that a crashing plug-in can't take down the
-interpreter (images are PFM files); "inprocess" (ofxhost.inprocess) is hostDemo's test host in
-Python, on the HostSupport bindings (the ofxh module), in this process (images are NumPy arrays).
-Choose with render(..., backend=...) or describe(..., backend=...), or $OFXHOST_BACKEND.
+The host runs on the HostSupport bindings (the ofxh module), in this process: images are NumPy arrays,
+and the JSON report is hostDemo's. With isolate=True, render() and describe() run in a worker process
+of ofxhost's own (the batch mode of ofxhost.hostdemo, ofxhost._batch), in a temporary directory, so
+that a plug-in that crashes can't take down the interpreter: they raise RenderError. A hang raises it
+only with a timeout (timeout=None, the default, waits). hostDemo itself is not used.
 
 NumPy images are float32, H x W x C, top-down (row 0 is the top row); OFX images and PFM files
 are bottom-up, and the wrapper flips them.
@@ -21,8 +21,7 @@ import dataclasses
 import json
 import os
 import re
-import shutil
-import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -30,21 +29,18 @@ from typing import Any
 
 import numpy as np
 
-from .build import hostdemo_candidates
 from .constants import kOfxImageComponentAlpha, kOfxImageComponentRGB, kOfxImageComponentRGBA
 from .pfm import encode_pfm, merge_alpha, parse_pfm, read_pfm, write_pfm, write_pfm_files
 from .pixels import check_array
 from .rects import scale_pair
 
 __all__ = [
-    "render", "describe", "RenderResult", "Image", "HostDemoError", "HostDemoNotFound",
-    "find_hostdemo", "BACKENDS", "default_backend", "COMPONENTS", "split_components", "plugin_dirs",
-    "resolve_file_spec", "read_pfm", "write_pfm", "parse_pfm", "encode_pfm",
+    "render", "describe", "RenderResult", "Image", "RenderError", "COMPONENTS", "split_components",
+    "plugin_dirs", "resolve_file_spec", "read_pfm", "write_pfm", "parse_pfm", "encode_pfm",
 ]
 
 OUTPUT_PREFIX = "Output"
 DEPTHS = ("byte", "short", "float")
-BACKENDS = ("subprocess", "inprocess")
 # the components of an input (render(components=...), or a spec's "#rgb" suffix): short and OFX names
 COMPONENTS = {"rgba": "rgba", "rgb": "rgb", "alpha": "alpha", kOfxImageComponentRGBA: "rgba",
               kOfxImageComponentRGB: "rgb", kOfxImageComponentAlpha: "alpha"}
@@ -55,7 +51,7 @@ def split_components(spec: str) -> tuple[str, str | None]:
 
     Args:
         spec: an input spec, which may end with "#rgb", "#alpha" or "#rgba" (hostDemo's -i suffix,
-            on both backends; e.g. "ramp#rgb", "file:x.pfm#premult#alpha").
+            e.g. "ramp#rgb", "file:x.pfm#premult#alpha").
 
     Returns:
         (the spec without the suffix, the components or None).
@@ -64,40 +60,24 @@ def split_components(spec: str) -> tuple[str, str | None]:
     return (head, tail) if sep and head and tail in ("rgb", "rgba", "alpha") else (spec, None)
 
 
-def default_backend(backend: str | None = None) -> str:
-    """The backend: the argument, else $OFXHOST_BACKEND, else "subprocess" (ValueError if unknown)."""
-    b = backend or os.environ.get("OFXHOST_BACKEND") or "subprocess"
-    if b not in BACKENDS:
-        raise ValueError(f"backend {b!r}: expected one of {BACKENDS}"
-                         + ("" if backend else " ($OFXHOST_BACKEND)"))
-    return b
+class RenderError(RuntimeError):
+    """A render or describe failed: a non-zero exit status (with check), a command-line error, an unreadable
+    output, or, isolated, a crash or a timeout of the worker.
 
-
-def _backend_for(backend: str | None, host_binary) -> str:
-    """The backend of a call.
-
-    A host_binary means hostDemo (subprocess), whatever $OFXHOST_BACKEND, and can't go with backend="inprocess".
-    """
-    if host_binary is not None:
-        if backend == "inprocess":
-            raise ValueError("host_binary is hostDemo's: it can't be given with backend=\"inprocess\"")
-        if backend is None:
-            return "subprocess"
-    return default_backend(backend)
-
-
-class HostDemoError(RuntimeError):
-    """hostDemo failed: a non-zero exit status, a timeout, or an unreadable output.
-
-    In-process: the run failed (returncode 1, with hostDemo's error message in stderr).
+    returncode: the exit status (1 for a command-line error; None if the worker crashed or timed out);
+    stdout, stderr: what the run printed; cmd: its command line (hostDemo's options); crashed, timed_out: the
+    isolated run's worker died (a signal, exit()) or was killed after the timeout (the batch record's "crashed"
+    and "timedOut").
     """
 
-    def __init__(self, message: str, *, returncode: int | None = None,
-                 stdout: str = "", stderr: str = "", cmd: Sequence[str] = ()):
+    def __init__(self, message: str, *, returncode: int | None = None, stdout: str = "", stderr: str = "",
+                 cmd: Sequence[str] = (), crashed: bool = False, timed_out: bool = False):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
         self.cmd = list(cmd)
+        self.crashed = crashed
+        self.timed_out = timed_out
         full = message
         if self.cmd:
             full += "\ncommand: " + " ".join(self.cmd)
@@ -106,13 +86,6 @@ class HostDemoError(RuntimeError):
         if stdout.strip():
             full += "\nstdout:\n" + stdout.rstrip()
         super().__init__(full)
-
-
-class HostDemoNotFound(FileNotFoundError):
-    """The hostDemo binary wasn't found.
-
-    Build it (CMake with -DBUILD_EXAMPLE_HOSTS=ON, or make -C HostSupport/examples), or set $OFXHOST_HOSTDEMO.
-    """
 
 
 @dataclasses.dataclass
@@ -131,7 +104,7 @@ class Image:
 
 @dataclasses.dataclass
 class RenderResult:
-    """The result of a hostDemo run.
+    """The result of a render (hostDemo's test host in Python).
 
     outputs: frame -> float32 array, H x W x C, top-down. C is the number of components of
         the output image (4 for RGBA: the separate alpha file is merged in, 3 for RGB,
@@ -157,46 +130,13 @@ class RenderResult:
     def output(self) -> np.ndarray:
         """The output image of the first rendered frame."""
         if not self.outputs:
-            raise HostDemoError("hostDemo wrote no output image",
+            raise RenderError("the render wrote no output image",
                                 returncode=self.returncode, stdout=self.stdout,
                                 stderr=self.stderr, cmd=self.cmd)
         return next(iter(self.outputs.values()))
 
 
-# --- locating hostDemo -----------------------------------------------------------------
-
-def find_hostdemo(host_binary: str | os.PathLike | None = None) -> Path:
-    """Locate hostDemo.
-
-    Args:
-        host_binary: a path, or a command found in $PATH; None: $OFXHOST_HOSTDEMO, else the build
-            trees (ofxhost.build.hostdemo_candidates()).
-
-    Returns:
-        The absolute path of the binary.
-
-    Raises:
-        HostDemoNotFound: not found.
-    """
-    for source, value in (("host_binary", host_binary),
-                          ("OFXHOST_HOSTDEMO", os.environ.get("OFXHOST_HOSTDEMO"))):
-        if value:
-            p = Path(value)
-            if not p.is_file():
-                which = shutil.which(str(value))
-                if which is None:
-                    raise HostDemoNotFound(f"{source}={value}: no such file")
-                p = Path(which)
-            return p.resolve()
-    candidates = hostdemo_candidates()
-    if not candidates:
-        raise HostDemoNotFound(
-            "hostDemo not found: build it (cmake -DBUILD_EXAMPLE_HOSTS=ON, or make -C HostSupport && make -C "
-            "HostSupport/examples), or set OFXHOST_HOSTDEMO")
-    return candidates[0].resolve()
-
-
-# --- running hostDemo ------------------------------------------------------------------
+# --- the command line (isolated runs) ------------------------------------------------------------------
 
 def plugin_dirs(bundle_paths) -> list[str]:
     """The plug-in directories of render()'s bundle_paths (OFX_PLUGIN_PATH entries).
@@ -282,7 +222,7 @@ def resolve_file_spec(spec: str, base: str | os.PathLike | None = None) -> str:
 
 
 def _hostdemo_input(clip: str, value: Any, workdir: Path, index: int) -> str:
-    """hostDemo's -i spec of an input of render().
+    """hostDemo's -i spec of an input of render(), for an isolated run.
 
     An array or an Image is written to PFM files in workdir, input<index>.pfm (and input<index>.alpha.pfm).
     """
@@ -340,21 +280,36 @@ def _read_outputs(workdir: Path) -> tuple[dict, dict]:
     return outputs, alphas
 
 
-def _run(cmd: list[str], env: dict, cwd: Path, timeout: float | None):
-    try:
-        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True,
-                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
-        raise HostDemoError(f"hostDemo timed out after {timeout} s", stdout=out, stderr=err,
-                            cmd=cmd) from None
+def _isolated(args: list[str], bundle_paths, workdir: Path, timeout: float | None, what: str) -> dict:
+    """Run hostDemo's command line args in a worker process (a one-command batch of ofxhost._batch) in workdir,
+    with the plug-ins of bundle_paths; returns its record.
+
+    Raises RenderError if the worker crashed or timed out, during the command or before it (a worker that failed to
+    start, or hung: the batch's worker events, whose stderr and the worker's own stderr go in the error's stderr).
+    """
+    from . import _batch
+    env = {"OFX_PLUGIN_PATH": os.pathsep.join(plugin_dirs(bundle_paths))}
+    rec, *events = _batch.run_batch([_batch.Command(args, cwd=str(workdir), env=env)], timeout=timeout)
+    if rec["worker"] is None:  # (no worker ran the command: why is in the events of the workers that didn't)
+        starts = [e for e in events if e.get("event") in ("start", "died")]
+        timed_out = any(e["timedOut"] for e in starts)
+        last = starts[-1]["exitStatus"] if starts else None
+        why = "timed out before the command started (the worker's own start limit)" if timed_out else \
+            "crashed before the command started" + (f" (exit status {last})" if last is not None else "")
+    else:
+        timed_out = rec["timedOut"]
+        why = f"timed out after {timeout} s" if timed_out else f"crashed (exit status {rec['exitStatus']})"
+    if rec["crashed"] or rec["timedOut"]:
+        stderr = "".join([rec["stderr"], rec.get("workerStderr", "")] +
+                         [f"[worker {e['event']} event, exit status {e['exitStatus']}]\n{e['stderr']}" for e in events])
+        raise RenderError(f"{what}: the worker {why}", stdout=rec["stdout"], stderr=stderr, cmd=_python_cmd(args),
+                          crashed=not timed_out, timed_out=timed_out)
+    return rec
 
 
-def _env(bundle_paths) -> dict:
-    env = dict(os.environ)
-    env["OFX_PLUGIN_PATH"] = os.pathsep.join(plugin_dirs(bundle_paths))
-    return env
+def _python_cmd(args: Sequence[str]) -> list[str]:
+    """The argv of an isolated run's command line (what the worker runs, as python -m ofxhost.hostdemo would)."""
+    return [sys.executable, "-m", "ofxhost.hostdemo", *args]
 
 
 def render(bundle_paths, plugin_id: str, context: str = "filter",
@@ -363,10 +318,10 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
            depth: str = "float",
            frames: Sequence[float] | None = None, scale: float | Sequence[float] | None = None,
            window: Sequence[int] | None = None, query: bool = False,
-           host_binary: str | os.PathLike | None = None, timeout: float | None = 60,
            extra_args: Sequence[str] = (), check: bool = True,
-           backend: str | None = None, components: Mapping[str, str] | None = None) -> RenderResult:
-    """Render a plug-in with hostDemo (by default at frames 0 and 1).
+           components: Mapping[str, str] | None = None, isolate: bool = False,
+           timeout: float | None = None) -> RenderResult:
+    """Render a plug-in with hostDemo's test host in Python (by default at frames 0 and 1).
 
     Args:
         bundle_paths: a directory containing .ofx.bundle directories, a bundle path (its parent
@@ -389,50 +344,51 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
             Image inputs are at that scale.
         window: the render window (x1, y1, x2, y2), in pixels at the render scale (--window).
         query: only run the query actions (--query): no output, see .report["renders"].
-        host_binary: the hostDemo binary (see find_hostdemo()); subprocess backend only.
-        timeout: hostDemo's timeout in seconds (HostDemoError after it); subprocess backend only.
-        extra_args: hostDemo options. The in-process backend also takes --format ppm|pfm, -o
-            PREFIX and --report FILE (it then writes the outputs and the report as hostDemo does,
-            relative to the current directory); the subprocess backend refuses them (ValueError):
-            it runs hostDemo with its own. Only the in-process backend takes --gpu-no-software, ofxhost's
-            own (with --gpu=opengl or opencl: no software renderer or OpenCL device that isn't a GPU);
-            the subprocess backend refuses it (ValueError): hostDemo has no such option.
-        check: raise HostDemoError on a non-zero exit status.
-        backend: "subprocess" (hostDemo) or "inprocess" (ofxhost.inprocess, on the ofxh module; it
-            supports only some extra_args); default: "subprocess" if host_binary is given
-            (ValueError with "inprocess"), else $OFXHOST_BACKEND, else "subprocess".
+        extra_args: hostDemo options (inprocess.py's _extra() lists those it takes), and ofxhost's own
+            --gpu-no-software (with --gpu=opengl or opencl: no software renderer or OpenCL device that isn't a GPU).
+            In this process, also --format ppm|pfm, -o PREFIX and --report FILE (the outputs and the report
+            written as hostDemo writes them, relative to the current directory); an isolated run refuses them
+            (ValueError): it writes its own.
+        check: raise RenderError on a non-zero exit status.
         components: clip name -> "rgb", "alpha" or "rgba" (or the kOfxImageComponent* names): the
             components of that input (its unmapped components; default RGBA; a spec string may also
             end with "#rgb", "#alpha" or "#rgba", as hostDemo's -i, which this overrides); a clip not
             in inputs gets the default pattern.
+        isolate: run in a worker process of ofxhost's own (a one-command batch of ofxhost._batch: hostDemo's
+            command line of these arguments, in a temporary directory, the images in PFM files), so that a crash
+            of the plug-in is a RenderError (and a hang, with a timeout); the result is the same as in this process.
+        timeout: with isolate, the command's timeout in seconds (RenderError with timed_out after it); None: no
+            timeout, a hang waits forever. It bounds the command: the worker's start and exit have the batch's own
+            limits (at least 60 s each), and the stack dump of a timed-out worker takes up to 2 s more.
 
     Returns:
         The RenderResult: the output images and the report.
 
     Raises:
-        ValueError: a bad argument.
-        HostDemoError: hostDemo failed (with check), timed out, or wrote no readable output.
-        HostDemoNotFound: no hostDemo binary (subprocess backend).
+        ValueError: a bad argument (a timeout without isolate).
+        RenderError: the render failed (with check), its command line is wrong (returncode 1, with hostDemo's
+            message in stderr), or, isolated, the worker crashed, timed out or wrote no readable output.
+        RuntimeError: in this process, another ofxh host is initialized.
     """
+    if timeout is not None and not isolate:
+        raise ValueError("timeout needs isolate=True: a render in this process can't be stopped")
     comps = _render_components(depth, components)
-    if _backend_for(backend, host_binary) == "inprocess":
+    if not isolate:
         from . import inprocess
         return inprocess.render(bundle_paths, plugin_id, context=context, inputs=inputs, params=params, depth=depth,
                                 frames=frames, scale=scale, window=window, query=query, extra_args=extra_args,
                                 check=check, components=components)
-    _refuse_inprocess_only(extra_args)
+    from .specs import check_extra_args
+    check_extra_args(extra_args)  # (ValueError, as in this process)
     own = [a for a in extra_args if a in ("--format", "-o", "--report")]
     if own:
-        raise ValueError(f"extra_args {own}: the subprocess backend runs hostDemo with its own --format pfm, -o and "
-                         "--report (use backend=\"inprocess\" to write the files, or run hostDemo itself)")
+        raise ValueError(f"extra_args {own}: an isolated render writes its own --format pfm, -o and --report "
+                         "(render in this process to write the files)")
     given = _given_inputs(inputs, comps)
-    host = find_hostdemo(host_binary)
-    env = _env(bundle_paths)
     with tempfile.TemporaryDirectory(prefix="ofxhost-") as tmp:
         workdir = Path(tmp)
         report_path = workdir / "report.json"
-        cmd = [str(host), "--no-std-paths", "--no-cache", "--quiet", "--format", "pfm",
-               "--report", str(report_path),
+        cmd = ["--no-std-paths", "--no-cache", "--quiet", "--format", "pfm", "--report", str(report_path),
                "-p", plugin_id, "-c", context, "-d", depth, "-o", OUTPUT_PREFIX]
         for i, (clip, value) in enumerate(given.items()):
             # (hostDemo's "#rgb", "#alpha" or "#rgba" suffix; components= overrides the spec's)
@@ -445,22 +401,22 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
         for name, value in (params or {}).items():
             cmd += _param_args(name, value)
 
-        p = _run(cmd, env, workdir, timeout)
-        if check and p.returncode != 0:
-            raise HostDemoError(f"hostDemo failed with exit status {p.returncode}",
-                                returncode=p.returncode, stdout=p.stdout, stderr=p.stderr,
-                                cmd=cmd)
+        rec = _isolated(cmd, bundle_paths, workdir, timeout, "the isolated render")
+        status, out, err = rec["exitStatus"], rec["stdout"], rec["stderr"]
+        cmd = _python_cmd(cmd)
+        if check and status != 0:
+            raise RenderError(f"the isolated render failed with exit status {status}", returncode=status,
+                              stdout=out, stderr=err, cmd=cmd)
         try:
             with open(report_path, encoding="utf-8") as f:
                 report = json.load(f)
             outputs, alpha = _read_outputs(workdir)
         except (ValueError, OSError) as e:
-            raise HostDemoError(f"can't read hostDemo's output: {e}", returncode=p.returncode,
-                                stdout=p.stdout, stderr=p.stderr, cmd=cmd) from None
+            raise RenderError(f"can't read the isolated render's output: {e}", returncode=status, stdout=out,
+                              stderr=err, cmd=cmd) from None
 
-    return RenderResult(outputs=outputs, alpha=alpha, report=report,
-                        returncode=p.returncode, stdout=p.stdout, stderr=p.stderr, cmd=cmd,
-                        images=_images(outputs, report))
+    return RenderResult(outputs=outputs, alpha=alpha, report=report, returncode=status, stdout=out, stderr=err,
+                        cmd=cmd, images=_images(outputs, report))
 
 
 def _render_components(depth: str, components: Mapping[str, str] | None) -> dict:
@@ -520,51 +476,45 @@ def write_json(path, doc) -> None:
         f.write("\n")
 
 
-def _refuse_inprocess_only(extra_args: Sequence[str]) -> None:
-    """ValueError if extra_args has an option of the in-process backend only (for the subprocess backend)."""
-    if "--gpu-no-software" in extra_args:
-        raise ValueError("extra_args --gpu-no-software: ofxhost's own option, hostDemo has none "
-                         "(use backend=\"inprocess\")")
-
-
 def _time_name(t: float) -> str:
     """The time as hostDemo writes it in file names (C++ ostream, precision 12)."""
     return f"{float(t):.12g}"
 
 
-def describe(bundle_paths, plugin_id: str, context: str | None = None,
-             host_binary: str | os.PathLike | None = None, timeout: float | None = 60,
-             extra_args: Sequence[str] = (), backend: str | None = None) -> dict:
+def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_args: Sequence[str] = (),
+             isolate: bool = False, timeout: float | None = None) -> dict:
     """hostDemo's --describe JSON of a plug-in: its contexts, clips, parameters and flags.
 
     Args:
-        bundle_paths, plugin_id, host_binary, timeout, extra_args, backend: as render().
+        bundle_paths, plugin_id, extra_args, isolate, timeout: as render().
         context: hostDemo's -c (hostDemo describes every context anyway), or None.
 
     Returns:
         The JSON, as a dict.
 
     Raises:
-        HostDemoError: hostDemo failed (e.g. the plug-in isn't found).
-        ValueError: --gpu-no-software in extra_args, with the subprocess backend (see render()).
+        ValueError: a timeout without isolate.
+        RenderError: the description failed (e.g. the plug-in isn't found), or, isolated, the worker crashed or
+            timed out.
     """
-    if _backend_for(backend, host_binary) == "inprocess":
+    if timeout is not None and not isolate:
+        raise ValueError("timeout needs isolate=True: a describe in this process can't be stopped")
+    if not isolate:
         from . import inprocess
         return inprocess.describe(bundle_paths, plugin_id, context=context, extra_args=extra_args)
-    _refuse_inprocess_only(extra_args)
-    host = find_hostdemo(host_binary)
-    env = _env(bundle_paths)
+    from .specs import check_extra_args
+    check_extra_args(extra_args)  # (ValueError, as in this process)
     with tempfile.TemporaryDirectory(prefix="ofxhost-") as tmp:
         workdir = Path(tmp)
         out = workdir / "describe.json"
-        cmd = [str(host), "--no-std-paths", "--no-cache", "--quiet", "-p", plugin_id]
+        cmd = ["--no-std-paths", "--no-cache", "--quiet", "-p", plugin_id]
         if context:
             cmd += ["-c", context]
         cmd += ["--describe", str(out), *extra_args]
-        p = _run(cmd, env, workdir, timeout)
-        if p.returncode != 0 or not out.is_file():
-            raise HostDemoError(f"hostDemo --describe failed with exit status {p.returncode}",
-                                returncode=p.returncode, stdout=p.stdout, stderr=p.stderr,
-                                cmd=cmd)
+        rec = _isolated(cmd, bundle_paths, workdir, timeout, "the isolated describe")
+        if rec["exitStatus"] != 0 or not out.is_file():
+            raise RenderError(f"the isolated describe failed with exit status {rec['exitStatus']}",
+                              returncode=rec["exitStatus"], stdout=rec["stdout"], stderr=rec["stderr"],
+                              cmd=_python_cmd(cmd))
         with open(out, encoding="utf-8") as f:
             return json.load(f)

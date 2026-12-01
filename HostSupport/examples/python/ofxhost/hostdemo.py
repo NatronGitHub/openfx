@@ -1,4 +1,4 @@
-"""hostDemo's command line on the in-process backend (ofxhost.inprocess, on the ofxh module).
+"""hostDemo's command line on ofxhost's host (ofxhost.inprocess, on the ofxh module).
 
 A drop-in for the hostDemo binary in test scripts.
 
@@ -452,7 +452,7 @@ def _parse(argv: list[str], prog: str) -> dict:
     if o["ofx11"]:
         # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
         # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
-        _fail("Error: --ofx11: the in-process backend has no OFX 1.1 host profile: use hostDemo")
+        _fail("Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:
@@ -494,7 +494,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         argv: the command line, without the program name. With --batch, the batch mode's options
             (ofxhost._batch).
         prog: the program name, for the help.
-        shutdown: shut the in-process backend's ofxh host down at the end (the plug-ins' unload
+        shutdown: shut the in-process host's ofxh host down at the end (the plug-ins' unload
             action), as at the end of hostDemo; False keeps it for the next run in this process (the
             batch mode).
 

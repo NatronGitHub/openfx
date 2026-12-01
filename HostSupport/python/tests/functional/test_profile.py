@@ -10,8 +10,7 @@ import re
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-import ofxhost  # noqa: E402
-from ofxh_helpers import REPO_ROOT  # noqa: E402
+from ofxh_helpers import REPO_ROOT, hostdemo_describe  # noqa: E402
 from ofxhost import constants as k  # noqa: E402
 
 CHOICES = "org.openeffects.support.choiceParamsPlugin"
@@ -71,7 +70,7 @@ def test_ofx14_profile_is_hostdemos(plugin_dir):
     assert s14[(k.kOfxParameterSuite, 1)] and s14[(k.kOfxMessageSuite, 2)]
 
 
-def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo):
+def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo, tmp_path):
     """The ChoiceParams sample doesn't define its StrChoice parameter in an OFX 1.4 host (paramDefine
     fails), as in hostDemo --ofx14. (#207)"""
     ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile="ofx14")
@@ -84,8 +83,7 @@ def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo):
         d["plugin"]["filePath"] = os.path.realpath(d["plugin"]["filePath"])
         return d
 
-    assert normalized(d) == normalized(ofxhost.describe([plugin_dir], CHOICES, host_binary=hostdemo,
-                                                        extra_args=["--ofx14"], backend="subprocess"))
+    assert normalized(d) == normalized(hostdemo_describe(hostdemo, plugin_dir, CHOICES, tmp_path, "--ofx14"))
     ofxh.shutdown()
     ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False)
     d = ofxh.describe(ofxh.get_plugin(CHOICES))

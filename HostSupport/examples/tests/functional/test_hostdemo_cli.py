@@ -234,7 +234,7 @@ def test_ofx11_usage(tmp_path, hosts):
         assert s.returncode == i.returncode == 1
         assert [x for x in s.stderr.splitlines() if x.startswith("Error")][:1] == [msg]
         assert [x for x in i.stderr.splitlines() if x.startswith("Error")][:1] == \
-            ["Error: --ofx11: the in-process backend has no OFX 1.1 host profile: use hostDemo"]
+            ["Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo"]
 
 
 def test_help(tmp_path, hosts):
@@ -382,7 +382,7 @@ def test_gpu_gpugain(tmp_path, hosts, facts, source, scale, gl):
     fixed-function OpenGL render gives the CPU render's pixels; with scale 2 it returns
     kOfxStatGPURenderFailed, and the host renders again on the CPU ("the host should retry the render
     with OpenGL rendering disabled", ofxGPURender.h). Values above 1 aren't clamped, in the source or
-    after the modulation (float targets: (4, 3) times 0.5 is (2, 1.5)). Both backends give the same
+    after the modulation (float targets: (4, 3) times 0.5 is (2, 1.5)). Both hosts give the same
     report and files (#367)."""
     _need_opengl(tmp_path, hosts, facts)
     args = ["-p", GPUGAIN, "-d", "float", "-i", f"Source={source}", f"scale={scale}", "--frames", "0",

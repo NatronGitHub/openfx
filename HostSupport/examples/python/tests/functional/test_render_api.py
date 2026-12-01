@@ -1,5 +1,5 @@
-"""ofxhost's render API (ofxhost.render, the RenderResult) on both backends, its PFM reader and writer, and the
-assert_close helper of ofxhost.testing, which the plug-in repositories' tests use."""
+"""ofxhost's render API (ofxhost.render, the RenderResult), in this process and isolated, its PFM reader and writer,
+and the assert_close helper of ofxhost.testing, which the plug-in repositories' tests use."""
 
 import numpy as np
 import pytest
@@ -8,6 +8,8 @@ import ofxhost
 from ofxhost.testing import assert_close, views
 
 INVERT = "net.sf.openfx.invertPlugin"
+# each render test in this process and isolated (render(..., isolate=True))
+ISOLATE = pytest.mark.parametrize("isolate", [False, True], ids=["inprocess", "isolated"])
 
 
 def gradient(h=48, w=64):
@@ -60,13 +62,13 @@ def test_assert_close_message():
         assert_close(a, b, atol=1)
 
 
-def test_invert_float(hostdemo, sample_plugins):
-    """The RenderResult contract on both backends: outputs keyed by the views of frames 0 and 1, the alpha
+@ISOLATE
+def test_invert_float(sample_plugins, isolate):
+    """The RenderResult contract in this process and isolated: outputs keyed by the views of frames 0 and 1, the alpha
     dict, the report's renders (one per view and frame) and their output records; Invert's pixels are 1 - src
     and alpha 0 (#118)."""
     src = gradient()
-    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": src}, depth="float",
-                       host_binary=hostdemo)
+    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": src}, depth="float", isolate=isolate)
     v = views()
     assert list(r.outputs) == v.keys(0) + v.keys(1)
     for t, out in r.outputs.items():
@@ -82,14 +84,14 @@ def test_invert_float(hostdemo, sample_plugins):
         assert (o["w"], o["h"], o["depth"], o["comps"], o["nan"]) == (64, 48, "float", "RGBA", 0)
 
 
-def test_orientation(hostdemo, sample_plugins):
-    """Arrays are top row first through a render, on both backends (the input written to PFM bottom-up by
+@ISOLATE
+def test_orientation(sample_plugins, isolate):
+    """Arrays are top row first through a render, in this process and isolated (the input written to PFM bottom-up by
     ofxhost, the output read back): a marked top row stays the top row (#118)."""
     # a gradient with a marked (white) top row: inverted, the top row is black
     src = gradient() * 0.5
     src[0] = 1.0
-    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": src},
-                       host_binary=hostdemo)
+    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": src}, isolate=isolate)
     for key in views().keys(0):
         out = r.outputs[key]
         assert_close(out[0, :, :3], 0.0, atol=1e-6, msg="top row")
@@ -99,15 +101,16 @@ def test_orientation(hostdemo, sample_plugins):
         assert out[1, 0, 1] > out[-1, 0, 1]
 
 
-def test_keys(hostdemo, sample_plugins):
+@ISOLATE
+def test_keys(sample_plugins, isolate):
     """Keys ({time: value}) are interpolated linearly by the host: scale 1 at t=0 and 1.5 at t=5, in the report
     (keys and the value of each render) and in the pixels (#132). (A push button, params={name: None}, is
-    test_backends.py::test_buttons_and_messages.)"""
+    test_isolate.py::test_buttons_and_messages.)"""
     src = np.full((8, 8, 4), 0.5, np.float32)
     src[..., 3] = 1
     r = ofxhost.render(sample_plugins, "net.sf.openfx.basicPlugin", "general",
                        inputs={"Source": src, "Mask": "none"}, params={"scale": {0: 1., 10: 2.}},
-                       frames=[0, 5], host_binary=hostdemo)
+                       frames=[0, 5], isolate=isolate)
     assert r.report["params"]["scale"]["keys"] == [[0, 1], [10, 2]]
     v = views()
     assert [x["params"]["scale"] for x in r.report["renders"]] == [1] * v.count + [1.5] * v.count
@@ -116,7 +119,8 @@ def test_keys(hostdemo, sample_plugins):
 
 
 @pytest.mark.parametrize("ofx14", [False, True])
-def test_views_reported(hostdemo, sample_plugins, ofx14):
+@ISOLATE
+def test_views_reported(sample_plugins, ofx14, isolate):
     """The views the host reports to the plug-in (the Nuke extension's getViewCount and getViewName, which Tester's
     viewsTest sends) are the views it renders: left and right in Nuke builds; the name of the view after the last is
     kOfxStatErrBadIndex (which Support throws). With --ofx14 the host has no plane suite, and Support's fallback is a
@@ -125,7 +129,7 @@ def test_views_reported(hostdemo, sample_plugins, ofx14):
     if not ofxh.build_config.get("OFX_EXTENSIONS_NUKE"):
         pytest.skip("getViewCount and getViewName are in the plane suite of the Nuke extension (OFX_EXTENSIONS_NUKE)")
     r = ofxhost.render(sample_plugins, "net.sf.openfx.GenericTestPlugin", params={"viewsTest": None}, frames=[0],
-                       host_binary=hostdemo, extra_args=["--ofx14"] if ofx14 else [])
+                       isolate=isolate, extra_args=["--ofx14"] if ofx14 else [])
     assert list(r.outputs) == views(ofx14).keys(0) == ([0] if ofx14 else [(0, "l"), (0, "r")])
     assert [m["text"] for m in r.report["messages"]] == \
         ['views: Main; view 1: ""' if ofx14 else "views: left, right; view 2: kOfxStatErrBadIndex"]

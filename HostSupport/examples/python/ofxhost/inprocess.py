@@ -1,18 +1,16 @@
-"""The in-process backend of ofxhost.render() and ofxhost.describe().
+"""ofxhost.render() and ofxhost.describe() in this process.
 
 hostDemo's test host, in Python, on the HostSupport bindings (the ofxh module).
 
-    r = ofxhost.render(bundles, "net.sf.openfx.invertPlugin", inputs={"Source": src},
-                       backend="inprocess")      # or OFXHOST_BACKEND=inprocess
+    r = ofxhost.render(bundles, "net.sf.openfx.invertPlugin", inputs={"Source": src})
 
 It is a port of hostDemo's run() and renderFrame() (HostSupport/examples/hostDemo.cpp) and of its
 clips and instance: the same actions in the same order, the same inputs, render windows, image
 bounds, messages and errors, and the same JSON report, with NumPy arrays instead of image files (the
 template of a host on ofxh is ofxhost.graphhost; minimal_host.py is the minimal one). README.md lists
-where it differs from the subprocess backend (one ofxh host per process, the captured file
-descriptors and current directory, extra_args, the output files) and what it does beyond hostDemo
-(per-input components, worker threads that fetch the output image first). ofxhost.hostdemo is
-hostDemo's whole command line on this backend.
+where it differs from hostDemo (one ofxh host per process, the captured file descriptors and current
+directory, extra_args, the output files) and what it does beyond hostDemo (per-input components, worker
+threads that fetch the output image first). ofxhost.hostdemo is hostDemo's whole command line on it.
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from . import (DEPTHS, OUTPUT_PREFIX, HostDemoError, Image, RenderResult, _format_value, _given_inputs,
+from . import (DEPTHS, OUTPUT_PREFIX, Image, RenderError, RenderResult, _format_value, _given_inputs,
                _hostdemo_options, _key_order, _output_key, _param_args, _render_components, _time_name, write_json)
 from . import plugin_dirs, split_components, status, stdio
 from .build import import_ofxh
@@ -49,7 +47,8 @@ from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS,
-                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, frame_named_twice, from_components,
+                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, check_extra_args, frame_named_twice,
+                    from_components,
                     gpu_build_error, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool,
                     parse_double, parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n,
                     pattern, resolve_spec, valid_scale, valid_window)
@@ -91,7 +90,7 @@ def capture_enabled() -> bool:
 
 @contextlib.contextmanager
 def _capture():
-    """Capture stdout and stderr, in a temporary current directory, as the subprocess backend runs hostDemo.
+    """Capture stdout and stderr, in a temporary current directory, as a separate run of hostDemo would have them.
 
     The file descriptors 1 and 2 (what hostDemo's stdout and stderr would get) go to out["stdout"]
     and out["stderr"] (unless $OFXHOST_CAPTURE=0). The files that plug-ins write in the current
@@ -517,9 +516,9 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
         return
     if ofxh.initialized():
         if _session is None:
-            raise RuntimeError("ofxhost's in-process backend needs ofxh's host, but another one is initialized "
+            raise RuntimeError("ofxhost's in-process host needs ofxh's host, but another one is initialized "
                                "(ofxh has one host per process): call ofxh.shutdown() first, or use "
-                               "backend=\"subprocess\"")
+                               "isolate=True")
         ofxh.shutdown()
         _session = None
     host = _Host(opengl_render, multiplane, options.components)
@@ -588,13 +587,14 @@ class _Extra:
 
 
 def _extra(extra_args: Sequence[str]) -> _Extra:
-    """The hostDemo options that the in-process backend takes in extra_args.
+    """The hostDemo options that ofxhost takes in extra_args (specs.check_extra_args(), ValueError for another one).
 
     --ofx14, --no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT (before the params'),
     --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE and --gpu-renderer=BACKEND:ID
     (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
     --gpu-no-software (with --gpu=opengl or --gpu=opencl).
     """
+    check_extra_args(extra_args)  # (ValueError: an option it doesn't take)
     x = _Extra()
     args = list(extra_args)
     i = 0
@@ -614,7 +614,7 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
             x.gpu_renderer = a[len("--gpu-renderer="):]
         elif a == "--gpu-no-software":
             x.gpu_accept_software = False
-        elif a in ("-m", "-s", "--format", "-o", "--report", "--components") and i + 1 < len(args):
+        else:  # (one of EXTRA_VALUE_OPTIONS, with its value: check_extra_args())
             i += 1
             v = args[i]
             if a == "-m":
@@ -636,11 +636,6 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
                 x.components = comps
             else:
                 x.report = v
-        else:
-            raise ValueError(f"extra_args {a!r}: not supported by the in-process backend (supported: --ofx14, "
-                             "--no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT, --format ppm|pfm, "
-                             "-o PREFIX, --report FILE, --components C,..., --gpu=MODE, --gpu-renderer=BACKEND:ID, "
-                             "--gpu-no-software)")
         i += 1
     error = gpu_option_error(x.gpu, x.gpu_renderer, x.ofx14, x.gpu_accept_software) or \
         gpu_build_error(x.gpu, ofxh.build_config)
@@ -1456,7 +1451,7 @@ def _final_report(inst, report: dict) -> None:
 # --- ofxhost.render() and ofxhost.describe(), in-process -------------------------------------
 
 def _results(outputs: dict, report: dict):
-    """outputs, alpha and images of a run, as the subprocess backend reads them from the files."""
+    """outputs, alpha and images of a run, as an isolated run reads them from its files."""
     premult = (report.get("clipPreferences") or {}).get("outputPremultiplication")
     keyed = sorted(outputs.items(), key=lambda x: _key_order(x[0]))
     out, alpha, images = {}, {}, {}
@@ -1547,11 +1542,11 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
             extra_args, check, components: as ofxhost.render().
 
     Returns:
-        The RenderResult, as the subprocess backend's.
+        The RenderResult, as an isolated run's.
 
     Raises:
         ValueError: a bad argument.
-        HostDemoError: the run failed (with check), or a command-line error (returncode 1, with
+        RenderError: the run failed (with check), or a command-line error (returncode 1, with
             hostDemo's message in stderr).
         RuntimeError: another ofxh host is initialized.
     """
@@ -1561,7 +1556,7 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
     assignments = []
     for name, value in (params or {}).items():
         assignments += _param_args(name, value)[1::2]
-    # (the same errors as the subprocess backend's command line: ValueError for non-finite numbers)
+    # (the same errors as an isolated run's command line: ValueError for non-finite numbers)
     for f in frames or ():
         _format_value(float(f))
     if scale is not None:
@@ -1597,10 +1592,10 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
             stdio.write(2, f"Error: --gpu-renderer={e}\n")
     cmd = _cmd(plugin_id, context, specs, depth, frames, scale, window, query, extra_args, assignments)
     if outputs is None:
-        raise HostDemoError("hostDemo (in-process) failed with exit status 1", returncode=1, stdout=cap["stdout"],
+        raise RenderError("the render failed with exit status 1", returncode=1, stdout=cap["stdout"],
                             stderr=cap["stderr"], cmd=cmd)
     if check and ret != 0:
-        raise HostDemoError(f"hostDemo (in-process) failed with exit status {ret}", returncode=ret,
+        raise RenderError(f"the render failed with exit status {ret}", returncode=ret,
                             stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
     out, alpha, images = _results(outputs, report)
     return RenderResult(outputs=out, alpha=alpha, report=report, returncode=ret, stdout=cap["stdout"],
@@ -1621,7 +1616,7 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
         The JSON, as a dict.
 
     Raises:
-        HostDemoError: the plug-in isn't found, or its description failed.
+        RenderError: the plug-in isn't found, or its description failed.
     """
     dirs = tuple(plugin_dirs(bundle_paths))
     cmd = ["ofxhost.inprocess", "-p", plugin_id] + (["-c", context] if context else []) + ["--describe"] + \
@@ -1645,6 +1640,6 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
         except OpenGLRendererError as e:
             stdio.write(2, f"Error: --gpu-renderer={e}\n")
     if d is None or not d.get("ok"):
-        raise HostDemoError("hostDemo --describe (in-process) failed with exit status 1", returncode=1,
+        raise RenderError("the describe failed with exit status 1", returncode=1,
                             stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
     return d

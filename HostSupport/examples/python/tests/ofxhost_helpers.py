@@ -2,9 +2,9 @@
 are in conftest.py).
 
 conftest.py puts this directory on sys.path, so the test modules import it as ofxhost_helpers. It has the
-JSON comparisons, the test images, the comparison of the two ofxhost
-backends, the batch helpers of python -m ofxhost.hostdemo --batch, and the ctypes prototypes of the suite
-functions that the tests call as a plug-in does.
+JSON comparisons, the test images, the comparison of a render in this process with the same render isolated, the
+batch helpers of python -m ofxhost.hostdemo --batch, and the ctypes prototypes of the suite functions that the tests
+call as a plug-in does.
 """
 
 import ctypes
@@ -52,6 +52,15 @@ def strict_json(text):
     return json.loads(text, parse_constant=refuse)
 
 
+def host_descriptor() -> dict:
+    """The lists of hostDemo's host descriptor that ofxhost's host must give too, from the one file that the hostDemo
+    suite checks hostDemo's source against (HostSupport/examples/tests/host_descriptor.json): {property: the
+    values} (#449)."""
+    from ofxhost import constants as k
+    doc = json.loads((PYDIR.parent / "tests" / "host_descriptor.json").read_text())
+    return {getattr(k, p): tuple(getattr(k, v) for v in values) for p, values in doc.items() if p != "comment"}
+
+
 # --- images -----------------------------------------------------------------------------------------
 
 def random_rgba(h=24, w=32, seed=0):
@@ -70,14 +79,13 @@ def hostdemo_ramp(h=6, w=8):
     return np.broadcast_to(((np.arange(w) + 0.5) / 720.)[None, :], (h, w))
 
 
-# --- the two backends -------------------------------------------------------------------------------
+# --- in this process and isolated ---------------------------------------------------------------------
 
 def _normalized_report(report):
-    """What differs by design: the host name, the input specs (temporary PFM files or arrays), the
-    output files (none in-process), the plug-in's file path (symbolic links); the means (summation
-    order) are compared approximately."""
+    """What differs by design: the input specs (arrays, or the isolated run's temporary PFM files), the output files
+    (none in this process), the plug-in's file path (symbolic links); the means (summation order) are compared
+    approximately."""
     r = dict(report)
-    r["host"] = dict(r["host"], name=None)
     r["plugin"] = dict(r["plugin"])
     if r["plugin"].get("filePath"):
         r["plugin"]["filePath"] = os.path.realpath(r["plugin"]["filePath"])
@@ -96,12 +104,12 @@ def _means(report):
     return [x["output"]["mean"] for x in report["renders"] if x.get("output")]
 
 
-def compare_backends(plugins, *args, pixels=True, **kw):
-    """Render with both backends (ofxhost.render's arguments); check that the results agree: the exit status,
-    the report (normalized), the means, the outputs, their pixels, bounds and premultiplication. Returns the two
-    RenderResults (subprocess, inprocess)."""
-    s = ofxhost.render(plugins, *args, backend="subprocess", **kw)
-    i = ofxhost.render(plugins, *args, backend="inprocess", **kw)
+def compare_isolated(plugins, *args, pixels=True, **kw):
+    """Render in this process and isolated (ofxhost.render's arguments, then isolate=True); check that the results
+    agree: the exit status, the report (normalized), the means, the outputs, their pixels, bounds and
+    premultiplication. Returns the two RenderResults (isolated, in this process)."""
+    s = ofxhost.render(plugins, *args, isolate=True, **kw)
+    i = ofxhost.render(plugins, *args, **kw)
     assert s.returncode == i.returncode
     same_json(_normalized_report(s.report), _normalized_report(i.report))
     for ms, mi in zip(_means(s.report), _means(i.report)):

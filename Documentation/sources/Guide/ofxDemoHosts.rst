@@ -200,8 +200,8 @@ parameters have no :c:macro:`kOfxParamPropDefaultCoordinateSystem` (OFX
 :c:macro:`kOfxImageEffectInstancePropSequentialRender`, which other hosts
 lack on the descriptor. One view is rendered. It uses its own plug-in
 cache file, ``hostDemoPluginCache-ofx11.xml``, and the report's
-``host.profile`` is ``"ofx11"``. The Python host's in-process backend has
-no such profile.
+``host.profile`` is ``"ofx11"``. The Python host (``ofxhost``) has no such
+profile.
 
 The Host's Components: ``--components``
 ---------------------------------------
@@ -458,12 +458,12 @@ Rendering from Tests: ``ofxhost.render()``
 ``ofxhost.render()`` renders a plug-in on NumPy arrays or test patterns,
 with parameter values and keys, and returns the output images and the
 hostDemo report. ``ofxhost.describe()`` returns the ``--describe`` JSON.
-They have two backends, with the same results: ``"subprocess"`` (the
-default) runs hostDemo in a new process for each call, so that a crashing
-plug-in doesn't stop the tests; ``"inprocess"`` runs a port of hostDemo
-on ``ofxh`` (``ofxhost.inprocess``), without files, and adds what hostDemo
-can't do, such as RGB and Alpha inputs. The README's first section
-documents them and their arguments. For example, with the CMake build
+They run a port of hostDemo on ``ofxh`` (``ofxhost.inprocess``), without
+files, which adds what hostDemo can't do, such as RGB and Alpha inputs; they
+don't run hostDemo. With ``isolate=True``, a call runs in a worker process of
+ofxhost's own, so that a crashing or hanging plug-in (with ``timeout=``)
+raises ``ofxhost.RenderError`` instead of stopping the tests. The README's
+first section documents them and their arguments. For example, with the CMake build
 above, which puts the sample plug-ins in ``build/Plugins``:
 
 .. code-block:: python
@@ -474,7 +474,7 @@ above, which puts the sample plug-ins in ``build/Plugins``:
                       inputs={"Source": src}, depth="float")
    assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
 
-``ofxhost.testing`` has pytest fixtures that run a test on each backend.
+``ofxhost.testing`` has pytest helpers (``assert_close()``, ``require_ofxh()``).
 ``Support/Plugins/tests`` tests the sample plug-ins this way, and is a
 template for the plug-in repositories' tests.
 
@@ -528,9 +528,12 @@ registers them): the C++ check programs (``cpp-*``: the Support self-tests,
 ``suiteHandleChecks`` and the GPU components' checks), the hostDemo checks
 (``script-hostdemo-checks``), and the pytest suites, one test per directory
 and per GPU selection: ``py-ofxh-*`` for the ``ofxh`` bindings
-(``HostSupport/python/tests``), ``py-ofxhost-*`` for both hosts
-(``HostSupport/examples/python/tests``), ``py-plugins-*`` for the sample
-plug-ins (``Support/Plugins/tests``). pytest runs with the Python of the
+(``HostSupport/python/tests``), ``py-ofxhost-*`` for the Python host
+(``HostSupport/examples/python/tests``), ``py-hostdemo-*`` for hostDemo
+against ``python -m ofxhost.hostdemo`` (``HostSupport/examples/tests``, which
+runs both as subprocesses and learns what hostDemo was built with from its
+own output), ``py-plugins-*`` for the sample plug-ins
+(``Support/Plugins/tests``). pytest runs with the Python of the
 build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
 ``OFX_PYTHON_BINDINGS`` can test an installed ``ofxh`` module (``pip install
 ./HostSupport/python``) instead: ``-DOFX_TEST_OFXH_PYTHON=<the absolute
@@ -566,10 +569,10 @@ paths of the build tree:
 .. code-block:: sh
 
    OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python \
-   OFXHOST_HOSTDEMO=build/HostSupport/examples/hostDemo \
-       python3 -m pytest -q -rs HostSupport/examples/python/tests/functional/test_cli.py
+   OFX_TEST_HOSTDEMO=build/HostSupport/examples/hostDemo \
+       python3 -m pytest -q -rs HostSupport/examples/tests/functional/test_hostdemo_cli.py
 
-Each of the three test directories has a ``functional/`` subdirectory,
+Each of the four test directories has a ``functional/`` subdirectory,
 for the contracts (the OFX specification, the APIs, hostDemo's command
 line and report), and a ``regression/`` one, for the past bugs, each
 test naming its issue or pull request; the shared fixtures and helpers
