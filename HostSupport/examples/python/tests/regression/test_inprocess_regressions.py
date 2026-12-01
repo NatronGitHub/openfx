@@ -279,14 +279,25 @@ def test_gpu_extra_args(both, gpu):
 def test_gpu_extra_args_usage_errors(both, extra_args):
     """The GPU options of extra_args that hostDemo refuses (--gpu-renderer without --gpu=opengl, or not
     BACKEND:ID; an OFX 1.5 GPU API with --ofx14) give its message and status 1 on both backends, before any
-    render (week review #395)."""
-    lines = []
+    render (week review #395).
+
+    Where hostDemo and ofxh were built without OFX_HOSTSUPPORT_OPENGL (the pip-install weekly job), hostDemo
+    refuses --gpu=opengl before it reads --gpu-renderer, and the in-process backend checks the options before
+    the build: renderer-malformed then gives each backend's own first error, which the test checks instead
+    of comparing them (#444)."""
+    lines = {}
     for backend in ofxhost.BACKENDS:
         with pytest.raises(ofxhost.HostDemoError) as e:
             ofxhost.render(both, GPUGAIN, frames=[0], extra_args=extra_args, backend=backend)
         assert e.value.returncode == 1, (backend, e.value.stderr)
-        lines.append([x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1])
-    assert lines[0] == lines[1] and lines[0], lines
+        lines[backend] = [x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1]
+    if "--gpu=opengl" in extra_args and not inprocess.ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
+        assert lines == {
+            "subprocess": ["Error: --gpu=opengl: hostDemo was built without OFX_HOSTSUPPORT_OPENGL"],
+            "inprocess": ["Error: --gpu-renderer: 'nocolon': expected BACKEND:ID (see --gpu-renderers)"],
+        }, lines
+        return
+    assert lines["subprocess"] == lines["inprocess"] and lines["subprocess"], lines
 
 
 @pytest.mark.parametrize("prop, value", [("OfxImageEffectPropCPURenderSupported", "false"),
