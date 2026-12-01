@@ -88,7 +88,7 @@ jobs:
       - name: Python lint (ruff, with the rules of HostSupport/python/pyproject.toml)
         run: |
           ruff check --config HostSupport/python/pyproject.toml \
-            HostSupport/examples/python HostSupport/python Support/Plugins/tests \
+            HostSupport/examples/python HostSupport/examples/tests HostSupport/python Support/Plugins/tests \
             scripts/check-props.py scripts/ofx_fork_props.py scripts/audit-propsets.py scripts/gen-ofxhost-py.py
       - name: Property metadata (@propdef)
         run: python scripts/check-props.py
@@ -211,8 +211,8 @@ jobs:
           # backends (two views per frame with Nuke or Vegas), so that the code for the extensions
           # compiles and runs; and the glx label, on an X server of their own (xvfb-run; Mesa
           # llvmpipe): openglRenderChecks, ofxh's renderers of OFXH_OPENGL_BACKENDS (test_opengl.py),
-          # and hostDemo's --gpu tests (test_hostdemo_cli.py -k gpu: --gpu-renderers lists GLX after
-          # EGL there)
+          # and hostDemo's --gpu tests (HostSupport/examples/tests/functional/test_hostdemo_cli.py -k gpu:
+          # --gpu-renderers lists GLX after EGL there)
           set -eo pipefail
           .github/scripts/cmake-build-test.sh
           # (glx in a ctest run of its own: the GLX tests are registered only if configure found

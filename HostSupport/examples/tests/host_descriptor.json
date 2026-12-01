@@ -1,0 +1,7 @@
+{
+  "comment": "The lists of hostDemo's host descriptor (HostSupport/examples/hostDemoHostDescriptor.cpp), as OFX constant names, in index order: the one copy that functional/test_hostdemo_host_descriptor.py checks hostDemo's source against, and that ofxhost's host (HostSupport/examples/python/tests) and ofxh's host (HostSupport/python/tests, which adds half to the depths) are checked against (openfx-misc#222, #213, #449).",
+  "kOfxImageEffectPropSupportedPixelDepths": ["kOfxBitDepthByte", "kOfxBitDepthShort", "kOfxBitDepthFloat"],
+  "kOfxImageEffectPropSupportedComponents": ["kOfxImageComponentRGBA", "kOfxImageComponentAlpha"],
+  "kOfxImageEffectPropSupportedContexts": ["kOfxImageEffectContextGenerator", "kOfxImageEffectContextFilter",
+                                           "kOfxImageEffectContextGeneral", "kOfxImageEffectContextTransition"]
+}

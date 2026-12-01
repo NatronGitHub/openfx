@@ -1,7 +1,7 @@
 """The in-process backend and the sample host beyond hostDemo (#212): per-input components, the output files
-and report of extra_args (--format, -o, --report), and the bounded planning of the sample host. (The worker
-threads that fetch the output image first, the renders from several threads, an Alpha input of Invert and the
-non-finite statistics are in regression/test_inprocess_regressions.py.)"""
+and report of extra_args (--format, -o, --report), the bounded planning of the sample host, and ofxhost's own
+--gpu-no-software in extra_args. (The worker threads that fetch the output image first, the renders from several
+threads, an Alpha input of Invert and the non-finite statistics are in regression/test_inprocess_regressions.py.)"""
 
 import json
 
@@ -228,3 +228,40 @@ def test_plan_union(monkeypatch):
         graphhost._plan(None, Ns(), 0., w, seen)
     assert calls == [(0, 0, 10, 10), (0, 0, 20, 12)]
     assert seen == {("n", 0.): (0, 0, 20, 12)}
+
+
+# --- --gpu-no-software in extra_args (ofxhost's own option: hostDemo has none) -------------------------------------
+
+@pytest.mark.parametrize("api", ["opengl", pytest.param("opencl", marks=pytest.mark.opencl)])
+def test_gpu_no_software_extra_args(sample_plugins, api):
+    """render(extra_args=["--gpu=opengl" or "--gpu=opencl", "--gpu-no-software"]) refuses the software renderers and
+    the OpenCL devices that aren't GPUs: without a hardware one (CI's llvmpipe and PoCL) GPUGain renders on the CPU
+    ("openGL"/"openCL" false in the report), with one on it; either way the pixels are the CPU render's. (#409; the
+    command line, against hostDemo's CPU render: HostSupport/examples/tests/functional/test_hostdemo_cli.py::
+    test_gpu_no_software.)"""
+    import ofxh
+    from ofxhost.testing import _skip_or_fail
+    if api == "opengl":
+        if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
+            _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENGL", "OFXH_REQUIRE_OPENGL")
+        renderers = ofxh.opengl_renderers()
+        if not renderers:
+            _skip_or_fail("no OpenGL renderer")
+        hardware = any(not r["software"] for r in renderers)
+        flag = "openGL"
+    else:
+        if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENCL"):
+            _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENCL")
+        devices = ofxh.opencl_devices()
+        flags = ofxhost.describe(sample_plugins, GPUGAIN, extra_args=["--gpu=opencl"], backend="inprocess")[
+            "contexts"]["OfxImageEffectContextFilter"]["flags"]
+        if not devices or flags.get("openCLRenderSupported") != "true":
+            _skip_or_fail("no OpenCL device, or GPUGain was built without OpenCL (OFX_SUPPORTS_OPENCLRENDER)")
+        hardware = any(d["gpu"] for d in devices)
+        flag = "openCL"
+    kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, depth="float", frames=[0], window=(0, 0, 64, 48),
+              backend="inprocess")
+    r = ofxhost.render(sample_plugins, GPUGAIN, extra_args=[f"--gpu={api}", "--gpu-no-software"], **kw)
+    assert {(x["render"][flag], x["render"]["cpuRetry"], x["render"]["ok"]) for x in r.report["renders"]} == \
+        {(hardware, False, True)}
+    np.testing.assert_array_equal(r.output, ofxhost.render(sample_plugins, GPUGAIN, **kw).output)

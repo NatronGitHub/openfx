@@ -1,5 +1,6 @@
 """kOfxImageEffectPropSupportsMultiResolution: hostDemo and ofxh report 1 (images of any size and offset). A plug-in
-that declares 0 (GPUGain), or every plug-in in a host that reports 0 (hostDemo --ofx11, a Python host that sets 0),
+that declares 0 (GPUGain), or every plug-in in a host that reports 0 (a Python host that sets 0; hostDemo --ofx11:
+HostSupport/examples/tests/functional/test_ofx11.py),
 gets every image in one frame, the project extent rooted at the origin: the output's RoD and every input's RoD and
 image are that frame, each input cropped where it extends beyond it and padded with black and transparent pixels
 where it falls short (ofxProcessingArch.rst: "pad images with an appropriate amount of black/transparent pixels to
@@ -108,15 +109,9 @@ def _check_invert_padded(r, key):
     np.testing.assert_allclose(out[inside].reshape(16, 24, 4)[..., :3], 1. - _bottom_up(SRC)[..., :3], atol=1e-6)
 
 
-# a host that reports 0 on each backend: hostDemo --ofx11 (subprocess), a Python host (in-process)
-HOSTS_REPORTING_0 = pytest.mark.parametrize("backend", selected_backends(), indirect=True,
-                                            ids={"subprocess": "hostdemo-ofx11", "inprocess": "python-host"}.get)
 # the in-process backend only (a Python host that reports 0, or the images as the plug-in fetches them, ctypes):
-# the subprocess backend can never run these tests, so it isn't collected (as Support/Plugins/tests/test_ofx11.py)
+# the subprocess backend can never run these tests, so it isn't collected
 IN_PROCESS_ONLY = pytest.mark.parametrize("backend", [b for b in selected_backends() if b == "inprocess"],
-                                          indirect=True)
-# hostDemo only (--ofx11: ofxh has no OFX 1.1 host profile), likewise
-SUBPROCESS_ONLY = pytest.mark.parametrize("backend", [b for b in selected_backends() if b == "subprocess"],
                                           indirect=True)
 
 
@@ -207,27 +202,18 @@ def test_image_as_it_is(backend, sample_plugins, monkeypatch):
     np.testing.assert_array_equal(s["pixels"], _bottom_up(SRC))
 
 
-@HOSTS_REPORTING_0
+@IN_PROCESS_ONLY
 def test_host_reporting_0_pads_every_plugin(backend, sample_plugins, monkeypatch):
-    """A host that reports 0, hostDemo --ofx11 or a Python host (the in-process backend's, made to report 0):
-    Invert gets the frame, padded; a tile in the padding matches the full render (#359)."""
-    if backend == "inprocess":
-        _python_host_reports_0(monkeypatch)
-        kw = {}
-    else:
-        kw = dict(extra_args=["--ofx11"])
-    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": ofxhost.Image(SRC, AT)}, depth="float", frames=[0],
-                       **kw)
-    if backend == "inprocess":
-        import ofxh
-        assert ofxh.host().props[k.kOfxImageEffectPropSupportsMultiResolution] == (0,)
-        keys = views().keys(0)
-    else:
-        assert r.report["host"]["profile"] == "ofx11"
-        keys = [0]  # (one view: the views are an extension)
+    """A Python host that reports 0 (the in-process backend's, made to report 0): Invert gets the frame, padded; a
+    tile in the padding matches the full render (#359). (hostDemo --ofx11, which reports 0 too:
+    HostSupport/examples/tests/functional/test_ofx11.py::test_host_reporting_0_pads_every_plugin.)"""
+    _python_host_reports_0(monkeypatch)
+    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": ofxhost.Image(SRC, AT)}, depth="float", frames=[0])
+    import ofxh
+    assert ofxh.host().props[k.kOfxImageEffectPropSupportsMultiResolution] == (0,)
     w = ofxhost.render(sample_plugins, INVERT, inputs={"Source": ofxhost.Image(SRC, AT)}, depth="float", frames=[0],
-                       window=(0, 0, 50, 30), **kw)
-    for key in keys:
+                       window=(0, 0, 50, 30))
+    for key in views().keys(0):
         _check_invert_padded(r, key)
         assert w.images[key].bounds == (0, 0, 50, 30)
         np.testing.assert_array_equal(_bottom_up(w.outputs[key]), _bottom_up(r.outputs[key])[0:30, 0:50])
@@ -235,18 +221,6 @@ def test_host_reporting_0_pads_every_plugin(backend, sample_plugins, monkeypatch
 
 MASK = np.random.default_rng(7).random((30, 10, 4), dtype=np.float32)
 TWO_INPUTS = {"Source": ofxhost.Image(SRC, AT), "Mask": ofxhost.Image(MASK, (300, 7, 310, 37))}  # sizes, offsets differ
-
-
-@SUBPROCESS_ONLY
-def test_ofx11_two_inputs_get_the_frame(backend, sample_plugins):
-    """Basic (general context) in hostDemo --ofx11 (reports 0): Source and Mask, of different sizes and offsets, both
-    get the frame as their RoI (no tiles), and so do the output's RoD and image (#359)."""
-    r = ofxhost.render(sample_plugins, BASIC, "general", depth="float", frames=[0], extra_args=["--ofx11"],
-                       inputs=TWO_INPUTS)
-    x = r.report["renders"][0]
-    assert x["regionOfDefinition"]["rod"] == list(FRAME)
-    assert x["regionsOfInterest"]["clips"] == {"Source": list(FRAME), "Mask": list(FRAME)}
-    assert r.images[0].bounds == FRAME_PX
 
 
 @IN_PROCESS_ONLY
