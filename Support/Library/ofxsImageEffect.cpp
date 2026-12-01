@@ -200,9 +200,10 @@ namespace OFX {
 
   /** @brief the global host description */
   // External linkage: SupportExt (ofxsThreadSuite.cpp) declares gHostDescription, and
-  // Support/tests/functional/DrawContextOpenGLTest.cpp gHostDescriptionHasInit. Written only by the first
-  // load action of a plug-in of the binary (the loads of the other plug-ins don't write them) and
-  // reset by the last unload action, so reading them from other actions needs no lock.
+  // Support/tests/functional/DrawContextOpenGLTest.cpp and SupportLibraryTest.cpp
+  // gHostDescriptionHasInit. Written only by the first load action of a plug-in of the binary (the
+  // loads of the other plug-ins don't write them) and reset by the last unload action, so reading
+  // them from other actions needs no lock.
   ImageEffectHostDescription gHostDescription;
   bool gHostDescriptionHasInit = false;
 
@@ -5137,6 +5138,12 @@ namespace OFX {
       EndSequenceRenderArguments args;
       // Metal textures: as in the Render inArgs
       args.isEnabledMetalTextureRender = inArgs.propGetInt(kOfxImageEffectPropMetalTextureEnabled, false) != 0;
+
+      // as in beginSequenceRenderAction, but not thrown if absent: Support didn't read them before
+      // (#443), so a host that omits them worked
+      args.frameRange.min = args.frameRange.max = 0.;
+      inArgs.propGetDoubleN(kOfxImageEffectPropFrameRange, &args.frameRange.min, 2, false);
+      args.frameStep = inArgs.propGetDouble(kOfxImageEffectPropFrameStep, 0, false);
 
       args.isEnabledOpenCLRender = inArgs.propGetInt(kOfxImageEffectPropOpenCLEnabled, false) != 0;
       args.isEnabledCudaRender   = inArgs.propGetInt(kOfxImageEffectPropCudaEnabled, false) != 0;
