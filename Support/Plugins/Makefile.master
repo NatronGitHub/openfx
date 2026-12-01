@@ -249,8 +249,17 @@ uninstall:
   # bare name (`make CXXSTD=c++20`, as openfx-arena and openfx-gmic pass it) or as the whole flag
   # (`make CXXSTD=-std=c++20`, `--std=c++20`, or MSVC's `/std:c++20`); a bare name is turned into
   # the flag here, so that a consumer's Makefile that reads $(CXXSTD) back (openfx-gmic's does)
-  # gets the flag in every case.
-  CXXSTD ?= $(if $(findstring -std=,$(CXX) $(CXXFLAGS)),,c++17)
+  # gets the flag in every case, or an empty CXXSTD if a -std option comes from elsewhere. A -std
+  # option wins over a CXXSTD from the environment (openfx-arena's CI sets both), but not over one
+  # given on the command line: if both are on the command line, both flags stay and CXXSTD's,
+  # which comes last, wins. Support/Library/Makefile and the two HostSupport Makefiles use the
+  # same rule.
+  ifneq ($(findstring -std=,$(CXX) $(CXXFLAGS)),)
+    ifneq ($(origin CXXSTD),command line)
+      override CXXSTD :=
+    endif
+  endif
+  CXXSTD ?= c++17
   override CXXSTD := $(if $(filter -std=% --std=% /std:%,$(CXXSTD)),$(strip $(CXXSTD)),$(if $(strip $(CXXSTD)),-std=$(strip $(CXXSTD))))
   CXXFLAGS += $(CXXSTD)
 

@@ -31,8 +31,22 @@ else
   OPTIMISE ?= -O2 -Wall
 endif
 
+# C++17, which Support and HostSupport require (Apple clang defaults to C++14), unless
+# CXX or OPTIMISE already has a -std option. CXXSTD chooses the standard, as a bare name
+# (`make CXXSTD=c++20`) or as the whole flag (`make CXXSTD=-std=c++20`, `--std=c++20`, or MSVC's
+# `/std:c++20`). A -std option wins over a CXXSTD from the environment (openfx-arena's CI sets
+# both), but not over one given on the command line: if both are on the command line, both flags
+# stay and CXXSTD's, which comes last, wins. The same rule as ../../Support/Plugins/Makefile.master.
+ifneq ($(findstring -std=,$(CXX) $(OPTIMISE)),)
+  ifneq ($(origin CXXSTD),command line)
+    override CXXSTD :=
+  endif
+endif
+CXXSTD ?= c++17
+override CXXSTD := $(if $(filter -std=% --std=% /std:%,$(CXXSTD)),$(strip $(CXXSTD)),$(if $(strip $(CXXSTD)),-std=$(strip $(CXXSTD))))
+
 INCFLAGS = -I../include -I../../include $(EXPAT_CFLAGS)
-CXXFLAGS = $(INCFLAGS) $(OPTIMISE)
+CXXFLAGS = $(INCFLAGS) $(OPTIMISE) $(CXXSTD)
 
 HOST_DEMO_FILES = $(DST_DIR)/hostDemo.o \
 	$(DST_DIR)/hostDemoClipInstance.o     \
