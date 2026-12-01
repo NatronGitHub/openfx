@@ -1,0 +1,206 @@
+"""The renders and errors of ofxhost.render()'s contract give the same results in hostDemo and in python -m
+ofxhost.hostdemo: the same files, report, messages and exit status. This checks the HostSupport bindings, on which
+the Python host runs, against hostDemo (#207). (Moved from HostSupport/examples/python/tests/functional/
+test_backends.py, #449, where each case compared ofxhost.render() on hostDemo and in-process: the arrays are now PFM
+files, and each case id names the test it was. ofxhost.render() and its isolated run, which runs the command line of
+these cases in a worker, are compared there.)"""
+
+import os
+
+import numpy as np
+import pytest
+
+from hostdemo_helpers import (BASIC, CHOICES, DOT, GPUGAIN, INVERT, NOISE, Q, RETIMER, TESTER, both, compare, errors,
+                              pfm_input, random_rgba, same_json, strict_json)
+
+_Y, _X = np.mgrid[0:16, 0:24]
+MASK = ((_X // 4 + _Y // 4) % 2).astype(np.float32)  # a checker, grey (a Pf file)
+
+
+def _args(plugin, *more, context="filter", depth="float"):
+    """A render's command line, as ofxhost.render() builds it: PFM outputs out.*, the report r.json."""
+    return [*Q, "--format", "pfm", "-o", "out", "--report", "r.json", "-p", plugin, "-c", context, "-d", depth, *more]
+
+
+def _input(clip, a, suffix=""):
+    """(the -i argument, the files) of an array input (hostdemo_helpers.pfm_input())."""
+    files, spec = pfm_input(clip, a, suffix)
+    return ["-i", f"{clip}={spec}"], files
+
+
+def _case(id_, plugin, *more, inputs=(), **kw):
+    """A pytest case: the arguments and the files; inputs: (clip, array[, suffix]) written as PFM files."""
+    args, files = [], []
+    for clip, a, *suffix in inputs:
+        i, f = _input(clip, a, *suffix)
+        args += i
+        files += f
+    return pytest.param(_args(plugin, *args, *more, **kw), files, id=id_)
+
+
+RGBA = random_rgba()
+IMAGE = random_rgba(10, 12)
+C_A = random_rgba(8, 9, seed=3)
+RENDERS = [
+    # test_invert: a random RGBA array at each depth
+    *[_case(f"invert-{d}", INVERT, inputs=[("Source", RGBA)], depth=d) for d in ("byte", "short", "float")],
+    # test_default_pattern: the default input (a grey level, the time and view drawn), at several times
+    _case("default-pattern", INVERT, "--frames", "0,0.5,1,12.3", depth="byte"),
+    # test_patterns: the input patterns
+    *[_case(f"pattern-{spec}", INVERT, "-i", f"Source={spec}", "--frames", "0")
+      for spec in ("ramp", "checker:8", "solid:0.25,0.5,1.5,-1", "rod:10,20,300,200")],
+    # test_scale_and_window: a render scale (two values, or one) and a render window
+    _case("scale-window-default", INVERT, "-i", "Source=default", "--frames", "1", "--scale", "0.5,0.25",
+          "--window", "10,5,200,100"),
+    _case("scale-window-ramp", INVERT, "-i", "Source=ramp", "--frames", "0", "--scale", "0.5,0.25",
+          "--window", "10,5,200,100"),
+    _case("scale-one-value", INVERT, "-i", "Source=ramp", "--frames", "0", "--scale", "0.5"),
+    # test_image_inputs: an array at a position with a premultiplication, grey and RGB arrays, and PFM files with
+    # an alpha file, a position and #unpremult
+    _case("image-at-premult", INVERT, "--frames", "0", "--window", "90,40,120,70",
+          inputs=[("Source", IMAGE, "@100,50#premult")]),
+    _case("image-grey", INVERT, "--frames", "0", inputs=[("Source", RGBA[..., 0])]),
+    _case("image-rgb-scale", INVERT, "--frames", "0", "--scale", "0.5", inputs=[("Source", RGBA[..., :3])]),
+    _case("image-alpha-file-unpremult", INVERT, "--frames", "0", inputs=[("Source", C_A, "@-3,4#unpremult")]),
+    _case("image-pf-short", INVERT, "--frames", "0", inputs=[("Source", C_A[..., 3])], depth="short"),
+    # test_components: per-input components (Alpha inputs: Invert renders an Alpha output, HostSupport's default)
+    *[_case(f"components-{name}", plugin, "--frames", "0", "--window", "0,0,40,30", *more, inputs=inputs)
+      for name, plugin, more, inputs in (
+          ("invert-ramp-rgb", INVERT, ["-i", "Source=ramp#rgb"], ()),
+          ("gpugain-ramp-rgb", GPUGAIN, ["-i", "Source=ramp#rgb"], ()),
+          ("invert-file-premult-rgb", INVERT, [], [("Source", C_A[..., :3], "#premult#rgb")]),
+          ("gpugain-array-rgb", GPUGAIN, [], [("Source", RGBA[..., :3], "#rgb")]),
+          ("invert-ramp-alpha", INVERT, ["-i", "Source=ramp#alpha"], ()),
+          ("invert-default-alpha", INVERT, ["-i", "Source=default#alpha"], ()))],
+    # test_no_normalised_defaults
+    _case("no-normalised-defaults", TESTER, "--frames", "0", "--query", "--no-normalised-defaults"),
+    # test_params_mask_keys: keys, a checker mask, scaleComponents off; a disconnected Mask
+    _case("params-mask-keys", BASIC, "--frames", "0,5,10", "-s", "scale@0.0=1.0", "-s", "scale@10.0=2.0", "-s",
+          "scaleComponents=0", "-s", "scaleR=3", inputs=[("Source", random_rgba(16, 24)), ("Mask", MASK)],
+          context="general"),
+    _case("params-mask-none", BASIC, "-i", "Mask=none", "-s", "scale=0.25", inputs=[("Source", random_rgba(16, 24))],
+          context="general"),
+    # test_generator: no input (the output gets the -d depth), an infinite RoD
+    _case("generator-byte", NOISE, "-i", "Source=none", "--frames", "0,1", context="general", depth="byte"),
+    _case("generator-float-query", NOISE, "-i", "Source=none", "--frames", "0", "--query", context="general"),
+    # test_temporal: Retimer's frames needed (filter) and time domain (general)
+    _case("temporal-filter", RETIMER, "-i", "Source=default", "--frames", "0,1,3", "-s", "Speed=0.5"),
+    _case("temporal-general", RETIMER, "-i", "Source=default", "--frames", "0", "-s", "Duration=2",
+          context="general"),
+    # test_rod_and_choices: the dot example's RoD (not its input's); Choice and StrChoice params by label or enum
+    _case("rod", DOT, "--frames", "0", "-s", "radius=10.0", "-s", "position=100.0,50.0",
+          inputs=[("Source", np.zeros((48, 64, 3), np.float32))], context="general"),
+    _case("choices", CHOICES, "--frames", "0", "-s", "red_choice=red: lots", "-s", "blue_choice=blue_0.5",
+          inputs=[("Source", RGBA)]),
+    # test_ofx14: the OFX 1.4 host profile
+    _case("ofx14", CHOICES, "--frames", "0", "--ofx14", "-s", "red_choice=2", inputs=[("Source", RGBA)]),
+]
+
+
+@pytest.mark.parametrize("args, files", RENDERS)
+def test_same_render(tmp_path, hosts, args, files):
+    """Each case renders in both hosts with exit status 0, the same files byte for byte, the same report (but the
+    host name) and stdout (#207; the case ids say what each covers: the inputs and patterns, scales and windows,
+    components (#330), parameters and keys, generators, temporal effects, RoDs, choices, the OFX 1.4 profile)."""
+    s, _, _, _ = compare(tmp_path, hosts, args, files)
+    assert s.returncode == 0, s.stderr
+
+
+def test_ofx14_describe(tmp_path, hosts):
+    """With --ofx14, neither host describes ChoiceParams' StrChoice param (OFX 1.5), and both give the same describe
+    JSON (#207)."""
+    descs = []
+    for p, d in both(tmp_path, hosts, [*Q, "--ofx14", "-p", CHOICES, "--describe", "d.json"]):
+        assert p.returncode == 0, p.stderr
+        descs.append(strict_json((d / "d.json").read_text()))
+    for desc in descs:
+        assert "blue_choice" not in [x["name"] for x in desc["contexts"]["OfxImageEffectContextFilter"]["params"]]
+    same_json(*[dict(x, plugin=dict(x["plugin"], filePath=os.path.realpath(x["plugin"]["filePath"]))) for x in descs])
+
+
+def _messages(d):
+    return [m["text"] for m in strict_json((d / "r.json").read_text())["messages"]]
+
+
+def test_buttons_and_messages(tmp_path, hosts):
+    """A push button (-s name) runs Tester's keysTest in both: the same messages, "Keys test passed" (#207)."""
+    s, _, sd, idir = compare(tmp_path, hosts, _args(TESTER, "-s", "keysTest", "--frames", "0", "--query"))
+    assert s.returncode == 0, s.stderr
+    assert _messages(sd) == _messages(idir) == ["Keys test passed"]
+
+
+def test_progress(tmp_path, hosts):
+    """The progress records (the report comparison checks each field): Tester calls progressStart, progressUpdate
+    and progressEnd in each render; the same records in both (#207, after #206)."""
+    i, files = _input("Source", random_rgba(8, 8))
+    s, _, sd, _ = compare(tmp_path, hosts, _args(TESTER, *i, "--frames", "0,1,2"), files)
+    r = strict_json((sd / "r.json").read_text())
+    assert s.returncode == 0 and len(r["progress"]) == len(r["renders"]) >= 2, s.stderr
+
+
+@pytest.mark.parametrize("plugin", [BASIC, TESTER, CHOICES], ids=["basic", "tester", "choices"])
+def test_describe(tmp_path, hosts, plugin):
+    """--describe gives the same JSON in both for Basic, Tester and ChoiceParams (#207; the plug-in's file path
+    compared without symbolic links)."""
+    descs = []
+    for p, d in both(tmp_path, hosts, [*Q, "-p", plugin, "--describe", "d.json"]):
+        assert p.returncode == 0, p.stderr
+        x = strict_json((d / "d.json").read_text())
+        descs.append(dict(x, plugin=dict(x["plugin"], filePath=os.path.realpath(x["plugin"]["filePath"]))))
+    same_json(*descs)
+
+
+@pytest.mark.parametrize("plugin, more, message", [
+    (INVERT, ["-i", "Source=none"], "not optional"),
+    (BASIC, ["-i", "Source=none"], "not optional"),
+    (BASIC, ["-s", "nope=1"], 'no parameter named "nope"'),
+    (BASIC, ["-s", "scale=x"], 'invalid value "x"'),
+    (CHOICES, ["-s", "blue_choice@0.0=blue_0.5"], "doesn't animate"),
+    (BASIC, ["-i", "Nope=ramp"], 'no input clip named "Nope"'),
+], ids=["invert-source-none", "basic-source-none", "unknown-param", "bad-value", "choice-keys", "unknown-clip"])
+def test_errors(tmp_path, hosts, plugin, more, message):
+    """The same run failures in both: exit status 1, hostDemo's message, the same report so far (#118, #207)."""
+    s, i, _, _ = compare(tmp_path, hosts, _args(plugin, *more))
+    assert s.returncode == 1 and message in s.stderr and message in i.stderr, (s.stderr, i.stderr)
+
+
+def test_strchoice_value_outside_the_enums(tmp_path, hosts):
+    """A StrChoice value that isn't one of the parameter's enums (as a project saved with an enum the plug-in has
+    removed since) gives its default, with a warning that names the parameter, the value and the default, in both.
+    OFX 1.5, String-Valued Choice Parameters: "it is recommended that the host use the default value in that case"
+    (https://openfx.readthedocs.io/en/main/Reference/ofxParameter.html#string-valued-choice-parameters; #207,
+    #393)."""
+    i, files = _input("Source", RGBA)
+    s, py, sd, _ = compare(tmp_path, hosts, _args(CHOICES, *i, "--frames", "0", "-s", "blue_choice=blue_2"), files)
+    assert s.returncode == 0 and strict_json((sd / "r.json").read_text())["params"]["blue_choice"]["value"] == \
+        "blue_0.0", s.stderr
+    for p in (s, py):
+        assert 'Warning: parameter "blue_choice": "blue_2" is not one of its enums, using its default "blue_0.0"' \
+            in p.stderr
+
+
+def test_plugin_set_of_a_strchoice_value_outside_the_enums(tmp_path, hosts):
+    """A plug-in's own paramSetValue of a StrChoice value that isn't one of the parameter's enums (ChoiceParams'
+    blue_set_test button sets blue_choice to "blue_2") fails with kOfxStatErrValue and keeps the value, in both.
+    The spec defines no status for it (paramSetValue returns kOfxStatOK or kOfxStatErrBadHandle,
+    https://openfx.readthedocs.io/en/main/Reference/suites/ofxParametersSuiteReference.html); kOfxStatErrValue is "an
+    illegal value" (ofxCore.h), and only the host's own values (a project load, -s) fall back to the default
+    (test_strchoice_value_outside_the_enums, #393)."""
+    s, _, sd, _ = compare(tmp_path, hosts, _args(CHOICES, "-s", "blue_set_test", "--frames", "0", "--query"))
+    assert s.returncode == 0, s.stderr
+    assert _messages(sd) == ['blue_choice = "blue_2": kOfxStatErrValue; blue_choice is "blue_0.0"']
+    assert strict_json((sd / "r.json").read_text())["params"]["blue_choice"]["value"] == "blue_0.0"
+
+
+@pytest.mark.parametrize("more, context", [([], "paint"), (["-i", "Source=solid:1"], "filter"),
+                                           (["--frames", "0,0"], "filter"), (["--scale", "2"], "filter"),
+                                           (["--window", "5,5,5,6"], "filter"),
+                                           (["-i", "Source=file:/nonexistent.pfm"], "filter")],
+                         ids=["paint-context", "bad-pattern", "frame-twice", "scale-above-1", "empty-window",
+                              "missing-file"])
+def test_usage_errors(tmp_path, hosts, more, context):
+    """Command-line errors before the run, in both: exit status 1, the same first Error line, no report (#207)."""
+    (s, sd), (i, idir) = both(tmp_path, hosts, _args(BASIC, *more, context=context))
+    assert s.returncode == i.returncode == 1, (s.stderr, i.stderr)
+    assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
+    assert not (sd / "r.json").exists() and not (idir / "r.json").exists()

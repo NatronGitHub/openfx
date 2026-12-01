@@ -111,8 +111,9 @@ def test_cli_help(tmp_path):
 
 # --- runs (the ofxh module and the sample plug-ins) -----------------------------------------
 
-# command lines of the plug-in repositories' scripts (see test_hostdemo_cli.py::test_same_as_hostdemo), each
-# with its own outputs; and failures: a run error (with its report) and a usage error
+# command lines of the plug-in repositories' scripts (see
+# HostSupport/examples/tests/functional/test_hostdemo_cli.py::test_same_as_hostdemo), each with its own outputs;
+# and failures: a run error (with its report) and a usage error
 LINES = [
     [*Q, "-p", INVERT, "-c", "filter", "-d", "float", "--format", "pfm", "-o", "a", "--report", "a.json",
      "-i", "Source=ramp"],

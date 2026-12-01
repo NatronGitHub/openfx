@@ -608,12 +608,12 @@ same output files (`<prefix>.<t>[l|r].ppm`, or `.pfm` and `.alpha.pfm`) and the 
 and `--describe` JSON, prints the plug-ins' messages on stdout as hostDemo (`<type> <id> <text>`,
 also with `--quiet`), and has the same exit status (0, or 1 on failure). Like hostDemo, it runs in
 the current directory, one run per process (so a harness keeps its crash isolation, timeouts and
-parallel jobs; the batch mode below runs many in one Python), and unloads the plug-ins at the end, after writing the report. `tests/functional/test_hostdemo_cli.py`
-runs the consumers' command lines with both and compares the files byte for byte, the reports and
+parallel jobs; the batch mode below runs many in one Python), and unloads the plug-ins at the end, after writing the
+report. `HostSupport/examples/tests/functional/test_hostdemo_cli.py` runs the consumers' command lines with both and compares the files byte for byte, the reports and
 the error messages. The `ofxh` module is that of `PYTHONPATH`, else of the build tree that holds
 the `$OFX_PLUGIN_PATH` directories.
 
-What differs from hostDemo (the complete list; `tests/functional/test_hostdemo_cli.py` checks the rest):
+What differs from hostDemo (the complete list; `HostSupport/examples/tests/functional/test_hostdemo_cli.py` checks the rest):
 - the report's `host.name` is ofxh's (`net.sf.openfx.ofxh`);
 - the report's `plugin.filePath` is absolute (ofxh's plug-in paths are; hostDemo's is the path as
   found in `$OFX_PLUGIN_PATH`);

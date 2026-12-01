@@ -175,7 +175,7 @@ def test_default_output_depth_invalid(plugin_dir):
 def test_keep_loaded(plugin_dir):
     """ofxh.init(keep_loaded=True): Host::keepPluginsLoadedAfterScan() (hostDemo's
     OFX_HOSTDEMO_KEEP_LOADED=1); ofxh.keep_loaded() says which mode the host is in. (The actions it
-    sends are checked against hostDemo's in HostSupport/examples/python/tests/functional/test_hostdemo_cli.py.)
+    sends are checked against hostDemo's in HostSupport/examples/tests/functional/test_hostdemo_cli.py.)
     (#212)"""
     assert ofxh.keep_loaded() is None  # (not initialized)
     for keep in (True, False):
@@ -192,7 +192,7 @@ def test_normalised_defaults(plugin_dir):
     """ofxh.init(normalised_defaults=False), as hostDemo --no-normalised-defaults: the double param
     descriptors have no kOfxParamPropDefaultCoordinateSystem, so the Tester's widgetPos (normalised
     0.5, 0.5) has none. (The values it gives are checked against hostDemo's in
-    HostSupport/examples/python/tests/functional/test_hostdemo_cli.py.) (#330)"""
+    HostSupport/examples/tests/functional/test_hostdemo_cli.py.) (#330)"""
     tester = "net.sf.openfx.GenericTestPlugin"
     for normalised, system in ((True, k.kOfxParamCoordinatesNormalised), (False, "")):
         ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, normalised_defaults=normalised)

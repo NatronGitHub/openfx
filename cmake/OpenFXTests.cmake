@@ -5,7 +5,8 @@
 # OFXH_REQUIRE=1).
 #
 # Names: cpp-<check program>, script-<shell script>, py-<suite>-<directory or selection>, where the
-# suites are ofxh (HostSupport/python/tests), ofxhost (HostSupport/examples/python/tests) and plugins
+# suites are ofxh (HostSupport/python/tests), ofxhost (HostSupport/examples/python/tests), hostdemo
+# (HostSupport/examples/tests: hostDemo against python -m ofxhost.hostdemo) and plugins
 # (Support/Plugins/tests). Labels: the kind (cpp, script, python), the directory of the tests
 # (functional, regression; a program or a GPU selection with both has both, or none), and the GPU API
 # or OpenGL backend (opengl, opencl, metal, cuda; glx: under xvfb-run, Linux).
@@ -179,18 +180,24 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
     set(_ofxh_env ${_ofx_test_paths})
     set(_ofxhost_env ${_ofx_test_paths})
   endif()
-  set(_cli HostSupport/examples/python/tests/functional/test_hostdemo_cli.py)
+  # the hostDemo suite runs hostDemo and python -m ofxhost.hostdemo (this tree's ofxhost, with the
+  # ofxh module of PYTHONPATH) as subprocesses
+  set(_hostdemo_env ${_ofxhost_env} "OFX_TEST_HOSTDEMO=$<TARGET_FILE:hostDemo>")
+  set(_cli HostSupport/examples/tests/functional/test_hostdemo_cli.py)
   foreach(dir functional regression)
     _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
     # (each render test runs with hostDemo and in-process on the ofxh module)
     _ofx_pytest(py-ofxhost-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/python/tests/${dir})
+    _ofx_pytest(py-hostdemo-${dir} LABELS ${dir} ENVIRONMENT ${_hostdemo_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/${dir})
     _ofx_pytest(py-plugins-${dir} LABELS ${dir} ENVIRONMENT ${_ofxhost_env}
       ARGS -m "${_ofx_cpu_marker}" Support/Plugins/tests/${dir})
   endforeach()
   # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
-  # and hostDemo --gpu=<api> against the in-process backend (test_hostdemo_cli.py)
+  # ofxhost's (OpenCL only: test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m ofxhost.hostdemo
+  # (test_hostdemo_cli.py)
   set(_gpu_apis "")
   if(OFX_HOSTSUPPORT_OPENCL AND OFX_SUPPORTS_OPENCLRENDER)
     list(APPEND _gpu_apis opencl)
@@ -203,7 +210,11 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
   endif()
   foreach(api ${_gpu_apis})
     _ofx_pytest(py-ofxh-${api} LABELS ${api} ENVIRONMENT ${_ofxh_env} ARGS -m ${api} HostSupport/python/tests)
-    _ofx_pytest(py-ofxhost-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
+    if(api STREQUAL "opencl")  # (ofxhost's only GPU test: --gpu-no-software, test_beyond_hostdemo.py)
+      _ofx_pytest(py-ofxhost-${api} LABELS functional ${api} ENVIRONMENT ${_ofxhost_env}
+        ARGS -m ${api} HostSupport/examples/python/tests)
+    endif()
+    _ofx_pytest(py-hostdemo-cli-${api} LABELS functional ${api} ENVIRONMENT ${_hostdemo_env}
       ARGS -m ${api} ${_cli})
   endforeach()
   # the OpenGL tests with GLX (Xvfb): ofxh's renderers of OFXH_OPENGL_BACKENDS, and hostDemo
@@ -212,7 +223,7 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_P
     _ofx_pytest(py-ofxh-opengl-glx XVFB LABELS functional opengl glx
       ENVIRONMENT "OFXH_OPENGL_BACKENDS=glx" ${_ofxh_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/functional/test_opengl.py)
-    _ofx_pytest(py-ofxhost-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_ofxhost_env}
+    _ofx_pytest(py-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_hostdemo_env}
       ARGS -m "${_ofx_cpu_marker}" ${_cli} -k gpu)
   endif()
 endif()
