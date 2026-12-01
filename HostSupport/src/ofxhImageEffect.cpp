@@ -4010,9 +4010,9 @@ namespace OFX {
       static OfxStatus clipReleaseImage(OfxPropertySetHandle h1)
       {
         try {
-        Property::Set *pset = reinterpret_cast<Property::Set*>(h1);
+        Property::Set *pset = Property::propertySetFromHandle(h1);
 
-        if (!pset || !pset->verifyMagic()) {
+        if (!pset) {
           return kOfxStatErrBadHandle;
         }
 
@@ -4489,9 +4489,9 @@ namespace OFX {
       static OfxStatus clipFreeTexture(OfxPropertySetHandle h1)
       {
         try {
-        Property::Set *pset = reinterpret_cast<Property::Set*>(h1);
+        Property::Set *pset = Property::propertySetFromHandle(h1);
 
-        if (!pset || !pset->verifyMagic()) {
+        if (!pset) {
           return kOfxStatErrBadHandle;
         }
 

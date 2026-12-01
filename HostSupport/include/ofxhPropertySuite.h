@@ -19,6 +19,22 @@
 // Guidelines E.30). Hosts use it in their overrides.
 #define OFX_EXCEPTION_SPEC noexcept(false)
 
+// OFX_HOSTSUPPORT_NO_SANITIZE_VPTR: no UndefinedBehaviorSanitizer vptr check in the two functions
+// that check the magic number of a handle: Property::Set::verifyMagic and
+// Property::propertySetFromHandle, which the suite functions call on the handle a plug-in passed.
+// A handle is an opaque pointer from the plug-in. The spec requires the kOfxStatErrBadHandle
+// status for a bad one, and HostSupport detects a bad handle by checking the magic number of
+// whatever it points to: a member call on something that may not be an object (the bad-handle
+// tests pass non-objects on purpose). clang and gcc >= 8 (no_sanitize); nothing elsewhere (MSVC).
+#if defined(__has_attribute)
+#  if __has_attribute(no_sanitize)
+#    define OFX_HOSTSUPPORT_NO_SANITIZE_VPTR __attribute__((no_sanitize("vptr")))
+#  endif
+#endif
+#ifndef OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+#  define OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+#endif
+
 namespace OFX {
   namespace Host {
     namespace Property {
@@ -610,9 +626,19 @@ namespace OFX {
           return (OfxPropertySetHandle)this;
         }
 
-        /// is this a nice property set, or a dodgy pointer passed back to us
-        bool verifyMagic() const { return _magic == kMagic; }
+        /// is this a nice property set, or a dodgy pointer passed back to us (clang checks the
+        /// read of _magic too: OFX_HOSTSUPPORT_NO_SANITIZE_VPTR here and in propertySetFromHandle)
+        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
       };
+
+      /// the property set of a handle that a plug-in passed, or NULL if the handle is NULL or not
+      /// a property set (its magic number): the suite functions then return kOfxStatErrBadHandle
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+      inline Set *propertySetFromHandle(OfxPropertySetHandle handle)
+      {
+        Set *set = reinterpret_cast<Set *>(handle);
+        return set && set->verifyMagic() ? set : NULL;
+      }
 
 
       /// A notify hook that makes properties of a set follow others: when the plug-in sets or

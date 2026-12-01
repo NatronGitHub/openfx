@@ -953,8 +953,8 @@ namespace OFX {
         std::cout << "OFX: propSet - " << properties << ' ' << property << "[" << index << "] = " << value << " ...";
 #       endif
         try {            
-          Set *thisSet = reinterpret_cast<Set*>(properties);
-          if(!thisSet || !thisSet->verifyMagic()) {
+          Set *thisSet = propertySetFromHandle(properties);
+          if(!thisSet) {
 #           ifdef OFX_DEBUG_PROPERTIES
             std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #           endif
@@ -1013,8 +1013,8 @@ namespace OFX {
         }
 #       endif
         try {
-          Set *thisSet = reinterpret_cast<Set*>(properties);
-          if(!thisSet || !thisSet->verifyMagic()) {
+          Set *thisSet = propertySetFromHandle(properties);
+          if(!thisSet) {
 #           ifdef OFX_DEBUG_PROPERTIES
             std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #           endif
@@ -1067,8 +1067,8 @@ namespace OFX {
         std::cout << "OFX: propGet - " << properties << ' ' << property << "[" << index << "] = ...";
 #       endif
         try {
-          Set *thisSet = reinterpret_cast<Set*>(properties);
-          if(!thisSet || !thisSet->verifyMagic()) {
+          Set *thisSet = propertySetFromHandle(properties);
+          if(!thisSet) {
 #           ifdef OFX_DEBUG_PROPERTIES
             std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #           endif
@@ -1109,8 +1109,8 @@ namespace OFX {
         std::cout << "OFX: propGetN - " << properties << ' ' << property << "[0.." << count-1 << "] = ...";
 #       endif
         try {
-          Set *thisSet = reinterpret_cast<Set*>(properties);
-          if(!thisSet || !thisSet->verifyMagic()) {
+          Set *thisSet = propertySetFromHandle(properties);
+          if(!thisSet) {
 #           ifdef OFX_DEBUG_PROPERTIES
             std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #           endif
@@ -1153,8 +1153,8 @@ namespace OFX {
         std::cout << "OFX: propReset - " << properties << ' ' << property << " ...";
 #       endif
         try {            
-          Set *thisSet = reinterpret_cast<Set*>(properties);
-          if(!thisSet || !thisSet->verifyMagic()) {
+          Set *thisSet = propertySetFromHandle(properties);
+          if(!thisSet) {
 #           ifdef OFX_DEBUG_PROPERTIES
             std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #           endif
@@ -1205,8 +1205,8 @@ namespace OFX {
         // suite functions do, so that NULL or a pointer that is not a property set is rejected
         // (a deleted set is not detected: Set::_magic is not cleared by ~Set). A NULL count is
         // rejected the same way, as HostSupport does for NULL return pointers (clipGetHandle)
-        Set *thisSet = reinterpret_cast<Set*>(properties);
-        if (!thisSet || !thisSet->verifyMagic() || !count) {
+        Set *thisSet = propertySetFromHandle(properties);
+        if (!thisSet || !count) {
 #         ifdef OFX_DEBUG_PROPERTIES
           std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #         endif
