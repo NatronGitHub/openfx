@@ -1769,6 +1769,8 @@ namespace OFX {
     int view;
 #endif
     bool      isEnabledMetalTextureRender; /**< kOfxImageEffectPropMetalTextureEnabled (not in OFX 1.5.1): images are id<MTLTexture>. false if absent */
+    OfxRangeD frameRange;            /**< kOfxImageEffectPropFrameRange: the range of frames (inclusive) of the sequence, as in its beginSequenceRender. 0 to 0 if absent */
+    double    frameStep;             /**< kOfxImageEffectPropFrameStep: the step between frames, as in its beginSequenceRender. 0 if absent: not a valid step ("any positive value"), so 0 means the host left out both values */
   };
 
   /** @brief POD struct to pass arguments into  @ref OFX::ImageEffect::getRegionOfDefinition */
