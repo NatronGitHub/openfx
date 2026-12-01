@@ -9,6 +9,8 @@
 #include "ofxhUtilities.h"
 #include "ofxhPropertySuite.h" // Property::Set
 
+#include <atomic>
+
 namespace OFX {
 
   namespace Host {
@@ -385,7 +387,10 @@ namespace OFX {
       protected :
         /// called during ctors to get bits from the clip props into ours
         void getClipBits(ClipInstance& instance);
-        int _referenceCount; ///< reference count on this image
+        /// reference count on this image. Atomic: the plug-in may fetch (the host adds a reference
+        /// to an image it returns again, e.g. the output) and release images on the threads of the
+        /// multi-thread suite at once
+        std::atomic<int> _referenceCount;
 
       public:
         // default constructor
@@ -456,7 +461,7 @@ namespace OFX {
         void releaseReference();
 
         /// add a reference to this image
-        void addReference() {_referenceCount++;}
+        void addReference() { _referenceCount.fetch_add(1); }
       };
 
       /// instance of an image inside an image effect

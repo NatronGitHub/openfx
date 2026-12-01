@@ -311,8 +311,10 @@ the host provides (Natron has them in ``libs/OpenFX_extensions``).
 
 Most suite functions are implemented in HostSupport; those that need the
 host's data call the virtual functions of the previous section. Without
-``OFX_SUPPORTS_MULTITHREAD``, the multi-thread suite runs the plug-in's
-function on the calling thread only, and its mutexes do nothing. The
+``OFX_SUPPORTS_MULTITHREAD``, the multi-thread suite is HostSupport's own:
+``multiThread()`` runs the plug-in's function on as many threads as
+``ImageEffect::setNumThreads()`` says (1 by default: the calling thread
+only), and its mutexes are recursive and counted. The
 suites that need host features are only returned when the host says it
 has them (for example ``supportsDrawSuite()`` and
 ``supportsOpenCLProgramSuite()``).
@@ -404,11 +406,26 @@ sequence render calls of ``run()``.
 Threads
 -------
 
-hostDemo renders on one thread. A host that calls plug-ins from several
-threads must:
+hostDemo renders on one thread. HostSupport's own multi-thread suite
+(without ``OFX_SUPPORTS_MULTITHREAD``) runs the plug-in's thread functions
+on ``ImageEffect::setNumThreads(n)`` threads: the calling thread, as index 0,
+and ``n - 1`` new ``std::thread``\ s, at most as many as the plug-in asks for;
+``multiThreadNumCPUs()`` reports ``n``. During a GPU render on the calling
+thread (a ``GPURenderScope`` other than CPU, or the render actions,
+BeginSequenceRender, Render and EndSequenceRender, with OpenGL), it reports 1
+and runs the function on that thread only, where the context is. The new
+threads have the platform's default stack size: 512 KB on macOS, 1 MB on
+Windows, ``ulimit -s`` on Linux (`#458
+<https://github.com/NatronGitHub/openfx/issues/458>`__: Natron's render
+threads get more).
+The thread functions call the suites as the render's thread does: the host's
+virtual functions they reach (``ClipInstance::getImage()``, the parameter
+values, the messages) must then be thread-safe. A host with its own thread
+pool builds HostSupport with ``OFX_SUPPORTS_MULTITHREAD`` and implements the
+multi-thread suite functions it adds to ``ImageEffect::Host``.
 
--  build HostSupport with ``OFX_SUPPORTS_MULTITHREAD`` and implement the
-   multi-thread suite functions it adds to ``ImageEffect::Host``;
+A host that calls plug-ins from several threads must:
+
 -  honour the effect's render thread safety
    (:c:macro:`kOfxImageEffectPluginRenderThreadSafety`, read with
    ``getRenderThreadSafety()``): an unsafe effect gets one render call at

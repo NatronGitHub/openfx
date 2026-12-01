@@ -9,6 +9,7 @@ set(PLUGINS
 	GPUGain
 	Invert
 	MultiBundle
+	MultiThread # a test plug-in of the host's multi-thread suite (#451)
 	Retimer
 	Tester
 	Transition)
@@ -48,6 +49,12 @@ foreach(PLUGIN IN LISTS PLUGINS)
 		target_link_libraries(${TGT} PRIVATE OpenGL::GL)
 	endif()
 	target_include_directories(${TGT} PRIVATE ${OFX_SUPPORT_PLUGINS_INCLUDE_DIR})
+
+	# MultiThreadTest starts a std::thread of its own
+	if(PLUGIN STREQUAL "MultiThread")
+		find_package(Threads REQUIRED)
+		target_link_libraries(${TGT} PRIVATE Threads::Threads)
+	endif()
 
 	if(PLUGIN STREQUAL "GPUGain")
 		if(OFX_EXAMPLE_GPUGAIN_METAL)

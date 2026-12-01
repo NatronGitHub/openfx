@@ -45,6 +45,9 @@ endif
 CXXSTD ?= c++17
 override CXXSTD := $(if $(filter -std=% --std=% /std:%,$(CXXSTD)),$(strip $(CXXSTD)),$(if $(strip $(CXXSTD)),-std=$(strip $(CXXSTD))))
 
+# HostSupport's multi-thread suite uses std::thread (-pthread: needed with glibc < 2.34)
+THREAD_LIBS ?= -pthread
+
 INCFLAGS = -I../include -I../../include $(EXPAT_CFLAGS)
 CXXFLAGS = $(INCFLAGS) $(OPTIMISE) $(CXXSTD)
 
@@ -75,11 +78,11 @@ $(HOST_DEMO_FILES) : $(DST_DIR)/%.o : %.cpp $(HOST_DEMO_HEADERS)
 
 $(DST_DIR)/cacheDemo : cacheDemo.cpp $(OFXSLIB)
 	mkdir -p $(DST_DIR)
-	$(CXX) $(CXXFLAGS) cacheDemo.cpp -o $(DST_DIR)/cacheDemo -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl
+	$(CXX) $(CXXFLAGS) cacheDemo.cpp -o $(DST_DIR)/cacheDemo -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl $(THREAD_LIBS)
 
 $(DST_DIR)/hostDemo : $(HOST_DEMO_FILES)  $(OFXSLIB)
 	mkdir -p $(DST_DIR)
-	$(CXX) $(CXXFLAGS) $(HOST_DEMO_FILES) -o $(DST_DIR)/hostDemo -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl
+	$(CXX) $(CXXFLAGS) $(HOST_DEMO_FILES) -o $(DST_DIR)/hostDemo -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl $(THREAD_LIBS)
 
 # propsetDump: dump the property sets HostSupport creates (used by scripts/audit-propsets.py)
 PROPSET_DUMP_FILES = $(DST_DIR)/propsetDump.o \
@@ -94,7 +97,7 @@ $(DST_DIR)/propsetDump.o : propsetDump.cpp $(HOST_DEMO_HEADERS)
 
 $(DST_DIR)/propsetDump : $(PROPSET_DUMP_FILES) $(OFXSLIB)
 	mkdir -p $(DST_DIR)
-	$(CXX) $(CXXFLAGS) $(PROPSET_DUMP_FILES) -o $(DST_DIR)/propsetDump -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl
+	$(CXX) $(CXXFLAGS) $(PROPSET_DUMP_FILES) -o $(DST_DIR)/propsetDump -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl $(THREAD_LIBS)
 
 # suiteHandleChecks: the unit checks of HostSupport (run by .github/scripts/hostdemo-checks.sh),
 # from HostSupport/tests: the functional checks of functional/, and the regression checks of
@@ -118,4 +121,4 @@ $(DST_DIR)/suiteHandleRegressions.o : $(TESTS_DIR)/regression/suiteHandleRegress
 
 $(DST_DIR)/suiteHandleChecks : $(SUITE_HANDLE_CHECKS_FILES) $(OFXSLIB)
 	mkdir -p $(DST_DIR)
-	$(CXX) $(CXXFLAGS) $(SUITE_HANDLE_CHECKS_FILES) -o $(DST_DIR)/suiteHandleChecks -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl
+	$(CXX) $(CXXFLAGS) $(SUITE_HANDLE_CHECKS_FILES) -o $(DST_DIR)/suiteHandleChecks -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl $(THREAD_LIBS)

@@ -4,10 +4,16 @@
 #include <math.h>
 #include <new> // std::bad_alloc
 #include <iostream>
+#include <algorithm>
+#include <atomic>
 #include <cassert>
+#include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 // ofx
 #include "ofxCore.h"
@@ -632,6 +638,46 @@ namespace OFX {
         const bool thumbnail = effect ? effect->isThumbnailRender() : gThumbnailRenderThread;
         inArgs.setStringProperty(kOfxImageEffectPropThumbnailRender, thumbnail ? "true" : "false");
       }
+
+#ifndef OFX_SUPPORTS_MULTITHREAD
+      /// HostSupport's own multi-thread suite (setNumThreads()): the thread function that this
+      /// thread runs, if any. Index 0 when it runs none: "If there are no threads currently
+      /// spawned, then this function will set threadIndex to 0" (ofxMultiThread.h, multiThreadIndex).
+      struct ThreadFunctionState {
+        bool inside = false;     ///< in a thread function of multiThread() (multiThreadIsSpawnedThread())
+        unsigned int index = 0;  ///< its index (multiThreadIndex())
+      };
+      static thread_local ThreadFunctionState gThreadFunction;
+
+      /// gThreadFunction is state while the scope lives (restored after; an automatic object)
+      class ThreadFunctionScope {
+      public:
+        explicit ThreadFunctionScope(ThreadFunctionState state) : _saved(gThreadFunction) { gThreadFunction = state; }
+        ~ThreadFunctionScope() { gThreadFunction = _saved; }
+        ThreadFunctionScope(const ThreadFunctionScope &) = delete;
+        ThreadFunctionScope &operator=(const ThreadFunctionScope &) = delete;
+      private:
+        ThreadFunctionState _saved;
+      };
+
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+      /// the innermost render action of this thread (beginRenderAction(), renderAction(),
+      /// endRenderAction()) is an OpenGL one (openGLRender):
+      /// the multi-thread suite then runs the thread functions on this thread, where the context is
+      static thread_local bool gOpenGLRenderThread = false;
+
+      /// gOpenGLRenderThread is openGL while the scope lives (restored after; an automatic object)
+      class OpenGLRenderThreadScope {
+      public:
+        explicit OpenGLRenderThreadScope(bool openGL) : _saved(gOpenGLRenderThread) { gOpenGLRenderThread = openGL; }
+        ~OpenGLRenderThreadScope() { gOpenGLRenderThread = _saved; }
+        OpenGLRenderThreadScope(const OpenGLRenderThreadScope &) = delete;
+        OpenGLRenderThreadScope &operator=(const OpenGLRenderThreadScope &) = delete;
+      private:
+        bool _saved;
+      };
+#endif
+#endif // !OFX_SUPPORTS_MULTITHREAD
 
       /// see GPURenderScope: the innermost scope of the thread
       static thread_local GPURenderScope *gGPURenderScope = nullptr;
@@ -1259,7 +1305,13 @@ namespace OFX {
                 
               OfxStatus stat;
               try {
-                 stat = ofxPlugin->mainEntry(action, handle, inHandle, outHandle);
+#ifndef OFX_SUPPORTS_MULTITHREAD
+                // an action that a thread function calls (e.g. an upstream render, through
+                // clipGetImage) runs in no thread function: its multiThread() is not recursive,
+                // and multiThreadIndex() and multiThreadIsSpawnedThread() give 0 there
+                ThreadFunctionScope notInThreadFunction(ThreadFunctionState{});
+#endif
+                stat = ofxPlugin->mainEntry(action, handle, inHandle, outHandle);
               } CatchAllSetStatus(stat, gImageEffectHost, ofxPlugin, action);
 
               if(outArgs) 
@@ -1673,6 +1725,9 @@ namespace OFX {
           <<")"<<std::endl;
 #       endif
 
+#     if !defined(OFX_SUPPORTS_MULTITHREAD) && defined(OFX_SUPPORTS_OPENGLRENDER)
+        OpenGLRenderThreadScope openGLThread(openGLRender);
+#     endif
         OfxStatus st = mainEntry(kOfxImageEffectActionBeginSequenceRender, this->getHandle(), &inArgs, 0);
 #       ifdef OFX_DEBUG_ACTIONS
           std::cout << "OFX: "<<(void*)this<<"->"<<kOfxImageEffectActionBeginSequenceRender<<"(("<<startFrame<<","<<endFrame<<"),"<<step<<","<<interactive<<",("<<renderScale.x<<","<<renderScale.y<<"),"<<sequentialRender<<","<<interactiveRender<<","<<draftRender
@@ -1799,6 +1854,9 @@ namespace OFX {
           <<")"<<std::endl;
 #       endif
 
+#     if !defined(OFX_SUPPORTS_MULTITHREAD) && defined(OFX_SUPPORTS_OPENGLRENDER)
+        OpenGLRenderThreadScope openGLThread(openGLRender);
+#     endif
         OfxStatus st = mainEntry(kOfxImageEffectActionRender,this->getHandle(), &inArgs, 0);
 #       ifdef OFX_DEBUG_ACTIONS
           std::cout << "OFX: "<<id<<"("<<(void*)ofxp<<")->"<<kOfxImageEffectActionRender<<"("<<time<<","<<field<<",("<<renderRoI.x1<<","<<renderRoI.y1<<","<<renderRoI.x2<<","<<renderRoI.y2<<"),("<<renderScale.x<<","<<renderScale.y<<"),"<<sequentialRender<<","<<interactiveRender<<","<<draftRender
@@ -1898,6 +1956,9 @@ namespace OFX {
           <<")"<<std::endl;
 #       endif
 
+#     if !defined(OFX_SUPPORTS_MULTITHREAD) && defined(OFX_SUPPORTS_OPENGLRENDER)
+        OpenGLRenderThreadScope openGLThread(openGLRender);
+#     endif
         OfxStatus st = mainEntry(kOfxImageEffectActionEndSequenceRender,this->getHandle(), &inArgs, 0);
 #       ifdef OFX_DEBUG_ACTIONS
           std::cout << "OFX: "<<id<<"("<<(void*)ofxp<<")->"<<kOfxImageEffectActionEndSequenceRender<<"(("<<startFrame<<","<<endFrame<<"),"<<step<<","<<interactive<<",("<<renderScale.x<<","<<renderScale.y<<"),"<<sequentialRender<<","<<interactiveRender<<","<<draftRender
@@ -4927,72 +4988,325 @@ namespace OFX {
         return gImageEffectHost->mutexTryLock(mutex);
       }
 #else // !OFX_SUPPORTS_MULTITHREAD
-      /// a simple multithread suite
+      // HostSupport's own multi-thread suite: multiThread() runs the thread functions on the
+      // calling thread and on new std::threads, as many as setNumThreads() says.
+
+      /// setNumThreads()
+      static std::atomic<unsigned int> gNumThreads{1};
+
+      void setNumThreads(unsigned int n)
+      {
+        gNumThreads = std::max(n, 1u);
+      }
+
+      unsigned int getNumThreads()
+      {
+        return gNumThreads;
+      }
+
+      /// the calling thread is in a GPU render: its context, queue or render scope is on this
+      /// thread only, so the thread functions run here
+      static bool gpuRenderThread()
+      {
+        const GPURenderScope *scope = GPURenderScope::current();
+        if (scope && scope->api() != GPURenderScope::API::CPU) {
+          return true;
+        }
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+        return gOpenGLRenderThread;
+#else
+        return false;
+#endif
+      }
+
+      /// func(index, n, customArg) as thread function index: multiThreadIndex() and
+      /// multiThreadIsSpawnedThread() say so meanwhile. No exception leaves it (it runs on a
+      /// std::thread): the status of the call (as the other suite functions map them)
+      static OfxStatus runThreadFunction(OfxThreadFunctionV1 *func, unsigned int index, unsigned int n, void *customArg)
+      {
+        ThreadFunctionScope scope(ThreadFunctionState{ true, index });
+        try {
+          func(index, n, customArg);
+          return kOfxStatOK;
+        } catch (const std::bad_alloc &) {
+          return kOfxStatErrMemory;
+        } catch (...) {
+          return kOfxStatFailed;
+        }
+      }
+
+      /// The spawned threads of one multiThread() call. They wait until start(): if one can't be
+      /// created, none calls its function (each would be told n threads, and the missing indices
+      /// would never run). Joined by join() or the destructor, which cancels them if start() wasn't
+      /// called (CP.25: no joinable std::thread is left, whatever throws).
+      class SpawnedThreads {
+      public:
+        SpawnedThreads() = default;
+        ~SpawnedThreads()
+        {
+          release(Start::Cancel);
+          join();
+        }
+        SpawnedThreads(const SpawnedThreads &) = delete;
+        SpawnedThreads &operator=(const SpawnedThreads &) = delete;
+
+        void reserve(size_t n) { _threads.reserve(n); }
+
+        /// a new thread that runs f() after start() (nothing if cancelled). The one place where
+        /// the threads are created, e.g. to give them attributes.
+        template <class F> void spawn(F f)
+        {
+          _threads.emplace_back([this, f] {
+            if (waitForStart())
+              f();
+          });
+        }
+
+        void start() { release(Start::Go); }
+
+        void join()
+        {
+          for (std::thread &t : _threads) {
+            if (t.joinable())
+              t.join();
+          }
+        }
+
+      private:
+        enum class Start { Wait, Go, Cancel };
+
+        /// the first call decides (the destructor's Cancel after start() does nothing)
+        void release(Start s)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          if (_start == Start::Wait) {
+            _start = s;
+            _released.notify_all();
+          }
+        }
+
+        bool waitForStart()
+        {
+          std::unique_lock<std::mutex> lock(_mutex);
+          _released.wait(lock, [&] { return _start != Start::Wait; });
+          return _start == Start::Go;
+        }
+
+        std::mutex _mutex;  // guards _start
+        std::condition_variable _released;
+        Start _start = Start::Wait;
+        std::vector<std::thread> _threads;  // (last: destroyed first, all joined)
+      };
+
+      /// "This function will spawn nThreads separate threads of computation [...]. Each thread will
+      /// call 'func' passing in the index of the thread and the number of threads actually
+      /// launched." "nThreads can be more than the value returned by multiThreadNumCPUs, however
+      /// the threads will be limited to the number of CPUs returned by multiThreadNumCPUs."
+      /// "multiThread will not return until all the spawned threads have returned."
+      /// "This function cannot be called recursively." (ofxMultiThread.h)
+      /// Thread 0 is the calling thread. multiThreadIsSpawnedThread() is 1 in every thread
+      /// function, including the calling thread's (as Natron's suite and the Support library's
+      /// nested Processor rely on: a thread function that calls multiThread() is refused).
       static OfxStatus multiThread(OfxThreadFunctionV1 func,
-                                   unsigned int /*nThreads*/,
+                                   unsigned int nThreads,
                                    void *customArg)
       {
         if (!func)
           return kOfxStatFailed;
-        func(0,1,customArg);
-        return kOfxStatOK;
+        // "kOfxStatErrExists, failed in an attempt to call multiThread recursively"
+        if (gThreadFunction.inside)
+          return kOfxStatErrExists;
+        // (nThreads 0: one call, as before HostSupport had threads)
+        const unsigned int n = std::max(1u, std::min(nThreads, gpuRenderThread() ? 1u : gNumThreads.load()));
+        if (n == 1)
+          return runThreadFunction(func, 0, 1, customArg);
+
+        try {
+          std::vector<OfxStatus> status(n, kOfxStatOK);  // (one slot per thread: no lock)
+          const bool thumbnail = ThumbnailRenderScope::isActive();
+          SpawnedThreads threads;  // (after status: joined before status goes)
+          threads.reserve(n - 1);
+          for (unsigned int i = 1; i < n; ++i) {
+            threads.spawn([&, i] {
+              // (the calling thread's thumbnail render, for the actions this thread may call)
+              ThumbnailRenderScope thumbnailScope(thumbnail);
+              status[i] = runThreadFunction(func, i, n, customArg);
+            });
+          }
+          threads.start();
+          status[0] = runThreadFunction(func, 0, n, customArg);
+          threads.join();
+          for (OfxStatus st : status) {
+            if (st != kOfxStatOK)
+              return st;
+          }
+          return kOfxStatOK;
+        } catch (const std::bad_alloc &) {
+          // (before start(): no thread function ran; the threads were cancelled and joined)
+          return kOfxStatErrMemory;
+        } catch (...) {
+          // std::system_error: a thread couldn't be created ("kOfxStatFailed, the threading
+          // function failed to launch": none ran), or, after the thread functions ran, a join
+          // failed (the destructor joins the others)
+          return kOfxStatFailed;
+        }
       }
 
       static OfxStatus multiThreadNumCPUs(unsigned int *nCPUs)
       {
         if (!nCPUs)
           return kOfxStatFailed;
-        *nCPUs = 1;
+        // "This value may be less than the actual number of CPUs on a machine"
+        *nCPUs = gpuRenderThread() ? 1 : gNumThreads.load();
         return kOfxStatOK;
       }
 
       static OfxStatus multiThreadIndex(unsigned int *threadIndex){
         if (!threadIndex)
           return kOfxStatFailed;
-        *threadIndex = 0;
+        *threadIndex = gThreadFunction.index;
         return kOfxStatOK;
       }
 
       static int multiThreadIsSpawnedThread(void){
-        return false;
+        return gThreadFunction.inside ? 1 : 0;
       }
 
-      static OfxStatus mutexCreate(OfxMutexHandle *mutex, int /*lockCount*/)
+      /// A mutex of the suite, recursive and counted: "A successful lock causes the mutex's lock
+      /// count to be increased by one and to block any other calls to lock the mutex until it is
+      /// unlocked", "Unlocking a mutex decreases its lock count by one" (ofxMultiThread.h). The
+      /// handle is its address; a NULL handle, or a pointer whose magic number isn't the suite's, is
+      /// "kOfxStatErrBadHandle - if the handle was bad", as in Natron's suite (a destroyed handle,
+      /// or one destroyed while another thread waits for it, is the plug-in's error).
+      class SuiteMutex {
+      public:
+        /// "Creates a new mutex with lockCount locks on the mutex initially set", held by the
+        /// calling thread; a negative count ("This can be negative") is 0
+        explicit SuiteMutex(int lockCount) : _count(std::max(lockCount, 0))
+        {
+          if (_count > 0)
+            _owner = std::this_thread::get_id();
+        }
+        ~SuiteMutex() { _magic = 0; }
+        SuiteMutex(const SuiteMutex &) = delete;
+        SuiteMutex &operator=(const SuiteMutex &) = delete;
+
+        /// the mutex of a handle, nullptr if it is NULL or its magic number isn't the suite's
+        static SuiteMutex *fromHandle(OfxMutexHandle handle)
+        {
+          SuiteMutex *m = reinterpret_cast<SuiteMutex *>(handle);
+          return m && m->_magic == kMagic ? m : nullptr;
+        }
+
+        void lock()
+        {
+          const std::thread::id me = std::this_thread::get_id();
+          std::unique_lock<std::mutex> lock(_mutex);
+          if (_count > 0 && _owner == me) {
+            ++_count;
+            return;
+          }
+          _unlocked.wait(lock, [&] { return _count == 0; });
+          _owner = me;
+          _count = 1;
+        }
+
+        bool tryLock()
+        {
+          const std::thread::id me = std::this_thread::get_id();
+          std::lock_guard<std::mutex> lock(_mutex);
+          if (_count > 0 && _owner != me)
+            return false;
+          _owner = me;
+          ++_count;
+          return true;
+        }
+
+        /// false if the calling thread doesn't hold it
+        bool unlock()
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          if (_count == 0 || _owner != std::this_thread::get_id())
+            return false;
+          if (--_count == 0) {
+            _owner = std::thread::id();
+            // under the lock: the waiter that gets it may destroy the mutex as soon as it returns,
+            // so _unlocked must not be touched after the lock is released
+            _unlocked.notify_one();
+          }
+          return true;
+        }
+
+      private:
+        static constexpr std::uint64_t kMagic = 0x4f66784d75746578ULL; // "OfxMutex"
+        std::atomic<std::uint64_t> _magic{kMagic};  // (atomic: the store of the destructor stays)
+        std::mutex _mutex;                  // guards _owner and _count
+        std::condition_variable _unlocked;  // _count became 0
+        std::thread::id _owner;             // the holder, while _count > 0
+        int _count;                         // the lock count
+      };
+
+      static OfxStatus mutexCreate(OfxMutexHandle *mutex, int lockCount)
       {
         if (!mutex)
           return kOfxStatFailed;
-        // do nothing single threaded
-        *mutex = 0;
-        return kOfxStatOK;
+        try {
+          *mutex = reinterpret_cast<OfxMutexHandle>(new SuiteMutex(lockCount));
+          return kOfxStatOK;
+        } catch (const std::bad_alloc &) {
+          *mutex = nullptr;
+          return kOfxStatErrMemory;
+        } catch (...) {
+          // (std::system_error of std::condition_variable's constructor)
+          *mutex = nullptr;
+          return kOfxStatFailed;
+        }
       }
 
       static OfxStatus mutexDestroy(const OfxMutexHandle mutex)
       {
-        if (mutex != 0)
+        SuiteMutex *m = SuiteMutex::fromHandle(mutex);
+        if (!m)
           return kOfxStatErrBadHandle;
-        // do nothing single threaded
+        delete m;
         return kOfxStatOK;
       }
 
       static OfxStatus mutexLock(const OfxMutexHandle mutex){
-        if (mutex != 0)
+        SuiteMutex *m = SuiteMutex::fromHandle(mutex);
+        if (!m)
           return kOfxStatErrBadHandle;
-        // do nothing single threaded
-        return kOfxStatOK;
+        try {
+          m->lock();
+          return kOfxStatOK;
+        } catch (...) {
+          // (std::system_error of std::mutex)
+          return kOfxStatFailed;
+        }
       }
-       
+
       static OfxStatus mutexUnLock(const OfxMutexHandle mutex){
-        if (mutex != 0)
+        SuiteMutex *m = SuiteMutex::fromHandle(mutex);
+        if (!m)
           return kOfxStatErrBadHandle;
-        // do nothing single threaded
-        return kOfxStatOK;
-      }       
+        try {
+          // (the spec has no status for a mutex the calling thread doesn't hold: kOfxStatFailed)
+          return m->unlock() ? kOfxStatOK : kOfxStatFailed;
+        } catch (...) {
+          return kOfxStatFailed;
+        }
+      }
 
       static OfxStatus mutexTryLock(const OfxMutexHandle mutex){
-        if (mutex != 0)
+        SuiteMutex *m = SuiteMutex::fromHandle(mutex);
+        if (!m)
           return kOfxStatErrBadHandle;
-        // do nothing single threaded
-        return kOfxStatOK;
+        try {
+          // "kOfxStatFailed - if it did not get the lock"
+          return m->tryLock() ? kOfxStatOK : kOfxStatFailed;
+        } catch (...) {
+          return kOfxStatFailed;
+        }
       }
 #endif // !OFX_SUPPORTS_MULTITHREAD
        
