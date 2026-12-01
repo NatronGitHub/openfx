@@ -190,3 +190,45 @@ def run_graph(g, plugins, **kw):
 def graph_output(r, g):
     """The images of the graph's (first) output node: {time: Image}."""
     return r.images[next(iter(g.outputs))]
+
+
+# --- the sample host's GPU renders (test_graphhost_gpu.py, and the regression tests that use them) ---------------
+
+GPUGAIN = "com.OpenFXSample.GPUGain"
+_GPU_SUPPORT = {"opengl": "OfxImageEffectPropOpenGLRenderSupported",
+                "opencl": "OfxImageEffectPropOpenCLRenderSupported",
+                "metal": "OfxImageEffectPropMetalRenderSupported", "cuda": "OfxImageEffectPropCudaRenderSupported"}
+# (plug-in directories, api) -> None, or (why it can't run, its OFXH_REQUIRE variable). The check runs in the
+# environment of its first caller (e.g. OFXH_OPENGL_BACKENDS), which no test changes after it; the OFXH_REQUIRE*
+# variables are read at each call (_skip_or_fail)
+_gpu_checked: dict = {}
+
+
+def require_gpu(plugins, api: str) -> None:
+    """Skip (or fail: OFXH_REQUIRE=1, OFXH_REQUIRE_OPENGL=1 for the OpenGL build, OFXH_REQUIRE_CUDA=1 for CUDA) unless
+    ofxh has the API, a context or device of it, and GPUGain renders with it. Checked once per session and API (one
+    scan, one context), not per test."""
+    from ofxhost.testing import _skip_or_fail
+    key = (tuple(str(p) for p in plugins), api)
+    if key not in _gpu_checked:
+        _gpu_checked[key] = _gpu_check(plugins, api)
+    if _gpu_checked[key] is not None:
+        _skip_or_fail(*_gpu_checked[key])
+
+
+def _gpu_check(plugins, api: str):
+    """None if the sample host can render GPUGain with api, else (why not, the variable that makes it a failure)."""
+    import ofxh
+    from ofxhost import graphhost
+    from ofxhost.graph import Gpu
+    device = "OFXH_REQUIRE_CUDA" if api == "cuda" else "OFXH_REQUIRE"
+    if not ofxh.build_config.get(f"OFX_HOSTSUPPORT_{api.upper()}"):
+        return (f"ofxh was built without OFX_HOSTSUPPORT_{api.upper()}",
+                {"opengl": "OFXH_REQUIRE_OPENGL", "cuda": "OFXH_REQUIRE_CUDA"}.get(api, "OFXH_REQUIRE"))
+    with graphhost.host(plugins, gpu=Gpu(api)) as made:
+        if "error" in made:
+            return f"no {api} context or device ({made['error']})", device
+        plugin = ofxh.get_plugin(GPUGAIN)
+        if plugin is None or plugin.descriptor("filter").props[_GPU_SUPPORT[api]][0] != "true":
+            return f"GPUGain isn't built, or without {api}", device
+    return None

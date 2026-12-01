@@ -426,6 +426,7 @@ order, `Graph.dumps()` gives the text; everything but `nodes` and `outputs` is o
  "project": {"size": [768.0, 576.0], "offset": [0.0, 0.0], "pixelAspectRatio": 1.0666666666666667,
              "frameRate": 25.0, "frameRange": [0.0, 24.0]},
  "render": {"frames": [0.0, 1.0], "renderScale": [0.5, 0.5], "window": null, "depth": "float"},
+ "gpu": {"api": "opengl", "device": null, "software": true},
  "outputs": {"basicPlugin": "out.####.pfm"},
  "nodes": {
   "invertPlugin": {"plugin": "net.sf.openfx.invertPlugin", "version": [1, 0], "context": "filter",
@@ -440,6 +441,12 @@ order, `Graph.dumps()` gives the text; everything but `nodes` and `outputs` is o
 - `render`: `frames` (null: every frame of the outputs' time domains), `renderScale`, `window`
   (pixels at the render scale; null: the project), and `depth` (of the patterns and unconnected
   inputs: byte, short or float).
+- `gpu` (`graph.Gpu`): the sample host's GPU render, with the values of `ofxhost.hostdemo`'s options
+  (below): `api` (`--gpu=API`: `opengl`, `opencl`, `metal`, `cuda`, or `cpu`, the default), `device` (the
+  API's renderer or device as `python -m ofxhost.hostdemo` lists them, null for the default: OpenGL's
+  `BACKEND:ID` of `--gpu-renderers`, which is `--gpu-renderer=BACKEND:ID`; OpenCL's `PLATFORM:DEVICE`, Metal's
+  and CUDA's `INDEX` of `--gpu-devices`, which is `--gpu-device=ID`), and `software` (false:
+  `--gpu-no-software`, with `opengl` or `opencl`). Without `gpu`, the CPU.
 - `outputs`: each output node, and the file name pattern it is written to by the sample host
   (null: rendered only; e.g. a writer plug-in, which writes its own files).
 - `params`: values as `ofxh.param_template()` gives them (numbers, booleans, strings, lists; a
@@ -516,6 +523,15 @@ What it does (see its docstring):
   image: the window, or the region of interest, as hostDemo). An identity (isIdentity) isn't rendered: its
   output is the image of the clip and time it gives. Each input gets its image at its clip's
   depth and components.
+- **GPU renders** (#452): with a `gpu` API (the graph's, or the command line's), ofxh makes its context or
+  device before the scan (the host then says it supports that API's render), and each node renders with it if
+  the plug-in can, as `ofxhost.hostdemo --gpu=API` (HostSupport's choice: the plug-in's and the host's support
+  properties, and `ImageEffect::canRenderOnCPU()`, #420), else on the CPU; its begin and end sequence renders get
+  the same API. A GPU render that ofxh couldn't send, or that failed with a status that allows a CPU retry
+  (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory, or an input it couldn't copy), is rendered
+  again on the CPU if the plug-in can render there. A plug-in that can't render on the CPU and can't use the API
+  fails the run. Without a context or device, the run renders on the CPU (a warning), unless the device (OpenGL's
+  renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`.
 - **Image sequences and file name patterns** (`ofxhost.sequences`, as Natron): `####` (the frame,
   zero-padded to the number of `#`), `%d`, `%0Nd`, `%V` (the view name), `%v` (its first letter,
   upper case), `%%` (a literal `%`). The frame of a time is floor(t + 0.5). They apply to the
@@ -539,14 +555,19 @@ What it does (see its docstring):
   default), with the image at its place.
 - **Report** (`schema` "ofxhost.graphReport", `schemaVersion` 1): `ok`, `error` (the message of
   the failure: a bad graph, an unknown plug-in, parameter or clip, a missing or unreadable file, an
-  unsupported output format, a failed action; the run stops there, and `run()` doesn't raise), `host`, `project`, `frames`, `renderScale`, `nodes` {name: {plugin {id, version,
+  unsupported output format, a failed action; the run stops there, and `run()` doesn't raise), `host` {name, gpu
+  {api, device, software (the settings of the run), made (null without an API, else what ofxh made:
+  the context's or device's facts, as `ofxh.opengl_context()`, `opencl_device()`... give them, or {error})}},
+  `project`, `frames`, `renderScale`, `nodes` {name: {plugin {id, version,
   label}, context, actions [{action, ok, status[, param, time]}] (createInstance,
   getClipPreferences, instanceChanged for the presses, begin/endSequenceRender[, first, last, step,
-  sequential], render [, time, sequential]),
+  sequential, gpu (with a GPU API: the action was sent with it)], render [, time, sequential]),
   paramChangedCount, clipPreferences {clips {Clip: {depth, components, pixelAspectRatio,
   connected}}, outputPremultiplication, frameRate}, timeDomain {action (its status, null outside
   the general context), range (null: infinite)}, renders [{time, renderWindow, identity (null, or
-  {clip, time}), ok, status}], messages [{kind, type, id, text}], params (after the run, in the
+  {clip, time}), ok, status, and with a GPU API: gpu (rendered with it), cpuRetry (rendered again on the
+  CPU); one `gpu` key for every API, where hostDemo's report has `openGL`, `openCL`, `metal` or `cuda`, since
+  the API is in `host.gpu`}], messages [{kind, type, id, text}], params (after the run, in the
   graph's form: they can be pasted back into a graph)}}, `outputs` {node: [{time, output (w, h,
   bounds, depth, comps, min, max, mean, nan, crc32, as hostDemo's report), files}]}.
 - Limits: one view (view 0), the colour plane, single-threaded renders (a plug-in that fetches its inputs on
@@ -564,6 +585,7 @@ python -m ofxhost -b build/Plugins params PLUGIN [-c CTX]       # its clips and 
 python -m ofxhost -b build/Plugins params PLUGIN -j > g.json    # a one-node graph with the defaults
 python -m ofxhost -b build/Plugins filter PLUGIN in.####.pfm out.####.pfm -s scale=2 [--save-graph g.json]
 python -m ofxhost -b build/Plugins render g.json [--frames 1-10] [--scale 0.5] [--report r.json]
+python -m ofxhost -b build/Plugins render g.json --gpu=opencl --gpu-device=0:1    # over the graph's "gpu"
 python -m ofxhost render g.json --dump                          # print the graph (normalised), don't render
 ```
 
@@ -573,7 +595,12 @@ square pixels, over the sequence's frames; `-s NAME=VALUE` takes JSON values (`1
 the template of a graph: the parameter defaults (`ofxh.param_template()`; file parameters as
 `{"file": ...}`), the mandatory input clips on hostDemo's default pattern (`"default"`; the optional
 ones left out, so disconnected), and the output written to
-`<name>.####.pfm`; it renders as it is. Frames: `1-10`, `0-20x2`, `1,3,5`. The exit status is 0,
+`<name>.####.pfm`; it renders as it is. Frames: `1-10`, `0-20x2`, `1,3,5`. `filter` and `render` take the GPU
+options `--gpu=API`, `--gpu-renderer=BACKEND:ID` or `--gpu-device=ID` (OpenGL's and the other APIs' spellings of
+the graph's `device`: not both), and `--gpu-no-software`, with the values of the graph's `gpu` (above), over it,
+key by key: a `--gpu` with another API replaces all the graph's settings
+(they are that API's), e.g. `--gpu=cpu` renders on the CPU whatever the graph says. (`--gpu-device` is the
+sample host's own: hostDemo and `ofxhost.hostdemo` take the API's default device.) The exit status is 0,
 1 if it failed (`error: ...` on stderr: a plug-in not found, a bad graph, a missing file, a failed
 render...), 2 for a usage error (the command line itself, e.g. `--scale 0`). The `ofxh` module is
 imported after the command line is read: without `PYTHONPATH`, it is that of the openfx build tree
@@ -776,7 +803,8 @@ its README.md). Without the ofxh module, their tests are skipped (`OFXH_REQUIRE=
 `tests/functional/` has the tests of the contracts: `test_isolate.py` checks that isolated renders give the pixels
 and reports of renders in this process, and that a crash or a timeout is a `RenderError`; `test_render_api.py` the
 `RenderResult`; `test_beyond_hostdemo.py` covers per-input components, the files of `extra_args` and the sample
-host's planning; `test_graph.py` and `test_graphhost.py` the graphs and the sample host;
+host's planning; `test_graph.py` and `test_graphhost.py` the graphs and the sample host; `test_graphhost_gpu.py`
+its GPU renders (against the CPU's) and settings (marked `opencl`, `metal` and `cuda` but for OpenGL);
 `test_hostdemo_batch.py` the batch mode (its parser, the same files, reports and output as separate
 runs, the host's lifetime, and workers that crash or hang). `tests/regression/` has the tests of past
 bugs, each naming its issue or PR (a worker thread that fetches the output image first, non-finite

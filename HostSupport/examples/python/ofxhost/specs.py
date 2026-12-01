@@ -443,7 +443,8 @@ def gpu_renderer_error(text: str) -> str:
     return f"'{text}': expected BACKEND:ID (see --gpu-renderers)"
 
 
-# (GPU_NAMES, parse_gpu_flag(), gpu_option_error() and gpu_build_error(): ofxhost's own, not in __all__)
+# (GPU_NAMES, parse_gpu_flag(), parse_gpu_device(), gpu_device_error(), gpu_option_error(), gpu_build_error() and
+# gpu_init_options(), gpu_made() and gpu_option(): ofxhost's own, not in __all__)
 
 # the APIs of --gpu besides OpenGL, with their names in hostDemo's messages: OFX 1.5 render, not with --ofx14
 GPU_NAMES = {"opencl": "OpenCL", "metal": "Metal", "cuda": "CUDA"}
@@ -483,7 +484,32 @@ def check_extra_args(extra_args: Sequence[str]) -> None:
         i += 1
 
 
-def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, accept_software: bool = True) -> str:
+def parse_gpu_device(gpu: str, text: str) -> tuple[int, int] | int | None:
+    """A device of the API gpu, as --gpu-devices lists it: what ofxh.init() takes to choose it.
+
+    Args:
+        gpu: "opencl", "metal" or "cuda".
+        text: OpenCL: PLATFORM:DEVICE; Metal and CUDA: INDEX (decimal, >= 0).
+
+    Returns:
+        (platform, device) for opencl_device, or the index for metal_device or cuda_device; None if text isn't
+        one (gpu_device_error() is the message), or gpu isn't one of those APIs.
+    """
+    parts = text.split(":") if gpu == "opencl" else [text] if gpu in GPU_NAMES else []
+    if len(parts) != (2 if gpu == "opencl" else 1) or \
+            not all(p.isascii() and p.isdigit() and int(p) <= INT_MAX for p in parts):
+        return None
+    values = tuple(int(p) for p in parts)
+    return values if gpu == "opencl" else values[0]
+
+
+def gpu_device_error(gpu: str, text: str) -> str:
+    """The message of a --gpu-device that isn't a device of the API gpu (parse_gpu_device())."""
+    return f"'{text}': expected {'PLATFORM:DEVICE' if gpu == 'opencl' else 'INDEX'} (see --gpu-devices)"
+
+
+def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, accept_software: bool = True,
+                     gpu_device: str = "") -> str:
     """hostDemo's usage error of its GPU options, as it checks them, and of ofxhost's --gpu-no-software.
 
     Args:
@@ -491,6 +517,8 @@ def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, acce
         gpu_renderer: --gpu-renderer=BACKEND:ID ("" for none).
         ofx14: --ofx14.
         accept_software: False for --gpu-no-software (ofxhost's own: hostDemo has no such option).
+        gpu_device: the graph host's --gpu-device=ID ("" for none; hostDemo and ofxhost.hostdemo have no such
+            option: they take the default device).
 
     Returns:
         The message of the first error ("Error: ..."), or "" if there is none.
@@ -501,6 +529,10 @@ def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, acce
         return "Error: --gpu-renderer needs --gpu=opengl"
     if gpu_renderer and parse_gpu_renderer(gpu_renderer) is None:
         return f"Error: --gpu-renderer: {gpu_renderer_error(gpu_renderer)}"
+    if gpu_device and gpu not in GPU_NAMES:
+        return "Error: --gpu-device needs --gpu=opencl, --gpu=metal or --gpu=cuda (OpenGL's: --gpu-renderer)"
+    if gpu_device and parse_gpu_device(gpu, gpu_device) is None:
+        return f"Error: --gpu-device: {gpu_device_error(gpu, gpu_device)}"
     if ofx14 and gpu in GPU_NAMES:
         return f"Error: --gpu={gpu} can't be used with --ofx14 or --ofx11 ({GPU_NAMES[gpu]} render is OFX 1.5)"
     return ""
@@ -513,3 +545,48 @@ def gpu_build_error(gpu: str, build_config: dict) -> str:
     """
     option = f"OFX_HOSTSUPPORT_{gpu.upper()}"
     return f"Error: --gpu={gpu}: ofxh was built without {option}" if gpu and not build_config.get(option) else ""
+
+
+def gpu_init_options(gpu: str, gpu_renderer: str = "", gpu_device: str = "", accept_software: bool = True) -> dict:
+    """The ofxh.init() arguments of GPU options that gpu_option_error() accepts ({} without gpu).
+
+    For example {"opengl": True, "opengl_backends": ["egl-device"], "opengl_renderer": 0} for --gpu=opengl
+    --gpu-renderer=egl-device:0, {"opencl": True, "opencl_device": (0, 1), "opencl_accept_software": False} for
+    --gpu=opencl --gpu-device=0:1 --gpu-no-software.
+    """
+    if not gpu:
+        return {}
+    options: dict = {gpu: True}
+    if gpu_renderer:
+        backend, renderer_id = parse_gpu_renderer(gpu_renderer)
+        options.update(opengl_backends=[backend], opengl_renderer=renderer_id)
+    if gpu_device:
+        options[f"{gpu}_device"] = parse_gpu_device(gpu, gpu_device)
+    if not accept_software and gpu in ("opengl", "opencl"):
+        options[f"{gpu}_accept_software"] = False
+    return options
+
+
+def gpu_made(ofxh, gpu: str) -> dict | None:
+    """What ofxh.init() made for the GPU API gpu: ofxh (the module)'s opengl_context(), or opencl_device(),
+    metal_device() or cuda_device() (a dict, {"error": why} if it made none); None for a gpu that isn't one of the
+    APIs, or without init(<gpu>=True)."""
+    if gpu == "opengl":
+        return ofxh.opengl_context()
+    return getattr(ofxh, f"{gpu}_device")() if gpu in GPU_NAMES else None
+
+
+def gpu_option(inst, gpu: str) -> dict:
+    """The GPU option of the instance's actions with the GPU API gpu, {} if it doesn't render with it.
+
+    From ofxh's render_mode() (HostSupport's choice of the render, from the plug-in's and the host's support
+    properties and ImageEffect::canRenderOnCPU()): {"opengl": True}, {"opencl": "buffers"} or "images",
+    {"metal": "buffers"} or "textures", {"cuda": True}; {} for "cpu" and "none", and for a gpu that isn't one
+    of the APIs ("": no GPU API).
+    """
+    if gpu != "opengl" and gpu not in GPU_NAMES:
+        return {}
+    mode = inst.render_mode() if gpu == "opengl" else inst.render_mode(**{gpu: True})
+    if mode == gpu:  # ("opengl", "cuda")
+        return {gpu: True}
+    return {gpu: mode[len(gpu) + 1:]} if mode.startswith(gpu + "-") else {}
