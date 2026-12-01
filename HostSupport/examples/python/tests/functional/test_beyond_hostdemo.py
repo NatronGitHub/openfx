@@ -1,4 +1,4 @@
-"""The in-process backend and the sample host beyond hostDemo (#212): per-input components, the output files
+"""The in-process host and the sample host beyond hostDemo (#212): per-input components, the output files
 and report of extra_args (--format, -o, --report), the bounded planning of the sample host, and ofxhost's own
 --gpu-no-software in extra_args. (The worker threads that fetch the output image first, the renders from several
 threads, an Alpha input of Invert and the non-finite statistics are in regression/test_inprocess_regressions.py.)"""
@@ -10,10 +10,10 @@ import pytest
 
 import ofxhost
 from ofxhost.graph import Files, Graph, Node, load
-from ofxhost.testing import assert_close, check_backend, views
+from ofxhost.testing import assert_close, require_ofxh, views
 from ofxhost_helpers import hostdemo_ramp
 
-check_backend("inprocess")  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 from ofxhost import graphhost  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("tmp_cwd")
@@ -49,7 +49,7 @@ def test_rgb_input(sample_plugins):
     src = (k / 255).astype(np.float32)
     value = np.array([0.5, 2.0, 0.25, 0.5])
     r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": src}, params=_gains(value),
-                       components={"Source": "rgb"}, backend="inprocess")
+                       components={"Source": "rgb"})
     assert r.report["inputs"]["Source"]["unmappedComponents"] == "OfxImageComponentRGB"
     assert r.report["inputs"]["Source"]["spec"] == "array:8x6x3#rgb"
     clips = r.report["clipPreferences"]["clips"]
@@ -59,7 +59,7 @@ def test_rgb_input(sample_plugins):
     assert r.report["renders"][0]["output"]["comps"] == "RGB"
     assert_close(_corner(r.output), src * value[:3], atol=1e-6)
     # the default: RGBA, opaque (as hostDemo's PFM inputs)
-    d = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": src}, params=_gains(value), backend="inprocess")
+    d = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": src}, params=_gains(value))
     assert d.report["clipPreferences"]["clips"]["Source"]["components"] == "OfxImageComponentRGBA"
     assert d.output.shape == (576, 720, 4)
 
@@ -68,8 +68,7 @@ def test_rgb_input(sample_plugins):
 def test_rgb_input_to_an_rgba_clip(sample_plugins, spec):
     """Invert's clips support RGBA and Alpha: an RGB input gets RGBA (the closest supported
     components), opaque: alpha 1, which Invert inverts to 0. RGBA ramps have alpha = the ramp (#212)."""
-    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": spec}, frames=[0], window=(0, 0, 8, 6),
-                       backend="inprocess")
+    r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": spec}, frames=[0], window=(0, 0, 8, 6))
     src = r.report["inputs"]["Source"]
     assert src["spec"] == spec
     assert src["unmappedComponents"] == ("OfxImageComponentRGB" if spec.endswith("#rgb") else "OfxImageComponentRGBA")
@@ -85,7 +84,7 @@ def test_alpha_input(sample_plugins):
     overrides a spec's suffix (#212)."""
     r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": "ramp"},
                        components={"Source": "OfxImageComponentAlpha"},
-                       params=_gains([1, 1, 1, 0.5]), frames=[0], window=(0, 0, 8, 6), backend="inprocess")
+                       params=_gains([1, 1, 1, 0.5]), frames=[0], window=(0, 0, 8, 6))
     clips = r.report["clipPreferences"]["clips"]
     assert clips["Source"]["components"] == "OfxImageComponentAlpha"
     assert clips["Output"]["components"] == "OfxImageComponentAlpha"
@@ -94,25 +93,21 @@ def test_alpha_input(sample_plugins):
     assert_close(r.output[..., 0], 0.5 * hostdemo_ramp(576, 720), atol=1e-6)  # (the ramp covers the frame)
     # components= overrides a spec's suffix, and the report says so
     r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": "ramp#rgb"}, components={"Source": "alpha"},
-                       frames=[0], window=(0, 0, 8, 6), backend="inprocess")
+                       frames=[0], window=(0, 0, 8, 6))
     assert r.report["inputs"]["Source"]["spec"] == "ramp#alpha"
     r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": "ramp#rgb"}, components={"Source": "rgba"},
-                       frames=[0], window=(0, 0, 8, 6), backend="inprocess")
+                       frames=[0], window=(0, 0, 8, 6))
     assert r.report["inputs"]["Source"]["spec"] == "ramp"
     assert r.report["inputs"]["Source"]["unmappedComponents"] == "OfxImageComponentRGBA"
     assert r.report["clipPreferences"]["clips"]["Output"]["components"] == "OfxImageComponentRGBA"
     assert r.output.shape == (576, 720, 4)
 
 
-def test_components_errors_and_the_subprocess_backend(sample_plugins):
-    """Bad components are refused on both backends; the subprocess backend refuses --format, -o and --report in
-    extra_args, as it writes its own PFM files and report (#212)."""
-    for b in ofxhost.BACKENDS:
+def test_components_errors(sample_plugins):
+    """Bad components are refused (ValueError), in this process and isolated (#212)."""
+    for isolate in (False, True):
         with pytest.raises(ValueError, match="expected rgba, rgb or alpha"):
-            ofxhost.render(sample_plugins, INVERT, components={"Source": "rg"}, backend=b)
-    for a in ("--format", "-o", "--report"):
-        with pytest.raises(ValueError, match="its own --format pfm"):
-            ofxhost.render(sample_plugins, INVERT, extra_args=[a, "x"], backend="subprocess")
+            ofxhost.render(sample_plugins, INVERT, components={"Source": "rg"}, isolate=isolate)
 
 
 def test_split_components():
@@ -155,8 +150,7 @@ def test_output_files_and_report(sample_plugins, tmp_path, fmt):
     directory, listed in the report, which is also written (#212)."""
     (tmp_path / "out").mkdir()  # (as hostDemo, -o doesn't make directories)
     r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, depth="byte", frames=[0, 1],
-                       window=(0, 0, 8, 6), extra_args=["--format", fmt, "-o", "out/x", "--report", "r.json"],
-                       backend="inprocess")
+                       window=(0, 0, 8, 6), extra_args=["--format", fmt, "-o", "out/x", "--report", "r.json"])
     files = [x["output"]["files"] for x in r.report["renders"]]
     v = views()
     stems = v.stems("out/x", 0) + v.stems("out/x", 1)
@@ -178,9 +172,8 @@ def test_output_files_and_report(sample_plugins, tmp_path, fmt):
 
 
 def test_output_files_failure(sample_plugins, tmp_path):
-    """A failed run still writes the report (hostDemo's --report), on the in-process backend (#212)."""
-    r = ofxhost.render(sample_plugins, "no.such.plugin", extra_args=["--report", "r.json"], check=False,
-                       backend="inprocess")
+    """A failed run still writes the report (hostDemo's --report), on the in-process host (#212)."""
+    r = ofxhost.render(sample_plugins, "no.such.plugin", extra_args=["--report", "r.json"], check=False)
     assert r.returncode == 1
     j = json.loads((tmp_path / "r.json").read_text())
     assert j["ok"] is False and j["exitStatus"] == 1
@@ -236,8 +229,9 @@ def test_plan_union(monkeypatch):
 def test_gpu_no_software_extra_args(sample_plugins, api):
     """render(extra_args=["--gpu=opengl" or "--gpu=opencl", "--gpu-no-software"]) refuses the software renderers and
     the OpenCL devices that aren't GPUs: without a hardware one (CI's llvmpipe and PoCL) GPUGain renders on the CPU
-    ("openGL"/"openCL" false in the report), with one on it; either way the pixels are the CPU render's. (#409; the
-    command line, against hostDemo's CPU render: HostSupport/examples/tests/functional/test_hostdemo_cli.py::
+    ("openGL"/"openCL" false in the report), with one on it; either way the pixels are the CPU render's, in this
+    process and isolated. (#409; the command line, against hostDemo's CPU render:
+    HostSupport/examples/tests/functional/test_hostdemo_cli.py::
     test_gpu_no_software.)"""
     import ofxh
     from ofxhost.testing import _skip_or_fail
@@ -253,15 +247,17 @@ def test_gpu_no_software_extra_args(sample_plugins, api):
         if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENCL"):
             _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENCL")
         devices = ofxh.opencl_devices()
-        flags = ofxhost.describe(sample_plugins, GPUGAIN, extra_args=["--gpu=opencl"], backend="inprocess")[
+        flags = ofxhost.describe(sample_plugins, GPUGAIN, extra_args=["--gpu=opencl"])[
             "contexts"]["OfxImageEffectContextFilter"]["flags"]
         if not devices or flags.get("openCLRenderSupported") != "true":
             _skip_or_fail("no OpenCL device, or GPUGain was built without OpenCL (OFX_SUPPORTS_OPENCLRENDER)")
         hardware = any(d["gpu"] for d in devices)
         flag = "openCL"
-    kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, depth="float", frames=[0], window=(0, 0, 64, 48),
-              backend="inprocess")
-    r = ofxhost.render(sample_plugins, GPUGAIN, extra_args=[f"--gpu={api}", "--gpu-no-software"], **kw)
-    assert {(x["render"][flag], x["render"]["cpuRetry"], x["render"]["ok"]) for x in r.report["renders"]} == \
-        {(hardware, False, True)}
-    np.testing.assert_array_equal(r.output, ofxhost.render(sample_plugins, GPUGAIN, **kw).output)
+    kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, depth="float", frames=[0], window=(0, 0, 64, 48))
+    cpu = ofxhost.render(sample_plugins, GPUGAIN, **kw).output
+    for isolate in (False, True):  # (isolated: the worker's command line takes it too)
+        r = ofxhost.render(sample_plugins, GPUGAIN, extra_args=[f"--gpu={api}", "--gpu-no-software"], isolate=isolate,
+                           **kw)
+        assert {(x["render"][flag], x["render"]["cpuRetry"], x["render"]["ok"]) for x in r.report["renders"]} == \
+            {(hardware, False, True)}, isolate
+        np.testing.assert_array_equal(r.output, cpu)

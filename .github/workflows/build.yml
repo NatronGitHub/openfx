@@ -5,7 +5,7 @@ name: Build
 # the extensions on, as Natron does, for the tests that need them. macOS runs after Linux and
 # Windows pass, and isn't required for merging (macOS arm64 runners are scarce).
 #   - Linux: the header and property metadata checks, the generated files, cmake-build-test.sh and
-#     the Python tests (ofxhost on both backends, and the ofxh module) with the extensions off and on
+#     the Python tests (ofxhost, hostDemo against it, and the ofxh module) with the extensions off and on
 #     (OpenGL on EGL, and GLX under Xvfb, on Mesa llvmpipe), and a tree of its own with OpenCL for
 #     openfx::HostSupportOpenCL and GPUGain's OpenCL renders on PoCL's CPU device
 #   - macOS 15 arm64: Xcode clang and MacPorts (no Homebrew), cmake-build-test.sh, the Python tests,
@@ -207,8 +207,8 @@ jobs:
           # views per frame), the install, and the plug-in project against the installed package (its
           # add_subdirectory mode and the host project give openfx its default options: they run in
           # the step above only; see cmake-build-test.sh).
-          # Then the Python tests: the ofxh module's, and the ofxhost and sample plug-in tests on both
-          # backends (two views per frame with Nuke or Vegas), so that the code for the extensions
+          # Then the Python tests: the ofxh module's, the ofxhost and sample plug-in tests, and hostDemo
+          # against ofxhost (two views per frame with Nuke or Vegas), so that the code for the extensions
           # compiles and runs; and the glx label, on an X server of their own (xvfb-run; Mesa
           # llvmpipe): openglRenderChecks, ofxh's renderers of OFXH_OPENGL_BACKENDS (test_opengl.py),
           # and hostDemo's --gpu tests (HostSupport/examples/tests/functional/test_hostdemo_cli.py -k gpu:
@@ -237,10 +237,10 @@ jobs:
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
             openclRenderChecks hostDemo ofxh
           # the opencl label: openclRenderChecks, and the Python host on PoCL (the tests marked opencl,
-          # which the other runs deselect): the ofxh module's OpenCL renders, and hostDemo --gpu=opencl
-          # against the in-process backend
+          # which the other runs deselect): the ofxh module's and ofxhost's OpenCL renders, and hostDemo
+          # --gpu=opencl against python -m ofxhost.hostdemo
           ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl
-      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
+      - name: Python tests (ofxh, ofxhost and the sample plug-ins, and hostDemo against ofxhost)
         if: success() || failure()
         # the python label of build-ci, without the GPU APIs and GLX (the other steps' labels)
         run: ctest --test-dir build-ci -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx'
@@ -287,8 +287,8 @@ jobs:
         run: |
           # the runner's Metal device (cmake-build-test.sh builds the component, and GPUGain with its
           # Metal kernel, on macOS): devices and queues, the copies to Metal buffers, GPUGain's Metal
-          # renders, the ofxh module's Metal renders, and hostDemo --gpu=metal against the in-process
-          # backend (the tests marked metal, which the other runs deselect)
+          # renders, the ofxh module's Metal renders, and hostDemo --gpu=metal against python -m
+          # ofxhost.hostdemo (the tests marked metal, which the other runs deselect)
           set -eo pipefail
           # (cpp-metalRenderChecks runs with OBJC_DEBUG_MISSING_POOLS=YES, and fails if an object was
           # autoreleased on a thread without a pool, as a host's render thread may be: a leak)
@@ -302,7 +302,7 @@ jobs:
             grep -A17 "stop reason = breakpoint" metalrenderchecks-nopool.log || tail -50 metalrenderchecks-nopool.log
           fi
           exit 1
-      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
+      - name: Python tests (ofxh, ofxhost and the sample plug-ins, and hostDemo against ofxhost)
         if: success() || failure()
         # the python label of build-ci, without the GPU APIs (opencl: macOS builds the OpenCL examples,
         # but CI runs them on PoCL, in the Linux job; metal: the step above)
@@ -360,7 +360,7 @@ jobs:
       - name: The ofxh module imports (HostSupport Python bindings, MSYS2 Python and nanobind)
         run: |
           set -eo pipefail
-          # (only the imports, with ofxhost's in-process backend and the sample host; the next step
+          # (only the imports, with ofxhost's host (ofxhost.inprocess) and the sample host; the next step
           # renders. The module's DLLs, expat and the GCC runtime, are next to MSYS2's python.exe)
           # (Windows paths: PYTHONPATH is read by the native python.exe)
           PYTHONPATH="$(cygpath -w "$PWD/build/HostSupport/python");$(cygpath -w "$PWD/HostSupport/examples/python")" \

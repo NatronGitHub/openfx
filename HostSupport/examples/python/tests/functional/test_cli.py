@@ -10,10 +10,10 @@ import pytest
 
 import ofxhost
 from ofxhost import graph
-from ofxhost.testing import assert_close, check_backend
+from ofxhost.testing import assert_close, require_ofxh
 from ofxhost_helpers import gradient_rgba
 
-check_backend("inprocess")  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 from ofxhost import cli  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("tmp_cwd")

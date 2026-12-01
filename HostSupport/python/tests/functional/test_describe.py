@@ -1,6 +1,6 @@
 """What the plug-ins describe: ofxh.describe() gives hostDemo's --describe JSON (compared with
-hostDemo's, through ofxhost.describe()), Plugin.descriptor() the read-only descriptor views, and
-ofxh.param_template() the defaults of the parameters; also the short names of the OFX strings."""
+hostDemo's), Plugin.descriptor() the read-only descriptor views, and ofxh.param_template() the defaults of the
+parameters; also the short names of the OFX strings."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import os
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-import ofxhost  # noqa: E402
+from ofxh_helpers import hostdemo_describe  # noqa: E402
 
 BASIC = "net.sf.openfx.basicPlugin"
 TESTER = "net.sf.openfx.GenericTestPlugin"
@@ -29,11 +29,11 @@ def _normalized(d):
 
 
 @pytest.mark.parametrize("plugin_id", PLUGINS)
-def test_describe_matches_hostdemo(plugin_dir, hostdemo, plugin_id):
-    """ofxh.describe() gives exactly hostDemo's --describe JSON (ofxhost.describe() on the subprocess backend) for five
-    plug-ins: the C++ and the Python hosts describe the same plug-ins the same way, key for key (the strictest
-    describe parity check; the ofxhost backends' own comparison is HostSupport/examples/python/tests). (#197)"""
-    expected = _normalized(ofxhost.describe(plugin_dir, plugin_id, host_binary=hostdemo))
+def test_describe_matches_hostdemo(plugin_dir, hostdemo, plugin_id, tmp_path):
+    """ofxh.describe() gives exactly hostDemo's --describe JSON for five plug-ins: the C++ and the Python hosts
+    describe the same plug-ins the same way, key for key (the strictest describe parity check; hostDemo against
+    python -m ofxhost.hostdemo is HostSupport/examples/tests). (#197)"""
+    expected = _normalized(hostdemo_describe(hostdemo, plugin_dir, plugin_id, tmp_path))
     _init(plugin_dir)
     got = _normalized(ofxh.describe(ofxh.get_plugin(plugin_id)))
     assert got == expected

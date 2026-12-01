@@ -14,10 +14,10 @@ import pytest
 import ofxhost
 from ofxhost import sequences
 from ofxhost.graph import FilePath, Files, Graph, Keys, Node, Project, load
-from ofxhost.testing import assert_close, check_backend
+from ofxhost.testing import assert_close, require_ofxh
 from ofxhost_helpers import gradient_rgba, graph_output, run_graph, write_sequence
 
-check_backend("inprocess")  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 import ofxh  # noqa: E402
 from ofxhost import graphhost  # noqa: E402
 
@@ -425,9 +425,9 @@ def test_time_domain_clamp():
 
 
 def test_one_host(sample_plugins):
-    """The sample host takes ofxh's host from the in-process backend, and refuses another one (one host per
+    """The sample host takes ofxh's host from the in-process host, and refuses another one (one host per
     process, #211)."""
-    ofxhost.render(sample_plugins, INVERT, inputs={"Source": gradient_rgba()}, frames=[0], backend="inprocess")
+    ofxhost.render(sample_plugins, INVERT, inputs={"Source": gradient_rgba()}, frames=[0])
     run_graph(Graph.of(Node(INVERT, inputs={"Source": gradient_rgba()}), frames=[0]), sample_plugins)
     ofxh.init(ofxh.Host(), [], use_env_path=False)
     with pytest.raises(RuntimeError, match="one host per process"):

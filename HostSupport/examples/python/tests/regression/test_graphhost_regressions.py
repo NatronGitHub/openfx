@@ -10,10 +10,10 @@ import pytest
 
 import ofxhost
 from ofxhost.graph import Files, Graph, Node
-from ofxhost.testing import assert_close, check_backend
+from ofxhost.testing import assert_close, require_ofxh
 from ofxhost_helpers import gradient_rgba, graph_output, run_graph, write_sequence
 
-check_backend("inprocess")  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 import ofxh  # noqa: E402
 from ofxhost import graphhost  # noqa: E402
 

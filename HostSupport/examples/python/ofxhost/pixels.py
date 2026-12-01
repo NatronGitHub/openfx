@@ -25,7 +25,7 @@ _PREMULTS = {kOfxImagePreMultiplied: "premult", kOfxImageUnPreMultiplied: "unpre
 
 def check_array(clip: str, pixels, bounds: Sequence[int] | None = None,
                 premult: str | None = None) -> tuple[np.ndarray, tuple[int, int] | None, str | None]:
-    """Check an array input of ofxhost.render(), as both backends take it.
+    """Check an array input of ofxhost.render(), in this process or isolated.
 
     Args:
         clip: the clip name, for the messages.
@@ -50,7 +50,7 @@ def check_array(clip: str, pixels, bounds: Sequence[int] | None = None,
         raise ValueError(f"input {clip}: non-finite values")
     h, w = a.shape[:2]
     if w == 0 or h == 0:
-        raise ValueError("PFM: empty image")  # (the subprocess backend's error: its PFM file can't be written)
+        raise ValueError("PFM: empty image")  # (an isolated render's error: its PFM file can't be written)
     origin = None
     if bounds is not None:
         x1, y1, x2, y2 = (int(v) for v in bounds)

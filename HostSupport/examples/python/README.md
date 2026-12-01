@@ -1,23 +1,19 @@
 # ofxhost: render OFX plug-ins from Python
 
-A test wrapper around the demo host `hostDemo` (HostSupport/examples), with two backends that
-have the same API and the same JSON report:
+A test host for OFX plug-ins: `ofxhost.inprocess`, the test host of the demo host `hostDemo`
+(HostSupport/examples) ported to Python on the HostSupport bindings (the `ofxh` module, built with
+`-DOFX_PYTHON_BINDINGS=ON`, or `pip install ./HostSupport/python`; `PYTHONPATH=<build>/HostSupport/python`, else
+ofxhost looks for it in `build*/HostSupport/python`: the build tree of the plug-ins of `$OFX_TEST_PLUGIN_PATH`, or the
+only one; with several and none of them the plug-ins', set `PYTHONPATH`). It has hostDemo's inputs, actions, render
+windows, errors and JSON report, without files: each fetch of an input gives the plug-in a new contiguous NumPy
+array at the clip's depth, made from the input (as hostDemo makes a new image per fetch; ofxh passes that array
+itself, without another copy), and outputs are the arrays it rendered into. It doesn't run hostDemo:
+HostSupport/examples/tests checks it against hostDemo, on the same command lines.
 
-- `"subprocess"` (the default): hostDemo, run as a subprocess. Each render runs in its own
-  process and temporary directory: HostSupport has process-wide singletons, plug-ins can't be
-  unloaded, and a crashing plug-in must not take down the interpreter. Images are exchanged as
-  PFM files.
-- `"inprocess"`: `ofxhost.inprocess`, hostDemo's test host ported to Python on the HostSupport
-  bindings (the `ofxh` module, built with `-DOFX_PYTHON_BINDINGS=ON`;
-  `PYTHONPATH=<build>/HostSupport/python`, else ofxhost looks for it in `build*/HostSupport/python`:
-  the build tree of the plug-ins of `$OFX_TEST_PLUGIN_PATH`, or the only one; with several and none
-  of them the plug-ins', set `PYTHONPATH`). Same inputs, actions, render windows, errors and
-  report, without files: each fetch of an input gives the plug-in a new contiguous NumPy array at
-  the clip's depth, made from the input (as hostDemo makes a new image per fetch; ofxh passes that
-  array itself, without another copy), and outputs are the arrays it rendered into.
-
-Choose with `backend=` (`render()`, `describe()`) or `$OFXHOST_BACKEND`. Needs Python 3.10 or later
-and NumPy (and pytest for the tests).
+A render runs in this process, or with `isolate=True` in a worker process of ofxhost's own (the batch mode of
+`python -m ofxhost.hostdemo`, below), so that a plug-in that crashes can't take down the interpreter, nor one that
+hangs, given a `timeout`.
+Needs Python 3.10 or later and NumPy (and pytest for the tests).
 
 ```python
 import numpy as np, ofxhost
@@ -28,57 +24,61 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
 ```
 
 - `render(bundle_paths, plugin_id, context="filter", inputs=None, params=None, depth="float",
-  frames=None, scale=None, window=None, query=False, host_binary=None, timeout=60,
-  extra_args=(), check=True, backend=None, components=None)` runs hostDemo (by default at frames 0 and 1) with
-  `--no-std-paths --no-cache --quiet --format pfm --report`, and `OFX_PLUGIN_PATH` set from
-  `bundle_paths` (directories, or `.ofx.bundle` paths, which stand for their parent
-  directory). `frames`, `scale`, `window` and `query` are hostDemo's `--frames`, `--scale`,
-  `--window` and `--query`.
-  - `inputs`: clip name to a NumPy array (H×W, H×W×1, H×W×3 or H×W×4; top-down; written to
-    PFM files, at pixel 0,0), an `ofxhost.Image` (pixels, bounds at the render scale, and
-    premultiplication: e.g. an output of another render), a `pathlib.Path` or
-    `"file:x.pfm"`, or a hostDemo spec: `"none"` (disconnected), `"default"`,
+  frames=None, scale=None, window=None, query=False, extra_args=(), check=True, components=None,
+  isolate=False, timeout=None)` renders a plug-in as hostDemo would with
+  `--no-std-paths --no-cache --quiet`, on the plug-ins of `bundle_paths` (directories, or `.ofx.bundle` paths,
+  which stand for their parent directory; hostDemo's `OFX_PLUGIN_PATH`), by default at frames 0 and 1. `frames`,
+  `scale`, `window` and `query` are hostDemo's `--frames`, `--scale`, `--window` and `--query`.
+  - `inputs`: clip name to a NumPy array (H×W, H×W×1, H×W×3 or H×W×4; top-down; at pixel 0,0), an
+    `ofxhost.Image` (pixels, bounds at the render scale, and premultiplication: e.g. an output of another
+    render), a `pathlib.Path` or `"file:x.pfm"`, or a hostDemo spec: `"none"` (disconnected), `"default"`,
     `"solid:r,g,b,a"`, `"ramp"`, `"checker:N"`.
-  - `params`: name to value (number, bool, string, or a sequence), passed as `-s name=value`;
-    or keys, `{time: value}` (numeric parameters that animate), passed as `-s name@time=value`;
-    or None, to press a push button (`-s name`).
-  - A non-zero exit or a timeout raises `HostDemoError` (with the command, stdout and stderr),
-    unless `check=False`.
-- The result has `.outputs` (frame to float32 H×W×C, top-down; RGBA outputs merge the
-  separate alpha file; stereo builds key by `(frame, "l"|"r")`), `.output` (the first frame),
-  `.alpha` (frame to H×W), `.report` (the `--report` JSON: `renders[i].output` has the
-  size, min, max, mean, NaN count and crc32 of each output image), `.images` (the same keys
-  to `Image`, with the bounds and the output premultiplication), `.returncode`, `.stdout`,
-  `.stderr` and `.cmd`.
-- `describe(bundle_paths, plugin_id)` returns the `--describe` JSON.
-- The in-process backend differs only where it must:
+  - `params`: name to value (number, bool, string, or a sequence), as `-s name=value`; or keys,
+    `{time: value}` (numeric parameters that animate), as `-s name@time=value`; or None, to press a push button
+    (`-s name`).
+  - A failed render raises `RenderError` (with the command line, stdout and stderr, the exit status in
+    `.returncode`), unless `check=False`; a command-line error (as hostDemo's, before the run) raises it
+    anyway.
+  - `isolate=True`: the render runs hostDemo's command line of these arguments (`--format pfm --report`, the
+    arrays written to PFM files, in a temporary directory) in a worker process, a one-command batch of
+    `ofxhost._batch`; the result is the same as in this process, and `extra_args` are checked the same way. A
+    worker that crashes, or a command that runs past `timeout` seconds (only with `isolate`: a `timeout` without
+    it is a `ValueError`), raises `RenderError` with `.crashed` or `.timed_out`, also with `check=False`; its
+    message has the worker's exit status, and `.stderr` what the command and the worker printed. Without a
+    `timeout` (the default), a hang waits forever. The timeout bounds the command: the worker's start and exit
+    have the batch's own limits (at least 60 s each).
+- The result has `.outputs` (frame to float32 H×W×C, top-down; stereo builds key by `(frame, "l"|"r")`),
+  `.output` (the first frame), `.alpha` (frame to H×W), `.report` (hostDemo's `--report` JSON:
+  `renders[i].output` has the size, min, max, mean, NaN count and crc32 of each output image), `.images` (the
+  same keys to `Image`, with the bounds and the output premultiplication), `.returncode`, `.stdout`, `.stderr`
+  and `.cmd`.
+- `describe(bundle_paths, plugin_id, context=None, extra_args=(), isolate=False, timeout=None)` returns the
+  `--describe` JSON.
+- In this process, where it differs from a hostDemo run:
   - no files unless `extra_args` asks for them (`--format`, `-o`, `--report`, below): the report's
     `output.files` is `[]`, and an array input's `spec` is `"array:WxHxC[@x1,y1][#premult]"`; the
     report's `host.name` is ofxh's (`net.sf.openfx.ofxh`);
-  - `timeout` is ignored (a hang hangs the caller), and a plug-in crash kills the interpreter: large
-    test runs keep the subprocess backend, or run in worker processes. The crash's last output (an
-    assert message, for example) is then lost with the captured stdout and stderr, which are
-    unlinked temporary files: `OFXHOST_CAPTURE=0` leaves the file descriptors 1 and 2 alone (then
-    `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
-  - `host_binary` is hostDemo's: with it, a call without `backend=` uses the subprocess backend
-    whatever `$OFXHOST_BACKEND` says, and `backend="inprocess"` with it is a `ValueError`;
+  - a hang hangs the caller, and a plug-in crash kills the interpreter: use `isolate=True` for plug-ins that may
+    crash. The crash's last output (an assert message, for example) is then lost with the captured stdout and
+    stderr, which are unlinked temporary files: `OFXHOST_CAPTURE=0` leaves the file descriptors 1 and 2 alone
+    (then `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `-m MAJOR` and `-s ASSIGNMENT` (as
     hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`, `--gpu=MODE`,
-    `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (the in-process backend's only, see below),
+    `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below),
     `--format ppm|pfm`, `-o PREFIX` and `--report FILE` (and the no-ops
     `--quiet`, `--no-cache`, `--no-std-paths`);
     anything else raises `ValueError`. With `--format` or `-o`, the outputs are also written as
     hostDemo writes them (`<prefix>.<t>[l|r].ppm`, PPM by default as hostDemo's; or `.pfm` and
     `.alpha.pfm`; `-o` defaults to `Output`), relative to the caller's current directory, and the
     report's `output.files` lists them; `--report FILE` writes the report there too, also after a
-    failure. The subprocess backend refuses these three (it passes its own to hostDemo);
+    failure. An isolated render refuses these three too (`ValueError`: it writes its own);
   - stdout and stderr are captured from the file descriptors 1 and 2 during the call (the
     plug-ins' `printf` and `std::cerr` too), and the call runs in a temporary current directory, as
     hostDemo does (relative paths in the inputs are resolved before). Both are the process's: during
     the call, what other threads write to them is captured too, and their relative paths are
     relative to the temporary directory. `render()`, `describe()` and `shutdown()` calls from several
     threads run one at a time;
-  - ofxh has one host per process. The backend keeps its host between the renders with the same
+  - ofxh has one host per process. ofxhost keeps its host between the renders with the same
     plug-in directories, profile (`--ofx14`) and options (`--no-normalised-defaults`), so the
     plug-ins stay loaded (hostDemo loads them in each run); other directories, another profile or
     other options make a new host. It refuses to run
@@ -86,12 +86,12 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
     its host.
   - the template of a host on ofxh is the sample host, `ofxhost/graphhost.py` (below), and
     `minimal_host.py` the minimal one; `ofxhost.inprocess` is a port of hostDemo.
-- **Per-input components** (both backends): `render(..., components={"Source": "rgb"})` (`"rgb"`,
+- **Per-input components**: `render(..., components={"Source": "rgb"})` (`"rgb"`,
   `"alpha"`, `"rgba"`, or the `kOfxImageComponent*` names; a clip that isn't in `inputs` gets the
   default pattern), or hostDemo's `#rgb`, `#alpha` or `#rgba` suffix at the end of a spec string
   (`"ramp#rgb"`, `"checker:8#alpha"`, `"file:x.pfm#premult#rgb"`; `components=` overrides it).
   `ofxhost.split_components(spec)` splits the suffix. See `-i` below.
-- Beyond hostDemo, in-process only (hostDemo is frozen):
+- Beyond hostDemo (hostDemo is frozen):
   - **worker threads**: a plug-in's worker thread (e.g. an OpenMP render loop) may be the first to
     fetch the output image of a render, or ask for the output's RoD during it. During a render, the
     output clip's `region_of_definition()` at the render's time and view returns the RoD computed
@@ -104,27 +104,16 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
     of the output runs the action).
 - `read_pfm` / `write_pfm`: top-down float32 arrays; files are bottom-up, little-endian
   when written, either byte order when read.
-- hostDemo is found from the `host_binary` argument, then `$OFXHOST_HOSTDEMO`, then the build
-  tree (`HostSupport/examples/*-release/hostDemo`, then CMake `build*/HostSupport/examples`).
 
 `ofxhost.testing` has `assert_close(actual, expected, atol, rtol)`, which reports the number
-of mismatches, the largest difference and where; a `backend` pytest fixture, which runs a test on
-each backend (`test_x[subprocess]`, `test_x[inprocess]`: it sets `$OFXHOST_BACKEND` for the test,
-skips a backend that isn't built, or fails with `OFXH_REQUIRE=1`, and `$OFXHOST_TEST_BACKENDS`
-restricts them, e.g. `subprocess`); the `backends` marker, for a test that depends on one
-backend's behaviour (`@pytest.mark.backends("subprocess", reason="...")`: skipped on the others with
-the reason; without `reason=`, the test fails); `check_backend("inprocess")`, which skips a test
-or, at its top level, a whole module (or fails with `OFXH_REQUIRE=1`); and a `hostdemo` fixture
-(with `backend`: the hostDemo binary on the subprocess backend, skipped if it isn't built, None
-in-process, for `host_binary=`); and `views(ofx14=False)`, the views rendered for each frame (two
-in Nuke or Vegas builds, but one with `--ofx14`): `.count`, `.keys(t)` (the keys of frame t in
-`outputs`, one per view), `.stems(prefix, t)` (the output file names without their extension) and
-`.vegas` (the "default" input is then red in view 0 and cyan in view 1). To get them: `pytest_plugins = ["ofxhost.testing"]` in
-the top-level conftest.py (pytest refuses `pytest_plugins` in the others), or
-`from ofxhost.testing import backend, pytest_configure` in any conftest.py (a conftest.py with its
-own `pytest_configure` calls `ofxhost.testing.pytest_configure(config)` from it instead). The
-fixtures that depend on `backend` must be function-scoped (as `render` and `describe` in
-Support/Plugins/tests/conftest.py).
+of mismatches, the largest difference and where; `require_ofxh()`, which skips a test or, at its top level, a whole
+module if the ofxh module can't be imported (or fails with `OFXH_REQUIRE=1`); `views(ofx14=False)`, the views
+rendered for each frame (two in Nuke or Vegas builds, but one with `--ofx14`): `.count`, `.keys(t)` (the keys of
+frame t in `outputs`, one per view), `.stems(prefix, t)` (the output file names without their extension) and
+`.vegas` (the "default" input is then red in view 0 and cyan in view 1); and the `opencl`, `metal` and `cuda`
+markers. To get the markers: `pytest_plugins = ["ofxhost.testing"]` in the top-level conftest.py (pytest refuses
+`pytest_plugins` in the others), or `from ofxhost.testing import pytest_configure` in any conftest.py (a conftest.py
+with its own `pytest_configure` calls `ofxhost.testing.pytest_configure(config)` from it instead).
 
 `minimal_host.py` is not a hostDemo wrapper: it is a minimal OFX host in Python, in-process, on
 the HostSupport Python bindings (the `ofxh` module, built with `-DOFX_PYTHON_BINDINGS=ON`). It renders one frame of a plug-in on one input, and is a template:
@@ -185,7 +174,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   PPM.
 - With other `--components` than the default, hostDemo uses its own plug-in cache file, e.g.
   hostDemoPluginCache-components-rgba-rgb-alpha.xml (a plug-in may describe itself differently to
-  such a host). In Python: `extra_args=["--components", "rgba,rgb,alpha"]`, on both backends.
+  such a host). In Python: `extra_args=["--components", "rgba,rgb,alpha"]`.
 - The other `-i` specs: `default` (a grey level t: black at t=0, white at t=1, with the time
   drawn in the reverse colour), `solid:r,g,b,a`, `ramp` (0 at the left to 1 at the right),
   `checker:N` (N-pixel squares of 0 and 1), `none` (disconnected, optional clips only).
@@ -227,7 +216,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   that couldn't be made), the frame is rendered again on the CPU if the plug-in can. In Python:
   `extra_args=["--gpu=opengl"]`; the ofxh module's `init(opengl=True)`, `render_mode()`, `opengl=True`
   on the render actions (refused unless `render_mode()` is "opengl"), `opengl_result` and
-  `opengl_error` are what the in-process backend uses.
+  `opengl_error` are what ofxhost uses.
 - `--gpu-renderers` lists the OpenGL renderers, one per line: `BACKEND:ID`, a tab, then the renderer,
   vendor, version, GLSL version and video memory ("Unknown" if the driver doesn't say). The renderers are
   EGL devices, CGL renderers, the GPUs of `WGL_NV_gpu_affinity` or `WGL_AMD_gpu_association`, or a
@@ -257,7 +246,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   `opencl_devices()`, `init(opencl=True, opencl_device=(platform, device))`, `opencl_device()`,
   `render_mode(opencl=True, prefer_images=...)` ("opencl-buffers", "opencl-images", "cpu" or "none"),
   `opencl="buffers"` or `"images"` on the render actions (refused unless `render_mode()` is that mode),
-  `opencl_result` and `opencl_error` are what the in-process backend uses.
+  `opencl_result` and `opencl_error` are what ofxhost uses.
 - `--gpu=metal` (macOS, builds with `OFX_HOSTSUPPORT_METAL`) does the same with Metal, on the system default
   Metal device of openfx::HostSupportMetal: the host sets kOfxImageEffectPropMetalRenderSupported (buffers) and
   kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true" or
@@ -274,7 +263,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   cuda_device=index)`, `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the
   render actions, `cuda_result` and `cuda_error`.
 - `--gpu-no-software`, with `--gpu=opengl` or `--gpu=opencl`, is the Python host's only (`ofxhost.hostdemo`
-  and the in-process backend; hostDemo has none: the subprocess backend refuses it with a `ValueError`): it
+  and `ofxhost.render()`'s `extra_args`; hostDemo has none): it
   refuses the software OpenGL renderers (`"software"` in `ofxh.opengl_renderers()`, e.g. Mesa's llvmpipe) and
   the OpenCL devices that aren't GPUs (`"gpu"` False in `ofxh.opencl_devices()`, e.g. PoCL's), as a GUI host's
   choice of GPU rendering does. Without a hardware one there is no context or device: it warns, the host
@@ -289,8 +278,8 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   works there: the host descriptor has only the OFX 1.1 host properties, and kOfxPropAPIVersion
   1.1 (no kOfxPropVersion, kOfxImageEffectInstancePropSequentialRender or kOfxPropHostOSHandle),
   no tiles, no multi-resolution (every plug-in's inputs are cropped and padded to the project
-  extent, as those of a plug-in that declares kOfxImageEffectPropSupportsMultiResolution 0 on
-  both backends), no overlays or custom interacts, byte and float depths only
+  extent, as those of a plug-in that declares kOfxImageEffectPropSupportsMultiResolution 0 in
+  both hosts), no overlays or custom interacts, byte and float depths only
   (`-d short` is an error), and kOfxImageEffectPropSupportsMultipleClipPARs 0; fetchSuite gives
   the OFX 1.1 suites but the interact suite, and the message suite V2, which VEGAS Pro 12 lists
   (no progress suite V2, parametric parameter, OpenGL render or dialog suite); its persistent
@@ -301,8 +290,8 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   with `--ofx14`. As in every profile, a plug-in may only set the clip depths and PARs in its clip
   preferences if both the host and the plug-in support multiple clip depths and PARs: otherwise
   hostDemo refuses the write. The report's `host.profile` is "ofx11", and it uses its own plug-in
-  cache file, hostDemoPluginCache-ofx11.xml. The in-process backend has no such profile: `python
-  -m ofxhost.hostdemo --ofx11` is an error, and `ofxhost.render(backend="inprocess")` doesn't take
+  cache file, hostDemoPluginCache-ofx11.xml. ofxhost has no such profile: `python
+  -m ofxhost.hostdemo --ofx11` is an error, and `ofxhost.render()` doesn't take
   it in `extra_args`.
 - `--multiplane` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`; not with
   `--ofx14`) makes hostDemo a multi-plane host, as Nuke is: the host descriptor has
@@ -323,7 +312,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   `ClipInstance.components_present`, gets `get_image(..., plane="BackMotionVector")` (short names,
   as `-i`; `ofxh.ofx_name("plane", ...)`) for those, and returns (H, W, 2) arrays, and
   `ImageEffectInstance.get_clip_components_action()` runs the GetClipComponents action
-  (`ofxhost.render(backend="inprocess")` doesn't take `--multiplane` in `extra_args`). No dynamic
+  (`ofxhost.render()` doesn't take `--multiplane` in `extra_args`). No dynamic
   choices (kNatronOfxParamHostPropSupportsDynamicChoices stays 0): SupportExt's multi-plane
   plug-ins see a "V1" host, with the built-in planes only.
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
@@ -351,7 +340,7 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
 Numbers have 17 significant digits; NaN (no value) is null. Rectangles are `[x1,y1,x2,y2]`,
 in canonical coordinates, except `renderWindow` and `bounds` (pixels).
 
-`--report file.json` (also the report of the in-process backend), written after the run even if it failed (but not if the command line
+`--report file.json` (also the report of ofxhost.render()), written after the run even if it failed (but not if the command line
 is invalid: hostDemo then exits with status 1 before running anything): `schema`
 ("hostDemo.report"), `schemaVersion` (1), `ok`, `exitStatus`, `plugin` {id, versionMajor,
 versionMinor, label, grouping, filePath}, `context`, `host` {name, profile ("default", or "ofx14"
@@ -546,7 +535,7 @@ What it does (see its docstring):
   at the project's PAR (HostSupport doesn't let the clip preferences change an input's PAR), unless
   the input has a components suffix: `{"file": "in.####.pfm#rgb"}` (`Files("in.####.pfm#rgb")`,
   after an optional `#premult`...) or `"ramp#alpha"` gives the clip RGB or Alpha as its unmapped
-  components, as in the in-process backend. The output files cover the window (the project by
+  components, as in ofxhost.render(). The output files cover the window (the project by
   default), with the image at its place.
 - **Report** (`schema` "ofxhost.graphReport", `schemaVersion` 1): `ok`, `error` (the message of
   the failure: a bad graph, an unknown plug-in, parameter or clip, a missing or unreadable file, an
@@ -562,7 +551,7 @@ What it does (see its docstring):
   bounds, depth, comps, min, max, mean, nan, crc32, as hostDemo's report), files}]}.
 - Limits: one view (view 0), the colour plane, single-threaded renders (a plug-in that fetches its inputs on
   its own worker threads gets only those that were rendered before its render action; its worker
-  threads may fetch the output image first, see the in-process backend), no interacts. ofxh has one host per process: `graphhost.run()` shuts down the in-process backend's
+  threads may fetch the output image first, see ofxhost.render()), no interacts. ofxh has one host per process: `graphhost.run()` shuts down ofxhost's in-process
   host, and refuses to run while another one is initialized.
 
 The command line (`python -m ofxhost`, `ofxhost/cli.py`, after pyofx's), with `-b DIR` (repeatable;
@@ -730,7 +719,7 @@ records = run_batch(["--quiet -p net.sf.openfx.invertPlugin -o a --report a.json
     the same as the worker's previous command's;
   - `--reuse-host` (`host="reuse"`): a worker keeps its host while the plug-in directories, the
     profile (`--ofx14`), `OFX_HOSTDEMO_KEEP_LOADED` and `--no-std-paths` stay the same (the
-    in-process backend starts a new host when they change). The fastest, but the commands of a
+    in-process host starts a new host when they change). The fastest, but the commands of a
     worker share the plug-ins' globals, caches and static data. The plug-in scan, which sends every
     plug-in its load, describe and unload actions, runs once per host, so what plug-ins print
     during it (e.g. a describe that fails) is only in the stderr of the host's first command; a
@@ -771,29 +760,34 @@ changing a header. CI fails if it is out of date, and `scripts/check-props.py` f
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
     -DOFX_PYTHON_BINDINGS=ON && cmake --build build -j4
-ctest --test-dir build -R '^py-(ofxhost|plugins)-' --output-on-failure   # these tests (ctest -N lists them all)
+ctest --test-dir build -R '^py-(ofxhost|hostdemo|plugins)-' --output-on-failure   # these tests (ctest -N lists them all)
 ctest --test-dir build -N -V -R '^py-ofxhost-functional$'   # its command and environment, to run pytest by hand:
-OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python OFXHOST_HOSTDEMO=build/HostSupport/examples/hostDemo \
+OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python \
     python3 -m pytest -q -rs -p no:cacheprovider HostSupport/examples/python/tests Support/Plugins/tests
+OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python OFX_TEST_HOSTDEMO=build/HostSupport/examples/hostDemo \
+    python3 -m pytest -q -rs -p no:cacheprovider HostSupport/examples/tests
 ```
 
 (The Makefiles build no ofxh module and register no ctest test.)
 The ctest tests and their labels are described in the Guide's "Running the Tests" (`Documentation/sources/Guide/ofxDemoHosts.rst`).
 
 Support/Plugins/tests has tests of the sample plug-ins, meant as templates for plug-in repos (see
-its README.md). Both directories run on the two backends (without the ofxh module, the in-process
-tests are skipped; `OFXH_REQUIRE=1` makes them fail instead, as in CI). `tests/functional/` has the
-tests of the contracts: `test_backends.py` checks that the backends give the same pixels and
-reports; `test_hostdemo_cli.py` runs hostDemo and `ofxhost.hostdemo` on the same command lines
-(those of the plug-in repositories) and compares their files, reports and errors;
-`test_beyond_hostdemo.py` covers per-input components, the files of `extra_args` and the sample
+its README.md). Without the ofxh module, their tests are skipped (`OFXH_REQUIRE=1` makes them fail instead, as in CI).
+`tests/functional/` has the tests of the contracts: `test_isolate.py` checks that isolated renders give the pixels
+and reports of renders in this process, and that a crash or a timeout is a `RenderError`; `test_render_api.py` the
+`RenderResult`; `test_beyond_hostdemo.py` covers per-input components, the files of `extra_args` and the sample
 host's planning; `test_graph.py` and `test_graphhost.py` the graphs and the sample host;
 `test_hostdemo_batch.py` the batch mode (its parser, the same files, reports and output as separate
 runs, the host's lifetime, and workers that crash or hang). `tests/regression/` has the tests of past
 bugs, each naming its issue or PR (a worker thread that fetches the output image first, non-finite
 bounds, frames and statistics, huge images, the batch's workers). `tests/conftest.py` and
-`tests/ofxhost_helpers.py` are their shared fixtures and helpers. CI runs them in the Linux job, on
-both backends.
+`tests/ofxhost_helpers.py` are their shared fixtures and helpers. CI runs them in the Linux job.
+
+HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, as subprocesses only (it imports
+neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
+plug-in repositories) and compares their files, reports and errors; `test_hostdemo_renders.py` on the cases of
+`test_isolate.py`; `test_ofx11.py` hostDemo's `--ofx11` alone. What hostDemo was built with (its views, GPU APIs and
+Nuke extension) comes from its own output, and `test_build_facts.py` fails if the Python host says otherwise.
 
 ## Developer notes
 
@@ -803,7 +797,7 @@ both backends.
   ruff doesn't check by default; the generated `constants.py` is excluded). The
   Linux CI job runs `ruff check --config HostSupport/python/pyproject.toml` on these directories,
   `Support/Plugins/tests` and the fork's own scripts (see `.github/workflows/build.yml`).
-- The helpers shared by the backends and the sample host are public modules of the package:
+- The helpers shared by `ofxhost.inprocess` and the sample host are public modules of the package:
   `ofxhost.rects` (rectangles), `ofxhost.pixels` (arrays, depths, statistics), `ofxhost.specs`
   (hostDemo's input specs and patterns), `ofxhost.pfm`, `ofxhost.status` (status names),
   `ofxhost.stdio` (the file descriptors 1 and 2) and `ofxhost.build` (the build trees). OFX names

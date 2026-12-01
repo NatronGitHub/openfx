@@ -1,4 +1,4 @@
-"""Regression tests of the in-process backend (ofxhost.inprocess) and of the sample host (ofxhost.graphhost):
+"""Regression tests of the in-process host (ofxhost.inprocess) and of the sample host (ofxhost.graphhost):
 each names the issue or the review that found the bug."""
 
 import ctypes
@@ -15,12 +15,12 @@ import pytest
 import ofxhost
 from ofxhost.constants import kOfxImageEffectContextFilter, kOfxImageEffectOutputClipName
 from ofxhost.graph import Graph, Node
-from ofxhost.testing import assert_close, check_backend, suite_function, views
+from ofxhost.testing import assert_close, require_ofxh, suite_function, views
 from ofxhost_helpers import (CLIP_GET_HANDLE, CLIP_GET_IMAGE, CLIP_GET_ROD, CLIP_HANDLE_FN, CLIP_RELEASE_IMAGE,
                              GET_IMAGE_FN, GET_POINTER_FN, IMAGE_EFFECT, PROP_GET_POINTER, PROPERTY, RELEASE_FN, ROD_FN,
-                             compare_backends, hostdemo_ramp)
+                             compare_isolated, hostdemo_ramp)
 
-check_backend("inprocess")  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
+require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 from ofxhost import graphhost, inprocess  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("tmp_cwd")
@@ -32,16 +32,17 @@ GPUGAIN = "com.OpenFXSample.GPUGain"
 
 @pytest.mark.parametrize("extra_args, refused, presses", [([], 25, 1), (["-s", "analyseButton"], 50, 2)],
                          ids=["one-press", "two-presses"])
-def test_refused_images_are_all_counted(both, extra_args, refused, presses):
+def test_refused_images_are_all_counted(sample_plugins, extra_args, refused, presses):
     """Each image too large for hostDemo (more than 2^28 pixels) is an image fetch error, with its message, as in
-    hostDemo, on both backends: the Tester's analyse button fetches its Source at each frame of its range (0 to 24)
-    outside a render, where the whole RoD is fetched: 25 errors for a press. The same refused fetch twice (the same
-    bounds at the same time: the button pressed again, with -s in extra_args) is two errors: 50, not 25. That
-    would have failed with the (bounds, time) de-duplication removed in #207 (7b2d5de9, #211). (During a render,
-    the samples fetch within the render window, with the default RoI; a tiled plug-in with a large RoI, or
-    explicit fetch bounds, could make several refused fetches in one render.)"""
-    s, i = compare_backends(both, TESTER, inputs={"Source": "rod:0,0,40000,40000"}, params={"analyseButton": None},
-                            extra_args=extra_args, frames=[0], query=True)
+    hostDemo, in this process and isolated: the Tester's analyse button fetches its Source at each frame of its range
+    (0 to 24) outside a render, where the whole RoD is fetched: 25 errors for a press. The same refused fetch twice
+    (the same bounds at the same time: the button pressed again, with -s in extra_args) is two errors: 50, not 25.
+    hostDemo itself: HostSupport/examples/tests/regression/test_hostdemo_regressions.py. That would have failed with
+    the (bounds, time) de-duplication removed in #207 (7b2d5de9, #211). (During a render, the samples fetch within the
+    render window, with the default RoI; a tiled plug-in with a large RoI, or explicit fetch bounds, could make
+    several refused fetches in one render.)"""
+    s, i = compare_isolated(sample_plugins, TESTER, inputs={"Source": "rod:0,0,40000,40000"},
+                            params={"analyseButton": None}, extra_args=extra_args, frames=[0], query=True)
     for r in (s, i):
         assert r.stderr.count("too large (more than 268435456 pixels)") == refused, r.stderr
         pressed = [a for a in r.report["actions"] if a["action"] == "instanceChanged"]
@@ -54,7 +55,7 @@ def test_alpha_input_of_invert(sample_plugins):
     context, the default output is "RGBA if any of the inputs is RGBA - otherwise A if the effect has
     any inputs" (ofxClipPreferences.rst). With an RGBA output, the render failed (#332)."""
     r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, components={"Source": "alpha"},
-                       frames=[0], window=(0, 0, 8, 6), backend="inprocess")
+                       frames=[0], window=(0, 0, 8, 6))
     clips = r.report["clipPreferences"]["clips"]
     assert clips["Source"]["components"] == "OfxImageComponentAlpha"
     assert clips["Output"]["components"] == "OfxImageComponentAlpha"
@@ -117,7 +118,7 @@ def test_worker_threads_fetch_the_output_first(sample_plugins, monkeypatch, host
     monkeypatch.setattr(clip_class, "get_image", get_image)
     if host == "inprocess":
         r = ofxhost.render(sample_plugins, INVERT, inputs={"Source": "rod:0,0,768,576"}, frames=[0],
-                           window=(0, 0, 8, 6), backend="inprocess")
+                           window=(0, 0, 8, 6))
         assert r.report["ok"]
         assert np.all(r.output == 1.)  # (Invert of transparent black: the plug-in rendered into the image)
     else:
@@ -140,7 +141,7 @@ def test_renders_from_several_threads(sample_plugins):
     output, and the current directory and the file descriptors 1 and 2 (which each render changes until
     it returns) are the caller's again (#292, fixed in #341)."""
     # (the host, before the threads)
-    ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, frames=[0], backend="inprocess")
+    ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, frames=[0])
     before = os.getcwd(), [(os.fstat(fd).st_dev, os.fstat(fd).st_ino) for fd in (1, 2)]
     n = 4
     start = threading.Barrier(n, timeout=60)
@@ -150,7 +151,7 @@ def test_renders_from_several_threads(sample_plugins):
         try:
             start.wait()
             results[k] = ofxhost.render(sample_plugins, INVERT, inputs={"Source": f"solid:{k / 8},0,0,1"},
-                                        frames=[0], backend="inprocess")
+                                        frames=[0])
         except Exception as e:  # (reported by the assert below)
             errors.append(repr(e))
 
@@ -172,8 +173,7 @@ def test_non_finite_statistics_are_null(sample_plugins, tmp_path):
     the report, as hostDemo writes NaN and infinities (hostDemoJson.h), and the report, in memory and written
     with --report, is strict JSON (review round 1 of #212, 2381af31)."""
     r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": "solid:3e38,0.5,0.25,1"},
-                       params={"scaleR": 10}, frames=[0], window=(0, 0, 4, 4), extra_args=["--report", "r.json"],
-                       backend="inprocess")
+                       params={"scaleR": 10}, frames=[0], window=(0, 0, 4, 4), extra_args=["--report", "r.json"])
     out = r.report["renders"][0]["output"]
     assert out["min"][0] is None and out["max"][0] is None and out["mean"][0] is None
     assert out["mean"][1] == 0.5
@@ -222,7 +222,7 @@ class _StickyGPUInstance:
 def test_gpu_end_sequence_after_the_api_failed(monkeypatch, api, mode, option):
     """A sticky CUDA error during a frame makes the CUDA device unusable (Device::usable() false): the instance
     no longer renders with CUDA (render_mode(cuda=True) is "cpu"), and ofxh refuses
-    end_sequence_render_action(cuda=True) with ValueError. The in-process backend sent End with CUDA because
+    end_sequence_render_action(cuda=True) with ValueError. The in-process host sent End with CUDA because
     Begin had it, and the ValueError came out as a traceback with no report; hostDemo's session refuses End,
     which then runs on the CPU. End now goes with Begin's API only if the instance still renders with it (week
     review #395). Only CUDA can change during a sequence (an OpenGL attachment that fails at Begin gives
@@ -253,22 +253,23 @@ def test_gpu_job_without_an_api(sample_plugins, tmp_cwd, gpu):
 
 
 @pytest.mark.parametrize("gpu", ["opengl", "opencl", "metal", "cuda"])
-def test_gpu_extra_args(both, gpu):
-    """README.md's extra_args=["--gpu=opengl"], ["--gpu=opencl"]... render GPUGain as hostDemo does on both
-    backends: the same report (its render flags included: with the API if there is a context or device, else on
-    the CPU, with the same warning) and pixels; where ofxh and hostDemo were built without the API, the same
-    error (status 1). The in-process backend refused them with ValueError (week review #395)."""
+def test_gpu_extra_args(sample_plugins, gpu):
+    """README.md's extra_args=["--gpu=opengl"], ["--gpu=opencl"]... render GPUGain in this process as isolated (as
+    hostDemo's command line does: HostSupport/examples/tests/regression/test_hostdemo_regressions.py): the same report
+    (its render flags included: with the API if there is a context or device, else on the CPU, with the same
+    warning) and pixels; where ofxh was built without the API, the same error (status 1). The in-process host
+    refused them with ValueError (week review #395)."""
     kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, frames=[0], window=(0, 0, 64, 48),
               extra_args=[f"--gpu={gpu}"])
     if inprocess.ofxh.build_config.get(f"OFX_HOSTSUPPORT_{gpu.upper()}"):
-        s, i = compare_backends(both, GPUGAIN, **kw)
+        s, i = compare_isolated(sample_plugins, GPUGAIN, **kw)
         assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
         assert s.stderr.count("rendering on the CPU") == i.stderr.count("rendering on the CPU")
         return
-    for backend in ofxhost.BACKENDS:
-        with pytest.raises(ofxhost.HostDemoError) as e:
-            ofxhost.render(both, GPUGAIN, backend=backend, **kw)
-        assert e.value.returncode == 1 and f"--gpu={gpu}: " in e.value.stderr, (backend, e.value.stderr)
+    for isolate in (False, True):
+        with pytest.raises(ofxhost.RenderError) as e:
+            ofxhost.render(sample_plugins, GPUGAIN, isolate=isolate, **kw)
+        assert e.value.returncode == 1 and f"--gpu={gpu}: " in e.value.stderr, (isolate, e.value.stderr)
 
 
 @pytest.mark.parametrize("extra_args", [["--gpu-renderer=cgl:0"], ["--gpu=opengl", "--gpu-renderer=nocolon"],
@@ -276,28 +277,20 @@ def test_gpu_extra_args(both, gpu):
                                         ["--ofx14", "--gpu=cuda"]],
                          ids=["renderer-without-opengl", "renderer-malformed", "ofx14-opencl", "ofx14-metal",
                               "ofx14-cuda"])
-def test_gpu_extra_args_usage_errors(both, extra_args):
+def test_gpu_extra_args_usage_errors(sample_plugins, extra_args):
     """The GPU options of extra_args that hostDemo refuses (--gpu-renderer without --gpu=opengl, or not
-    BACKEND:ID; an OFX 1.5 GPU API with --ofx14) give its message and status 1 on both backends, before any
-    render (week review #395).
-
-    Where hostDemo and ofxh were built without OFX_HOSTSUPPORT_OPENGL (the pip-install weekly job), hostDemo
-    refuses --gpu=opengl before it reads --gpu-renderer, and the in-process backend checks the options before
-    the build: renderer-malformed then gives each backend's own first error, which the test checks instead
-    of comparing them (#444)."""
+    BACKEND:ID; an OFX 1.5 GPU API with --ofx14) give its message and status 1 in this process and isolated, before
+    any render (week review #395). Both check the options before ofxh's build (#444), so where ofxh was built
+    without OFX_HOSTSUPPORT_OPENGL renderer-malformed is refused for its renderer in both; hostDemo, which refuses
+    --gpu=opengl first there, is compared with the Python host's command line in
+    HostSupport/examples/tests/regression/test_hostdemo_regressions.py."""
     lines = {}
-    for backend in ofxhost.BACKENDS:
-        with pytest.raises(ofxhost.HostDemoError) as e:
-            ofxhost.render(both, GPUGAIN, frames=[0], extra_args=extra_args, backend=backend)
-        assert e.value.returncode == 1, (backend, e.value.stderr)
-        lines[backend] = [x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1]
-    if "--gpu=opengl" in extra_args and not inprocess.ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
-        assert lines == {
-            "subprocess": ["Error: --gpu=opengl: hostDemo was built without OFX_HOSTSUPPORT_OPENGL"],
-            "inprocess": ["Error: --gpu-renderer: 'nocolon': expected BACKEND:ID (see --gpu-renderers)"],
-        }, lines
-        return
-    assert lines["subprocess"] == lines["inprocess"] and lines["subprocess"], lines
+    for isolate in (False, True):
+        with pytest.raises(ofxhost.RenderError) as e:
+            ofxhost.render(sample_plugins, GPUGAIN, frames=[0], extra_args=extra_args, isolate=isolate)
+        assert e.value.returncode == 1, (isolate, e.value.stderr)
+        lines[isolate] = [x for x in e.value.stderr.splitlines() if x.startswith("Error: ")][:1]
+    assert lines[False] == lines[True] and lines[False], lines
 
 
 @pytest.mark.parametrize("prop, value", [("OfxImageEffectPropCPURenderSupported", "false"),
@@ -315,8 +308,8 @@ def test_no_cpu_render_without_gpu(sample_plugins, monkeypatch, prop, value):
             return st
 
     monkeypatch.setattr(inprocess, "_Instance", NoCPU)
-    with pytest.raises(ofxhost.HostDemoError) as e:
-        ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, frames=[0], backend="inprocess")
+    with pytest.raises(ofxhost.RenderError) as e:
+        ofxhost.render(sample_plugins, INVERT, inputs={"Source": "ramp"}, frames=[0])
     assert e.value.returncode == 1, e.value.stderr
     assert ('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", or a GPU '
             'render "needed"), and hostDemo renders on the CPU (--gpu=cpu, the default)') in e.value.stderr

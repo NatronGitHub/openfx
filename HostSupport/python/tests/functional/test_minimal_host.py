@@ -11,7 +11,7 @@ import pytest
 
 ofxh = pytest.importorskip("ofxh")
 import minimal_host  # noqa: E402
-import ofxhost  # noqa: E402
+from ofxh_helpers import hostdemo_output  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"
 RECTANGLE = "uk.co.thefoundry.GeneratorExample"  # Examples/Rectangle: draws in canonical coordinates
@@ -41,13 +41,11 @@ def _render(plugin_dir, inputs):
 
 
 @pytest.mark.parametrize("depth", ["byte", "float"])
-def test_invert_matches_hostdemo(plugin_dir, hostdemo, depth):
+def test_invert_matches_hostdemo(plugin_dir, hostdemo, depth, tmp_path):
     """minimal_host.render() of Invert, at byte and float depth, is bit-identical to hostDemo's render of the same input
     (converted as hostDemo converts its PFM inputs): the minimal host's own code against the C++ host. (#194)"""
     src = _source()
-    r = ofxhost.render(plugin_dir, INVERT, inputs={"Source": src}, depth=depth, frames=[0],
-                       host_binary=hostdemo)
-    expected = next(iter(r.outputs.values()))  # float32, top-down (the first view)
+    expected = hostdemo_output(hostdemo, plugin_dir, INVERT, src, tmp_path, "-d", depth)  # (the first view)
 
     out = _render(plugin_dir, {"Source": _to_depth(src[::-1], depth)})
     assert out.bounds == (0, 0, 64, 48)
@@ -166,15 +164,13 @@ def _render_like_hostdemo(inst, time, scale):
     return outputs["Colour"]
 
 
-def test_rectangle_matches_hostdemo(plugin_dir, hostdemo):
+def test_rectangle_matches_hostdemo(plugin_dir, hostdemo, tmp_path):
     """A plug-in that draws in canonical coordinates (a rectangle at a normalised position), at
     render scale 0.5 and the PAL PAR: the RoD, the PAR and the render scale must be those of
     hostDemo, to the pixel. (#194)"""
     scale = (0.5, 0.5)
     src = _source(seed=6, shape=(288, 360, 4))  # (at scale 0.5: the PAL frame, 720x576 pixels)
-    r = ofxhost.render(plugin_dir, RECTANGLE, inputs={"Source": src}, frames=[0], scale=0.5,
-                       host_binary=hostdemo)
-    expected = next(iter(r.outputs.values()))
+    expected = hostdemo_output(hostdemo, plugin_dir, RECTANGLE, src, tmp_path, "-d", "float", "--scale", "0.5")
     ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False)
     image = np.ascontiguousarray(src[::-1])
     with ofxh.create_instance(ofxh.get_plugin(RECTANGLE), "filter", _LikeHostDemo(image, scale)) as inst:

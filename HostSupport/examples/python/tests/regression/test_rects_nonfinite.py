@@ -1,5 +1,5 @@
 """Regression tests of ofxhost.rects with non-finite bounds (#293, fixed in #294; checked against the bindings
-in #341): a plug-in's infinite or NaN RoD or RoI made the in-process backend and the sample host raise, where
+in #341): a plug-in's infinite or NaN RoD or RoI made the in-process host and the sample host raise, where
 hostDemo clamps."""
 
 import math
@@ -7,7 +7,7 @@ import math
 import pytest
 
 from ofxhost import rects
-from ofxhost.testing import check_backend
+from ofxhost.testing import require_ofxh
 
 inf, nan = math.inf, math.nan
 BIG = (rects.INT_MIN, 0, rects.INT_MAX, 0)  # hostDemo's clamped rectangle of (-inf, nan, inf, nan)
@@ -23,7 +23,7 @@ EXPECTED = {("finite", "rs1-par1"): (0, -1, 11, 720), ("infinite-nan", "rs1-par1
 
 @pytest.mark.parametrize("rect, scale", list(EXPECTED), ids=[f"{r}-{s}" for r, s in EXPECTED])
 def test_to_pixels_hostdemo_values(rect, scale):
-    """rects.to_pixels(), which the in-process backend and the sample host use, gives hostDemo's clamped pixel
+    """rects.to_pixels(), which the in-process host and the sample host use, gives hostDemo's clamped pixel
     rectangle of an infinite or NaN RoD instead of raising, and the enclosing rectangle of finite bounds (with
     hostDemo's epsilon): the values stated in EXPECTED. Pure Python: it runs without ofxh (#294)."""
     (rs, par) = SCALES[scale]
@@ -35,7 +35,7 @@ def test_to_pixels_hostdemo_values(rect, scale):
 def test_to_pixels_matches_the_bindings(rect, scale):
     """rects.to_pixels() gives what the bindings give (ofxh.canonical_to_pixel, hostDemo's code), for finite,
     large, infinite, NaN, inverted and empty bounds at several render scales and PARs (#341)."""
-    check_backend("inprocess")  # (the bindings: skipped without ofxh, failed with OFXH_REQUIRE=1)
+    require_ofxh()  # (the bindings: skipped without ofxh, failed with OFXH_REQUIRE=1)
     import ofxh
     r, (rs, par) = RECTS[rect], SCALES[scale]
     assert rects.to_pixels(r, rs, par) == tuple(ofxh.canonical_to_pixel(r, rs, par)), (r, rs, par)

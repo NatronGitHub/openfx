@@ -1,7 +1,7 @@
 """Where the openfx builds are.
 
-hostDemo, the ofxh module (the HostSupport Python bindings) and the sample plug-ins, in this openfx checkout's
-Makefile or CMake build trees.
+The ofxh module (the HostSupport Python bindings) and the sample plug-ins, in this openfx checkout's Makefile or
+CMake build trees.
 """
 
 from __future__ import annotations
@@ -10,32 +10,13 @@ import os
 import sys
 from pathlib import Path
 
-__all__ = ["OfxhNotFound", "import_ofxh", "hostdemo_candidates", "sample_plugin_dirs"]
+__all__ = ["OfxhNotFound", "import_ofxh", "sample_plugin_dirs"]
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]  # (this file is HostSupport/examples/python/ofxhost/build.py)
-_EXAMPLES_DIR = _REPO_ROOT / "HostSupport" / "examples"
-_HOSTDEMO = "hostDemo.exe" if sys.platform == "win32" else "hostDemo"
 
 
 class OfxhNotFound(ImportError):
     """The ofxh module (the HostSupport Python bindings) can't be imported."""
-
-
-def hostdemo_candidates() -> list[Path]:
-    """The hostDemo binaries of the build trees, in order of preference.
-
-    Returns:
-        The Makefile builds' (HostSupport/examples/<OS>-release, then relwithdebinfo, debug), then
-        the CMake builds' (build*/HostSupport/examples, possibly in a configuration directory).
-    """
-    found: list[Path] = []
-    for config in ("release", "relwithdebinfo", "debug"):
-        found += sorted(_EXAMPLES_DIR.glob(f"*-{config}/{_HOSTDEMO}"))
-    for pattern in (f"build*/HostSupport/examples/{_HOSTDEMO}",
-                    f"build*/HostSupport/examples/*/{_HOSTDEMO}",
-                    f"build*/bin/{_HOSTDEMO}"):
-        found += sorted(_REPO_ROOT.glob(pattern))
-    return [p for p in found if p.is_file() and os.access(p, os.X_OK)]
 
 
 def sample_plugin_dirs() -> list[Path]:

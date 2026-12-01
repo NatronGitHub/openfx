@@ -3,7 +3,7 @@ name: Extended builds
 # Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
 # Linux/macOS, MSVC, debug builds (Linux: with UndefinedBehaviorSanitizer), extension flags OFF,
 # C++20 and C++23, the Makefile builds, and the ofxh module installed with pip on macOS (MacPorts
-# Python; with the ofxhost tests on both backends). The CMake jobs run the ctest labels of
+# Python; with the ofxhost tests, and hostDemo against ofxhost). The CMake jobs run the ctest labels of
 # build.yml's job of their platform (see the cmake job for the exceptions). Runs weekly (Saturday
 # 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs rolling
 # toolchains (MacPorts, apt and MSVC on the runner images), so a week without commits still tests
@@ -173,7 +173,7 @@ jobs:
         run: |
           test -f "$BUILD_DIR/CTestTestfile.cmake" || { echo "::error::$BUILD_DIR was not configured (see the build step)"; exit 1; }
           ctest --test-dir "$BUILD_DIR" -V --no-tests=error -L metal -O "$BUILD_DIR/Testing/ctest-metal.log"
-      - name: Python tests (ofxh, and ofxhost and the sample plug-ins on both backends)
+      - name: Python tests (ofxh, ofxhost and the sample plug-ins, and hostDemo against ofxhost)
         id: python
         if: runner.os != 'Windows' && (success() || failure())
         # the python label, without the GPU APIs and GLX (the steps above and below)
@@ -389,7 +389,7 @@ jobs:
           cmake --build build --parallel
       - name: ofxh, ofxhost and sample plug-in tests against the installed module (ctest, the python label)
         id: python
-        # (the ofxhost and plug-in tests on both backends: hostDemo, and in-process on the module).
+        # (the ofxhost and plug-in tests in-process on the module, and hostDemo against ofxhost on it).
         # No OFXH_REQUIRE_OPENGL: the module and this tree are built without OFX_HOSTSUPPORT_OPENGL,
         # so the OpenGL tests skip (test_opengl.py's test_not_built checks the module's API without it)
         run: ctest --test-dir build -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' -O build/Testing/ctest-python.log

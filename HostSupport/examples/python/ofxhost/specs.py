@@ -30,7 +30,7 @@ __all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "HOST_COMPONENTS", 
            "WINDOW_EXPECTED", "not_found", "valid_scale", "valid_window", "frame_named_twice", "Spec", "SpecError",
            "parse_double", "parse_int", "parse_bool", "parse_n", "parse_host_components", "parse_spec", "array_spec",
            "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
-           "parse_gpu_renderer", "gpu_renderer_error"]
+           "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS"]
 
 CLIP_LENGTH = 1.0  # (hostDemo's OFXHOSTDEMOCLIPLENGTH: the default input is black at t=0, white at t=1)
 _MAX_FLOAT32 = 3.4028234663852886e38
@@ -254,7 +254,7 @@ def parse_spec(s: str) -> Spec:
 def array_spec(clip: str, value: Any) -> Spec:
     """An array or an ofxhost.Image input.
 
-    What the subprocess backend writes to PFM files, with the same checks and errors (ValueError).
+    What an isolated render writes to PFM files, with the same checks and errors (ValueError).
     """
     bounds = premult = None
     if isinstance(value, Image):
@@ -454,6 +454,33 @@ def parse_gpu_flag(arg: str) -> str | None:
     if arg not in ("--gpu=opengl", "--gpu=opencl", "--gpu=metal", "--gpu=cuda", "--gpu=cpu"):
         return None
     return "" if arg == "--gpu=cpu" else arg[len("--gpu="):]
+
+
+# the hostDemo options of render()'s and describe()'s extra_args: those without a value, and those with one
+_EXTRA_FLAGS = ("--ofx14", "--no-normalised-defaults", "--allow-unwritten", "--quiet", "--no-cache", "--no-std-paths",
+                "--gpu-no-software")
+EXTRA_VALUE_OPTIONS = ("-m", "-s", "--format", "-o", "--report", "--components")
+
+
+def check_extra_args(extra_args: Sequence[str]) -> None:
+    """Refuse (ValueError) the options of extra_args that ofxhost.render() and describe() don't take, in this process
+    and isolated alike: they take --ofx14, --no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT,
+    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE, --gpu-renderer=BACKEND:ID and
+    --gpu-no-software (and the no-ops --quiet, --no-cache, --no-std-paths). Only the names are checked here (the
+    values are checked where they are parsed, as hostDemo checks them)."""
+    args = list(extra_args)
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in EXTRA_VALUE_OPTIONS and i + 1 < len(args):
+            i += 2
+            continue
+        if not (a in _EXTRA_FLAGS or parse_gpu_flag(a) is not None or a.startswith("--gpu-renderer=")):
+            raise ValueError(f"extra_args {a!r}: not supported by ofxhost.render() and describe() (supported: "
+                             "--ofx14, --no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT, --format "
+                             "ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE, "
+                             "--gpu-renderer=BACKEND:ID, --gpu-no-software)")
+        i += 1
 
 
 def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, accept_software: bool = True) -> str:

@@ -1,11 +1,11 @@
 """pytest configuration of the ofxhost tests (HostSupport/examples/python/tests).
 
-functional/ has the tests of ofxhost's contracts (its API, the hostDemo command line of python -m
-ofxhost.hostdemo, the sample host); regression/ the tests of past bugs, each naming its issue or PR. The
-helpers that both use are in ofxhost_helpers.py, next to this file. Fixtures: sample_plugins (the
-Support/Plugins sample bundles: skipped if they aren't built, failed with OFXH_REQUIRE=1), tmp_cwd, both (both
-backends), ofxh_dir and env (the batch commands'), and ofxhost.testing's backend and hostdemo fixtures and
-markers.
+functional/ has the tests of ofxhost's contracts (its API, in this process and isolated, the hostDemo command line
+of python -m ofxhost.hostdemo, its batch mode, the sample host); regression/ the tests of past bugs, each naming its
+issue or PR. The helpers that both use are in ofxhost_helpers.py, next to this file. Fixtures: sample_plugins (the
+Support/Plugins sample bundles: skipped if they aren't built, failed with OFXH_REQUIRE=1), tmp_cwd, ofxh_dir and
+env (the batch commands'), and ofxhost.testing's markers. The suite doesn't run hostDemo:
+HostSupport/examples/tests compares hostDemo with python -m ofxhost.hostdemo.
 """
 
 import os
@@ -18,9 +18,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import ofxhost  # noqa: E402
 from ofxhost.build import sample_plugin_dirs  # noqa: E402
-from ofxhost.testing import _skip_or_fail, backend, check_backend, hostdemo, pytest_configure  # noqa: E402,F401
+from ofxhost.testing import _skip_or_fail, pytest_configure, require_ofxh  # noqa: E402,F401
 from ofxhost_helpers import HOOK, PYDIR  # noqa: E402
 
 
@@ -49,18 +48,10 @@ def tmp_cwd(tmp_path, monkeypatch):
     ofxh.shutdown()
 
 
-@pytest.fixture
-def both(sample_plugins):
-    """The sample plug-ins, with both backends available (OFXH_REQUIRE=1: fail if one isn't)."""
-    for b in ofxhost.BACKENDS:
-        check_backend(b)
-    return sample_plugins
-
-
 @pytest.fixture(scope="module")
 def ofxh_dir(sample_plugins):
-    """The directory of the ofxh module (the in-process backend must be available)."""
-    check_backend("inprocess")
+    """The directory of the ofxh module (it must be importable)."""
+    require_ofxh()
     import ofxh
     return Path(ofxh.__file__).resolve().parent
 

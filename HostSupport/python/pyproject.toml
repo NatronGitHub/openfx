@@ -15,7 +15,7 @@
 # Platform CY2027): otherwise scikit-build-core tags it with the build machine's macOS (the build
 # defaults to 14.0 in CMakeLists.txt only when MACOSX_DEPLOYMENT_TARGET is unset).
 # The tests (HostSupport/python/tests) need the sample plug-ins and hostDemo of an openfx build:
-# set OFX_TEST_PLUGIN_PATH and OFXHOST_HOSTDEMO.
+# set OFX_TEST_PLUGIN_PATH and OFX_TEST_HOSTDEMO.
 
 [build-system]
 requires = ["scikit-build-core>=0.10", "nanobind>=2.0,<4"]
