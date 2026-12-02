@@ -282,15 +282,19 @@ def _hooked(monkeypatch, hook):
 
 @pytest.mark.parametrize("f", [ofxhost.render, ofxhost.describe], ids=["render", "describe"])
 def test_isolated_crash(sample_plugins, monkeypatch, f):
-    """A worker that crashes (the test hook's SIGSEGV after the command) is a RenderError with crashed, and what the
-    command printed, also with check=False; this process goes on (#449)."""
-    _hooked(monkeypatch, "segv")
+    """A worker that crashes (the test hook's SIGSEGV after the command, SIGKILL on macOS) is a RenderError with
+    crashed, and what the command printed, also with check=False; this process goes on (#449).
+
+    No SIGSEGV on macOS: it would make a system crash report (#464); SIGKILL kills the worker as well, as in
+    test_hostdemo_batch.py's test_crash_and_timeout."""
+    hook = "kill" if sys.platform == "darwin" else "segv"
+    _hooked(monkeypatch, hook)
     kw = dict(check=False) if f is ofxhost.render else {}
     with pytest.raises(ofxhost.RenderError, match="the worker crashed") as e:
         f(sample_plugins, INVERT, isolate=True, **kw)
     assert e.value.crashed and not e.value.timed_out and e.value.returncode is None
-    assert "batch test hook: segv" in e.value.stdout
-    # (the worker's exit status in the message: a SIGSEGV on POSIX; the command line as an argv)
+    assert f"batch test hook: {hook}" in e.value.stdout
+    # (the worker's exit status in the message: the signal on POSIX; the command line as an argv)
     assert "the worker crashed (exit status " in str(e.value)
     assert e.value.cmd[:3] == [sys.executable, "-m", "ofxhost.hostdemo"] and "-p" in e.value.cmd
 
