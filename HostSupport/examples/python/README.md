@@ -631,7 +631,7 @@ render...), 2 for a usage error (the command line itself, e.g. `--scale 0`, or t
 `ofxh` module is imported after the command line is read.
 
 The configuration file (TOML, `ofxhost/config.py`) gives the defaults of these options: `--config FILE`, else
-`$OFXHOST_CONFIG` (a path; empty: no file), else the user's file if it exists:
+`$OFXHOST_CONFIG` (a path; `none`: no file), else the user's file if it exists:
 `${XDG_CONFIG_HOME:-~/.config}/ofxhost/config.toml` on Linux, `~/Library/Application Support/ofxhost/config.toml`
 on macOS, `%APPDATA%\ofxhost\config.toml` on Windows; without one, the defaults below.
 
@@ -652,8 +652,11 @@ its `device` and `software`, which are that API's. An unknown key, a value of th
 an `api` (or a `software` without `api` opengl or opencl), a `plugin_path` entry that isn't a directory, or a file
 that can't be read is a usage error (status 2) that names the file. Only the `ofxhost` command line reads the file: not the Python API
 (`ofxhost.render()`, `ofxhost.graphhost`), `ofxhost-minimal`, nor `ofxhost-hostdemo`, which stays hostDemo's
-command line. The tests run with `OFXHOST_CONFIG=` (ctest and the ofxhost tests' `conftest.py` set it), so that a
-user's file is never read.
+command line. `OFXHOST_CONFIG=none` works on every platform; an empty value also means no file, but Windows can't
+set one (`set OFXHOST_CONFIG=` deletes the variable), and a file named `none` is `./none`. A relative `plugin_path`
+entry is relative to the directory of the file's path as given: a symlinked file (as dotfile managers make) isn't
+followed to its target's directory. The tests run with `OFXHOST_CONFIG=none` (ctest and the ofxhost tests'
+`conftest.py` set it), so that a user's file is never read.
 
 ## hostDemo's command line, in-process (`ofxhost.hostdemo`)
 

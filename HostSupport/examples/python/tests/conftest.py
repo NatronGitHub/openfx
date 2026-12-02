@@ -19,7 +19,7 @@ import pytest
 
 # no configuration file of the ofxhost command line (a developer's user file) in the tests, also when they aren't run
 # by ctest (which sets it too); the tests of the file set their own
-os.environ["OFXHOST_CONFIG"] = ""
+os.environ["OFXHOST_CONFIG"] = "none"
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]  # (this file is HostSupport/examples/python/tests/conftest.py)
 
