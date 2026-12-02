@@ -540,22 +540,27 @@ What it does (see its docstring):
   image: the window, or the region of interest, as hostDemo). An identity (isIdentity) isn't rendered: its
   output is the image of the clip and time it gives. Each input gets its image at its clip's
   depth and components.
-- **GPU renders** (#452): with a `gpu` API (the graph's, or the command line's), ofxh makes its context or
-  device before the scan (the host then says it supports that API's render), and each node renders with it if
-  the plug-in can, as `ofxhost.hostdemo --gpu=API` (HostSupport's choice: the plug-in's and the host's support
-  properties, and `ImageEffect::canRenderOnCPU()`, #420), else on the CPU; its begin and end sequence renders get
-  the same API. A GPU render that ofxh couldn't send, or that failed with a status that allows a CPU retry
-  (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory, or an input it couldn't copy), is rendered
-  again on the CPU if the plug-in can render there. A plug-in that can't render on the CPU and can't use the API
-  fails the run. Without a context or device, the run renders on the CPU (a warning), unless the device (OpenGL's
-  renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`. An input node that an OpenGL render
-  fetches and that wasn't rendered before it (a fetch that wasn't planned) renders on the CPU, so that no render
-  nests in the OpenGL render: HostSupport would restore only the framebuffer and the viewport after it, not the
-  rest of the GL state the outer plug-in keeps through its render (#457). Outside the input node's sequence render,
-  it gets its own [t, t] begin and end, without OpenGL; inside its sequence render, which may have begun with
-  OpenGL, it gets no begin or end of its own: that sequence's begin and end keep their OpenGL. Such an input that
-  can't render on the CPU (e.g. OpenGL "needed") still renders with OpenGL, nested in the outer render (HostSupport
-  allows it), with a warning that names it: the nested render may change the outer render's GL state.
+- **GPU renders** (#452): with a `gpu` API (the graph's, or the command line's), ofxh makes its context or device
+  before the scan (the host then says it supports that API's render), and each node renders with it if the plug-in
+  can, as `ofxhost.hostdemo --gpu=API` (HostSupport's choice: the plug-in's and the host's support properties, and
+  `ImageEffect::canRenderOnCPU()`, #420), else on the CPU. Each render, begin and end sequence render gets the API
+  the instance renders with when it is sent (the end: its begin's, unless the instance no longer renders with it),
+  so the three may differ in one sequence: a plug-in that changes its support property in its begin, a sticky CUDA
+  error in a render, an attach that failed, or a render on the CPU during an OpenGL render (below). The spec allows
+  it: each of these actions has its own Enabled flag in its inArgs (`kOfxImageEffectPropOpenGLEnabled`, and
+  OpenCL's, Metal's and CUDA's), and nothing says they match (#460). A GPU render that ofxh couldn't send, or that
+  failed with a status that allows a CPU retry (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory,
+  or an input it couldn't copy), is rendered again on the CPU if the plug-in can render there. A plug-in that can't
+  render on the CPU and can't use the API fails the run. Without a context or device, the run renders on the CPU (a
+  warning), unless the device (OpenGL's renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`.
+  An input node that an OpenGL render fetches and that wasn't rendered before it (a fetch that wasn't planned)
+  renders on the CPU, so that no render nests in the OpenGL render: HostSupport would restore only the framebuffer
+  and the viewport after it, not the rest of the GL state the outer plug-in keeps through its render (#457).
+  Outside the input node's sequence render, it gets its own [t, t] begin and end, without OpenGL; inside its
+  sequence render, which may have begun with OpenGL, it gets no begin or end of its own: that sequence's begin and
+  end keep their OpenGL. Such an input that can't render on the CPU (e.g. OpenGL "needed") still renders with
+  OpenGL, nested in the outer render (HostSupport allows it), with a warning that names it: the nested render may
+  change the outer render's GL state.
 - **Image sequences and file name patterns** (`ofxhost.sequences`, as Natron): `####` (the frame,
   zero-padded to the number of `#`), `%d`, `%0Nd`, `%V` (the view name), `%v` (its first letter,
   upper case), `%%` (a literal `%`). The frame of a time is floor(t + 0.5). They apply to the
