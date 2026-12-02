@@ -409,15 +409,15 @@ Threads
 hostDemo renders on one thread. HostSupport's own multi-thread suite
 (without ``OFX_SUPPORTS_MULTITHREAD``) runs the plug-in's thread functions
 on ``ImageEffect::setNumThreads(n)`` threads: the calling thread, as index 0,
-and ``n - 1`` new ``std::thread``\ s, at most as many as the plug-in asks for;
+and ``n - 1`` new threads, at most as many as the plug-in asks for;
 ``multiThreadNumCPUs()`` reports ``n``. During a GPU render on the calling
 thread (a ``GPURenderScope`` other than CPU, or the render actions,
 BeginSequenceRender, Render and EndSequenceRender, with OpenGL), it reports 1
 and runs the function on that thread only, where the context is. The new
-threads have the platform's default stack size: 512 KB on macOS, 1 MB on
-Windows, ``ulimit -s`` on Linux (`#458
-<https://github.com/NatronGitHub/openfx/issues/458>`__: Natron's render
-threads get more).
+threads have the stack size of Natron's render threads: 8 MB, or the
+platform's default for new threads if it is larger (on Linux, ``ulimit
+-s``); plug-ins written for Natron may keep large buffers on the stack.
+Thread 0 runs on the calling thread's stack.
 The thread functions call the suites as the render's thread does: the host's
 virtual functions they reach (``ClipInstance::getImage()``, the parameter
 values, the messages) must then be thread-safe. A host with its own thread

@@ -2872,8 +2872,8 @@ static void bindFunctions(nb::module_ &m)
         "The number of threads of the multi-thread suite (OfxMultiThreadSuiteV1, HostSupport's\n"
         "OFX::Host::ImageEffect::setNumThreads()): multiThreadNumCPUs() gives n, and multiThread(func,\n"
         "nThreads) runs func on min(nThreads, n) threads, the action's thread and new ones; during a GPU\n"
-        "render, on the action's thread only. The new threads have the platform's default stack size:\n"
-        "512 KB on macOS, 1 MB on Windows, `ulimit -s` on Linux (NatronGitHub/openfx#458). Default 1.\n"
+        "render, on the action's thread only. The new threads have the stack size of Natron's render\n"
+        "threads: 8 MB, or the platform's default if it is larger. Default 1.\n"
         "Process-wide, whether a host is initialized or not; not in an action or a callback. The plug-in's\n"
         "threads may call back into Python (the callbacks take the GIL; the actions run without it) and\n"
         "may call the bindings that run no action (see the module's docstring).");

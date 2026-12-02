@@ -216,15 +216,15 @@ namespace OFX {
 #ifndef OFX_SUPPORTS_MULTITHREAD
       /// The thread count of HostSupport's own multi-thread suite (OfxMultiThreadSuiteV1, without
       /// OFX_SUPPORTS_MULTITHREAD): multiThreadNumCPUs() reports it, and multiThread(func, nThreads)
-      /// runs func on min(nThreads, it) threads: the calling thread (index 0) and new std::threads.
+      /// runs func on min(nThreads, it) threads: the calling thread (index 0) and new threads.
       /// During a GPU render on the calling thread (a GPURenderScope other than CPU, or one of the
       /// render actions with OpenGL: BeginSequenceRender, Render, EndSequenceRender), the suite
       /// reports 1 and runs func on the calling thread only: the plug-in's threads would have no
       /// GPU context or render scope.
       /// Default 1, the suite of a single-threaded host. 0 is taken as 1. Process-wide; a call
-      /// during a render may or may not apply to it. The new threads have std::thread's default
-      /// stack size, the platform's: 512 KB on macOS, 1 MB on Windows, `ulimit -s` on Linux (glibc)
-      /// (#458: Natron's render threads get more).
+      /// during a render may or may not apply to it. The new threads have the stack size of
+      /// Natron's render threads: 8 MB, or the platform's default for new threads if it is larger
+      /// (on Linux, `ulimit -s`). Thread 0 runs on the calling thread's stack.
       void setNumThreads(unsigned int n);
       unsigned int getNumThreads();
 #endif

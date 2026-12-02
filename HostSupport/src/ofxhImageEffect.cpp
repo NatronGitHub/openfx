@@ -61,6 +61,19 @@
 #include <string.h>
 #include <stdarg.h>
 
+#ifndef OFX_SUPPORTS_MULTITHREAD
+#include <cerrno>
+#include <exception> // std::terminate()
+#include <functional>
+#include <memory>
+#include <system_error>
+#ifdef _WIN32
+#include <process.h> // _beginthreadex() (windows.h: from ofxhBinary.h)
+#else
+#include <pthread.h>
+#endif
+#endif
+
 namespace OFX {
 
   namespace Host {
@@ -4989,7 +5002,7 @@ namespace OFX {
       }
 #else // !OFX_SUPPORTS_MULTITHREAD
       // HostSupport's own multi-thread suite: multiThread() runs the thread functions on the
-      // calling thread and on new std::threads, as many as setNumThreads() says.
+      // calling thread and on new threads, as many as setNumThreads() says.
 
       /// setNumThreads()
       static std::atomic<unsigned int> gNumThreads{1};
@@ -5021,7 +5034,7 @@ namespace OFX {
 
       /// func(index, n, customArg) as thread function index: multiThreadIndex() and
       /// multiThreadIsSpawnedThread() say so meanwhile. No exception leaves it (it runs on a
-      /// std::thread): the status of the call (as the other suite functions map them)
+      /// spawned thread): the status of the call (as the other suite functions map them)
       static OfxStatus runThreadFunction(OfxThreadFunctionV1 *func, unsigned int index, unsigned int n, void *customArg)
       {
         ThreadFunctionScope scope(ThreadFunctionState{ true, index });
@@ -5035,17 +5048,44 @@ namespace OFX {
         }
       }
 
+      /// The stack size of the spawned threads, that of Natron's render threads (Natron RB-2.6,
+      /// Engine/ThreadPool.h NATRON_RENDER_THREAD_STACK_SIZE and Engine/ThreadPool.cpp
+      /// getRenderThreadStackSize()): 8 MB, or the default stack size of new threads if it is
+      /// larger (POSIX: on Linux, `ulimit -s`). Plug-ins written for Natron may keep large buffers
+      /// on the stack; the default is 512 KB on macOS, 1 MB on Windows (#458). On Windows, Natron
+      /// commits 4 MB of a reserve of 8 MB, the one Natron.exe is linked with (ThreadPool.h); the
+      /// hosts of HostSupport set no reserve, so the threads reserve 8 MB themselves
+      /// (STACK_SIZE_PARAM_IS_A_RESERVATION), and commit it as they use it.
+      static size_t spawnedThreadStackSize()
+      {
+        static const size_t size = [] {
+          size_t s = size_t(8) * 1024 * 1024;
+#ifndef _WIN32
+          pthread_attr_t attr;
+          if (pthread_attr_init(&attr) == 0) {
+            size_t defaultSize = 0;
+            if (pthread_attr_getstacksize(&attr, &defaultSize) == 0 && defaultSize > s)
+              s = defaultSize;
+            pthread_attr_destroy(&attr);
+          }
+#endif
+          return s;
+        }();
+        return size;
+      }
+
       /// The spawned threads of one multiThread() call. They wait until start(): if one can't be
       /// created, none calls its function (each would be told n threads, and the missing indices
       /// would never run). Joined by join() or the destructor, which cancels them if start() wasn't
-      /// called (CP.25: no joinable std::thread is left, whatever throws).
+      /// called (CP.25: no thread is left unjoined, whatever throws). Native threads, not
+      /// std::thread, which can't set the stack size (spawnedThreadStackSize()).
       class SpawnedThreads {
       public:
         SpawnedThreads() = default;
         ~SpawnedThreads()
         {
           release(Start::Cancel);
-          join();
+          joinAll();
         }
         SpawnedThreads(const SpawnedThreads &) = delete;
         SpawnedThreads &operator=(const SpawnedThreads &) = delete;
@@ -5053,27 +5093,86 @@ namespace OFX {
         void reserve(size_t n) { _threads.reserve(n); }
 
         /// a new thread that runs f() after start() (nothing if cancelled). The one place where
-        /// the threads are created, e.g. to give them attributes.
+        /// the threads are created. Throws std::system_error if the thread can't be created.
         template <class F> void spawn(F f)
         {
-          _threads.emplace_back([this, f] {
+          auto body = std::make_unique<std::function<void()>>([this, f] {
             if (waitForStart())
               f();
           });
+          _threads.reserve(_threads.size() + 1);  // (no throw after the thread exists)
+#ifdef _WIN32
+          const uintptr_t h = _beginthreadex(nullptr, static_cast<unsigned>(spawnedThreadStackSize()),
+                                             &threadMain, body.get(), STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+          if (h == 0)
+            throw std::system_error(errno, std::generic_category(), "multiThread: _beginthreadex");
+          _threads.push_back(reinterpret_cast<HANDLE>(h));
+#else
+          pthread_attr_t attr;
+          int err = pthread_attr_init(&attr);
+          if (err == 0) {
+            err = pthread_attr_setstacksize(&attr, spawnedThreadStackSize());
+            pthread_t t;
+            if (err == 0)
+              err = pthread_create(&t, &attr, &threadMain, body.get());
+            pthread_attr_destroy(&attr);
+            if (err == 0)
+              _threads.push_back(t);
+          }
+          if (err != 0)
+            throw std::system_error(err, std::generic_category(), "multiThread: pthread_create");
+#endif
+          body.release();  // (the thread's now: threadMain() deletes it)
         }
 
         void start() { release(Start::Go); }
 
-        void join()
-        {
-          for (std::thread &t : _threads) {
-            if (t.joinable())
-              t.join();
-          }
-        }
+        void join() { joinAll(); }
 
       private:
         enum class Start { Wait, Go, Cancel };
+
+#ifdef _WIN32
+        using Handle = HANDLE;
+        static unsigned __stdcall threadMain(void *body)
+        {
+          run(body);
+          return 0;
+        }
+#else
+        using Handle = pthread_t;
+        static void *threadMain(void *body)
+        {
+          run(body);
+          return nullptr;
+        }
+#endif
+
+        /// the thread's body, then deleted. An exception that leaves it terminates, as on a
+        /// std::thread (f() catches the thread function's: runThreadFunction())
+        static void run(void *body) noexcept
+        {
+          const std::unique_ptr<std::function<void()>> f(static_cast<std::function<void()> *>(body));
+          (*f)();
+        }
+
+        /// joins every thread. A join that fails (it can't with these handles) terminates, as
+        /// std::thread's destructor would: returning would leave a running thread that uses this
+        /// object and the caller's status (CP.26)
+        void joinAll() noexcept
+        {
+          for (Handle h : _threads) {
+#ifdef _WIN32
+            const bool joined = WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0;
+            CloseHandle(h);
+#else
+            const bool joined = pthread_join(h, nullptr) == 0;
+#endif
+            if (!joined)
+              std::terminate();
+          }
+          _threads.clear();
+        }
 
         /// the first call decides (the destructor's Cancel after start() does nothing)
         void release(Start s)
@@ -5095,7 +5194,7 @@ namespace OFX {
         std::mutex _mutex;  // guards _start
         std::condition_variable _released;
         Start _start = Start::Wait;
-        std::vector<std::thread> _threads;  // (last: destroyed first, all joined)
+        std::vector<Handle> _threads;  // joined by join() or the destructor
       };
 
       /// "This function will spawn nThreads separate threads of computation [...]. Each thread will
@@ -5146,8 +5245,7 @@ namespace OFX {
           return kOfxStatErrMemory;
         } catch (...) {
           // std::system_error: a thread couldn't be created ("kOfxStatFailed, the threading
-          // function failed to launch": none ran), or, after the thread functions ran, a join
-          // failed (the destructor joins the others)
+          // function failed to launch": none ran; the destructor cancels and joins the others)
           return kOfxStatFailed;
         }
       }
