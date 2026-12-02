@@ -7,7 +7,8 @@
 /// against ofxMultiThread.h (each check quotes what it follows):
 /// - the suite itself, called as a plug-in does: the thread count, the calls and indices of
 ///   multiThread(), multiThreadIndex() and multiThreadIsSpawnedThread(), the recursion rule, the
-///   statuses, the GPU renders (one thread), and the mutexes (lock count, recursion, handles);
+///   statuses, the GPU renders (one thread), the spawned threads' stack size (#458), and the
+///   mutexes (lock count, recursion, handles);
 /// - the image reference count (ImageBase), which the plug-in's threads change at once;
 /// - Support/Plugins/MultiThread (MultiThreadTest), which checks the suite from a plug-in, rendered
 ///   on hostDemo's host classes with 1 and 4 threads (the same output), through the Support
@@ -204,6 +205,53 @@ namespace {
     check("multiThread(func, 4) with 1 thread: func(0, 1) once, on the calling thread",
           c.indices.size() == 1 && c.indices[0] == 0 && c.maxes[0] == 1 && c.threads[0] == std::this_thread::get_id() &&
           c.spawned[0] == 1 && c.nested[0] == kOfxStatErrExists);
+  }
+
+  /// a stack buffer as big as plug-ins written for Natron may use in a thread function: 4 MB, of
+  /// the spawned threads' 8 MB. A smaller stack crashes in the compiler's stack probe on macOS
+  /// (512 KB by default) and Windows (1 MB); Linux's default is already 8 MB, so the check can't
+  /// see a regression there (measuring the stack size would, for more code than it is worth)
+  constexpr size_t kStackBufferSize = size_t(4) * 1024 * 1024;
+
+  /// writes and reads back a kStackBufferSize stack buffer (volatile: it can't be elided); true
+  /// if it read what it wrote
+  bool touchStackBuffer()
+  {
+    volatile unsigned char buffer[kStackBufferSize];
+    for (size_t i = 0; i < kStackBufferSize; i += 512) {
+      buffer[i] = static_cast<unsigned char>(i >> 9);
+    }
+    bool ok = true;
+    for (size_t i = 0; i < kStackBufferSize; i += 512) {
+      ok = ok && buffer[i] == static_cast<unsigned char>(i >> 9);
+    }
+    return ok;
+  }
+
+  /// touchStackBuffer(), never inlined (a volatile pointer): inlined, its frame would be in
+  /// stackBufferFunction()'s, allocated (and probed, e.g. by MinGW's ___chkstk_ms) on entry, before
+  /// the index test, so on thread 0 too
+  bool (*volatile gTouchStackBuffer)() = touchStackBuffer;
+
+  /// touchStackBuffer() in the spawned threads (index 0 is on the calling thread, whose stack isn't
+  /// the suite's: 1 or 2 MB on Windows)
+  void stackBufferFunction(unsigned int index, unsigned int, void *arg)
+  {
+    if (index != 0 && gTouchStackBuffer()) {
+      static_cast<std::atomic<unsigned int> *>(arg)->fetch_add(1);
+    }
+  }
+
+  /// the spawned threads have the stack size of Natron's render threads (8 MB, #458), not the
+  /// platform's default (512 KB on macOS): a thread function with a 4 MB stack buffer runs, with
+  /// 4 threads (it crashes with a smaller stack)
+  void checkStackSize()
+  {
+    ImageEffect::setNumThreads(4);
+    std::atomic<unsigned int> ok(0);
+    check("a thread function with a " + std::to_string(kStackBufferSize >> 20) +
+          " MB stack buffer, 4 threads: kOfxStatOK",
+          gMT->multiThread(stackBufferFunction, 4, &ok) == kOfxStatOK && ok == 3);
   }
 
   /// a thread that runs f() (the main thread checks the suite's mutexes from another thread)
@@ -572,6 +620,8 @@ namespace {
 
 int main()
 {
+  // (unbuffered: a crash shows the checks that ran before it)
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   // only the plug-ins of OFX_PLUGIN_PATH; before the first getPluginCache()
   PluginCache::useStdOFXPluginsLocation(false);
   MyHost::Host host;
@@ -581,13 +631,19 @@ int main()
   if (!gMT) {
     return 1;
   }
-  checkThreadCount();
-  checkMultiThread();
-  checkOneThread();
-  checkMutexes();
-  checkDestroyAfterUnlock();
-  checkImageReferences();
-  checkPlugin(host);
+  // (each group's name first: a crash shows where it happened)
+  const auto run = [](const char *name, auto f) {
+    std::printf("multiThreadChecks: %s\n", name);
+    f();
+  };
+  run("checkThreadCount", checkThreadCount);
+  run("checkMultiThread", checkMultiThread);
+  run("checkOneThread", checkOneThread);
+  run("checkStackSize", checkStackSize);
+  run("checkMutexes", checkMutexes);
+  run("checkDestroyAfterUnlock", checkDestroyAfterUnlock);
+  run("checkImageReferences", checkImageReferences);
+  run("checkPlugin", [&] { checkPlugin(host); });
   ImageEffect::setNumThreads(1);
   std::printf("multiThreadChecks: %d checks, %d failed\n", gChecks, gFailures);
   return gFailures ? 1 : 0;
