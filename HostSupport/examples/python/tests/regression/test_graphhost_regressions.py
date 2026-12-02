@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import ofxhost
-from ofxhost.graph import Files, Gpu, Graph, Node
+from ofxhost.graph import Files, Gpu, Graph, Node, Project
 from ofxhost.testing import assert_close, require_ofxh
 from ofxhost_helpers import GPUGAIN, gradient_rgba, graph_output, require_gpu, run_graph, write_sequence
 
@@ -172,7 +172,7 @@ def test_renders_outside_the_sequence(sample_plugins, gpu):
     on the instance"). Review round 2 of #211 (af675639). With OpenGL (review of #452) the Source is
     GPUGain (scale 0.5: not an identity), and its begin, render and end all get OpenGL. These fetches
     don't nest in a GPU render: they come from the Tester's instanceChanged, not from inside another
-    render action (a fetch nested in a GPU render session is #457)."""
+    render action (one nested in an OpenGL render: test_unplanned_fetch_in_an_opengl_render)."""
     if gpu:
         require_gpu(sample_plugins, gpu)
         src = Node(GPUGAIN, params={"scale": 0.5}, inputs={"Source": "ramp"}, name="inv")
@@ -220,6 +220,65 @@ def test_no_render_of_a_plugin_that_cannot_render_on_the_cpu(sample_plugins, mon
     monkeypatch.setattr(graphhost, "Instance", NoCPU)
     r = graphhost.run(Graph.of(Node(INVERT, inputs={"Source": "ramp"}), frames=[0]), sample_plugins)
     assert not r.ok and "can't render on the CPU" in r.report["error"], r.report["error"]
+
+
+_SEQ_ACTIONS = ("beginSequenceRender", "render", "endSequenceRender")
+
+
+@pytest.mark.parametrize("case", ["own-sequence", "covered", "opengl-needed"])
+def test_unplanned_fetch_in_an_opengl_render(sample_plugins, monkeypatch, caplog, case):
+    """An input node that an OpenGL render fetches, and that the host didn't render before it (not planned: here
+    the outer GPUGain's frames needed give no frame of its Source), renders on the CPU. It rendered with OpenGL,
+    nested in the outer render, whose GL state HostSupport doesn't restore after it (#457). The pixels are the CPU
+    run's.
+
+    own-sequence: the input has no sequence render, so it gets its own [t, t] begin and end, without OpenGL.
+    covered: the input is also an output, so its sequence render began with OpenGL before the outer render fetched
+    it: it renders on the CPU inside it, and the begin and end keep OpenGL (the flags of one sequence may differ,
+    #460). opengl-needed: the input can't render on the CPU (OpenGL "needed"): it renders with OpenGL, nested, as
+    before, with its own [t, t] begin and end with OpenGL, and one warning that names it.
+    """
+    require_gpu(sample_plugins, "opengl")
+    needed = case == "opengl-needed"
+
+    class Unplanned(graphhost.Instance):
+        def create_instance_action(self):
+            st = super().create_instance_action()
+            if needed and self.run.gpu.api and self.node.name == "inner":
+                self.props.set_as_plugin("OfxImageEffectPropOpenGLRenderSupported", "needed")
+            return st
+
+        def get_frames_needed_action(self, time):
+            st, ranges = super().get_frames_needed_action(time)
+            return st, ({**ranges, "Source": []} if self.node.name == "outer" else ranges)
+
+    monkeypatch.setattr(graphhost, "Instance", Unplanned)
+    outputs = ("outer", "inner") if case == "covered" else ("outer",)
+
+    def run(gpu):
+        inner = Node(GPUGAIN, params={"scale": 0.5}, inputs={"Source": "ramp"}, name="inner")
+        outer = Node(GPUGAIN, params={"scale": 0.5}, inputs={"Source": inner}, name="outer")
+        return graphhost.run(Graph(nodes={"inner": inner, "outer": outer}, outputs=dict.fromkeys(outputs),
+                                   frames=[0], project=Project(size=(16., 8.), pixel_aspect_ratio=1.), gpu=gpu),
+                             sample_plugins)
+
+    with caplog.at_level("WARNING", logger="ofxhost"):
+        r = run(Gpu("opengl"))
+    assert r.ok, r.report["error"]
+    warned = [x.getMessage() for x in caplog.records if "inside another node's OpenGL render" in x.getMessage()]
+    assert warned == (["inner: renders with OpenGL inside another node's OpenGL render (it can't render on the "
+                       "CPU, and the host didn't render it before): the nested render may change the outer render's "
+                       "GL state"] if needed else []), warned
+    assert [(x["gpu"], x["cpuRetry"]) for x in r.report["nodes"]["outer"]["renders"]] == [(True, False)]
+    assert [(x["gpu"], x["cpuRetry"]) for x in r.report["nodes"]["inner"]["renders"]] == [(needed, False)]
+    acts = [(a["action"], a.get("first"), a.get("gpu")) for a in r.report["nodes"]["inner"]["actions"]
+            if a["action"] in _SEQ_ACTIONS]
+    on = case != "own-sequence"
+    assert acts == [("beginSequenceRender", 0., on), ("render", None, None), ("endSequenceRender", None, on)]
+    cpu = run(None)
+    assert cpu.ok, cpu.report["error"]
+    for name in outputs:
+        assert_close(r.images[name][0.].pixels, cpu.images[name][0.].pixels, atol=1e-3, msg=name)
 
 
 def test_worker_threads_fetch_a_rendered_input(sample_plugins):

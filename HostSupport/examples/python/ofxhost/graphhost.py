@@ -540,6 +540,8 @@ class _Run:
         self.cache: dict = {}  # (node name, time, view) -> _Rendered or None, for the current frame
         self.rods: dict = {}  # (node name, time, render scale, view) -> (status, RoD), for the current frame
         self.thread = threading.get_ident()  # (the run's thread: the others are a plug-in's worker threads)
+        self.opengl_render = False  # (an OpenGL render action is running: see gpu_option())
+        self.nested_opengl: set = set()  # (the nodes warned of a nested OpenGL render: see gpu_option())
         self._files: dict = {}  # (path, premult, components) -> _Files
         self.project_window: tuple = (0, 0, 0, 0)  # (the project in pixels at the render scale)
 
@@ -844,7 +846,7 @@ class _Run:
     def _render_action(self, ns: _NodeState, t: float, win, rs, view: int, rod, rec: dict) -> _Rendered:
         """The render action, after the inputs it needs, in the node's sequence render or its own.
 
-        With the GPU API if the instance renders with it (specs.gpu_option(), after the inputs and the begin: they
+        With the GPU API if the instance renders with it (gpu_option(), after the inputs and the begin: they
         may change it, e.g. a plug-in that sets its support property, or an attach that failed), else on the CPU,
         which a plug-in that can't render on the CPU (ImageEffect::canRenderOnCPU():
         kOfxImageEffectPropCPURenderSupported "false", or a GPU render "needed") can't use: an error.
@@ -887,13 +889,35 @@ class _Run:
                              + ("" if image is not None else ", no output image") + ")")
         return _Rendered(image.pixels, tuple(image.bounds))
 
+    def gpu_option(self, ns: _NodeState) -> dict:
+        """The GPU option of the node's render and sequence actions now (specs.gpu_option(); {}: on the CPU).
+
+        During an OpenGL render action, a node that it renders then (an input that wasn't rendered before it, a fetch
+        that wasn't planned, #457) renders on the CPU, so that no render nests in the OpenGL render: a nested OpenGL
+        render would change the GL state of the outer plug-in, of which HostSupport restores only the framebuffer
+        and the viewport (ofxhOpenGLRender.h), while the plug-in may keep its state through its render action,
+        across its clipLoadTexture calls. A node that can't render on the CPU (e.g. OpenGL "needed") still renders
+        with OpenGL, nested, as HostSupport allows, with a warning (once per node).
+        """
+        option = specs.gpu_option(ns.instance, self.gpu.api)
+        if not self.opengl_render:
+            return option
+        if not option or ns.instance.can_render_on_cpu():
+            return {}
+        if ns.name not in self.nested_opengl:
+            self.nested_opengl.add(ns.name)
+            log.warning("%s: renders with OpenGL inside another node's OpenGL render (it can't render on the CPU, "
+                        "and the host didn't render it before): the nested render may change the outer render's GL "
+                        "state", ns.name)
+        return option
+
     def _gpu_or_cpu(self, ns: _NodeState) -> dict:
-        """The GPU option of the node's render now (specs.gpu_option(); {}: on the CPU).
+        """The GPU option of the node's render now (gpu_option(); {}: on the CPU).
 
         Raises:
             GraphError: {}, and the plug-in can't render on the CPU.
         """
-        option = specs.gpu_option(ns.instance, self.gpu.api)
+        option = self.gpu_option(ns)
         if not option and not ns.instance.can_render_on_cpu():
             raise GraphError(f"{ns.name}: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported "
                              '"false", or a GPU render "needed"), and graphhost '
@@ -918,7 +942,12 @@ class _Run:
             return self.call(ns, "render", inst.render_action, t, win, rs, "none", sequential=sequential,
                              interactive_render=False, draft=False, view=view, **gpu)
 
-        st, planes = render(**option)
+        outer = self.opengl_render
+        self.opengl_render = outer or "opengl" in option
+        try:
+            st, planes = render(**option)
+        finally:
+            self.opengl_render = outer
         if not option:
             return st, planes, False, False
         api = next(iter(option))
@@ -945,7 +974,7 @@ class _Run:
         """
         inst = ns.instance
         st, option = self.call(ns, "beginSequenceRender", _with_gpu, inst, inst.begin_sequence_render_action,
-                               specs.gpu_option(inst, self.gpu.api), first, last, step=step, interactive=False,
+                               self.gpu_option(ns), first, last, step=step, interactive=False,
                                render_scale=rs, sequential=sequential)
         more = {"gpu": bool(option)} if self.gpu.api else {}
         self.check(ns, "beginSequenceRender", st, first=first, last=last, step=step, sequential=sequential, **more)
