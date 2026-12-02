@@ -406,7 +406,7 @@ def _rect_g(r) -> str:
 
 
 class HostOptions(NamedTuple):
-    """The options of the backend's ofxh host besides its directories and profile (see ensure_host())."""
+    """The options of this module's ofxh host besides its directories and profile (see ensure_host())."""
     keep_loaded: bool = False
     use_std_paths: bool = False
     opengl_render: bool = False
@@ -420,7 +420,7 @@ class HostOptions(NamedTuple):
 
 @dataclasses.dataclass(frozen=True)
 class Session:
-    """The backend's ofxh host, and what it was initialized with."""
+    """This module's ofxh host, and what it was initialized with."""
     host: Any
     dirs: tuple
     profile: str
@@ -431,13 +431,13 @@ _session: Session | None = None
 
 
 def session() -> Session | None:
-    """The backend's ofxh host, if it has one and it is still ofxh's host."""
+    """This module's ofxh host, if it has one and it is still ofxh's host."""
     return _session if _session is not None and ofxh.host() is _session.host else None
 
 
 @_one_at_a_time
 def shutdown() -> None:
-    """Shut down the backend's ofxh host (the next render starts a new one).
+    """Shut down this module's ofxh host (the next render starts a new one).
 
     Doesn't touch another ofxh host. Waits for a render() or describe() of another thread to return.
     """
@@ -463,9 +463,9 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                 opengl_render: bool = False, normalised_defaults: bool = True, multiplane: bool = False,
                 components: Sequence[str] = HOST_COMPONENTS, gpu: str = "", gpu_renderer: str = "",
                 gpu_accept_software: bool = True) -> None:
-    """Make sure the backend's ofxh host is initialized with these settings.
+    """Make sure this module's ofxh host is initialized with these settings.
 
-    ofxh has one host per process: a new one replaces the backend's own, but not another one.
+    ofxh has one host per process: a new one replaces this module's own, but not another one.
 
     Args:
         dirs: the plug-in directories.
@@ -1580,10 +1580,10 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
     cmd = _cmd(plugin_id, context, specs, depth, frames, scale, window, query, extra_args, assignments)
     if outputs is None:
         raise RenderError("the render failed with exit status 1", returncode=1, stdout=cap["stdout"],
-                            stderr=cap["stderr"], cmd=cmd)
+                          stderr=cap["stderr"], cmd=cmd)
     if check and ret != 0:
         raise RenderError(f"the render failed with exit status {ret}", returncode=ret,
-                            stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
+                          stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
     out, alpha, images = _results(outputs, report)
     return RenderResult(outputs=out, alpha=alpha, report=report, returncode=ret, stdout=cap["stdout"],
                         stderr=cap["stderr"], cmd=cmd, images=images)
@@ -1628,5 +1628,5 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
             stdio.write(2, f"Error: --gpu-renderer={e}\n")
     if d is None or not d.get("ok"):
         raise RenderError("the describe failed with exit status 1", returncode=1,
-                            stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
+                          stdout=cap["stdout"], stderr=cap["stderr"], cmd=cmd)
     return d

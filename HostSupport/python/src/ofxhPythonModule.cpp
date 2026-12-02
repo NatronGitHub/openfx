@@ -63,8 +63,8 @@ static const char *kModuleDoc =
   "1.4 host (hostDemo's --ofx14).\n\n"
   "HostSupport's own messages go to stderr, or to the function of set_log_hook().\n\n"
   "The plug-ins' multi-thread suite runs on one thread, unless set_num_threads() says more.\n\n"
-  "HostSupport/examples/python/ofxhost has hostDemo's test host on ofxh (ofxhost.render(...,\n"
-  "backend=\"inprocess\"), with hostDemo's JSON report).";
+  "HostSupport/examples/python/ofxhost has hostDemo's test host on ofxh (ofxhost.render()), with\n"
+  "hostDemo's JSON report.";
 
 // What Python defines (exec'd in the module namespace)
 static const char *kPrelude = R"PY(
@@ -205,7 +205,7 @@ static OfxStatus withOpenGL(PyEffectInstance *p, OHIE::ClipInstance *output, Ofx
     }
     p->_glResult = !failed ? "ok" : GL::cpuRetryAllowed(*p, session, st) ? "retry" : "failed";
   } catch (const std::exception &e) {
-    p->_glError = e.what(); // (opengl_error: the in-process backend prints it, as hostDemo)
+    p->_glError = e.what(); // (opengl_error: ofxhost's in-process host prints it, as hostDemo)
   }
   if (out) {
     out->releaseReference();
@@ -2694,7 +2694,7 @@ static void bindFunctions(nb::module_ &m)
         "Host.init_properties(), only the OFX 1.4 host properties remain (a plug-in reading another one, e.g.\n"
         "kOfxParamHostPropSupportsStrChoice, gets kOfxStatErrUnknown), fetch_suite() gives only the OFX 1.4\n"
         "suites, OfxSetHost isn't called, and paramDefine of a StrChoice or Bytes parameter fails. One\n"
-        "view: the ofxhost in-process backend renders one view in this profile, whatever the build. There is\n"
+        "view: ofxhost's in-process host renders one view in this profile, whatever the build. There is\n"
         "no OFX 1.1 profile: hostDemo --ofx11 is a hostDemo test hook.\n"
         "keep_loaded: keep the scanned plug-ins loaded (Host::keepPluginsLoadedAfterScan(), as hostDemo with\n"
         "OFX_HOSTDEMO_KEEP_LOADED=1): one kOfxActionLoad and Describe per plug-in, and Unload at shutdown().\n"

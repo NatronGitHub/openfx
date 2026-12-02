@@ -147,9 +147,9 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | No
     if error:
         raise GraphError(f"the GPU render: {error}")
     if ofxh.initialized():
-        backend = sys.modules.get("ofxhost.inprocess")
-        if backend is not None and backend.session() is not None:
-            backend.shutdown()
+        inprocess = sys.modules.get("ofxhost.inprocess")
+        if inprocess is not None and inprocess.session() is not None:
+            inprocess.shutdown()
         else:
             raise RuntimeError("an ofxh host is already initialized (ofxh has one host per process): "
                                "call ofxh.shutdown() first")

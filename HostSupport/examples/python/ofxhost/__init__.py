@@ -131,8 +131,8 @@ class RenderResult:
         """The output image of the first rendered frame."""
         if not self.outputs:
             raise RenderError("the render wrote no output image",
-                                returncode=self.returncode, stdout=self.stdout,
-                                stderr=self.stderr, cmd=self.cmd)
+                              returncode=self.returncode, stdout=self.stdout,
+                              stderr=self.stderr, cmd=self.cmd)
         return next(iter(self.outputs.values()))
 
 

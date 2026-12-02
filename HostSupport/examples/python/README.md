@@ -306,8 +306,8 @@ The module can also be installed alone, with `pip install ./HostSupport/python`
   planes present" (nuke/fnOfxExtensions.h): the colour plane, then the given ones. Before each
   render, hostDemo calls the plug-in's GetClipComponents action, and reports the planes it needs
   and its pass-through clip; it still renders the colour plane only (the output has no other
-  plane). It uses its own plug-in cache file, hostDemoPluginCache-multiplane.xml. The in-process
-  backend's command line (`python -m ofxhost.hostdemo`, below) does the same, on the bindings'
+  plane). It uses its own plug-in cache file, hostDemoPluginCache-multiplane.xml. ofxhost's
+  copy of the command line (`python -m ofxhost.hostdemo`, below) does the same, on the bindings'
   multi-plane support (Nuke extension builds): a host on `ofxh` lists an input's planes in
   `ClipInstance.components_present`, gets `get_image(..., plane="BackMotionVector")` (short names,
   as `-i`; `ofxh.ofx_name("plane", ...)`) for those, and returns (H, W, 2) arrays, and
@@ -609,8 +609,8 @@ that holds the `-b` directories.
 ## hostDemo's command line, in-process (`ofxhost.hostdemo`)
 
 All the plug-in repositories drive hostDemo through its command line, from shell scripts, CMake
-scripts or Python subprocesses. `ofxhost.hostdemo` is that command line on the in-process
-backend, a drop-in for the hostDemo binary:
+scripts or Python subprocesses. `ofxhost.hostdemo` is that command line on ofxhost's
+in-process host, a drop-in for the hostDemo binary:
 
 ```sh
 python -m ofxhost.hostdemo [hostDemo's options] [[-s] name=value]...
