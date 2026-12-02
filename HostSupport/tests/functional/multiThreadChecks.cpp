@@ -208,8 +208,10 @@ namespace {
   }
 
   /// a stack buffer as big as plug-ins written for Natron may use in a thread function: 4 MB, of
-  /// the spawned threads' 8 MB. A smaller stack crashes in the compiler's stack probe on macOS
-  /// (512 KB by default) and Windows (1 MB); Linux's default is already 8 MB, so the check can't
+  /// the spawned threads' 8 MB and of the main thread's (8 MB; on Windows, the reserve this program
+  /// is linked with, #469). A smaller stack crashes in the compiler's stack probe: spawned threads
+  /// on macOS (512 KB by default) and Windows (1 MB), the main thread on Windows (1 MB with MSVC,
+  /// 2 MB with MinGW, without the link option). Linux's default is already 8 MB, so the check can't
   /// see a regression there (measuring the stack size would, for more code than it is worth)
   constexpr size_t kStackBufferSize = size_t(4) * 1024 * 1024;
 
@@ -228,30 +230,26 @@ namespace {
     return ok;
   }
 
-  /// touchStackBuffer(), never inlined (a volatile pointer): inlined, its frame would be in
-  /// stackBufferFunction()'s, allocated (and probed, e.g. by MinGW's ___chkstk_ms) on entry, before
-  /// the index test, so on thread 0 too
-  bool (*volatile gTouchStackBuffer)() = touchStackBuffer;
-
-  /// touchStackBuffer() in the spawned threads (index 0 is on the calling thread, whose stack isn't
-  /// the suite's: 1 or 2 MB on Windows)
-  void stackBufferFunction(unsigned int index, unsigned int, void *arg)
+  /// touchStackBuffer() in every thread, index 0 included: it runs on the calling thread, here the
+  /// main thread
+  void stackBufferFunction(unsigned int, unsigned int, void *arg)
   {
-    if (index != 0 && gTouchStackBuffer()) {
+    if (touchStackBuffer()) {
       static_cast<std::atomic<unsigned int> *>(arg)->fetch_add(1);
     }
   }
 
   /// the spawned threads have the stack size of Natron's render threads (8 MB, #458), not the
-  /// platform's default (512 KB on macOS): a thread function with a 4 MB stack buffer runs, with
-  /// 4 threads (it crashes with a smaller stack)
+  /// platform's default (512 KB on macOS), and thread 0, on the main thread, has 8 MB too (#469):
+  /// a thread function with a 4 MB stack buffer runs, with 4 threads (it crashes with a smaller
+  /// stack)
   void checkStackSize()
   {
     ImageEffect::setNumThreads(4);
     std::atomic<unsigned int> ok(0);
     check("a thread function with a " + std::to_string(kStackBufferSize >> 20) +
           " MB stack buffer, 4 threads: kOfxStatOK",
-          gMT->multiThread(stackBufferFunction, 4, &ok) == kOfxStatOK && ok == 3);
+          gMT->multiThread(stackBufferFunction, 4, &ok) == kOfxStatOK && ok == 4);
   }
 
   /// a thread that runs f() (the main thread checks the suite's mutexes from another thread)

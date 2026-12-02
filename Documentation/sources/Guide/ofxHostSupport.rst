@@ -417,7 +417,11 @@ and runs the function on that thread only, where the context is. The new
 threads have the stack size of Natron's render threads: 8 MB, or the
 platform's default for new threads if it is larger (on Linux, ``ulimit
 -s``); plug-ins written for Natron may keep large buffers on the stack.
-Thread 0 runs on the calling thread's stack.
+Thread 0, and every action, runs on the calling thread's stack. A host's
+main thread needs as much: on Windows, link the host with an 8 MB stack
+reserve, as Natron.exe is (``/STACK:8388608`` with MSVC,
+``-Wl,--stack,8388608`` with MinGW); hostDemo and the HostSupport check
+programs are. macOS gives the main thread 8 MB, and Linux ``ulimit -s``.
 The thread functions call the suites as the render's thread does: the host's
 virtual functions they reach (``ClipInstance::getImage()``, the parameter
 values, the messages) must then be thread-safe. A host with its own thread

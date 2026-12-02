@@ -39,6 +39,9 @@ add_executable(propsetDump
 	hostDemoParamInstance.cpp)
 target_link_libraries(propsetDump PRIVATE OfxHost)
 
+# an 8 MB main-thread stack on Windows (#469)
+ofx_host_stack(hostDemo cacheDemo propsetDump)
+
 # (the check programs that reuse these host classes, suiteHandleChecks and the GPU components'
 # checks, are in HostSupport/tests)
 

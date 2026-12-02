@@ -90,6 +90,24 @@ if(OFX_HOSTSUPPORT_CUDA)
 		"${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.cpp" "${OFX_HOSTSUPPORT_LIBRARY_DIR}/cuda/*.h")
 endif()
 
+# ofx_host_stack(<target>...): an example host or a check program runs every action, and thread 0
+# of the multi-thread suite, on its main thread. On Windows, it reserves 8 MB for that thread's
+# stack, as Natron.exe does: Windows' default is 1 MB (MSVC) or 2 MB (MinGW), too small for the
+# stack buffers of plug-ins written for Natron; macOS gives the main thread 8 MB, Linux `ulimit -s`
+# (usually 8 MB) (#469). The targets are in the OFX_HOST_STACK_TARGETS global property, which
+# script-stack-reserve checks (cmake/OpenFXTests.cmake).
+function(ofx_host_stack)
+	foreach(target IN LISTS ARGN)
+		# (LINKER: reaches the linker through any driver: -Wl, for GCC, -Xlinker for clang, as is for cl and clang-cl)
+		if(MINGW)
+			target_link_options(${target} PRIVATE "LINKER:--stack,8388608")
+		elseif(WIN32)
+			target_link_options(${target} PRIVATE "LINKER:/STACK:8388608")
+		endif()
+	endforeach()
+	set_property(GLOBAL APPEND PROPERTY OFX_HOST_STACK_TARGETS ${ARGN})
+endfunction()
+
 if(BUILD_EXAMPLE_HOSTS)
 	if(OFX_SUPPORTS_MULTITHREAD)
 		# hostDemo and cacheDemo don't implement the multi-thread suite functions that

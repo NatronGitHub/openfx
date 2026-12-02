@@ -9,10 +9,12 @@ set(OFX_HOST_DEMO_SOURCES
 	"${OFX_HOST_DEMO_DIR}/hostDemoHostDescriptor.cpp"
 	"${OFX_HOST_DEMO_DIR}/hostDemoParamInstance.cpp")
 
-# a check program: its sources, with hostDemo's host classes and the shared harness
+# a check program: its sources, with hostDemo's host classes and the shared harness; an 8 MB
+# main-thread stack on Windows, as hostDemo (#469)
 function(ofx_host_check name)
 	add_executable(${name} ${ARGN} ${OFX_HOST_DEMO_SOURCES})
 	target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${OFX_HOST_DEMO_DIR}")
+	ofx_host_stack(${name})
 endfunction()
 
 # unit checks of HostSupport on hostDemo's host classes (ctest: cmake/OpenFXTests.cmake):
