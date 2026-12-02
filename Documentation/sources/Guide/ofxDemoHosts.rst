@@ -102,8 +102,8 @@ command line):
 
 The ``ofxhost`` command line also reads a configuration file (TOML): the
 plug-in path, the scan options and the GPU settings, as defaults of its
-options. It is ``--config FILE``, else ``$OFXHOST_CONFIG``, else the
-user's file; the README's
+options. It is ``--config FILE``, else ``$OFXHOST_CONFIG`` (``none``: no
+file), else the user's file; the README's
 `command line <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#the-sample-host-and-its-command-line>`__
 section lists the keys. The Python API, ``ofxhost-minimal`` and
 ``ofxhost-hostdemo`` never read it. Install both wheels from local files in

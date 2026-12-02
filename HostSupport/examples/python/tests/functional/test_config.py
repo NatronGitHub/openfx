@@ -1,8 +1,9 @@
 """Tests of the configuration file of the sample host's command line (ofxhost.config, read by ofxhost.cli: #453).
 
-The file is --config FILE, else $OFXHOST_CONFIG (empty: none), else the user's file; its keys are the defaults of
-the command-line options, which override them one by one; -b directories come before its plugin_path; a bad file is
-a usage error (status 2), which names the file: test_lookup_order uses that to see which file was read.
+The file is --config FILE, else $OFXHOST_CONFIG (none or empty: no file), else the user's file; its keys are the
+defaults of the command-line options, which override them one by one; -b directories come before its plugin_path,
+whose relative entries are relative to the file's directory (a symlink's own); a bad file is a usage error (status 2),
+which names the file: test_lookup_order uses that to see which file was read.
 """
 
 import json
@@ -63,12 +64,15 @@ def write(path, text):
     (("option", "env", "user"), "option"),
     (("env", "user"), "env"),
     (("env-empty", "user"), None),
+    (("env-none", "user"), None),
     (("user",), "user"),
     ((), None),
-], ids=["option-first", "env-before-user", "empty-env-no-file", "user-file", "defaults"])
+], ids=["option-first", "env-before-user", "empty-env-no-file", "none-env-no-file", "user-file", "defaults"])
 def test_lookup_order(home, tmp_path, monkeypatch, run, given, read):
-    """Which file is read: --config FILE, else $OFXHOST_CONFIG (empty: none), else the user's file, else none
-    (#453). Each file has a key that isn't one, and the usage error names the file read."""
+    """Which file is read: --config FILE, else $OFXHOST_CONFIG (none or empty: no file), else the user's file, else
+    none (#453). OFXHOST_CONFIG=none means no file also on Windows, where a variable can't be set empty, even with a
+    file named none in the current directory (#466). Each file has a key that isn't one, and the usage error names
+    the file read."""
     files = {k: write(f, f"not_a_key_of_{k} = 1\n")
              for k, f in (("option", tmp_path / "option.toml"), ("env", tmp_path / "env.toml"), ("user", home))
              if k in given}
@@ -77,6 +81,9 @@ def test_lookup_order(home, tmp_path, monkeypatch, run, given, read):
         monkeypatch.setenv(config.ENV, str(files["env"]))
     elif "env-empty" in given:
         monkeypatch.setenv(config.ENV, "")
+    elif "env-none" in given:
+        monkeypatch.setenv(config.ENV, "none")
+        write(tmp_path / "none", "not_a_key_of_none = 1\n")  # (the current directory: tmp_cwd)
     status, out, err = run(*args, "list")
     if read is None:
         assert (status, out) == (0, ""), err  # (no plug-in directory: no plug-in)
@@ -123,6 +130,12 @@ def test_missing_file(home, tmp_path, monkeypatch, run, how):
     assert status == 2 and str(missing) in err, err
 
 
+def test_empty_option(home, run):
+    """--config '' is a usage error (status 2) that says so, not the current directory read as the file (#466)."""
+    status, _, err = run("--config", "", "list")
+    assert status == 2 and "--config: an empty file name" in err, err
+
+
 def test_bundles_before_plugin_path(home, tmp_path):
     """The plug-in directories of a run are the -b ones, then the file's plugin_path, whose relative entries are
     relative to the file's directory (#453)."""
@@ -132,6 +145,19 @@ def test_bundles_before_plugin_path(home, tmp_path):
     args = ap.parse_args(["--config", str(f), "-b", "b1", "-b", "b2", "list"])
     cli._configure(ap, args)
     assert args.bundles == ["b1", "b2", str(tmp_path / "conf" / "rel")]
+
+
+def test_symlinked_file(home, tmp_path):
+    """A symlinked file (as dotfile managers make) has its relative plugin_path entries relative to the link's
+    directory, the path given, not the target's (#466)."""
+    target = write(tmp_path / "dotfiles" / "c.toml", 'plugin_path = ["rel"]\n')
+    (tmp_path / "conf" / "rel").mkdir(parents=True)
+    link = tmp_path / "conf" / "c.toml"
+    try:
+        link.symlink_to(target)
+    except OSError as e:  # (Windows without the privilege to make symlinks)
+        pytest.skip(f"no symlink: {e}")
+    assert config.load(link).plugin_path == (str(tmp_path / "conf" / "rel"),)
 
 
 def test_env_path_key(home, tmp_path, monkeypatch, run, sample_plugins):

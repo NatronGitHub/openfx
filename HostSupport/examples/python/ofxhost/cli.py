@@ -303,7 +303,8 @@ def _parser(prog: str = "python -m ofxhost") -> argparse.ArgumentParser:
                                  epilog="python -m ofxhost.hostdemo [hostDemo's options]: hostDemo's command line, "
                                         "in-process. See ofxhost/cli.py and the README.")
     ap.add_argument("--config", metavar="FILE",
-                    help=f"the configuration file (TOML; default: ${config.ENV}, else {config.user_file()})")
+                    help=f"the configuration file (TOML; default: ${config.ENV} ({config.NO_FILE}: no file), else "
+                         f"{config.user_file()})")
     ap.add_argument("-b", "--bundles", action="append", default=[], metavar="DIR",
                     help="a plug-in directory or .ofx.bundle (repeatable), before the configuration's plugin_path")
     ap.add_argument("--std-paths", action=argparse.BooleanOptionalAction,

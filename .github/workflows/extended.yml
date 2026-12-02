@@ -428,7 +428,7 @@ jobs:
           plugins="$GITHUB_WORKSPACE/build/Plugins"
           venv="$GITHUB_WORKSPACE/venv"
           cd "$(mktemp -d /tmp/ofxhost-XXXXXX)"
-          export OFXHOST_CONFIG=
+          export OFXHOST_CONFIG=none
           "$venv/bin/python" -c "import ofxhost, os, sys; f = os.path.realpath(ofxhost.__file__); print(f); sys.exit(not f.startswith(os.path.realpath('$venv') + '/'))"
           "$venv/bin/ofxhost" -b "$plugins" list invert | grep -q '^net.sf.openfx.invertPlugin '
           "$venv/bin/python" -c "import numpy; numpy.save('in.npy', numpy.full((8, 8, 4), 0.25, numpy.float32))"
