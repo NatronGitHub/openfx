@@ -4,6 +4,7 @@ Each names the review or the issue that found the bug."""
 
 import math
 import os
+import threading
 
 import numpy as np
 import pytest
@@ -21,6 +22,7 @@ pytestmark = pytest.mark.usefixtures("tmp_cwd")
 
 INVERT = "net.sf.openfx.invertPlugin"
 TESTER = "net.sf.openfx.GenericTestPlugin"
+MULTITHREAD = "net.sf.openfx.MultiThreadTestPlugin"
 
 
 def _large(h=1500, w=3000):
@@ -218,3 +220,42 @@ def test_no_render_of_a_plugin_that_cannot_render_on_the_cpu(sample_plugins, mon
     monkeypatch.setattr(graphhost, "Instance", NoCPU)
     r = graphhost.run(Graph.of(Node(INVERT, inputs={"Source": "ramp"}), frames=[0]), sample_plugins)
     assert not r.ok and "can't render on the CPU" in r.report["error"], r.report["error"]
+
+
+def test_worker_threads_fetch_a_rendered_input(sample_plugins):
+    """With 4 threads, MultiThreadTest's thread functions (fetchInThreads) fetch its Source, an Invert node, on the
+    plug-in's worker threads. The host rendered it before the render action, and its RoD comes from then: no action
+    runs on a worker thread, which ofxh refuses (the RoD action did, and the render failed, #454). The output is
+    gain * Invert(src) (alpha: Invert's), and the plug-in's checks of the suite pass."""
+    src = gradient_rgba(48, 64)
+    g = Graph.of(Node(MULTITHREAD, params={"gain": 0.25, "fetchInThreads": True},
+                      inputs={"Source": Node(INVERT, inputs={"Source": src})}, name="mt"), frames=[0])
+    r = run_graph(g, sample_plugins, threads=4)
+    texts = [m["text"] for m in r.report["nodes"]["mt"]["messages"]]
+    assert "MultiThreadTest: 4 threads" in texts, texts
+    inv = Graph.of(Node(INVERT, inputs={"Source": src}), frames=[0])
+    expected = graph_output(run_graph(inv, sample_plugins), inv)[0.].pixels
+    img = graph_output(r, g)[0.]
+    assert_close(img.pixels[..., :3], 0.25 * expected[..., :3], atol=1e-6)
+    assert_close(img.pixels[..., 3], expected[..., 3], atol=1e-6)
+
+
+def test_worker_thread_miss_is_an_error():
+    """A plug-in's worker thread that asks for an input node's RoD or image that wasn't rendered before the render
+    action gets a GraphError that says so, before any action runs (ofxh would refuse it, #454)."""
+    r = graphhost._Run(Graph({}, {}), [0.], None)
+    ns = graphhost._NodeState("inv", Node(INVERT))  # (no instance: an action would raise AttributeError)
+    errors = []
+
+    def worker():
+        for ask in (lambda: r.region_of_definition(ns, 0., (1., 1.), 0), lambda: r.render(ns, 0., (0, 0, 8, 8),
+                                                                                        (1., 1.))):
+            try:
+                ask()
+            except graphhost.GraphError as e:
+                errors.append(str(e))
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    assert len(errors) == 2 and all("inv: a plug-in's worker thread asked for" in e for e in errors), errors

@@ -417,6 +417,48 @@ def test_sequence_renders(sample_plugins, tmp_path):
     assert len(ends) == 2
 
 
+def test_threads(sample_plugins):
+    """graphhost.run(threads=4) gives the plug-ins' multi-thread suite 4 threads during the run, then restores the
+    count: Invert(Invert(src)), which renders through the Support library's Processor, renders the same as with 1
+    thread (#454)."""
+    saved = ofxh.num_threads()
+    src = gradient_rgba(48, 64)
+    g = Graph.of(Node(INVERT, inputs={"Source": Node(INVERT, inputs={"Source": src})}), frames=[0, 1])
+    one = graph_output(run_graph(g, sample_plugins, threads=1), g)
+    four = graph_output(run_graph(g, sample_plugins, threads=4), g)
+    numpy_four = graph_output(run_graph(g, sample_plugins, threads=np.int64(4)), g)  # (a NumPy integer)
+    assert ofxh.num_threads() == saved
+    assert sorted(one) == sorted(four) == sorted(numpy_four) == [0., 1.]
+    for t in one:
+        assert one[t].bounds == four[t].bounds and np.array_equal(one[t].pixels, four[t].pixels), t
+        assert np.array_equal(four[t].pixels, numpy_four[t].pixels), t
+    for bad, why in ((0, "set_num_threads(0)"), ("4", "must be an int"), (2.5, "must be an int"),
+                     (True, "must be an int")):
+        r = graphhost.run(g, sample_plugins, threads=bad)
+        assert not r.ok and why in r.report["error"], (bad, r.report["error"])
+        assert ofxh.num_threads() == saved
+
+
+def test_threads_are_restored_after_a_failure(sample_plugins, monkeypatch):
+    """graphhost.run(threads=4) restores the thread count it found (2) when the run fails after a render: the
+    plug-in had 4 threads meanwhile (MultiThreadTest logs them) (#454)."""
+    saved = ofxh.num_threads()
+    ofxh.set_num_threads(2)
+    try:
+        def fail(*args, **kw):
+            raise graphhost.GraphError("the output fails")
+
+        monkeypatch.setattr(graphhost, "_output", fail)
+        g = Graph.of(Node("net.sf.openfx.MultiThreadTestPlugin", inputs={"Source": gradient_rgba(16, 16)},
+                          name="mt"), frames=[0])
+        r = graphhost.run(g, sample_plugins, threads=4)
+        assert not r.ok and r.report["error"] == "the output fails", r.report["error"]
+        assert "MultiThreadTest: 4 threads" in [m["text"] for m in r.report["nodes"]["mt"]["messages"]]
+        assert ofxh.num_threads() == 2
+    finally:
+        ofxh.set_num_threads(saved)
+
+
 def test_time_domain_clamp():
     """_Run.clamp() clamps a time domain to the project's frame range (infinite bounds included) (#211)."""
     r = graphhost._Run(Graph({}, {}, project=Project(frame_range=(1., 50.))), None, None)
