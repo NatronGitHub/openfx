@@ -303,8 +303,9 @@ def test_entry_points(tmp_path, hosts):
     """python -m ofxhost.hostdemo ... and the hostdemo-inprocess script are the same: the consumers' entry points
     (#212)."""
     env = hosts.env(OFXHOST_PYTHON=sys.executable)
-    for cmd in ([sys.executable, "-m", "ofxhost.hostdemo"], [str(PYDIR / "hostdemo-inprocess")]):
-        p = run(cmd + [*Q, "-p", INVERT, "--frames", "0", "-o", "e", "--report", "r.json"], tmp_path, env)
+    # (the script isn't wrapped: OFX_TEST_CHILD_WRAPPER's lldb runs binaries, not shell scripts, #472)
+    for cmd, wrap in (([sys.executable, "-m", "ofxhost.hostdemo"], True), ([str(PYDIR / "hostdemo-inprocess")], False)):
+        p = run(cmd + [*Q, "-p", INVERT, "--frames", "0", "-o", "e", "--report", "r.json"], tmp_path, env, wrap=wrap)
         assert p.returncode == 0, p.stderr
         files = sorted(tmp_path.glob("e.0*.ppm"))  # (e.0.ppm, or e.0l.ppm and e.0r.ppm with two views)
         assert files and all(f.stat().st_size > 0 for f in files)

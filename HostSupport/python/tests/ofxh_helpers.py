@@ -20,7 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # the ofxhost package (and its minimal host, ofxhost.minimal)
 sys.path.insert(0, str(REPO_ROOT / "HostSupport" / "examples" / "python"))
 
-from ofxhost.testing import _skip_or_fail  # noqa: E402  (internal to openfx's suites: the OFXH_REQUIRE rule)
+# (internal to openfx's suites: the OFXH_REQUIRE rule, and $OFX_TEST_CHILD_WRAPPER, which the test modules use too)
+from ofxhost.testing import _child_cmd, _skip_or_fail  # noqa: E402
 
 # OFXH_REQUIRE=1 (CI): fail instead of skipping when the module, the plug-ins or hostDemo are missing
 REQUIRE = os.environ.get("OFXH_REQUIRE") == "1"
@@ -137,8 +138,8 @@ def run_hostdemo(hostdemo, plugin_dir, args, cwd: Path) -> None:
     """Run hostDemo with args on the plug-ins of plugin_dir only (no standard paths, no plug-in cache), in cwd;
     it must succeed."""
     env = dict(os.environ, OFX_PLUGIN_PATH=str(plugin_dir))
-    p = subprocess.run([str(hostdemo), "--no-std-paths", "--no-cache", "--quiet", *args], cwd=cwd, env=env,
-                       capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    p = subprocess.run(_child_cmd([str(hostdemo), "--no-std-paths", "--no-cache", "--quiet", *args]), cwd=cwd,
+                       env=env, capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
     assert p.returncode == 0, f"hostDemo {args}: exit status {p.returncode}\n{p.stderr}"
 
 

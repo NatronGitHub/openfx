@@ -32,6 +32,10 @@ sys.path.insert(0, str(OPENFX / "HostSupport" / "examples" / "python"))
 import ofxhost  # noqa: E402
 from ofxhost.testing import pytest_configure, require_ofxh  # noqa: E402,F401  (the markers)
 
+# OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
+if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
+    os.environ.setdefault("NATRON_LLDB_PASSTHROUGH", "1")
+
 
 @pytest.fixture(scope="session")
 def bundles():

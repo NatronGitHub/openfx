@@ -15,7 +15,7 @@ import pytest
 
 from ofxhost import _batch
 from ofxhost.hostdemo import is_batch, run_batch, scan_options
-from ofxhost.testing import without_support_debug
+from ofxhost.testing import _child_cmd, without_support_debug
 from ofxhost_helpers import HOOK, PYDIR, Q
 from ofxhost_helpers import batch_line, hook_line, ppm_files
 
@@ -74,8 +74,8 @@ def test_scan():
 def _cli(args, cwd, env=None, stdin=None, timeout=300):
     e = dict(os.environ if env is None else env)
     e["PYTHONPATH"] = os.pathsep.join([str(PYDIR)] + ([e["PYTHONPATH"]] if e.get("PYTHONPATH") else []))
-    p = subprocess.run([sys.executable, "-m", "ofxhost.hostdemo", *args], cwd=cwd, env=e, capture_output=True,
-                       text=True, errors="replace", timeout=timeout,
+    p = subprocess.run(_child_cmd([sys.executable, "-m", "ofxhost.hostdemo", *args]), cwd=cwd, env=e,
+                       capture_output=True, text=True, errors="replace", timeout=timeout,
                        **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
     assert p.returncode >= 0, f"killed by signal {-p.returncode}\n{p.stderr}"
     return p
@@ -317,7 +317,11 @@ def test_crash_and_timeout(tmp_path, env):
             assert "Timeout (0:00:02)!" in r["stderr"] and "most recent call first" in r["stderr"], r["stderr"]
         else:
             assert r["crashed"] and not r["timedOut"]
-            assert r["exitStatus"] == {"kill": -9, "exit": 3, "segv": -11}[h] or sys.platform == "win32", r
+            # (OFX_TEST_CHILD_WRAPPER, #472: a signal gives the wrapper's own failure status, e.g. natron-lldb.sh's 139)
+            wrapped = h != "exit" and bool(os.environ.get("OFX_TEST_CHILD_WRAPPER"))
+            expected = {"kill": -9, "exit": 3, "segv": -11}[h]
+            ok = r["exitStatus"] not in (0, None) if wrapped else r["exitStatus"] == expected
+            assert ok or sys.platform == "win32", r
         if h == "segv":
             assert "Fatal Python error: Segmentation fault" in r["stderr"]
         gen += 1  # (a new worker for the next command)
@@ -353,8 +357,8 @@ def test_cli_closed_stdout(tmp_path, env):
     e = dict(env, PYTHONPATH=os.pathsep.join([str(PYDIR), env["PYTHONPATH"]]))
     r, w = os.pipe()
     try:
-        p = subprocess.Popen([sys.executable, "-m", "ofxhost.hostdemo", "--batch", "-"], cwd=tmp_path, env=e,
-                             stdin=subprocess.PIPE, stdout=w, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(_child_cmd([sys.executable, "-m", "ofxhost.hostdemo", "--batch", "-"]), cwd=tmp_path,
+                             env=e, stdin=subprocess.PIPE, stdout=w, stderr=subprocess.PIPE, text=True)
     finally:
         os.close(w)
         os.close(r)  # (no reader: the batch's writes get EPIPE)

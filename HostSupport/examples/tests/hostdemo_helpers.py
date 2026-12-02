@@ -78,11 +78,19 @@ _SUPPORT_DEBUG = re.compile(r'INFO: OFX Log is "[^\n]*", working directory is "[
                             r'|[^\n]*\[0x[0-9a-f]+\])\n)+')
 
 
-def run(cmd, cwd, env, timeout=300):
-    """The CompletedProcess of cmd, without what Support's debug builds print on stdout (which differs between
-    runs); a run killed by a signal fails the test."""
-    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout,
-                       stdin=subprocess.DEVNULL)
+def child_cmd(cmd: list[str]) -> list[str]:
+    """cmd prefixed with $OFX_TEST_CHILD_WRAPPER if it is set: a local hook (CI leaves it unset), e.g. a debugger
+    wrapper; it must pass the stdin, stdout, stderr and exit status through (README.md, #472). As
+    ofxhost.testing._child_cmd(), which this suite doesn't import."""
+    wrapper = os.environ.get("OFX_TEST_CHILD_WRAPPER")
+    return [wrapper, *cmd] if wrapper else list(cmd)
+
+
+def run(cmd, cwd, env, timeout=300, wrap=True):
+    """The CompletedProcess of cmd (with wrap, child_cmd(cmd)), without what Support's debug builds print on stdout
+    (which differs between runs); a run killed by a signal fails the test."""
+    p = subprocess.run(child_cmd(cmd) if wrap else cmd, cwd=cwd, env=env, capture_output=True, text=True,
+                       errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
     assert p.returncode >= 0, f"{cmd}: killed by signal {-p.returncode}\n{p.stderr}"
     p.stdout = _SUPPORT_DEBUG.sub(r"\1", p.stdout)
     return p

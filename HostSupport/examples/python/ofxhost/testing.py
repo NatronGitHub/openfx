@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -142,7 +143,20 @@ def require_ofxh() -> None:
         pytest.skip(f"the ofxh module: {e}", allow_module_level=True)
 
 
-# --- internal to openfx's own test suites (HostSupport/python/tests, HostSupport/examples/python/tests): not API ---
+# --- internal to openfx's own test suites (HostSupport/python/tests, HostSupport/examples/python/tests,
+# Support/Plugins/tests): not API ---
+
+def _child_cmd(cmd: Sequence[str]) -> list[str]:
+    """cmd, a process that a test starts, prefixed with $OFX_TEST_CHILD_WRAPPER if it is set (#472).
+
+    A local hook, which CI leaves unset: e.g. a debugger wrapper, so that a crash of the child gives a backtrace. The
+    wrapper runs its arguments as a command, and must pass the stdin, stdout, stderr and exit status through. The
+    batch workers of ofxhost._batch (isolate=True included) get it too. The suites' conftest.py set
+    NATRON_LLDB_PASSTHROUGH=1 with it (natron-lldb.sh's pass-through mode).
+    """
+    wrapper = os.environ.get("OFX_TEST_CHILD_WRAPPER")
+    return [wrapper, *cmd] if wrapper else list(cmd)
+
 
 def _skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
     """Skip the test, or fail it if $var is 1: OFXH_REQUIRE in CI (a missing build fails the tests), or

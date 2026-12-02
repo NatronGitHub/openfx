@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ofxhost.testing import require_ofxh
+from ofxhost.testing import _child_cmd, require_ofxh
 from ofxhost_helpers import PYDIR
 
 SCRIPT = PYDIR / "list_gpus.py"
@@ -22,8 +22,8 @@ require_ofxh()  # (the ofxh module; OFXH_REQUIRE=1: fail without it)
 def _run(*args):
     import ofxh
     env = dict(os.environ, PYTHONPATH=str(Path(ofxh.__file__).resolve().parent))
-    p = subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=120,
-                       stdin=subprocess.DEVNULL)
+    p = subprocess.run(_child_cmd([sys.executable, str(SCRIPT), *args]), env=env, capture_output=True, text=True,
+                       timeout=120, stdin=subprocess.DEVNULL)
     assert p.returncode == 0, (p.returncode, p.stderr)
     return p.stdout
 
