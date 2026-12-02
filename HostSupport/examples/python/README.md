@@ -548,7 +548,14 @@ What it does (see its docstring):
   (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory, or an input it couldn't copy), is rendered
   again on the CPU if the plug-in can render there. A plug-in that can't render on the CPU and can't use the API
   fails the run. Without a context or device, the run renders on the CPU (a warning), unless the device (OpenGL's
-  renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`.
+  renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`. An input node that an OpenGL render
+  fetches and that wasn't rendered before it (a fetch that wasn't planned) renders on the CPU, so that no render
+  nests in the OpenGL render: HostSupport would restore only the framebuffer and the viewport after it, not the
+  rest of the GL state the outer plug-in keeps through its render (#457). Outside the input node's sequence render,
+  it gets its own [t, t] begin and end, without OpenGL; inside its sequence render, which may have begun with
+  OpenGL, it gets no begin or end of its own: that sequence's begin and end keep their OpenGL. Such an input that
+  can't render on the CPU (e.g. OpenGL "needed") still renders with OpenGL, nested in the outer render (HostSupport
+  allows it), with a warning that names it: the nested render may change the outer render's GL state.
 - **Image sequences and file name patterns** (`ofxhost.sequences`, as Natron): `####` (the frame,
   zero-padded to the number of `#`), `%d`, `%0Nd`, `%V` (the view name), `%v` (its first letter,
   upper case), `%%` (a literal `%`). The frame of a time is floor(t + 0.5). They apply to the
