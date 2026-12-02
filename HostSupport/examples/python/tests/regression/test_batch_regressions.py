@@ -53,6 +53,7 @@ def test_batch_killed_leaves_no_worker(tmp_path, env, sig):
     outlived the batch (review round 2 of #215, 49d388ca)."""
     (tmp_path / "tmp").mkdir()  # (the batch's temporary directory, where the commands' output is captured)
     e = dict(env, PYTHONPATH=os.pathsep.join([str(PYDIR), env["PYTHONPATH"]]), TMPDIR=str(tmp_path / "tmp"))
+    e.pop("OFX_TEST_CHILD_WRAPPER", None)  # (#472: the batch's children must be its workers, which watch it)
 
     def hanging():
         """The commands that reached their hang hook."""

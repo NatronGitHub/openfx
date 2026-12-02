@@ -38,6 +38,10 @@ python3 -m venv /tmp/venv && /tmp/venv/bin/pip install numpy pytest
 /tmp/venv/bin/python -m pytest -q -p no:cacheprovider Support/Plugins/tests
 ```
 
+`OFX_TEST_CHILD_WRAPPER=<program>` runs the processes that the tests start (regression/test_entry_point.py's) as
+`<program> <command>...`, e.g. under a debugger wrapper that passes their stdin, stdout, stderr and exit status
+through (local runs; see HostSupport/examples/python/README.md, "Tests").
+
 The `__init__.py` files make these modules a package (`tests.functional.test_describe`...). pytest imports a test
 module of a directory without `__init__.py` by its basename, so two such modules with the same basename can't be
 collected in one run: here `functional/test_describe.py` would clash with

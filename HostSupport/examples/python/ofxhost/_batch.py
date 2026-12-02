@@ -434,6 +434,10 @@ def worker_main() -> int:
 
 _WORKER_CODE = ("import os, sys; sys.path[:] = [p for p in sys.path if p not in ('', os.getcwd())]; "
                 "sys.path.insert(0, {!r}); from ofxhost._batch import worker_main; sys.exit(worker_main())")
+# Test-only, not API (#472): a program that runs each worker, as `$OFX_TEST_CHILD_WRAPPER python -c ...`, if it is
+# set in the workers' environment (e.g. a debugger wrapper in local test runs; ofxhost.testing._child_cmd()). It
+# must pass the stdin, stdout, stderr and exit status through.
+_TEST_WRAPPER = "OFX_TEST_CHILD_WRAPPER"
 _TIMEOUT = "timeout"
 
 
@@ -444,10 +448,12 @@ class _Worker:
         self.log = open(self.log_path, "ab")
         kw: dict = {"start_new_session": True} if os.name == "posix" else \
             {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+        cmd = [python, "-c", _WORKER_CODE.format(_PKG_PARENT)]
+        if env.get(_TEST_WRAPPER):
+            cmd.insert(0, env[_TEST_WRAPPER])
         try:
-            self.proc = subprocess.Popen([python, "-c", _WORKER_CODE.format(_PKG_PARENT)], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, stderr=self.log, env=env, cwd=tmp, text=True,
-                                         encoding="utf-8", bufsize=1, **kw)
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, env=env,
+                                         cwd=tmp, text=True, encoding="utf-8", bufsize=1, **kw)
         except OSError:
             self.log.close()
             raise

@@ -21,6 +21,10 @@ import pytest
 # by ctest (which sets it too); the tests of the file set their own
 os.environ["OFXHOST_CONFIG"] = "none"
 
+# OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
+if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
+    os.environ.setdefault("NATRON_LLDB_PASSTHROUGH", "1")
+
 _REPO_ROOT = Path(__file__).resolve().parents[4]  # (this file is HostSupport/examples/python/tests/conftest.py)
 
 

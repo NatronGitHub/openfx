@@ -24,6 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # (hostdemo_helpers)
 
 from hostdemo_helpers import Facts, Hosts, learn_facts, skip_or_fail  # noqa: E402
 
+# OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
+if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
+    os.environ.setdefault("NATRON_LLDB_PASSTHROUGH", "1")
+
 
 def pytest_configure(config):
     """The opencl, metal and cuda markers (as ofxhost.testing's, which the other suites use)."""

@@ -13,6 +13,7 @@ import sys
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
+from ofxh_helpers import _child_cmd  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"
 GPUGAIN = "com.OpenFXSample.GPUGain"
@@ -75,8 +76,9 @@ def _run(plugin_dir, mode):
     paths = [os.path.dirname(ofxh.__file__), examples, env.get("PYTHONPATH", "")]
     env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
     script = _SCRIPT % (INVERT, GPUGAIN, INVERT)
-    r = subprocess.run([sys.executable, "-c", script, plugin_dir, mode], env=env, capture_output=True, text=True,
-                       timeout=120, check=False)
+    # (the script on stdin, not -c: a wrapper may not take an argument with newlines, lldb doesn't, #472)
+    r = subprocess.run(_child_cmd([sys.executable, "-", plugin_dir, mode]), input=script, env=env,
+                       capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, r.stderr
     got, got2, unraisable = ast.literal_eval(r.stdout.strip().splitlines()[-1])
     return got, got2, unraisable, r.stderr

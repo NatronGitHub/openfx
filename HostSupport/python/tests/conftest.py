@@ -23,6 +23,10 @@ import pytest
 from ofxh_helpers import ofxh
 from ofxhost.testing import _skip_or_fail, pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda)
 
+# OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
+if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
+    os.environ.setdefault("NATRON_LLDB_PASSTHROUGH", "1")
+
 
 def _build_dir():
     if ofxh is None:

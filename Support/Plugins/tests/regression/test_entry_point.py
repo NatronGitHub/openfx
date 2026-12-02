@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import pytest
+from ofxhost.testing import _child_cmd  # (conftest.py puts ofxhost on sys.path)
 
 PLUGIN = "net.sf.openfx.basicPlugin"
 
@@ -66,9 +67,9 @@ def test_null_and_unknown_action(bundles, tmp_path):
     not trap the action", Reference/ofxCoreAPI.rst), in a subprocess so that a crash fails the test.
     (#219)"""
     # cwd: a debug build of the plug-in writes ofxPluginLog.txt in the current directory
-    r = subprocess.run([sys.executable, "-c", SCRIPT, PLUGIN, *_binaries(bundles, "basic")],
-                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-                       cwd=tmp_path)
+    # (the script on stdin, not -c: a wrapper may not take an argument with newlines, lldb doesn't, #472)
+    r = subprocess.run(_child_cmd([sys.executable, "-", PLUGIN, *_binaries(bundles, "basic")]), input=SCRIPT,
+                       capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert r.returncode == 0, f"exit status {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
     null_status, unknown_status = (int(s) for s in r.stdout.split()[-2:])
     assert null_status == kOfxStatFailed

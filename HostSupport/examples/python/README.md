@@ -865,6 +865,19 @@ OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python OFX_TEST_
 (The Makefiles build no ofxh module and register no ctest test.)
 The ctest tests and their labels are described in the Guide's "Running the Tests" (`Documentation/sources/Guide/ofxDemoHosts.rst`).
 
+`OFX_TEST_CHILD_WRAPPER=<program>` (local runs; CI leaves it unset, #472): the four pytest suites (these,
+HostSupport/python/tests and Support/Plugins/tests) start each process they spawn as `<program> <command>...`: the
+Python and hostDemo command lines, and ofxhost's batch workers (`--batch`, `isolate=True`; a test-only hook of
+`ofxhost/_batch.py`, not API). The program must pass the stdin, stdout, stderr and exit status through (a child
+killed by a signal may get the wrapper's own failure status instead, which `test_crash_and_timeout` accepts). lldb
+takes no argument with a newline: the tests pass their scripts on stdin, not with `-c`. It is meant for a debugger
+wrapper, so that a crash of a child gives a backtrace, not a system crash report. Any program that runs its
+arguments `argv...` as a command works. The suites also set `NATRON_LLDB_PASSTHROUGH=1`: that is the pass-through
+switch of natron-lldb.sh, the maintainers' local lldb wrapper, which is not in the repository. Not wrapped: the
+workers of `test_batch_killed_leaves_no_worker`, which must be the batch's own children: they end when their parent
+does, and under the wrapper their parent is lldb's debugserver; and the hostdemo-inprocess shell script of
+`test_entry_points`.
+
 Support/Plugins/tests has tests of the sample plug-ins, meant as templates for plug-in repos (see
 its README.md). Without the ofxh module, their tests are skipped (`OFXH_REQUIRE=1` makes them fail instead, as in CI).
 `tests/functional/` has the tests of the contracts: `test_isolate.py` checks that isolated renders give the pixels
