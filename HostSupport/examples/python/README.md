@@ -587,9 +587,16 @@ What it does (see its docstring):
   the API is in `host.gpu`}], messages [{kind, type, id, text}], params (after the run, in the
   graph's form: they can be pasted back into a graph)}}, `outputs` {node: [{time, output (w, h,
   bounds, depth, comps, min, max, mean, nan, crc32, as hostDemo's report), files}]}.
-- Limits: one view (view 0), the colour plane, single-threaded renders (a plug-in that fetches its inputs on
-  its own worker threads gets only those that were rendered before its render action; its worker
-  threads may fetch the output image first, see ofxhost.render()), no interacts. ofxh has one host per process: `graphhost.run()` shuts down ofxhost's in-process
+- **Threads:** `graphhost.run(..., threads=N)` gives the plug-ins' multi-thread suite N threads
+  (`ofxh.set_num_threads()`, default 1). Before a render action, the host renders the input nodes at
+  the frames t1, t1 + 1... and t2 of each frames-needed range, over the regions of interest. A
+  plug-in's worker thread (a thread function, or its own threads) can fetch those, with the RoDs
+  computed then, and the file and spec inputs; it runs no action (ofxh refuses them there). Its fetch
+  of an input node at another time (e.g. a fractional one inside a range, #463) or over a region
+  larger than the region of interest fails the render with an error; on the render's thread (the
+  suite's thread 0) the host renders it. Its worker threads may fetch the output image first, see
+  ofxhost.render().
+- Limits: one view (view 0), the colour plane, no interacts. ofxh has one host per process: `graphhost.run()` shuts down ofxhost's in-process
   host, and refuses to run while another one is initialized.
 
 The command line (`python -m ofxhost`, or `ofxhost` installed; `ofxhost/cli.py`, after pyofx's), with `-b DIR`

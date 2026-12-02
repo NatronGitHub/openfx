@@ -25,8 +25,10 @@ import dataclasses
 import json
 import logging
 import math
+import operator
 import os
 import sys
+import threading
 import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -382,7 +384,7 @@ class Clip(ofxh.ClipInstance):
 
     def _rod(self, time, view, rs):
         if self.child is not None:
-            st, rod = self.child.instance.get_region_of_definition_action(time, rs, view)
+            st, rod = self.run.region_of_definition(self.child, time, rs, view)
             return tuple(rod) if status.succeeded(st) else (0., 0., 0., 0.)
         s = self._spec_at(time)
         if s.type == "none":
@@ -536,6 +538,8 @@ class _Run:
         self.frames = frames
         self.nodes: dict[int, _NodeState] = {}  # id(Node) -> state
         self.cache: dict = {}  # (node name, time, view) -> _Rendered or None, for the current frame
+        self.rods: dict = {}  # (node name, time, render scale, view) -> (status, RoD), for the current frame
+        self.thread = threading.get_ident()  # (the run's thread: the others are a plug-in's worker threads)
         self._files: dict = {}  # (path, premult, components) -> _Files
         self.project_window: tuple = (0, 0, 0, 0)  # (the project in pixels at the render scale)
 
@@ -574,6 +578,7 @@ class _Run:
     def end_frame(self) -> None:
         """Forget the images of the current frame: those rendered and those read from files."""
         self.cache.clear()
+        self.rods.clear()
         for f in self._files.values():
             f.clear()
 
@@ -734,6 +739,24 @@ class _Run:
         return (lo, hi)
 
     # --- the renders
+    def worker_thread(self, ns: _NodeState, t: float) -> None:
+        """Raise GraphError on a plug-in's worker thread (not the run's thread, which is the multi-thread suite's
+        thread 0), which asks for an input node's image or RoD that wasn't rendered before the render action:
+        ofxh runs no action there. (Thread 0 renders it.)"""
+        if threading.get_ident() != self.thread:
+            raise GraphError(f"{ns.name}: a plug-in's worker thread asked for its image or RoD at time {t}, which "
+                             "the host didn't render before the render action (it renders the frames needed over "
+                             "the regions of interest; ofxh runs no action on a worker thread)")
+
+    def region_of_definition(self, ns: _NodeState, t: float, rs, view: int) -> tuple:
+        """(the status, the RoD) of the node's getRegionOfDefinition action, once per frame."""
+        key = (ns.name, float(t), tuple(rs), view)
+        if key not in self.rods:
+            self.worker_thread(ns, t)
+            inst = ns.instance
+            self.rods[key] = self.call(ns, "getRegionOfDefinition", inst.get_region_of_definition_action, t, rs, view)
+        return self.rods[key]
+
     def render_window(self, ns: _NodeState, t: float, window, rs, view: int) -> tuple:
         """The node's RoD at t, and its render window.
 
@@ -742,7 +765,7 @@ class _Run:
             unless it is too large: then window, as hostDemo).
         """
         inst = ns.instance
-        st, rod = self.call(ns, "getRegionOfDefinition", inst.get_region_of_definition_action, t, rs, view)
+        st, rod = self.region_of_definition(ns, t, rs, view)
         if not status.succeeded(st):
             raise GraphError(f"{ns.name}: the getRegionOfDefinition action failed at time {t} ({status.name(st)})")
         out = inst.clip(_OUTPUT)
@@ -762,6 +785,7 @@ class _Run:
             if cached is None or rects.contains(cached.bounds, window):
                 return cached
             window = rects.union(window, cached.bounds)
+        self.worker_thread(ns, t)
         rod, win = self.render_window(ns, t, window, rs, view)
         rec: dict[str, Any] = {"time": float(t), "renderWindow": None if rects.is_empty(win) else list(win),
                                "identity": None}
@@ -1089,8 +1113,8 @@ def _validate(graph: g.Graph, r: _Run) -> None:
 
 
 def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frames: Sequence[float] | None = None,
-        scale=None, gpu: Mapping | None = None, use_env_path: bool = False, write: bool = True,
-        report_path: str | os.PathLike | None = None, use_std_paths: bool = False,
+        scale=None, gpu: Mapping | None = None, threads: int | None = None, use_env_path: bool = False,
+        write: bool = True, report_path: str | os.PathLike | None = None, use_std_paths: bool = False,
         keep_loaded: bool = False) -> Result:
     """Run a graph: make its instances (inputs first), then render its outputs at each frame.
 
@@ -1104,6 +1128,13 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
         scale: the render scale, s or (sx, sy), instead of the graph's.
         gpu: GPU settings instead of the graph's (graph.Gpu.merged()): {"api", "device", "software": value},
             e.g. the command line's {"api": "opengl"}; an api other than the graph's replaces all its settings.
+        threads: the threads of the plug-ins' multi-thread suite during the run, an int >= 1 (ofxh.set_num_threads(),
+            restored after it; None: the current count, 1 by default; else the run fails). Before a render action,
+            the host renders its input nodes at the frames t1, t1 + 1... and t2 of each frames-needed range, over the
+            regions of interest: a plug-in's worker threads can fetch those (and the file and spec inputs). A worker
+            thread's fetch of an input node at another time (e.g. a fractional one inside a range, #463) or over a
+            region larger than the region of interest fails the render, as ofxh runs no action there; on the
+            render's thread (the suite's thread 0), the host renders it.
         use_env_path: also the plug-ins of $OFX_PLUGIN_PATH.
         write: write the outputs' files.
         report_path: write the report there too (JSON), even after a failure.
@@ -1130,7 +1161,8 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
         report.update(project=r.project.to_json(), renderScale=list(r.scale))
         _validate(graph, r)
         dirs = ofxhost.plugin_dirs(plugin_dirs)
-        with host(dirs, use_env_path, r.gpu, use_std_paths=use_std_paths, keep_loaded=keep_loaded) as made:
+        with host(dirs, use_env_path, r.gpu, use_std_paths=use_std_paths,
+                  keep_loaded=keep_loaded) as made, _num_threads(threads):
             report["host"] = {"name": ofxh.host().props[constants.kOfxPropName][0],
                               "gpu": dict(r.gpu.to_json(), made=made)}
             _execute(graph, r, report, images, written, write)
@@ -1146,6 +1178,26 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
             report["error"] = report["error"] or f"the report: {e}"
             log.error("%s: %s", report_path, e)
     return Result(ok=report["ok"], report=report, images=images, files=written)
+
+
+@contextlib.contextmanager
+def _num_threads(n: int | None):
+    """ofxh.set_num_threads(n) meanwhile (None: unchanged); ValueError if n isn't an int (or a NumPy integer) >= 1."""
+    if n is None:
+        yield
+        return
+    try:
+        count = None if isinstance(n, bool) else operator.index(n)  # (an int, or a NumPy integer)
+    except TypeError:
+        count = None
+    if count is None:
+        raise ValueError(f"threads={n!r}: the thread count must be an int")
+    old = ofxh.num_threads()
+    ofxh.set_num_threads(count)
+    try:
+        yield
+    finally:
+        ofxh.set_num_threads(old)
 
 
 def _node_states(graph: g.Graph, r: _Run, report: dict) -> tuple[list[_NodeState], list[_NodeState]]:
