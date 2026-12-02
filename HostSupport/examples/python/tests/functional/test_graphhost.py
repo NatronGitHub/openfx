@@ -432,8 +432,9 @@ def test_threads(sample_plugins):
     for t in one:
         assert one[t].bounds == four[t].bounds and np.array_equal(one[t].pixels, four[t].pixels), t
         assert np.array_equal(four[t].pixels, numpy_four[t].pixels), t
-    for bad, why in ((0, "set_num_threads(0)"), ("4", "must be an int"), (2.5, "must be an int"),
-                     (True, "must be an int")):
+    for bad, why in ((0, "between 1 and 4294967295"), (-1, "between 1 and 4294967295"),
+                     (2**32, "between 1 and 4294967295"), (2**63, "between 1 and 4294967295"),  # (#470)
+                     ("4", "must be an int"), (2.5, "must be an int"), (True, "must be an int")):
         r = graphhost.run(g, sample_plugins, threads=bad)
         assert not r.ok and why in r.report["error"], (bad, r.report["error"])
         assert ofxh.num_threads() == saved
