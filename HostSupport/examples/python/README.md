@@ -600,16 +600,17 @@ What it does (see its docstring):
   graph's form: they can be pasted back into a graph)}}, `outputs` {node: [{time, output (w, h,
   bounds, depth, comps, min, max, mean, nan, crc32, as hostDemo's report), files}]}.
 - **Threads:** `graphhost.run(..., threads=N)` gives the plug-ins' multi-thread suite N threads
-  (`ofxh.set_num_threads()`, default 1). Before a render action, the host renders the input nodes at
-  the frames t1, t1 + 1... and t2 of each frames-needed range, over the regions of interest. A
-  plug-in's worker thread (a thread function, or its own threads) can fetch those, with the RoDs
-  computed then, and the file and spec inputs; it runs no action (ofxh refuses them there). Its fetch
-  of an input node at another time (e.g. a fractional one inside a range, #463) or over a region
-  larger than the region of interest fails the render with an error; on the render's thread (the
-  suite's thread 0) the host renders it. Its worker threads may fetch the output image first, see
-  ofxhost.render().
-- Limits: one view (view 0), the colour plane, no interacts. ofxh has one host per process: `graphhost.run()` shuts down ofxhost's in-process
-  host, and refuses to run while another one is initialized.
+  (`ofxh.set_num_threads()`, default 1). Before a render action, the host renders the input nodes at the frames t1,
+  t1 + 1... and t2 of each frames-needed range, over the regions of interest. A plug-in's worker thread (a thread
+  function, or its own threads) can fetch those, with the RoDs computed then, and the file and spec inputs; it runs
+  no action (ofxh refuses them there). Its fetch of an input node at another time or over a region larger than the
+  region of interest fails the render with an error; on the render's thread (the suite's thread 0) the host renders
+  it. That includes a time between those frames, e.g. t + 0.5 in [t, t + 1] (frame blending, motion blur), a known
+  limit (#463): each range is "a continuous range of frames" (ofxImageEffect.h), but the host can't know which of
+  its times a plug-in will fetch. Its worker threads may fetch the output image first, see ofxhost.render().
+- Limits: one view (view 0), the colour plane, no interacts, no worker-thread fetches of input nodes at times
+  between the pre-rendered frames of a frames-needed range (Threads, above). ofxh has one host per process:
+  `graphhost.run()` shuts down ofxhost's in-process host, and refuses to run while another one is initialized.
 
 The command line (`python -m ofxhost`, or `ofxhost` installed; `ofxhost/cli.py`, after pyofx's), with `-b DIR`
 (repeatable; `$OFX_PLUGIN_PATH` is scanned too, but with `--no-env-path`), `--std-paths` (also the standard plug-in

@@ -1161,9 +1161,10 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
             restored after it; None: the current count, 1 by default; else the run fails). Before a render action,
             the host renders its input nodes at the frames t1, t1 + 1... and t2 of each frames-needed range, over the
             regions of interest: a plug-in's worker threads can fetch those (and the file and spec inputs). A worker
-            thread's fetch of an input node at another time (e.g. a fractional one inside a range, #463) or over a
-            region larger than the region of interest fails the render, as ofxh runs no action there; on the
-            render's thread (the suite's thread 0), the host renders it.
+            thread's fetch of an input node at another time or over a region larger than the region of interest
+            fails the render, as ofxh runs no action there; on the render's thread (the suite's thread 0), the host
+            renders it. That includes a time between those frames (e.g. a fractional one), a known limit (#463): the
+            host can't know which times of a range a plug-in will fetch.
         use_env_path: also the plug-ins of $OFX_PLUGIN_PATH.
         write: write the outputs' files.
         report_path: write the report there too (JSON), even after a failure.
