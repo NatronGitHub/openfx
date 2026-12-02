@@ -2861,14 +2861,23 @@ static void bindFunctions(nb::module_ &m)
         "a delivery is running (the hook called it, or another thread did meanwhile): that delivery then\n"
         "goes on with the new hook; and a message logged on another thread during the call may reach either\n"
         "hook. An exception of the hook goes to sys.unraisablehook. Reset at exit, after shutdown().");
-  m.def("set_num_threads", [](long long n) {
+  m.def("set_num_threads", [](nb::handle arg) {
     requireNoAction("ofxh.set_num_threads()");
-    if (n < 1 || n > std::numeric_limits<unsigned int>::max()) {
-      raiseError(PyExc_ValueError, "set_num_threads(" + std::to_string(n) + "): the thread count must be between 1 and " +
+    // an int (or an object with __index__, e.g. a NumPy integer) of any size: a long long argument would make
+    // nanobind raise TypeError from 2**63 on, not this ValueError (#470)
+    nb::object n = nb::steal(PyNumber_Index(arg.ptr()));
+    if (!n.is_valid()) {
+      throw nb::python_error();
+    }
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(n.ptr(), &overflow);
+    if (overflow != 0 || value < 1 || value > std::numeric_limits<unsigned int>::max()) {
+      raiseError(PyExc_ValueError, "set_num_threads(" + std::string(nb::str(n).c_str()) +
+                                   "): the thread count must be between 1 and " +
                                    std::to_string(std::numeric_limits<unsigned int>::max()));
     }
-    OHIE::setNumThreads(static_cast<unsigned int>(n));
-  }, "n"_a,
+    OHIE::setNumThreads(static_cast<unsigned int>(value));
+  }, "n"_a, nb::sig("def set_num_threads(n: int) -> None"),
         "The number of threads of the multi-thread suite (OfxMultiThreadSuiteV1, HostSupport's\n"
         "OFX::Host::ImageEffect::setNumThreads()): multiThreadNumCPUs() gives n, and multiThread(func,\n"
         "nThreads) runs func on min(nThreads, n) threads, the action's thread and new ones; during a GPU\n"

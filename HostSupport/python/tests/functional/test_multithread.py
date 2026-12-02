@@ -109,13 +109,18 @@ def _image(seed=0):
 
 def test_num_threads():
     """set_num_threads(n) is what multiThreadNumCPUs() reports, 1 by default; n < 1 or above UINT_MAX is a
-    ValueError."""
+    ValueError, also from 2**63 on (#470: nanobind's TypeError before), and a non-integer a TypeError."""
     assert ofxh.num_threads() == 1
     ofxh.set_num_threads(4)
     assert ofxh.num_threads() == 4
-    for bad in (0, -1, 2**32):
-        with pytest.raises(ValueError):
+    for bad in (0, -1, 2**32, 2**63, -2**63 - 1, 2**100):
+        with pytest.raises(ValueError, match="between 1 and 4294967295"):
             ofxh.set_num_threads(bad)
+    with pytest.raises(TypeError):
+        ofxh.set_num_threads(2.5)
+    ofxh.set_num_threads(np.int64(3))  # (a NumPy integer)
+    assert ofxh.num_threads() == 3
+    ofxh.set_num_threads(4)
     assert ofxh.num_threads() == 4
 
 
