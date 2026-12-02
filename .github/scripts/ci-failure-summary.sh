@@ -7,6 +7,8 @@
 # such logs, Testing/Temporary/LastTestsFailed.log (the last run only). This script never fails: a
 # missing jq or an unreadable file only shortens the summary. The failure logs themselves are
 # uploaded by the next step.
+# A step is failed by its conclusion: a continue-on-error step that failed (the first MacPorts try,
+# retried by the next step, #446) isn't.
 # usage: CI_STEPS='<json>' ci-failure-summary.sh [build dir...]
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 {
@@ -15,7 +17,7 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
   if command -v jq > /dev/null; then
     json=${CI_STEPS:-}
     [ -n "$json" ] || json='{}'
-    steps=$(printf '%s' "$json" | jq -r 'to_entries[] | select(.value.outcome == "failure") | .key' 2>/dev/null) || steps=
+    steps=$(printf '%s' "$json" | jq -r 'to_entries[] | select(.value.conclusion == "failure") | .key' 2>/dev/null) || steps=
   fi
   echo "Steps: $(echo ${steps:-"(none with an id, or no jq; see the log)"})"
   for d in "$@"; do
