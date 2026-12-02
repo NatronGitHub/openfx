@@ -23,6 +23,8 @@ readme = "README.md"
 # 3.11: tomllib (the configuration file, ofxhost.config)
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
+# a copy of the repository's LICENSE.md (PEP 639 wants it in this directory; CI checks the copy)
+license-files = ["LICENSE.md"]
 dependencies = ["ofxh>=0.2", "numpy"]
 
 [project.scripts]

@@ -90,6 +90,8 @@ jobs:
           ruff check --config HostSupport/python/pyproject.toml \
             HostSupport/examples/python HostSupport/examples/tests HostSupport/python Support/Plugins/tests \
             scripts/check-props.py scripts/ofx_fork_props.py scripts/audit-propsets.py scripts/gen-ofxhost-py.py
+      - name: The ofxh and ofxhost wheels' licence copies match LICENSE.md
+        run: cmp LICENSE.md HostSupport/python/LICENSE.md && cmp LICENSE.md HostSupport/examples/python/LICENSE.md
       - name: Property metadata (@propdef)
         run: python scripts/check-props.py
       - name: Generated Python module (ofxhost.constants) is up to date

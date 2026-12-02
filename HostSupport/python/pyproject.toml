@@ -18,7 +18,7 @@
 # set OFX_TEST_PLUGIN_PATH and OFX_TEST_HOSTDEMO.
 
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.0,<4"]
+requires = ["scikit-build-core>=0.11", "nanobind>=2.0,<4"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -26,7 +26,9 @@ name = "ofxh"
 version = "0.2.0"
 description = "Python bindings of the OpenFX HostSupport library: OFX hosts in Python, in-process"
 requires-python = ">=3.10"
-license = { text = "BSD-3-Clause" }
+license = "BSD-3-Clause"
+# a copy of the repository's LICENSE.md (PEP 639 wants it in this directory; CI checks the copy)
+license-files = ["LICENSE.md"]
 dependencies = ["numpy"]
 
 [project.optional-dependencies]
@@ -36,7 +38,7 @@ test = ["pytest"]
 Homepage = "https://github.com/NatronGitHub/openfx"
 
 [tool.scikit-build]
-minimum-version = "0.10"
+minimum-version = "0.11"
 cmake.version = ">=3.21"
 cmake.build-type = "Release"
 # the module only (installed by CMakeLists.txt at the top of the wheel), no Python package. The
