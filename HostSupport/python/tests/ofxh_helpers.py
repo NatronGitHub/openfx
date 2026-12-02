@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-# minimal_host.py and the ofxhost package
+# the ofxhost package (and its minimal host, ofxhost.minimal)
 sys.path.insert(0, str(REPO_ROOT / "HostSupport" / "examples" / "python"))
 
 from ofxhost.testing import _skip_or_fail  # noqa: E402  (internal to openfx's suites: the OFXH_REQUIRE rule)
@@ -84,7 +84,7 @@ def gpu_device(api, plugin_dir):
     api.require=1) if ofxh was built without the API or there is no device; shuts down after."""
     if not ofxh.build_config.get(f"OFX_HOSTSUPPORT_{api.name.upper()}"):
         _skip_or_fail(f"ofxh was built without OFX_HOSTSUPPORT_{api.name.upper()}", api.require)
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, **{api.name: True})
     try:
@@ -99,7 +99,7 @@ def gpu_device(api, plugin_dir):
 def instance(plugin_id, inputs):
     """An instance in the filter context of minimal_host.Instance(inputs), with its clip preferences; GPUGain gets
     scale 0.5."""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     plugin = ofxh.get_plugin(plugin_id)
     if plugin is None:

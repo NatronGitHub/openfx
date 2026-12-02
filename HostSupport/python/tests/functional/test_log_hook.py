@@ -22,7 +22,7 @@ GPUGAIN = "com.OpenFXSample.GPUGain"
 _SCRIPT = """
 import sys
 import threading
-import minimal_host
+from ofxhost import minimal as minimal_host
 import ofxh
 
 plugin_dir, mode = sys.argv[1:]
@@ -68,10 +68,11 @@ print(repr((got, got2, unraisable)))
 
 def _run(plugin_dir, mode):
     """Run _SCRIPT; returns (got, got2, unraisable, stderr)."""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     env = dict(os.environ)
-    paths = [os.path.dirname(ofxh.__file__), os.path.dirname(minimal_host.__file__), env.get("PYTHONPATH", "")]
+    examples = os.path.dirname(os.path.dirname(minimal_host.__file__))  # (the ofxhost package's directory)
+    paths = [os.path.dirname(ofxh.__file__), examples, env.get("PYTHONPATH", "")]
     env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
     script = _SCRIPT % (INVERT, GPUGAIN, INVERT)
     r = subprocess.run([sys.executable, "-c", script, plugin_dir, mode], env=env, capture_output=True, text=True,

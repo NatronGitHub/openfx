@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from .build import import_ofxh
+import ofxh
 
 __all__ = ["name", "succeeded"]
-
-ofxh = import_ofxh()
 
 
 def name(st) -> str:

@@ -41,7 +41,7 @@ from .hostdemo import host_components, host_dirs, host_gpu, is_batch, scan_optio
 __all__ = ["run_batch", "parse_batch", "parse_command", "Command", "BatchSyntaxError", "OnRecordError", "HOSTS",
            "main", "BATCH_USAGE"]
 
-_PKG_PARENT = str(Path(__file__).resolve().parents[1])  # HostSupport/examples/python: ofxhost's parent
+_PKG_PARENT = str(Path(__file__).resolve().parents[1])  # the ofxhost package's directory (checkout, site-packages)
 
 HOSTS = ("fresh", "per-plugin", "reuse")  # the host's lifetime (run_batch(host=...))
 
@@ -407,7 +407,7 @@ def worker_main() -> int:
 
     _watch_parent()
     from . import hostdemo  # noqa: F401  (and NumPy: the imports before "ready"; ofxh is imported by
-    # the first command, since its $OFX_PLUGIN_PATH chooses the module's build tree)
+    # the first command, which reports an ofxh that can't be imported as a hostDemo run does)
     state: dict = {"cwd": os.getcwd(), "plugin": None, "started": None}
     send({"ready": os.getpid()})
     for line in rd:

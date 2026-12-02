@@ -61,7 +61,7 @@ class Hosts:
 
     def env(self, **more) -> dict:
         """The environment of a run: the plug-ins in OFX_PLUGIN_PATH, ofxhost first on PYTHONPATH (ofxh is found
-        from PYTHONPATH or the build tree), no kept plug-ins inherited; then more."""
+        from PYTHONPATH, or installed), no kept plug-ins inherited; then more."""
         env = dict(os.environ)
         env["OFX_PLUGIN_PATH"] = os.pathsep.join(str(p) for p in self.plugins)
         env["PYTHONPATH"] = os.pathsep.join([str(PYDIR)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))

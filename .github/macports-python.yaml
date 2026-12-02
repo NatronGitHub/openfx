@@ -1,6 +1,7 @@
 # MacPorts for the jobs that build the ofxh module (build.yml's macOS job, extended.yml's
 # macOS CMake jobs and macos-ofxh): the build tools of macports.yaml,
-# expat, and Python 3.11 with nanobind, scikit-build-core, NumPy and pytest
+# expat, and Python 3.11 with nanobind, scikit-build-core, setuptools (the ofxhost wheel's backend),
+# NumPy and pytest
 version: '2.11.5'
 prefix: '/opt/local'
 ports:
@@ -12,5 +13,6 @@ ports:
   - name: py311-pip
   - name: py311-nanobind
   - name: py311-scikit-build-core
+  - name: py311-setuptools
   - name: py311-numpy
   - name: py311-pytest

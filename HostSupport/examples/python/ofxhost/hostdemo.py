@@ -4,6 +4,7 @@ A drop-in for the hostDemo binary in test scripts.
 
     python -m ofxhost.hostdemo [hostDemo's options] [[-s] name=value]...
     HostSupport/examples/python/hostdemo-inprocess [hostDemo's options]...   (the same, as a sh script)
+    ofxhost-hostdemo [hostDemo's options]...   (the same: the console script of the ofxhost wheel)
     python -m ofxhost.hostdemo --batch FILE|- [-j N] [--timeout S] [--reuse-host]...  (batch mode)
 
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
@@ -22,7 +23,7 @@ import sys
 from collections.abc import Sequence
 from types import ModuleType
 
-from . import specs, split_components, write_json
+from . import _ofxh_missing, specs, split_components, write_json
 from .constants import kOfxBitDepthByte, kOfxBitDepthFloat, kOfxBitDepthShort, kOfxImageEffectContextFilter
 from .specs import CLIP_LENGTH, parse_double, parse_int, parse_n
 
@@ -465,11 +466,10 @@ def _parse(argv: list[str], prog: str) -> dict:
 
 def _check_multiplane() -> None:
     """--multiplane needs the Nuke extension, checked at the option as hostDemo checks it (this imports ofxh)."""
-    from .build import OfxhNotFound, import_ofxh
     try:
-        ofxh = import_ofxh(os.environ.get("OFX_PLUGIN_PATH", ""), for_cli=True)
-    except OfxhNotFound as e:
-        _fail(f"Error: {e}")
+        import ofxh
+    except ImportError as e:
+        _fail(f"Error: {_ofxh_missing(e)}")
     if not ofxh.build_config.get("OFX_EXTENSIONS_NUKE"):
         _fail("Error: --multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE")
 
@@ -508,11 +508,10 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         o = _parse(argv, prog)  # (-h and the usage errors without ofxh, as hostDemo's)
     except _Exit as e:
         return e.status
-    from .build import OfxhNotFound, import_ofxh
     try:
-        import_ofxh(os.environ.get("OFX_PLUGIN_PATH", ""), for_cli=True)
-    except OfxhNotFound as e:
-        _err(f"Error: {e}")
+        import ofxh  # noqa: F401  (before inprocess: the message of an ofxh that can't be imported)
+    except ImportError as e:
+        _err(f"Error: {_ofxh_missing(e)}")
         return 1
     _preload()
     from . import inprocess as ip

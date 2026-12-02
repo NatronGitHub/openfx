@@ -2,8 +2,9 @@
 # hostDemo's command line in ofxhost's in-process host (ofxhost.hostdemo, see README.md): a
 # drop-in for the hostDemo binary in test scripts, e.g. HOSTDEMO=/path/to/hostdemo-inprocess.
 # $OFXHOST_PYTHON is the Python to run (default: python3): the one of the ofxh module, with NumPy.
-# The ofxh module is that of PYTHONPATH, else of the openfx build tree that holds the
-# $OFX_PLUGIN_PATH directories. "python -m ofxhost.hostdemo ARGS" is the same.
+# The ofxh module is that of PYTHONPATH (e.g. <build>/HostSupport/python), or the one installed in
+# that Python; the ofxhost package is the one next to this script. "python -m ofxhost.hostdemo ARGS"
+# is the same, and so is the ofxhost wheel's console script, ofxhost-hostdemo.
 # MSYS2/Cygwin (cygpath exists): the Python is a native Windows one (e.g. UCRT64's), so the path
 # added to PYTHONPATH is a Windows path, and the PYTHONPATH separator is ";".
 dir=$(cd "$(dirname "$0")" && pwd)

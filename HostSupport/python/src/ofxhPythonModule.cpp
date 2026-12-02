@@ -49,7 +49,7 @@ static const char *kModuleDoc =
   "Names are short (depth \"byte\", components \"rgba\", context \"filter\"...; ofx_name() and\n"
   "short_name() convert them). What the plug-ins describe: Plugin.descriptor(context),\n"
   "ofxh.describe() (hostDemo's --describe JSON) and ofxh.param_template(). See\n"
-  "HostSupport/examples/python/minimal_host.py.\n\n"
+  "HostSupport/examples/python/ofxhost/minimal.py.\n\n"
   "The GIL is released while HostSupport and the plug-in run (the actions, the plug-in scan,\n"
   "create_instance()), and taken again by every callback, so that other Python threads run; but\n"
   "ofxh is single-threaded: call it from one thread. While a binding runs, another thread gets\n"

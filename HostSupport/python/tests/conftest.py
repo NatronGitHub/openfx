@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-# (pytest puts this directory on sys.path: the shared helpers; they put ofxhost and minimal_host.py on it)
+# (pytest puts this directory on sys.path: the shared helpers; they put the ofxhost package on it)
 from ofxh_helpers import ofxh
 from ofxhost.testing import _skip_or_fail, pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda)
 

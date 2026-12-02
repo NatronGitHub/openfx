@@ -8,7 +8,7 @@ Run a graph of plug-in instances (ofxhost.graph) over a frame sequence, in this 
     r = graphhost.run(g, ["/path/to/plugins"])         # writes the outputs' files
     r.ok, r.report, r.images["out"][0.0]               # the JSON report; {node: {time: Image}}
 
-It is the template for a real host on ofxh (minimal_host.py is the minimal one): Host,
+It is the template for a real host on ofxh (ofxhost.minimal is the minimal one): Host,
 ImageEffectInstance, ClipInstance and Param subclasses, and the actions in a host's order, as Natron
 calls them: the project load, time domains, sequence renders, frames needed and regions of
 interest, identities, image sequences and file parameters; and the GPU renders (OpenGL, OpenCL, Metal,
@@ -33,13 +33,14 @@ from typing import Any
 
 import numpy as np
 
+import ofxh
+
 import ofxhost
-from . import build, constants, imageio, pixels, rects, sequences, specs, status
+from . import constants, imageio, pixels, rects, sequences, specs, status
 from . import graph as g
 
 __all__ = ["run", "Result", "GraphError", "host", "is_file_param", "REPORT_SCHEMA", "REPORT_SCHEMA_VERSION"]
 
-ofxh = build.import_ofxh()
 log = logging.getLogger("ofxhost")
 
 REPORT_SCHEMA = "ofxhost.graphReport"
@@ -112,7 +113,8 @@ _host: tuple | None = None  # (the arguments of the host() that is open, what it
 
 
 @contextlib.contextmanager
-def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | None = None):
+def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | None = None, *,
+         use_std_paths: bool = False, keep_loaded: bool = False):
     """ofxh initialized with a Host, shut down at the end (a context manager).
 
     ofxh has one host per process: the in-process host's (ofxhost.inprocess) is shut down first.
@@ -124,6 +126,8 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | No
             ofxhost.hostdemo --gpu=API: then the host descriptor says it supports that API's render. Without one,
             the run renders on the CPU (a warning), unless the device (OpenGL's renderer) was chosen: then it is
             an error, as hostDemo's --gpu-renderer.
+        use_std_paths: also the standard plug-in locations (ofxh.init()).
+        keep_loaded: keep the scanned plug-ins loaded until the end (ofxh.init()).
 
     Inside another host() with the same arguments (cli.py's filter: the scan, then the run), it is that host: the
     runs inside one host share it, with its plug-in cache and its GPU context or device, and the GL state that
@@ -139,7 +143,7 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | No
     """
     global _host
     gpu = gpu or g.Gpu()
-    key = ([os.fspath(d) for d in plugin_dirs], use_env_path, gpu)
+    key = ([os.fspath(d) for d in plugin_dirs], use_env_path, gpu, use_std_paths, keep_loaded)
     if _host is not None and _host[0] == key and ofxh.initialized():
         yield _host[1]
         return
@@ -154,7 +158,8 @@ def host(plugin_dirs: Sequence = (), use_env_path: bool = False, gpu: g.Gpu | No
             raise RuntimeError("an ofxh host is already initialized (ofxh has one host per process): "
                                "call ofxh.shutdown() first")
     try:
-        ofxh.init(Host(), [os.fspath(d) for d in plugin_dirs], use_std_paths=False, use_env_path=use_env_path,
+        ofxh.init(Host(), [os.fspath(d) for d in plugin_dirs], use_std_paths=use_std_paths,
+                  use_env_path=use_env_path, keep_loaded=keep_loaded,
                   **specs.gpu_init_options(gpu.api, *gpu.options(), gpu.software))
     except ValueError as e:
         if getattr(e, "opengl_error", None) is None:
@@ -1085,7 +1090,8 @@ def _validate(graph: g.Graph, r: _Run) -> None:
 
 def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frames: Sequence[float] | None = None,
         scale=None, gpu: Mapping | None = None, use_env_path: bool = False, write: bool = True,
-        report_path: str | os.PathLike | None = None) -> Result:
+        report_path: str | os.PathLike | None = None, use_std_paths: bool = False,
+        keep_loaded: bool = False) -> Result:
     """Run a graph: make its instances (inputs first), then render its outputs at each frame.
 
     A failure doesn't raise (a bad graph, file or plug-in directory, an unknown plug-in, a failed
@@ -1101,6 +1107,7 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
         use_env_path: also the plug-ins of $OFX_PLUGIN_PATH.
         write: write the outputs' files.
         report_path: write the report there too (JSON), even after a failure.
+        use_std_paths, keep_loaded: as host().
 
     Returns:
         The Result.
@@ -1123,7 +1130,7 @@ def run(graph: g.Graph | str | os.PathLike, plugin_dirs: Sequence = (), *, frame
         report.update(project=r.project.to_json(), renderScale=list(r.scale))
         _validate(graph, r)
         dirs = ofxhost.plugin_dirs(plugin_dirs)
-        with host(dirs, use_env_path, r.gpu) as made:
+        with host(dirs, use_env_path, r.gpu, use_std_paths=use_std_paths, keep_loaded=keep_loaded) as made:
             report["host"] = {"name": ofxh.host().props[constants.kOfxPropName][0],
                               "gpu": dict(r.gpu.to_json(), made=made)}
             _execute(graph, r, report, images, written, write)
