@@ -224,7 +224,8 @@ namespace OFX {
       /// Default 1, the suite of a single-threaded host. 0 is taken as 1. Process-wide; a call
       /// during a render may or may not apply to it. The new threads have the stack size of
       /// Natron's render threads: 8 MB, or the platform's default for new threads if it is larger
-      /// (on Linux, `ulimit -s`). Thread 0 runs on the calling thread's stack.
+      /// (on Linux, `ulimit -s`). Thread 0 runs on the calling thread's stack (a host's main
+      /// thread: on Windows, link the host with an 8 MB stack reserve, as Natron.exe and hostDemo).
       void setNumThreads(unsigned int n);
       unsigned int getNumThreads();
 #endif

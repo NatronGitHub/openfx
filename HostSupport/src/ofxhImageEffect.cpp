@@ -5053,8 +5053,9 @@ namespace OFX {
       /// getRenderThreadStackSize()): 8 MB, or the default stack size of new threads if it is
       /// larger (POSIX: on Linux, `ulimit -s`). Plug-ins written for Natron may keep large buffers
       /// on the stack; the default is 512 KB on macOS, 1 MB on Windows (#458). On Windows, Natron
-      /// commits 4 MB of a reserve of 8 MB, the one Natron.exe is linked with (ThreadPool.h); the
-      /// hosts of HostSupport set no reserve, so the threads reserve 8 MB themselves
+      /// commits 4 MB of a reserve of 8 MB, the one Natron.exe is linked with (ThreadPool.h); a
+      /// host of HostSupport may set no reserve (hostDemo and the check programs set 8 MB, for
+      /// their main thread: #469), so the threads reserve 8 MB themselves
       /// (STACK_SIZE_PARAM_IS_A_RESERVATION), and commit it as they use it.
       static size_t spawnedThreadStackSize()
       {

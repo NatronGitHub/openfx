@@ -85,6 +85,20 @@ if(TARGET drawcontext-opengl-test)
   _ofx_test(cpp-drawcontext-opengl-test LABELS cpp functional opengl COMMAND drawcontext-opengl-test)
 endif()
 
+# regression test of #469, Windows: the example hosts and the HostSupport check programs
+# (ofx_host_stack(), HostSupport/CMakeLists.txt) are linked with an 8 MB stack reserve, as Natron.exe
+# (HostSupport/tests/regression/stackReserve.cmake reads it in each program's PE header)
+get_property(_ofx_stack_targets GLOBAL PROPERTY OFX_HOST_STACK_TARGETS)
+if(WIN32 AND _ofx_stack_targets)
+  set(_ofx_stack_files "")
+  foreach(t IN LISTS _ofx_stack_targets)
+    list(APPEND _ofx_stack_files $<TARGET_FILE:${t}>)
+  endforeach()
+  _ofx_test(script-stack-reserve LABELS script regression
+    COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/HostSupport/tests/regression/stackReserve.cmake"
+      ${_ofx_stack_files})
+endif()
+
 # HostSupport/tests. They load the example plug-ins of the build tree.
 if(BUILD_EXAMPLE_PLUGINS)
   # the param, progress, timeline, interact and draw suites reject NULL and descriptor handles, NULL

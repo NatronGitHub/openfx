@@ -1,0 +1,73 @@
+# Regression test of #469 (https://github.com/NatronGitHub/openfx/issues/469): the example hosts and
+# the check programs of HostSupport run every action, and thread 0 of the multi-thread suite, on
+# their main thread; on Windows, each is linked with an 8 MB stack reserve, as Natron.exe is
+# (ofx_host_stack(), HostSupport/CMakeLists.txt). This reads the SizeOfStackReserve of each program's
+# PE optional header (PE32 or PE32+): it fails if one has less than 8 MB, e.g. the default of the
+# linker (1 MB for MSVC, 2 MB for MinGW).
+#   cmake -P stackReserve.cmake <program.exe>...      (ctest: script-stack-reserve)
+
+set(min_reserve 8388608)
+
+# the unsigned little-endian integer of <size> bytes at <offset> of <file>; -1 past its end
+function(read_le file offset size out)
+  file(READ "${file}" hex OFFSET ${offset} LIMIT ${size} HEX)
+  string(LENGTH "${hex}" length)
+  math(EXPR expected "${size} * 2")
+  if(NOT length EQUAL expected)
+    set(${out} -1 PARENT_SCOPE)
+    return()
+  endif()
+  set(value 0)
+  math(EXPR last "${size} - 1")
+  foreach(i RANGE ${last})
+    math(EXPR pos "${i} * 2")
+    string(SUBSTRING "${hex}" ${pos} 2 byte)
+    math(EXPR value "${value} + (0x${byte} << (8 * ${i}))")
+  endforeach()
+  set(${out} ${value} PARENT_SCOPE)
+endfunction()
+
+if(CMAKE_ARGC LESS 4)
+  message(FATAL_ERROR "usage: cmake -P stackReserve.cmake <program.exe>...")
+endif()
+set(failed 0)
+math(EXPR last_arg "${CMAKE_ARGC} - 1")
+# (CMAKE_ARGV0..2 are cmake, -P and this script)
+foreach(n RANGE 3 ${last_arg})
+  set(exe "${CMAKE_ARGV${n}}")
+  read_le("${exe}" 0 2 mz)          # "MZ" (0x5A4D)
+  set(sig -1)
+  if(mz EQUAL 23117)
+    read_le("${exe}" 60 4 pe)       # e_lfanew: the PE signature, "PE\0\0" (0x00004550)
+    if(pe GREATER 0)
+      read_le("${exe}" ${pe} 4 sig)
+    endif()
+  endif()
+  if(NOT sig EQUAL 17744)
+    message("FAILED regression: ${exe}: not a PE executable")
+    set(failed 1)
+    continue()
+  endif()
+  math(EXPR opt "${pe} + 24")       # the optional header, after the signature and the COFF header
+  read_le("${exe}" ${opt} 2 magic)  # 0x10b: PE32, 0x20b: PE32+
+  if(magic EQUAL 267)     # (0x10b)
+    set(size 4)
+  elseif(magic EQUAL 523) # (0x20b)
+    set(size 8)
+  else()
+    message("FAILED regression: ${exe}: not a PE executable (optional header magic ${magic})")
+    set(failed 1)
+    continue()
+  endif()
+  math(EXPR at "${opt} + 72")       # SizeOfStackReserve, in both formats
+  read_le("${exe}" ${at} ${size} reserve)
+  if(reserve LESS min_reserve)
+    message("FAILED regression: ${exe}: a stack reserve of ${reserve} bytes, not 8 MB (#469)")
+    set(failed 1)
+  else()
+    message("${exe}: a stack reserve of ${reserve} bytes")
+  endif()
+endforeach()
+if(failed)
+  message(FATAL_ERROR "the stack reserve of the HostSupport programs is too small")
+endif()
