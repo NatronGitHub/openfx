@@ -256,10 +256,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install MacPorts
+        id: macports
         # Support/include/osxDeploy.sh (release bundles) needs GNU sed: gsed from MacPorts
+        # (and a second try: the action doesn't check its download of the MacPorts package, #446)
+        continue-on-error: true
         uses: melusina-org/setup-macports@v1
         with:
           # with Python 3.11, nanobind, NumPy and pytest, for the ofxh module
+          parameters: .github/macports-python.yaml
+      - name: Install MacPorts (second try, #446)
+        id: macports-retry
+        if: steps.macports.outcome == 'failure'
+        uses: melusina-org/setup-macports@v1
+        with:
           parameters: .github/macports-python.yaml
       - name: Remove Homebrew from PATH
         run: |
