@@ -15,7 +15,8 @@
 # Environment: ENVIRONMENT has this build tree's paths, and the settings that CI always gives that
 # test. OFXH_REQUIRE, OFXH_REQUIRE_OPENGL, OFXH_REQUIRE_CUDA, PYTEST_ADDOPTS... come from the
 # caller's environment (build.yml sets them for CI). ctest -N -V -R <name> prints a test's command,
-# working directory and environment, e.g. to run pytest by hand.
+# working directory and environment, e.g. to run pytest by hand. Every test has OFXHOST_CONFIG= (empty):
+# no configuration file of the ofxhost command line (a developer's user file) is read.
 
 set(_ofx_plugins "${OFX_PLUGIN_BUILD_DIR}")
 file(TO_NATIVE_PATH "${_ofx_plugins}" _ofx_plugins_native)
@@ -46,9 +47,9 @@ function(_ofx_test name)
   endif()
   add_test(NAME ${name} COMMAND ${T_COMMAND} WORKING_DIRECTORY "${T_WORKING_DIRECTORY}")
   set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}")
-  if(T_ENVIRONMENT)
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT "${T_ENVIRONMENT}")
-  endif()
+  # (OFXHOST_CONFIG= first: a test's own ENVIRONMENT may set it)
+  list(PREPEND T_ENVIRONMENT "OFXHOST_CONFIG=")
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${T_ENVIRONMENT}")
   if(T_FAIL_REGULAR_EXPRESSION)
     set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "${T_FAIL_REGULAR_EXPRESSION}")
   endif()

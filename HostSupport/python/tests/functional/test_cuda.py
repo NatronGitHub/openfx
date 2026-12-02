@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-import minimal_host  # noqa: E402
+from ofxhost import minimal as minimal_host  # noqa: E402
 from ofxh_helpers import (EXPECTED, GPU_APIS, GPUGAIN, SOURCE, WINDOW, gpu_device, gpu_instance,  # noqa: E402
                           instance, render)
 

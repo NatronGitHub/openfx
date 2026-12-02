@@ -46,6 +46,12 @@ COMPONENTS = {"rgba": "rgba", "rgb": "rgb", "alpha": "alpha", kOfxImageComponent
               kOfxImageComponentRGB: "rgb", kOfxImageComponentAlpha: "alpha"}
 
 
+def _ofxh_missing(e: ImportError) -> str:
+    """The message of the command lines when the ofxh module can't be imported (e: the ImportError)."""
+    return (f"the ofxh module (the HostSupport Python bindings) can't be imported ({e}): pip install "
+            "./HostSupport/python, or set PYTHONPATH to <build>/HostSupport/python (cmake -DOFX_PYTHON_BINDINGS=ON)")
+
+
 def split_components(spec: str) -> tuple[str, str | None]:
     """Split the components suffix off an input spec.
 

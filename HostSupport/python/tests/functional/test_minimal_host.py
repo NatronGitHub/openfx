@@ -1,4 +1,4 @@
-"""The minimal host (HostSupport/examples/python/minimal_host.py), and in-process renders that are
+"""The minimal host (HostSupport/examples/python/ofxhost/minimal.py), and in-process renders that are
 bit-identical to hostDemo's."""
 
 import os
@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-import minimal_host  # noqa: E402
+from ofxhost import minimal as minimal_host  # noqa: E402
 from ofxh_helpers import hostdemo_output  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"
@@ -182,14 +182,15 @@ def test_rectangle_matches_hostdemo(plugin_dir, hostdemo, tmp_path):
 
 
 def test_cli_main(plugin_dir, tmp_path):
-    """minimal_host.py's command line, in a new process; an instance left open is closed at exit,
+    """ofxhost.minimal's command line, in a new process; an instance left open is closed at exit,
     and nanobind reports no leak. (#194)"""
     src = _to_depth(_source(seed=5), "float")
     np.save(tmp_path / "in.npy", src)
     script = f"""
 import sys
-import minimal_host, ofxh
-rc = minimal_host.main(["minimal_host.py", {plugin_dir!r}, {INVERT!r}, "in.npy", "out.npy"])
+from ofxhost import minimal as minimal_host
+import ofxh
+rc = minimal_host.main([{plugin_dir!r}, {INVERT!r}, "in.npy", "out.npy"])
 ofxh.init(ofxh.Host(), [{plugin_dir!r}], use_env_path=False)
 inst = ofxh.create_instance(ofxh.get_plugin({INVERT!r}), "filter", ofxh.ImageEffectInstance())
 assert inst.create_instance_action() == ofxh.Stat.OK
@@ -198,7 +199,7 @@ sys.exit(rc)  # (inst is still open: ofxh.shutdown() at exit closes it)
     env = dict(os.environ)
     env.pop("OFX_PLUGIN_PATH", None)
     env["PYTHONPATH"] = os.pathsep.join([str(Path(ofxh.__file__).resolve().parent),
-                                         str(Path(minimal_host.__file__).resolve().parent)])
+                                         str(Path(minimal_host.__file__).resolve().parents[1])])
     (tmp_path / "run.py").write_text(script)
     cmd = [sys.executable, "-X", "faulthandler", "run.py"]
     # OFXH_TEST_LLDB=1: run it under lldb (a crash gives a backtrace, not a crash report)

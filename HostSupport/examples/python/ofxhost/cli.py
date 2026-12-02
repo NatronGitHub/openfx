@@ -1,16 +1,17 @@
 """The command line of the sample host (ofxhost.graphhost), after pyofx's:
 
-    python -m ofxhost [-b DIR]... [--loglevel LEVEL] list|params|filter|render ...
+    python -m ofxhost [--config FILE] [-b DIR]... [--loglevel LEVEL] list|params|filter|render ...
+    ofxhost ...      (the same: the console script of the ofxhost wheel)
 
--b: a plug-in directory (or .ofx.bundle), repeatable; $OFX_PLUGIN_PATH is scanned too. list shows
-the plug-ins, params a plug-in's parameters (-j: a one-node graph with their defaults), filter
-renders a plug-in on an image or a sequence, render runs a JSON graph (ofxhost.graph). Frames:
-"1-10", "0-20x2" (a step), or "1,3,5". -s NAME=VALUE: VALUE is JSON if it parses, else a string;
--s NAME presses a push button. GPU (filter, render): --gpu=API, --gpu-renderer, --gpu-device and
---gpu-no-software, as ofxhost.hostdemo's, over the graph's "gpu". Images: .pfm and .npy (ofxhost.imageio).
-The exit status is 0 if it worked, 1 if it failed ("error: ..." on stderr), 2 for a usage error. The ofxh
-module is imported after the command line is read: without PYTHONPATH, it is the one of the openfx build
-tree that holds the -b (or $OFX_PLUGIN_PATH) directories, if there is one.
+-b: a plug-in directory (or .ofx.bundle), repeatable, before the configuration's plugin_path; $OFX_PLUGIN_PATH is
+scanned too (--no-env-path: not). list shows the plug-ins, params a plug-in's parameters (-j: a one-node graph with
+their defaults), filter renders a plug-in on an image or a sequence, render runs a JSON graph (ofxhost.graph).
+Frames: "1-10", "0-20x2" (a step), or "1,3,5". -s NAME=VALUE: VALUE is JSON if it parses, else a string; -s NAME
+presses a push button. GPU (filter, render): --gpu=API, --gpu-renderer, --gpu-device and --gpu-no-software, as
+ofxhost.hostdemo's, over the graph's "gpu". Images: .pfm and .npy (ofxhost.imageio). The configuration file
+(ofxhost.config: --config FILE, $OFXHOST_CONFIG or the user's file) gives the defaults of the plug-in path, scan
+and GPU options. The exit status is 0 if it worked, 1 if it failed ("error: ..." on stderr), 2 for a usage error
+(a bad configuration file included). The ofxh module is imported after the command line is read.
 """
 
 from __future__ import annotations
@@ -21,14 +22,14 @@ import logging
 import os
 import sys
 
+from . import config
 from . import graph as g
-from . import plugin_dirs, sequences
-from .build import OfxhNotFound, import_ofxh
+from . import _ofxh_missing, plugin_dirs, sequences
 from .constants import kOfxImageEffectSimpleSourceClipName
 from .imageio import check_format, read_image
 from .specs import gpu_renderer_error, parse_double, parse_gpu_flag, parse_gpu_renderer
 
-__all__ = ["main", "parse_frames"]
+__all__ = ["main", "minimal_main", "parse_frames"]
 
 log = logging.getLogger("ofxhost")
 
@@ -112,10 +113,22 @@ def _gpu_renderer(text: str) -> str:
     return text
 
 
-def _gpu_overrides(args) -> dict:
-    """The GPU settings of the command line, for graphhost.run(gpu=...)."""
+def _gpu_overrides(args, cfg: config.Config) -> dict:
+    """The GPU settings of the command line over the configuration's [gpu], for graphhost.run(gpu=...).
+
+    Args:
+        args: the parsed command line (--gpu, --gpu-renderer, --gpu-device, --gpu-no-software).
+        cfg: the configuration.
+
+    Returns:
+        {"api", "device", "software": value}: the file's keys, each replaced by its option if given; a --gpu of
+        another API than the file's drops the file's device and software, which are that API's.
+    """
+    out = dict(cfg.gpu)  # (config.load(): no device or software without an api)
+    if args.gpu is not None and "api" in out and args.gpu != parse_gpu_flag(f"--gpu={out['api']}"):
+        out = {}
     device = args.gpu_renderer if args.gpu_renderer is not None else args.gpu_device  # (not both: argparse)
-    out = {k: v for k, v in (("api", args.gpu), ("device", device)) if v is not None}
+    out.update((k, v) for k, v in (("api", args.gpu), ("device", device)) if v is not None)
     if args.gpu_no_software:
         out["software"] = False
     return out
@@ -214,7 +227,7 @@ def _run(args, graph) -> int:
         except (OSError, ValueError) as e:
             raise Failure(f"--save-graph {args.save_graph}: {e}") from None
     r = _graphhost().run(graph, args.bundles, frames=getattr(args, "frames", None), scale=getattr(args, "scale", None),
-                         gpu=_gpu_overrides(args), use_env_path=True, report_path=getattr(args, "report", None))
+                         gpu=args.gpu_settings, report_path=getattr(args, "report", None), **_scan(args))
     for f in r.files:
         print(f)
     if not r.ok:
@@ -235,11 +248,11 @@ def cmd_filter(args) -> int:
     except (OSError, ValueError) as e:
         raise Failure(str(e)) from None
     gh = _graphhost()
-    overrides = _gpu_overrides(args)
+    overrides = args.gpu_settings
     gpu = g.Gpu().merged(overrides)
     try:  # (with the GPU render: a plug-in that needs it is described only by a host that has it; the run's host
         # is this one: one scan, one context)
-        with gh.host(plugin_dirs(args.bundles), use_env_path=True, gpu=gpu):
+        with gh.host(plugin_dirs(args.bundles), gpu=gpu, **_scan(args)):
             plugin = _plugin(args.plugin)
             context = _context(plugin, args.context)
             d = plugin.descriptor(context)
@@ -284,13 +297,21 @@ def cmd_render(args) -> int:
     return _run(args, args.graph)  # (run() loads it, and reports a bad file as a failed run)
 
 
-def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="python -m ofxhost", description="The sample host (ofxhost.graphhost).",
+def _parser(prog: str = "python -m ofxhost") -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog=prog, description="The sample host (ofxhost.graphhost).",
                                  formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog="python -m ofxhost.hostdemo [hostDemo's options]: hostDemo's command line, "
                                         "in-process. See ofxhost/cli.py and the README.")
+    ap.add_argument("--config", metavar="FILE",
+                    help=f"the configuration file (TOML; default: ${config.ENV}, else {config.user_file()})")
     ap.add_argument("-b", "--bundles", action="append", default=[], metavar="DIR",
-                    help="a plug-in directory or .ofx.bundle (repeatable); $OFX_PLUGIN_PATH is scanned too")
+                    help="a plug-in directory or .ofx.bundle (repeatable), before the configuration's plugin_path")
+    ap.add_argument("--std-paths", action=argparse.BooleanOptionalAction,
+                    help="also scan the standard plug-in locations (default: the configuration's std_paths, else no)")
+    ap.add_argument("--env-path", action=argparse.BooleanOptionalAction,
+                    help="also scan $OFX_PLUGIN_PATH (default: the configuration's env_path, else yes)")
+    ap.add_argument("--keep-loaded", action=argparse.BooleanOptionalAction,
+                    help="keep the scanned plug-ins loaded (default: the configuration's keep_loaded, else no)")
     ap.add_argument("--loglevel", default="warning", choices=["debug", "info", "warning", "error"],
                     help="the messages to show (the plug-ins' messages: info; log messages: debug)")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -344,31 +365,70 @@ def _gpu_arguments(p: argparse.ArgumentParser) -> None:
                         "aren't GPUs")
 
 
-def _import_host(bundles) -> None:
-    """Import ofxh (without PYTHONPATH: the one of the build tree of the -b directories), then ofxhost.graphhost."""
-    dirs = [os.path.abspath(b) for b in bundles] + os.environ.get("OFX_PLUGIN_PATH", "").split(os.pathsep)
-    import_ofxh(os.pathsep.join(d for d in dirs if d), for_cli=True)
-    _graphhost()
+def _scan(args) -> dict:
+    """The scan options of graphhost.host() and graphhost.run()."""
+    return {"use_env_path": args.env_path, "use_std_paths": args.std_paths, "keep_loaded": args.keep_loaded}
+
+
+def _configure(ap: argparse.ArgumentParser, args) -> None:
+    """Complete args with the configuration file's settings.
+
+    Args:
+        ap: the parser (ap.error(), status 2, if the file is bad).
+        args: the parsed command line: the file's plug-in directories go after -b's, its scan options fill those
+            not given, and args.gpu_settings gets the GPU settings.
+    """
+    try:
+        cfg = config.load(config.find(args.config))
+    except config.ConfigError as e:
+        ap.error(f"the configuration file: {e}")
+    args.bundles = [*args.bundles, *cfg.plugin_path]
+    for key in ("std_paths", "env_path", "keep_loaded"):
+        if getattr(args, key) is None:
+            setattr(args, key, getattr(cfg, key))
+    args.gpu_settings = _gpu_overrides(args, cfg) if hasattr(args, "gpu") else {}
 
 
 def main(argv=None) -> int:
     """python -m ofxhost: run the command line argv (default: sys.argv[1:]); the exit status."""
+    prog = os.path.basename(sys.argv[0]) if argv is None and sys.argv and sys.argv[0] else ""
+    ap = _parser(prog if prog and prog not in ("__main__.py", "cli.py") else "python -m ofxhost")
     argv = sys.argv[1:] if argv is None else list(argv)
-    args = _parser().parse_args(argv)  # (a usage error exits with status 2)
+    args = ap.parse_args(argv)  # (a usage error exits with status 2)
+    _configure(ap, args)
     logging.basicConfig(level=getattr(logging, args.loglevel.upper()), format="%(levelname)s: %(message)s")
     try:
-        _import_host(args.bundles)
+        try:
+            import ofxh  # noqa: F401  (before graphhost: the message of an ofxh that can't be imported)
+        except ImportError as e:
+            raise Failure(_ofxh_missing(e)) from None
+        _graphhost()
         if args.needs_host:
             try:
                 dirs = plugin_dirs(args.bundles)
             except OSError as e:
                 raise Failure(str(e)) from None
-            with _graphhost().host(dirs, use_env_path=True):
+            with _graphhost().host(dirs, **_scan(args)):
                 return args.func(args)
         return args.func(args)
-    except (OfxhNotFound, Failure, OSError) as e:  # (OSError: e.g. a plug-in directory that doesn't exist, in filter)
+    except (Failure, OSError) as e:  # (OSError: e.g. a plug-in directory that doesn't exist, in filter)
         print(f"error: {e}", file=sys.stderr)
         return 1
+
+
+def minimal_main() -> int:
+    """The ofxhost-minimal console script: ofxhost.minimal.main(), or status 1 with a message if ofxh can't be
+    imported (minimal.py itself imports only ofxh and NumPy).
+
+    Returns:
+        The exit status.
+    """
+    try:
+        from . import minimal
+    except ImportError as e:
+        print(f"error: {_ofxh_missing(e)}", file=sys.stderr)
+        return 1
+    return minimal.main()
 
 
 if __name__ == "__main__":

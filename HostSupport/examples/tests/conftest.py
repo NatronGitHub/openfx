@@ -1,7 +1,7 @@
 """pytest configuration of the hostDemo tests (HostSupport/examples/tests).
 
 They run hostDemo ($OFX_TEST_HOSTDEMO) and its drop-in, python -m ofxhost.hostdemo (the ofxhost package of this
-checkout, with the ofxh module of PYTHONPATH or of the build tree), on the sample plug-ins ($OFX_TEST_PLUGIN_PATH,
+checkout, with the ofxh module of PYTHONPATH or installed), on the sample plug-ins ($OFX_TEST_PLUGIN_PATH,
 os.pathsep-separated), as subprocesses, and compare them: the same command lines must give the same files, reports,
 messages and exit statuses. The suite imports neither ofxhost nor ofxh: what the hosts were built with is learned
 from hostDemo's own output (the facts fixture), and test_build_facts.py checks that the Python host says the same.

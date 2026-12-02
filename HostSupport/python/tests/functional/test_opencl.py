@@ -77,7 +77,7 @@ def test_non_gpu_devices_refused(device, plugin_dir):
     device that isn't a GPU ("gpu" False, e.g. PoCL's CPU device), chosen by opencl_device, gives no device
     (opencl_device() says it was refused) and the host's OpenCL properties stay "false"; a GPU gives its device.
     opencl_devices() still lists them all. The option needs opencl=True. (#409)"""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     devices = ofxh.opencl_devices()
     ofxh.shutdown()  # (the fixture's host: each init() below makes its own)
@@ -107,7 +107,7 @@ def test_non_gpu_devices_refused_renders_on_the_cpu(device, plugin_dir):
     0.5: nothing a plug-in with a CPU path has to handle (one without, kOfxImageEffectPropCPURenderSupported
     "false", fails Describe with kOfxStatErrMissingHostFeature). opencl_accept_software's default (True) takes the
     first GPU, else the first device, as before. (#409)"""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     gpus = [d for d in ofxh.opencl_devices() if d["gpu"]]
     assert device["gpu"] == bool(gpus)  # (the default: the first GPU, else the first device)

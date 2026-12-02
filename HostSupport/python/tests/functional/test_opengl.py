@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-import minimal_host  # noqa: E402
+from ofxhost import minimal as minimal_host  # noqa: E402
 from ofxhost.testing import _skip_or_fail  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"  # kOfxImageEffectPropOpenGLRenderSupported "false"

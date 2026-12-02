@@ -7,7 +7,7 @@ hostDemo's test host, in Python, on the HostSupport bindings (the ofxh module).
 It is a port of hostDemo's run() and renderFrame() (HostSupport/examples/hostDemo.cpp) and of its
 clips and instance: the same actions in the same order, the same inputs, render windows, image
 bounds, messages and errors, and the same JSON report, with NumPy arrays instead of image files (the
-template of a host on ofxh is ofxhost.graphhost; minimal_host.py is the minimal one). README.md lists
+template of a host on ofxh is ofxhost.graphhost; ofxhost.minimal is the minimal one). README.md lists
 where it differs from hostDemo (one ofxh host per process, the captured file descriptors and current
 directory, extra_args, the output files) and what it does beyond hostDemo (per-input components, worker
 threads that fetch the output image first). ofxhost.hostdemo is hostDemo's whole command line on it.
@@ -30,10 +30,11 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+import ofxh
+
 from . import (DEPTHS, OUTPUT_PREFIX, Image, RenderError, RenderResult, _format_value, _given_inputs,
                _hostdemo_options, _key_order, _output_key, _param_args, _render_components, _time_name, write_json)
 from . import plugin_dirs, split_components, status, stdio
-from .build import import_ofxh
 from .constants import (kFnOfxImageEffectPropComponentsPresent, kFnOfxImageEffectPropMultiPlanar, kOfxBitDepthByte,
                         kOfxBitDepthFloat, kOfxBitDepthNone, kOfxBitDepthShort,
                         kOfxImageComponentAlpha, kOfxImageComponentNone, kOfxImageComponentRGB,
@@ -56,8 +57,6 @@ from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
-
-ofxh = import_ofxh()
 
 MAX_KEY_TIME = 1e15  # (hostDemo's limit of a key's time)
 

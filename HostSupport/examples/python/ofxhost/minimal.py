@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A minimal OFX host in Python, on the HostSupport bindings (the ofxh module).
 
 It renders one frame of one plug-in, in the filter context, on one input image. Use it as a
@@ -7,7 +6,10 @@ callbacks your host needs. The others keep hostDemo's defaults (a 768x576 projec
 pixel aspect ratio 768/720, 25 frames at 25 fps, one view), which a real host overrides with its
 project's: here, the project is the input image, with square pixels.
 
-    PYTHONPATH=<build>/HostSupport/python python minimal_host.py <plugin dir> <plugin id> in.npy out.npy
+    ofxhost-minimal <plugin dir> <plugin id> in.npy out.npy        (the console script of the ofxhost wheel)
+    PYTHONPATH=<build>/HostSupport/python:HostSupport/examples/python python -m ofxhost.minimal ...   (the same)
+
+This file imports only ofxh and NumPy, not the rest of ofxhost: copy it to start a host.
 
 Images are NumPy arrays (height, width, components), bottom-up (row 0 is the bottom row, as in
 OFX images), with 4 (RGBA), 3 (RGB) or 1 (Alpha) components, of dtype uint8, uint16, float16 or
@@ -146,11 +148,13 @@ def render(plugin_dirs, plugin_id, inputs, time=0., use_env_path=True):
         ofxh.shutdown()  # unload the plug-ins (also done at exit)
 
 
-def main(argv):
-    if len(argv) != 5:
+def main(argv=None):
+    """The command line argv (default: sys.argv[1:]): <plugin dir> <plugin id> in.npy out.npy; the exit status."""
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    plugin_dir, plugin_id, input_path, output_path = argv[1:]
+    plugin_dir, plugin_id, input_path, output_path = argv
     out = render([plugin_dir], plugin_id, {"Source": np.load(input_path)})
     np.save(output_path, out.pixels)
     print(f"{output_path}: {out.pixels.shape} {out.pixels.dtype}, bounds {out.bounds}")
@@ -158,4 +162,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main())

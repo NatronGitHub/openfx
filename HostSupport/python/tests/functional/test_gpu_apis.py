@@ -106,7 +106,7 @@ def test_needed_cpu_rule(plugin_dir):
     kOfxImageEffectPropCPURenderSupported "true" and with the plug-in's "false"; with the plug-in's own "true"
     (PropertySet.set_as_plugin(), as its propSetString), the CPU. "true" keeps the CPU. No device: Invert, with the
     properties set on its instance. (The warning: test_needed_warning_once.)"""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False)
     with instance(INVERT, {"Source": SOURCE}) as inst:
@@ -128,7 +128,7 @@ def test_needed_cpu_rule(plugin_dir):
 # (run by test_needed_warning_once in a Python of its own: argv[1] is the plug-in directory)
 _WARNING_SCRIPT = """
 import sys
-import minimal_host
+from ofxhost import minimal as minimal_host
 import ofxh
 ofxh.init(minimal_host.Host(), [sys.argv[1]], use_env_path=False)
 inst = ofxh.create_instance(ofxh.get_plugin(%r), "filter", minimal_host.Instance({}))
@@ -147,10 +147,11 @@ def test_needed_warning_once(plugin_dir):
     "true") warns on stderr once per plug-in (identifier and version), whatever the number of calls and properties,
     naming both properties and the outcome. In a Python process of its own: the warning is once per process, so the
     count doesn't depend on the other tests."""
-    import minimal_host  # (HostSupport/examples/python, which conftest.py puts on sys.path)
+    from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     env = dict(os.environ)
-    paths = [os.path.dirname(ofxh.__file__), os.path.dirname(minimal_host.__file__), env.get("PYTHONPATH", "")]
+    examples = os.path.dirname(os.path.dirname(minimal_host.__file__))  # (the ofxhost package's directory)
+    paths = [os.path.dirname(ofxh.__file__), examples, env.get("PYTHONPATH", "")]
     env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
     script = _WARNING_SCRIPT % (INVERT, NEEDED_PROPS, kCPU)
     r = subprocess.run([sys.executable, "-c", script, plugin_dir], env=env, capture_output=True, text=True,

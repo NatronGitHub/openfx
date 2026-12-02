@@ -90,6 +90,27 @@ options (for example, ``--no-build-isolation`` to use the nanobind and
 scikit-build-core already installed, and ``-C cmake.define.<option>=...``
 to change an openfx option).
 
+The ``ofxhost`` package (``HostSupport/examples/python``) is a pure-Python
+wheel that depends on ``ofxh`` and NumPy (Python 3.11 or later), with three
+console scripts: ``ofxhost`` (the sample host's command line, below),
+``ofxhost-minimal`` (the minimal host) and ``ofxhost-hostdemo`` (hostDemo's
+command line):
+
+.. code-block:: sh
+
+   pip install ./HostSupport/python ./HostSupport/examples/python
+
+The ``ofxhost`` command line also reads a configuration file (TOML): the
+plug-in path, the scan options and the GPU settings, as defaults of its
+options. It is ``--config FILE``, else ``$OFXHOST_CONFIG``, else the
+user's file; the README's
+`command line <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#the-sample-host-and-its-command-line>`__
+section lists the keys. The Python API, ``ofxhost-minimal`` and
+``ofxhost-hostdemo`` never read it. Install both wheels from local files in
+one command (``pip install --no-index --find-links <dir> ofxh ofxhost`` for
+built wheels): neither name is registered on PyPI (`#462
+<https://github.com/NatronGitHub/openfx/issues/462>`__).
+
 
 hostDemo
 ========
@@ -310,7 +331,7 @@ A plug-in that can't render on the CPU
 render ``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a
 GPU API it can use. Without ``--gpu``, both hosts refuse its render with an
 error ("the plug-in can't render on the CPU"), and so do the Python hosts
-``minimal_host.py``, which renders on the CPU, and ``ofxhost.graphhost``
+``ofxhost.minimal``, which renders on the CPU, and ``ofxhost.graphhost``
 without a GPU API.
 
 Choosing and Listing GPU Devices
@@ -393,30 +414,30 @@ host per process), ``ofxh.get_plugin()`` finds one,
 ``ofxh.create_instance()`` makes an instance, and the instance's methods
 call the actions.
 
-``HostSupport/examples/python/minimal_host.py`` is the smallest complete
+``HostSupport/examples/python/ofxhost/minimal.py`` is the smallest complete
 host on ``ofxh``: it renders one frame of a filter on one input image. A
 host overrides the message callback of ``ofxh.Host``:
 
-.. literalinclude:: ../../../HostSupport/examples/python/minimal_host.py
+.. literalinclude:: ../../../HostSupport/examples/python/ofxhost/minimal.py
    :language: python
    :pyobject: Host
 
 a clip gives its image and region of definition to the plug-in (the
 output keeps the defaults):
 
-.. literalinclude:: ../../../HostSupport/examples/python/minimal_host.py
+.. literalinclude:: ../../../HostSupport/examples/python/ofxhost/minimal.py
    :language: python
    :pyobject: Clip
 
 the instance holds the project and makes the clips:
 
-.. literalinclude:: ../../../HostSupport/examples/python/minimal_host.py
+.. literalinclude:: ../../../HostSupport/examples/python/ofxhost/minimal.py
    :language: python
    :pyobject: Instance
 
 and ``render()`` calls the actions of one render, in order:
 
-.. literalinclude:: ../../../HostSupport/examples/python/minimal_host.py
+.. literalinclude:: ../../../HostSupport/examples/python/ofxhost/minimal.py
    :language: python
    :pyobject: render
 
@@ -424,7 +445,8 @@ Run it on a NumPy image (``.npy``, bottom-up rows, as OFX images):
 
 .. code-block:: sh
 
-   PYTHONPATH=build/HostSupport/python python HostSupport/examples/python/minimal_host.py \
+   ofxhost-minimal build/Plugins net.sf.openfx.invertPlugin in.npy out.npy   # pip install ./HostSupport/examples/python
+   PYTHONPATH=build/HostSupport/python:HostSupport/examples/python python -m ofxhost.minimal \
        build/Plugins net.sf.openfx.invertPlugin in.npy out.npy
 
 HostSupport's own messages (``OFX::Host::setLogHook()``, see
@@ -510,6 +532,7 @@ node, by time) and ``files`` (the files written). From the command line:
 
    PYTHONPATH=build/HostSupport/python:HostSupport/examples/python \
        python -m ofxhost -b build/Plugins render graph.json --frames 1-10
+   ofxhost -b build/Plugins render graph.json --frames 1-10   # the same, installed
 
 ``graphhost.py`` is the template for a real host on ``ofxh``. It calls the
 actions in a host's order, as Natron calls them: the project load, the

@@ -2,9 +2,8 @@
 
 A test host for OFX plug-ins: `ofxhost.inprocess`, the test host of the demo host `hostDemo`
 (HostSupport/examples) ported to Python on the HostSupport bindings (the `ofxh` module, built with
-`-DOFX_PYTHON_BINDINGS=ON`, or `pip install ./HostSupport/python`; `PYTHONPATH=<build>/HostSupport/python`, else
-ofxhost looks for it in `build*/HostSupport/python`: the build tree of the plug-ins of `$OFX_TEST_PLUGIN_PATH`, or the
-only one; with several and none of them the plug-ins', set `PYTHONPATH`). It has hostDemo's inputs, actions, render
+`-DOFX_PYTHON_BINDINGS=ON` and found on `PYTHONPATH=<build>/HostSupport/python`, or `pip install ./HostSupport/python`).
+It has hostDemo's inputs, actions, render
 windows, errors and JSON report, without files: each fetch of an input gives the plug-in a new contiguous NumPy
 array at the clip's depth, made from the input (as hostDemo makes a new image per fetch; ofxh passes that array
 itself, without another copy), and outputs are the arrays it rendered into. It doesn't run hostDemo:
@@ -13,7 +12,24 @@ HostSupport/examples/tests checks it against hostDemo, on the same command lines
 A render runs in this process, or with `isolate=True` in a worker process of ofxhost's own (the batch mode of
 `python -m ofxhost.hostdemo`, below), so that a plug-in that crashes can't take down the interpreter, nor one that
 hangs, given a `timeout`.
-Needs Python 3.10 or later and NumPy (and pytest for the tests).
+Needs Python 3.11 or later and NumPy (and pytest for the tests).
+
+ofxhost is a pure-Python package, also a wheel (`pyproject.toml`), with three console scripts: `ofxhost` (the
+sample host's command line, `python -m ofxhost`), `ofxhost-minimal` (the minimal host, `python -m ofxhost.minimal`)
+and `ofxhost-hostdemo` (hostDemo's command line, `python -m ofxhost.hostdemo`). It depends on the `ofxh` wheel:
+
+```sh
+pip install ./HostSupport/python ./HostSupport/examples/python     # (--no-build-isolation: the installed builders)
+ofxhost --config my.toml render g.json
+```
+
+Install both wheels from local files, in one command (as above, or built wheels with
+`pip install --no-index --find-links <dir> ofxh ofxhost`): neither name is registered on PyPI
+([#462](https://github.com/NatronGitHub/openfx/issues/462)), so a plain `pip install ofxhost` could fetch someone
+else's `ofxh`.
+
+Without installing it, put this directory on `PYTHONPATH` with the `ofxh` module:
+`PYTHONPATH=<build>/HostSupport/python:HostSupport/examples/python python -m ofxhost ...`.
 
 ```python
 import numpy as np, ofxhost
@@ -85,7 +101,7 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
     while another ofxh host is initialized (RuntimeError). `ofxhost.inprocess.shutdown()` releases
     its host.
   - the template of a host on ofxh is the sample host, `ofxhost/graphhost.py` (below), and
-    `minimal_host.py` the minimal one; `ofxhost.inprocess` is a port of hostDemo.
+    `ofxhost/minimal.py` the minimal one; `ofxhost.inprocess` is a port of hostDemo.
 - **Per-input components**: `render(..., components={"Source": "rgb"})` (`"rgb"`,
   `"alpha"`, `"rgba"`, or the `kOfxImageComponent*` names; a clip that isn't in `inputs` gets the
   default pattern), or hostDemo's `#rgb`, `#alpha` or `#rgba` suffix at the end of a spec string
@@ -115,10 +131,11 @@ markers. To get the markers: `pytest_plugins = ["ofxhost.testing"]` in the top-l
 `pytest_plugins` in the others), or `from ofxhost.testing import pytest_configure` in any conftest.py (a conftest.py
 with its own `pytest_configure` calls `ofxhost.testing.pytest_configure(config)` from it instead).
 
-`minimal_host.py` is not a hostDemo wrapper: it is a minimal OFX host in Python, in-process, on
+`ofxhost/minimal.py` is not a hostDemo wrapper: it is a minimal OFX host in Python, in-process, on
 the HostSupport Python bindings (the `ofxh` module, built with `-DOFX_PYTHON_BINDINGS=ON`). It renders one frame of a plug-in on one input, and is a template:
 which classes to subclass, and what each override does
-(`PYTHONPATH=<build>/HostSupport/python python minimal_host.py <plugin dir> <plugin id> in.npy out.npy`).
+(`ofxhost-minimal <plugin dir> <plugin id> in.npy out.npy`, or `python -m ofxhost.minimal ...`). The file
+imports only `ofxh` and NumPy: copy it to start a host.
 `list_gpus.py` lists, for each GPU API, whether `ofxh` was built with it and its renderers or devices,
 with the `ofxh.init()` arguments that choose each (`python list_gpus.py [--json]`); Metal on macOS only, CUDA
 everywhere but macOS (`--json` has no key for the other). An empty list says why: `ofxh.opencl_devices()`,
@@ -478,7 +495,7 @@ order, `Graph.dumps()` gives the text; everything but `nodes` and `outputs` is o
 
 `ofxhost.graphhost` is the full sample host on the ofxh bindings: it runs a `Graph` over a frame
 sequence in this process, with the images in memory between the nodes. It is the template for a
-real host (`minimal_host.py` is the minimal one).
+real host (`ofxhost/minimal.py` is the minimal one).
 
 ```python
 from ofxhost import graph, graphhost
@@ -575,9 +592,10 @@ What it does (see its docstring):
   threads may fetch the output image first, see ofxhost.render()), no interacts. ofxh has one host per process: `graphhost.run()` shuts down ofxhost's in-process
   host, and refuses to run while another one is initialized.
 
-The command line (`python -m ofxhost`, `ofxhost/cli.py`, after pyofx's), with `-b DIR` (repeatable;
-`$OFX_PLUGIN_PATH` is scanned too) and `--loglevel debug|info|warning|error` (the plug-ins'
-messages are logged at info, their log messages at debug):
+The command line (`python -m ofxhost`, or `ofxhost` installed; `ofxhost/cli.py`, after pyofx's), with `-b DIR`
+(repeatable; `$OFX_PLUGIN_PATH` is scanned too, but with `--no-env-path`), `--std-paths` (also the standard plug-in
+locations), `--keep-loaded` (keep the plug-ins loaded after the scan), `--config FILE` (below) and
+`--loglevel debug|info|warning|error` (the plug-ins' messages are logged at info, their log messages at debug):
 
 ```sh
 python -m ofxhost -b build/Plugins list [TEXT]                 # the plug-ins: id, version, label, contexts
@@ -602,9 +620,33 @@ key by key: a `--gpu` with another API replaces all the graph's settings
 (they are that API's), e.g. `--gpu=cpu` renders on the CPU whatever the graph says. (`--gpu-device` is the
 sample host's own: hostDemo and `ofxhost.hostdemo` take the API's default device.) The exit status is 0,
 1 if it failed (`error: ...` on stderr: a plug-in not found, a bad graph, a missing file, a failed
-render...), 2 for a usage error (the command line itself, e.g. `--scale 0`). The `ofxh` module is
-imported after the command line is read: without `PYTHONPATH`, it is that of the openfx build tree
-that holds the `-b` directories.
+render...), 2 for a usage error (the command line itself, e.g. `--scale 0`, or the configuration file). The
+`ofxh` module is imported after the command line is read.
+
+The configuration file (TOML, `ofxhost/config.py`) gives the defaults of these options: `--config FILE`, else
+`$OFXHOST_CONFIG` (a path; empty: no file), else the user's file if it exists:
+`${XDG_CONFIG_HOME:-~/.config}/ofxhost/config.toml` on Linux, `~/Library/Application Support/ofxhost/config.toml`
+on macOS, `%APPDATA%\ofxhost\config.toml` on Windows; without one, the defaults below.
+
+```toml
+plugin_path = ["~/OFX/Plugins", "plugins"]  # after the -b directories; relative to the file's directory; they must exist
+std_paths = false                           # --std-paths / --no-std-paths
+env_path = true                             # --env-path / --no-env-path ($OFX_PLUGIN_PATH)
+keep_loaded = false                         # --keep-loaded / --no-keep-loaded
+
+[gpu]                                       # filter and render, over the graph's "gpu"
+api = "opencl"                              # --gpu: opengl, opencl, metal, cuda or cpu
+device = "0:1"                              # --gpu-device (OpenGL: --gpu-renderer), a device of that API
+software = false                            # --gpu-no-software
+```
+
+An option given on the command line overrides its key only; a `--gpu` of another API than the file's also drops
+its `device` and `software`, which are that API's. An unknown key, a value of the wrong type, a `device` without
+an `api` (or a `software` without `api` opengl or opencl), a `plugin_path` entry that isn't a directory, or a file
+that can't be read is a usage error (status 2) that names the file. Only the `ofxhost` command line reads the file: not the Python API
+(`ofxhost.render()`, `ofxhost.graphhost`), `ofxhost-minimal`, nor `ofxhost-hostdemo`, which stays hostDemo's
+command line. The tests run with `OFXHOST_CONFIG=` (ctest and the ofxhost tests' `conftest.py` set it), so that a
+user's file is never read.
 
 ## hostDemo's command line, in-process (`ofxhost.hostdemo`)
 
@@ -615,6 +657,7 @@ in-process host, a drop-in for the hostDemo binary:
 ```sh
 python -m ofxhost.hostdemo [hostDemo's options] [[-s] name=value]...
 HostSupport/examples/python/hostdemo-inprocess [hostDemo's options]...    # the same, as a script
+ofxhost-hostdemo [hostDemo's options]...                                  # the same, installed (the wheel's)
 ```
 
 It takes all of hostDemo's options (`-h` lists them) with the same meaning and errors, reads the
@@ -626,8 +669,9 @@ also with `--quiet`), and has the same exit status (0, or 1 on failure). Like ho
 the current directory, one run per process (so a harness keeps its crash isolation, timeouts and
 parallel jobs; the batch mode below runs many in one Python), and unloads the plug-ins at the end, after writing the
 report. `HostSupport/examples/tests/functional/test_hostdemo_cli.py` runs the consumers' command lines with both and compares the files byte for byte, the reports and
-the error messages. The `ofxh` module is that of `PYTHONPATH`, else of the build tree that holds
-the `$OFX_PLUGIN_PATH` directories.
+the error messages. The `ofxh` module is that of `PYTHONPATH`, or the installed one. `hostdemo-inprocess` (which
+openfx-io's ctests run, with `$OFXHOST_PYTHON` and `PYTHONPATH`) runs this directory's ofxhost with
+`$OFXHOST_PYTHON` (default `python3`).
 
 What differs from hostDemo (the complete list; `HostSupport/examples/tests/functional/test_hostdemo_cli.py` checks the rest):
 - the report's `host.name` is ofxh's (`net.sf.openfx.ofxh`);
@@ -761,8 +805,7 @@ records = run_batch(["--quiet -p net.sf.openfx.invertPlugin -o a --report a.json
   With `-j N` the commands that share a worker are not known in advance (`worker` and `seq` say
   which they were), so a test whose result depends on what ran before it in the same process is a
   bug that the batch can show.
-- Also shared by a worker: the `ofxh` module, imported once (the first command's `$OFX_PLUGIN_PATH`
-  chooses its build tree, see above), and the `$OFXHOST_PRELOAD` libraries.
+- Also shared by a worker: the `ofxh` module, imported once, and the `$OFXHOST_PRELOAD` libraries.
 - Test hook, for ofxhost's tests only: `--env OFXHOST_BATCH_TEST_HOOK=segv|kill|exit|hang|raise|host|unload|unload-crash`
   (the command's own `--env`, not an inherited variable) makes the worker crash, hang... after the
   command (`ofxhost/_batch.py`).
@@ -809,7 +852,10 @@ its GPU renders (against the CPU's) and settings (marked `opencl`, `metal` and `
 runs, the host's lifetime, and workers that crash or hang). `tests/regression/` has the tests of past
 bugs, each naming its issue or PR (a worker thread that fetches the output image first, non-finite
 bounds, frames and statistics, huge images, the batch's workers). `tests/conftest.py` and
-`tests/ofxhost_helpers.py` are their shared fixtures and helpers. CI runs them in the Linux job.
+`tests/ofxhost_helpers.py` are their shared fixtures and helpers: `conftest.py` runs the tests on this directory's
+ofxhost package, and on the `ofxh` module of `PYTHONPATH`, else of the CMake build tree of this checkout that holds
+`$OFX_TEST_PLUGIN_PATH`, or the only one. `test_config.py` covers the configuration file. CI runs them in the Linux
+job.
 
 HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, as subprocesses only (it imports
 neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
@@ -828,5 +874,6 @@ Nuke extension) comes from its own output, and `test_build_facts.py` fails if th
 - The helpers shared by `ofxhost.inprocess` and the sample host are public modules of the package:
   `ofxhost.rects` (rectangles), `ofxhost.pixels` (arrays, depths, statistics), `ofxhost.specs`
   (hostDemo's input specs and patterns), `ofxhost.pfm`, `ofxhost.status` (status names),
-  `ofxhost.stdio` (the file descriptors 1 and 2) and `ofxhost.build` (the build trees). OFX names
+  `ofxhost.stdio` (the file descriptors 1 and 2) and `ofxhost.config` (the command line's configuration file).
+  OFX names
   come from `ofxhost.constants`.

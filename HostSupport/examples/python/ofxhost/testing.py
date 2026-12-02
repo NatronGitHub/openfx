@@ -19,7 +19,6 @@ import re
 from typing import NamedTuple
 
 import numpy as np
-import pytest
 
 from . import _output_key, _time_name
 
@@ -137,6 +136,7 @@ def require_ofxh() -> None:
     try:
         from . import inprocess  # noqa: F401  (imports ofxh)
     except ImportError as e:
+        import pytest  # (here, not at the top: the module imports without pytest, which the wheel doesn't need)
         if os.environ.get("OFXH_REQUIRE") == "1":
             pytest.fail(f"the ofxh module: {e} (OFXH_REQUIRE=1)", pytrace=False)
         pytest.skip(f"the ofxh module: {e}", allow_module_level=True)
@@ -147,6 +147,7 @@ def require_ofxh() -> None:
 def _skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
     """Skip the test, or fail it if $var is 1: OFXH_REQUIRE in CI (a missing build fails the tests), or
     OFXH_REQUIRE_CUDA for a CUDA device (CI has none)."""
+    import pytest
     if os.environ.get(var) == "1":
         pytest.fail(f"{why} ({var}=1)")
     pytest.skip(why)

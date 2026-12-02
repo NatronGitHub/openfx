@@ -26,7 +26,7 @@ BUNDLE_DIRS = ([Path(d) for d in os.environ["OFX_TEST_PLUGIN_PATH"].split(os.pat
                sorted(REPO.glob("Support/Plugins/*/*-release")) or sorted(REPO.glob("build*/Plugins")))
 # ---------------------------------------------------------------------------------------------
 
-# ofxhost is a plain directory in openfx, not an installed package
+# this checkout's ofxhost package, first (not an installed ofxhost wheel)
 sys.path.insert(0, str(OPENFX / "HostSupport" / "examples" / "python"))
 
 import ofxhost  # noqa: E402
