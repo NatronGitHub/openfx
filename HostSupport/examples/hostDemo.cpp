@@ -823,6 +823,10 @@ static void usage(const char* prog)
     "                     the GetClipComponents action; Nuke-extension builds only)\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
+    "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
+    "                     getClipPreferences: output (the output keeps HostSupport's default), inputs\n"
+    "                     (the inputs keep their source's: no remap, not even the default one of an\n"
+    "                     optional input) or all (both)\n"
     "  --no-std-paths     only look for plug-ins in OFX_PLUGIN_PATH\n"
     "  --no-cache         don't read or write the plug-in cache files (hostDemoPluginCache*.xml)\n"
     "  --quiet            print only the plug-in's messages on stdout\n"
@@ -1769,6 +1773,8 @@ static int run(int argc, char **argv)
   /// -i Clip@Plane=spec: by clip, then by short plane name
   std::map<std::string, std::map<std::string, MyHost::InputPlane> > inputPlanes;
   bool normalisedDefaults = true; ///< --no-normalised-defaults
+  bool keepOutputComponents = false; ///< --keep-components=output|all
+  bool keepInputComponents = false;  ///< --keep-components=inputs|all
   bool quiet = false;
   bool allowUnwritten = false;
   OutputFormat format = eFormatPPM;
@@ -1834,6 +1840,14 @@ static int run(int argc, char **argv)
 #endif
     } else if (arg == "--no-normalised-defaults") {
       normalisedDefaults = false;
+    } else if (arg.compare(0, 18, "--keep-components=") == 0) {
+      const std::string which = arg.substr(18);
+      if (which != "output" && which != "inputs" && which != "all") {
+        std::cerr << "Error: invalid " << arg << ", expected --keep-components=output, inputs or all" << std::endl;
+        return 1;
+      }
+      keepOutputComponents = which != "inputs";
+      keepInputComponents = which != "output";
     } else if (arg == "-p" || arg == "-m" || arg == "-c" || arg == "-o" || arg == "-s" ||
                arg == "-d" || arg == "-i" || arg == "--format" ||
                arg == "--report" || arg == "--describe" || arg == "--components" ||
@@ -2353,6 +2367,7 @@ static int run(int argc, char **argv)
   if (!normalisedDefaults) {
     myHost.disableNormalisedDefaults();
   }
+  myHost.keepComponents(keepOutputComponents, keepInputComponents);
 
   // make an image effect plugin cache. This is what knows about
   // all the plugins.

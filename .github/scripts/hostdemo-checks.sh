@@ -252,7 +252,8 @@ assert f["supportsTiles"] is True and f["renderThreadSafety"] == "OfxImageEffect
 assert f["openCLSupported"] == "false" and f["openCLRenderSupported"] == "false", f
 assert f["openGLPixelDepths"] in ([], None), f["openGLPixelDepths"]
 p = dict((q["name"], q) for q in g["params"])
-assert [q["name"] for q in g["params"]] == ["Controls", "componentScales", "scale", "scaleComponents", "scaleR", "scaleG", "scaleB", "scaleA"]
+assert [q["name"] for q in g["params"]] == ["Controls", "componentScales", "scale", "scaleComponents", "scaleR", "scaleG", "scaleB", "scaleA",
+        "rgbaSource"]
 s = p["scale"]
 assert (s["type"], s["dimension"], s["default"], s["min"], s["max"], s["displayMin"], s["displayMax"]) == ("OfxParamTypeDouble", 1, 1, 0, 10, 0, 10)
 assert s["page"] == "Controls" and s["parent"] == "" and s["hint"] == "Scales all component in the image"

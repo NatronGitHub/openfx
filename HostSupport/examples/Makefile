@@ -45,7 +45,8 @@ endif
 CXXSTD ?= c++17
 override CXXSTD := $(if $(filter -std=% --std=% /std:%,$(CXXSTD)),$(strip $(CXXSTD)),$(if $(strip $(CXXSTD)),-std=$(strip $(CXXSTD))))
 
-# HostSupport's multi-thread suite uses std::thread (-pthread: needed with glibc < 2.34)
+# HostSupport's multi-thread suite uses pthread_create (std::thread only for the thread ids;
+# -pthread: needed with glibc < 2.34)
 THREAD_LIBS ?= -pthread
 
 INCFLAGS = -I../include -I../../include $(EXPAT_CFLAGS)

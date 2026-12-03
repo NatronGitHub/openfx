@@ -3414,7 +3414,12 @@ namespace OFX {
             if (depthProp && !depthProp->getPluginReadOnly()) {
               clip->setPixelDepth(depthProp->getValue());
             }
-            clip->setComponents(outArgs.getStringProperty(componentParamName));
+            if (!gImageEffectHost->keepClipComponents(*clip)) {
+              clip->setComponents(outArgs.getStringProperty(componentParamName));
+            } else if (!clip->isOutput()) {
+              // the output keeps the default that setDefaultClipPreferences() chose
+              clip->setComponents(clip->findSupportedComp(clip->getUnmappedComponents()));
+            }
             // only the output PAR is kept: the input PARs belong to the host (ClipInstance has no PAR
             // setter). The PAR "must be set to a positive non zero double value" (ofxImageEffect.h):
             // otherwise the default stays.
@@ -5568,6 +5573,11 @@ namespace OFX {
 #endif
 
       bool Host::preferOverlayInteractV1() const
+      {
+        return false;
+      }
+
+      bool Host::keepClipComponents(const ClipInstance &) const
       {
         return false;
       }

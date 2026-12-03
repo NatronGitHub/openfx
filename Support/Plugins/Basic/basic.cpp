@@ -185,6 +185,7 @@ protected :
   OFX::DoubleParam  *bScale_;
   OFX::DoubleParam  *aScale_;
   OFX::BooleanParam *componentScalesEnabled_;
+  OFX::BooleanParam *rgbaSource_;
   OFX::RenderMessage renderMessage_;
 
 public :
@@ -199,6 +200,7 @@ public :
     , bScale_(NULL)
     , aScale_(NULL)
     , componentScalesEnabled_(NULL)
+    , rgbaSource_(NULL)
   {
     dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
     srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
@@ -210,6 +212,7 @@ public :
     bScale_  = fetchDoubleParam("scaleB");
     aScale_  = fetchDoubleParam("scaleA");
     componentScalesEnabled_ = fetchBooleanParam("scaleComponents");
+    rgbaSource_ = fetchBooleanParam("rgbaSource");
 
     // set the enabledness of our RGBA sliders
     setEnabledness();
@@ -220,6 +223,9 @@ public :
 
   /* Override the render */
   virtual void render(const OFX::RenderArguments &args);
+
+  /* Override the clip preferences: rgbaSource */
+  virtual void getClipPreferences(OFX::ClipPreferencesSetter &clipPreferences);
 
   /* override is identity */
   virtual bool isIdentity(const OFX::IsIdentityArguments &args, OFX::Clip * &identityClip, double &identityTime
@@ -433,6 +439,19 @@ BasicPlugin::setEnabledness(void)
   gScale_->setEnabled(v);
   bScale_->setEnabled(v);
   aScale_->setEnabled(v);
+}
+
+// rgbaSource, in the general context: an Alpha Source and the output mapped to RGBA, as in the
+// spec's blend example ("it will most likely request that the A clip be mapped to RGBA by the host
+// and the output be RGBA as well", ofxClipPreferences.rst)
+void
+BasicPlugin::getClipPreferences(OFX::ClipPreferencesSetter &clipPreferences)
+{
+  if (rgbaSource_->getValue() && getContext() == OFX::eContextGeneral &&
+      srcClip_->getUnmappedPixelComponents() == OFX::ePixelComponentAlpha) {
+    clipPreferences.setClipComponents(*srcClip_, OFX::ePixelComponentRGBA);
+    clipPreferences.setClipComponents(*dstClip_, OFX::ePixelComponentRGBA);
+  }
 }
 
 // we have changed a param
@@ -731,6 +750,16 @@ void BasicExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor& de
 
   param = defineScaleParam(desc, "scaleA", "alpha", "Scales the alpha component of the image", componentScalesGroup);
   page->addChild(*param);
+
+  BooleanParamDescriptor *rgbaSource = desc.defineBooleanParam("rgbaSource");
+  rgbaSource->setLabel("RGBA source");
+  rgbaSource->setHint("In the general context, asks the host to map an Alpha Source and the output to RGBA. "
+                      "Secret: it only drives a hostDemo test "
+                      "(HostSupport/examples/tests/functional/test_hostdemo_cli.py::test_keep_input_components).");
+  rgbaSource->setDefault(false);
+  rgbaSource->setAnimates(false);
+  rgbaSource->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*rgbaSource);
 }
 
 ImageEffect *BasicExamplePluginFactory::createInstance(OfxImageEffectHandle handle, ContextEnum /*context*/)

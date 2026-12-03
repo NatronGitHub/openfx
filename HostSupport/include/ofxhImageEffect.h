@@ -153,6 +153,16 @@ namespace OFX {
         /// Default: false (V2 when both are set).
         virtual bool preferOverlayInteractV1() const;
 
+        /// Override this and return true to ignore the components that the plug-in requests for
+        /// this clip in kOfxImageEffectActionGetClipPreferences (a test-host hook: it simulates a
+        /// host that doesn't honour them). The output then keeps the default components that
+        /// Instance::setDefaultClipPreferences() chose. An input gets the components of its source
+        /// (ClipInstance::getUnmappedComponents(), as the clip supports them): no remap, neither the
+        /// plug-in's request nor the default one of an optional input (to the most chromatic
+        /// components of the connected inputs). The clip's kOfxImageClipPropComponents reports
+        /// them. Default: false (the requests are applied).
+        virtual bool keepClipComponents(const ClipInstance &clip) const;
+
 #ifdef OFX_SUPPORTS_MULTITHREAD
         // these functions must be implemented if the host supports OfxMultiThreadSuiteV1
         // all the following functions are described in ofxMultiThread.h
