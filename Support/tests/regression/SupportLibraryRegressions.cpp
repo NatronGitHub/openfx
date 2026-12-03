@@ -23,6 +23,11 @@
 #include <mach-o/loader.h>
 #endif
 
+namespace OFX {
+  extern bool gHostDescriptionHasInit; // ofxsImageEffect.cpp
+  extern ImageEffectHostDescription gHostDescription;
+}
+
 using namespace SupportLibraryTest;
 
 namespace {
@@ -459,6 +464,54 @@ namespace {
   }
 #endif
 
+
+  // a paramDefine that counts its calls and doesn't know the type, as a host without Bytes params
+  int gParamDefines = 0;
+  OfxStatus countingParamDefine(OfxParamSetHandle, const char*, const char*, OfxPropertySetHandle* props)
+  {
+    ++gParamDefines;
+    *props = NULL;
+    return kOfxStatErrUnknown;
+  }
+
+  // the constructor is protected
+  struct TestBytesParamSetDescriptor : public OFX::ParamSetDescriptor {};
+
+  /// #479: defineBytesParam() on Natron before 2.6
+  /// returns NULL without calling paramDefine. Natron 2.5 crashes in paramDefine on a type it
+  /// doesn't know (its OfxImageEffectDescriptor::paramDefine uses the NULL descriptor of its
+  /// HostSupport), and kOfxParamTypeBytes is one; defineBytesParam() called it
+  void testDefineBytesParamOnNatron25()
+  {
+    RegressionSection section;
+    OfxParameterSuiteV1 suite = OfxParameterSuiteV1();
+    suite.paramDefine = countingParamDefine;
+    OfxParameterSuiteV1* saved = OFX::Private::gParamSuite;
+    OFX::Private::gParamSuite = &suite;
+    const bool savedInit = OFX::gHostDescriptionHasInit;
+    const OFX::ImageEffectHostDescription savedHost = OFX::gHostDescription;
+    OFX::gHostDescriptionHasInit = true;
+    OFX::gHostDescription.hostName = "fr.inria.Natron";
+    OFX::gHostDescription.versionMajor = 2;
+    OFX::gHostDescription.versionMinor = 5;
+    {
+      TestBytesParamSetDescriptor desc;
+      gParamDefines = 0;
+      bool caught = false;
+      OFX::BytesParamDescriptor* bytes = NULL;
+      try {
+        bytes = desc.defineBytesParam("bytes");
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(!caught && bytes == NULL);
+      CHECK(gParamDefines == 0);
+    }
+    OFX::gHostDescription = savedHost;
+    OFX::gHostDescriptionHasInit = savedInit;
+    OFX::Private::gParamSuite = saved;
+  }
+
 } // namespace
 
 void SupportLibraryTest::runRegressions()
@@ -471,6 +524,7 @@ void SupportLibraryTest::runRegressions()
   testNullStringParamValue();
   testParamInteractSize();
   testParamDescriptorInteractSize();
+  testDefineBytesParamOnNatron25();
 #ifdef __APPLE__
   testNoThreadLocalVariables();
 #endif

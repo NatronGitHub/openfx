@@ -262,6 +262,23 @@ assert p["Controls"]["type"] == "OfxParamTypePage" and p["Controls"]["children"]
 assert [c["name"] for c in r["contexts"]["OfxImageEffectContextFilter"]["clips"]] == ["Source", "Output"]
 '
 
+# --describe on Tester: hostDemo doesn't have the view params of the Nuke extension
+# (kFnOfxParamTypeViewChooser, kFnOfxParamTypeViewPair; paramDefine returns kOfxStatErrUnknown), so
+# the Support library's defineViewChooserParam() and defineViewPairParam() return NULL and Tester
+# defines its fallback, an Int and an Int2D param (with the Nuke extension only, as viewsTest; its
+# instance fetches them in the push button and render checks below)
+run hostdemo-describe-tester.log -p net.sf.openfx.GenericTestPlugin --describe describe-tester.json
+jcheck "--describe: Tester, the fallback of the view params" describe-tester.json '
+p = dict((q["name"], q) for q in r["contexts"]["OfxImageEffectContextFilter"]["params"])
+assert r["ok"] is True
+if "viewsTest" in p:
+    c, v = p["viewChooser"], p["viewPair"]
+    assert (c["type"], c["dimension"], c["default"]) == ("OfxParamTypeInteger", 1, 1), c
+    assert (v["type"], v["dimension"], v["default"]) == ("OfxParamTypeInteger2D", 2, [1, 0]), v
+else:
+    assert "viewChooser" not in p and "viewPair" not in p
+'
+
 # command-line parameters are set after createInstance, each followed by instanceChanged
 # (kOfxChangeUserEdited): the basic plug-in disables the component scales when scaleComponents is
 # off (in its changedParam), so the report shows them disabled

@@ -259,6 +259,15 @@ public :
     // (on the effect descriptor in Resolve and Nuke; hostDemo --ofx11 has it nowhere): writing its
     // default ("Default - 0") must not fail the instance creation
     setSequentialRender(false);
+#ifdef OFX_EXTENSIONS_NUKE
+    // the view params, or the Int and Int2D params of their fallback (describeInContext)
+    OFX::IntParam* viewChooser = (getParamType("viewChooser") == OFX::eViewChooserParam) ?
+                                 fetchViewChooserParam("viewChooser") : fetchIntParam("viewChooser");
+    OFX::Int2DParam* viewPair = (getParamType("viewPair") == OFX::eViewPairParam) ?
+                                fetchViewPairParam("viewPair") : fetchInt2DParam("viewPair");
+    (void)viewChooser->getValue();
+    (void)viewPair->getValue();
+#endif
   }
 
   /* two tests of the Support library in hosts that lack a feature: neither may fail the action */
@@ -723,6 +732,23 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   // status of getViewName for the view after the last
   PushButtonParamDescriptor* viewsTest = desc.definePushButtonParam("viewsTest");
   viewsTest->setLabels("Views Test", "Views Test", "Views Test");
+  // a test of the Support library: the view params of the Nuke extension, which the host draws as
+  // menus of its views, or, on a host that doesn't have them (hostDemo), an Int and an Int2D
+  // param of the same names
+  IntParamDescriptor* viewChooser = desc.defineViewChooserParam("viewChooser");
+  if (!viewChooser) {
+    viewChooser = desc.defineIntParam("viewChooser");
+  }
+  viewChooser->setLabels("View", "View", "View");
+  viewChooser->setDefault(1);
+  viewChooser->setAnimates(false);
+  Int2DParamDescriptor* viewPair = desc.defineViewPairParam("viewPair");
+  if (!viewPair) {
+    viewPair = desc.defineInt2DParam("viewPair");
+  }
+  viewPair->setLabels("Views", "Views", "Views");
+  viewPair->setDefault(1, 0);
+  viewPair->setAnimates(false);
 #endif
   DoubleParamDescriptor* keysDouble = desc.defineDoubleParam("keysDouble");
   keysDouble->setLabels("Keys Double", "Keys Double", "Keys Double");

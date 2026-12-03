@@ -124,6 +124,16 @@ namespace OFX {
     bool propSetStringIfSupported(PropertySet& props, const char* property, const std::string& value, int idx = 0);
     //@}
 
+    /** @brief whether paramDefine of a param type that the host doesn't know may crash the host,
+        instead of returning kOfxStatErrUnknown ("if the type is unknown", ofxParam.h): Natron
+        before 2.6, whose OfxImageEffectDescriptor::paramDefine uses the NULL descriptor that its
+        HostSupport returns for such a type. Natron is the host named fr.inria.Natron, or, as Natron
+        may give plug-ins another name (its host name setting), the one with kNatronOfxHostIsNatron.
+        The define functions of the types that hosts may not have (ParamSetDescriptor::
+        defineParamDescriptorIfSupported()) don't call paramDefine then. False for a NULL host
+        (ofxsParams.cpp) */
+    bool paramDefineOfUnknownTypeMayCrash(const ImageEffectHostDescription* host);
+
 #ifdef OFX_EXTENSIONS_NATRON
     /** @brief decodes a kNatronOfxPropNativeOverlays string of the host descriptor (ofxNatron.h);
         false if it isn't one, and then handle is unchanged (ofxsImageEffect.cpp) */

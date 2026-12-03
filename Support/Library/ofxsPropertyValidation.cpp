@@ -1421,6 +1421,15 @@ namespace OFX {
       case eBytesParam:
         gBytesParamPropSet.validate(paramProps, checkDefaults);
         break;
+#ifdef OFX_EXTENSIONS_NUKE
+      // (nuke/fnOfxExtensions.h: a "1D int param" and a "2D int param")
+      case eViewChooserParam :
+        gInt1DParamPropSet.validate(paramProps, checkDefaults);
+        break;
+      case eViewPairParam :
+        gInt2DParamPropSet.validate(paramProps, checkDefaults);
+        break;
+#endif
       case eDummyParam:
       //default:
             break;
