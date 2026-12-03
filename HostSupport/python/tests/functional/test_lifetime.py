@@ -75,6 +75,26 @@ def test_unbound_objects():
         ofxh.get_plugin(INVERT)  # not initialized
 
 
+def test_clip_view(plugin_dir):
+    """ClipInstance.view can be set (hostDemo's setView); after close(), setting it raises ReferenceError.
+
+    Another view than 0 is a ValueError in a build without the Nuke or Vegas extension, which has one view.
+    """
+    inst = _instance(plugin_dir)
+    clip = inst.clip("Source")
+    clip.view = 0
+    assert clip.view == 0
+    if not (ofxh.build_config.get("OFX_EXTENSIONS_NUKE") or ofxh.build_config.get("OFX_EXTENSIONS_VEGAS")):
+        with pytest.raises(ValueError):
+            clip.view = 1
+    else:
+        clip.view = 1
+        assert clip.view == 1
+    inst.close()
+    with pytest.raises(ReferenceError):
+        clip.view = 0
+
+
 def test_shutdown_closes_instances(plugin_dir):
     """shutdown() sends kOfxActionDestroyInstance and deletes the instances, clips, plug-ins and host (their Python
     objects raise ReferenceError); a second init() before it is refused (one host per process), a second shutdown()

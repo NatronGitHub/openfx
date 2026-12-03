@@ -5,6 +5,9 @@
 
 #include <functional>
 #include <utility>
+#include <vector>
+
+#include "hostDemoView.h"
 
 namespace MyHost {
 
@@ -59,9 +62,13 @@ namespace MyHost {
     virtual bool supportsOfxSetHost() const { return _profile == Profile::eDefault; }
 
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    /// the number of views rendered for each frame: two (a stereoscopic frame, left and right),
-    /// or one with restrictToOFX14() or restrictToOFX11() (views are an extension)
-    int viewCount() const { return _profile == Profile::eDefault ? 2 : 1; }
+    /// the views rendered for each frame: those of setViews(), else two (a stereoscopic frame,
+    /// "left" and "right"), or one ("main") with restrictToOFX14() or restrictToOFX11() (views are
+    /// an extension)
+    std::vector<View> views() const;
+
+    /// --views: the views to render, each with its own colour in the default pattern
+    void setViews(std::vector<View> views) { _views = std::move(views); }
 #endif
 
     /// true if the environment variable OFX_HOSTDEMO_KEEP_LOADED is 1: the scanned plug-ins stay
@@ -148,6 +155,7 @@ namespace MyHost {
     bool _keepLoaded; ///< OFX_HOSTDEMO_KEEP_LOADED=1
     bool _normalisedDefaults; ///< false after disableNormalisedDefaults()
     OpenCLProgramCompiler _compileOpenCLProgram; ///< setOpenCLProgramCompiler()
+    std::vector<View> _views; ///< setViews() (empty: the default views)
   };
 
   // my ofx host object

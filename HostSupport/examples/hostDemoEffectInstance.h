@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "hostDemoView.h"
+
 #ifdef HOSTDEMO_OPENGL
 #include "ofxhOpenGLRender.h"
 #endif
@@ -55,7 +57,8 @@ namespace MyHost {
     double _timeLineTime; ///< the time of the current action (timeLineGetTime)
     bool _refusePersistentMessages; ///< setRefusePersistentMessages()
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    int _nViews = 1; ///< setViewCount()
+    std::vector<View> _views{View{"main", ""}}; ///< setViews()
+    bool _viewColours = false; ///< setViews()
 #endif
 #ifdef HOSTDEMO_OPENGL
     OFX::Host::OpenGL::RenderSession *_glSession = nullptr; ///< setOpenGLSession()
@@ -271,16 +274,20 @@ namespace MyHost {
 #endif
 
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    /// the number of views that hostDemo renders for each frame (Host::viewCount(); 1 by default)
-    void setViewCount(int nViews) { _nViews = nViews; }
+    /// the views that hostDemo renders for each frame (Host::views(); one, "main", by default), and
+    /// whether the default pattern has a colour per view (--views)
+    void setViews(const std::vector<View>& views, bool colours) { _views = views; _viewColours = colours; }
+    /// the view of index view, or nullptr for another index
+    const View* getView(int view) const { return view >= 0 && view < (int)_views.size() ? &_views[view] : nullptr; }
+    bool hasViewColours() const { return _viewColours; }
 #endif
 
 #ifdef OFX_EXTENSIONS_NUKE
-    /// Returns the number of views: the ones hostDemo renders (setViewCount())
+    /// Returns the number of views: the ones hostDemo renders (setViews())
     virtual OfxStatus getViewCount(int *nViews) const;
           
-    /// Returns the view textual representation: "main" for a single view, else "left" and "right"
-    /// (kOfxStatErrBadIndex and "" for another index).
+    /// Returns the view textual representation: "main" for a single view, else "left" and "right",
+    /// or the names of --views (kOfxStatErrBadIndex and "" for another index).
     /// The string is owned by the host and must be valid throughout the calling action
     virtual OfxStatus getViewName(int viewIndex, const char** name) const;
 #endif

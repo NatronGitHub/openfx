@@ -10,7 +10,7 @@ A drop-in for the hostDemo binary in test scripts.
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
 files, the same --report and --describe JSON, prints the plug-ins' messages as hostDemo does, and
 exits with the same status. As hostDemo, it reads the whole command line before it imports ofxh
-(but at --multiplane, which needs the Nuke extension), runs one command line per process, and
+(but at --multiplane and --views, which need the Nuke extension), runs one command line per process, and
 unloads the plug-ins at the end. README.md lists the few differences; the batch mode
 (ofxhost._batch) runs many command lines in one Python.
 """
@@ -39,7 +39,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   -p id              plug-in identifier (default: net.sf.openfx.invertPlugin)
   -m major           plug-in major version (default: the highest one)
   -c filter|general  context (default: filter)
-  -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output)
+  -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output; <prefix>.<t><view>.ppm|pfm
+                     with --views)
   --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM
   -d byte|short|float  input depth before clip preferences (default: byte)
   -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or
@@ -93,6 +94,13 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      devices as PLATFORM:DEVICE, the Metal (macOS) and CUDA (not macOS) devices as
                      their index (the ids of the ofxh module's init(): --gpu=opencl, metal and cuda
                      take the default device); "(none)" under an empty heading, and why on stderr
+  --views=name[:WxH],...  render these views instead of left and right (Nuke-extension
+                     builds, not with --ofx14 or --ofx11): 1 to 7 distinct names of letters,
+                     digits and _, starting with a letter. WxH: the canonical size of the
+                     inputs' RoD in that view (W and H in [1,1000000]; default 768x576), but
+                     for rod: and file: inputs and for plug-ins without multi-resolution. The
+                     default pattern gets the colour of its view: red, cyan, green, magenta,
+                     blue, yellow and white
   --multiplane       be a multi-plane host (kFnOfxImageEffectPropMultiPlanar, the plane suites,
                      the GetClipComponents action; Nuke-extension builds only)
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
@@ -399,7 +407,8 @@ def _parse(argv: list[str], prog: str) -> dict:
          "planes": [], "multiplane": False, "quiet": False, "ofx14": False, "opengl_describe": False, "gpu": "",
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
-         "list_renderers": False, "list_devices": False, "ofx11": False, "gpu_accept_software": True}
+         "list_renderers": False, "list_devices": False, "ofx11": False, "gpu_accept_software": True,
+         "views": None}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -408,13 +417,18 @@ def _parse(argv: list[str], prog: str) -> dict:
             sys.stdout.write(USAGE.format(prog=prog))
             raise _Exit(0)
         if arg == "--multiplane":
-            _check_multiplane()
+            _check_nuke(arg)
         if arg == "--ofx11":
             o["ofx11"] = True  # (refused after the listings, see below)
         elif specs.parse_gpu_flag(arg) is not None:
             o["gpu"] = specs.parse_gpu_flag(arg)
         elif arg.startswith("--gpu-renderer="):
             o["gpu_renderer"] = arg[len("--gpu-renderer="):]
+        elif arg.startswith("--views="):
+            _check_nuke("--views")
+            o["views"] = specs.parse_views(arg[len("--views="):])
+            if o["views"] is None:
+                _fail(f'Error: invalid views "{arg[len("--views="):]}", {specs.VIEWS_EXPECTED}')
         elif arg == "--gpu-renderers":
             o["list_renderers"] = True
         elif arg == "--gpu-devices":
@@ -458,20 +472,25 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:
         _fail("Error: --multiplane and --ofx14 can't be used together (OFX 1.4 has no plane suite)")
+    if o["views"] and o["ofx14"]:
+        _fail("Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)")
     error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"])
     if error:
         _fail(error)
     return o
 
 
-def _check_multiplane() -> None:
-    """--multiplane needs the Nuke extension, checked at the option as hostDemo checks it (this imports ofxh)."""
+def _check_nuke(option: str) -> None:
+    """Refuses option (--multiplane or --views) without the Nuke extension.
+
+    Checked at the option, as hostDemo checks it (this imports ofxh).
+    """
     try:
         import ofxh
     except ImportError as e:
         _fail(f"Error: {_ofxh_missing(e)}")
     if not ofxh.build_config.get("OFX_EXTENSIONS_NUKE"):
-        _fail("Error: --multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE")
+        _fail(f"Error: {option} needs a hostDemo built with OFX_EXTENSIONS_NUKE")
 
 
 def _dump(ofxh) -> None:
@@ -553,7 +572,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      major=o["major"], fmt=o["format"], prefix=o["prefix"], keep_loaded=keep,
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
-                     gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
+                     gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
+                     views=o["views"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1

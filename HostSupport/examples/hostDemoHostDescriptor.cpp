@@ -255,6 +255,19 @@ namespace MyHost
     return OFX::Host::ImageEffect::Host::fetchSuite(suiteName, suiteVersion);
   }
 
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+  std::vector<View> Host::views() const
+  {
+    if (!_views.empty()) {
+      return _views;
+    }
+    if (_profile != Profile::eDefault) {
+      return {View{"main", ""}};
+    }
+    return {View{"left", "l"}, View{"right", "r"}};
+  }
+#endif
+
   OFX::Host::ImageEffect::Instance* Host::newInstance(void* /*clientData*/,
                                                       OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
                                                       OFX::Host::ImageEffect::Descriptor& desc,
@@ -263,7 +276,7 @@ namespace MyHost
     MyEffectInstance* instance = new MyEffectInstance(plugin, desc, context);
     removeSequentialRender(instance->getProps());
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-    instance->setViewCount(viewCount());
+    instance->setViews(views(), !_views.empty());
 #endif
     if (_profile == Profile::eOFX11) {
       instance->setRefusePersistentMessages();

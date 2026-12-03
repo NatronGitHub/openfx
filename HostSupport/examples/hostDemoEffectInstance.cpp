@@ -340,18 +340,19 @@ namespace MyHost {
 #ifdef OFX_EXTENSIONS_NUKE
   /// Returns the number of views
   OfxStatus MyEffectInstance::getViewCount(int *nViews) const {
-    *nViews = _nViews;
+    *nViews = (int)_views.size();
     return kOfxStatOK;
   }
           
   /// Returns the view textual representation
   /// The string is owned by the host and must be valid throughout the calling action
   OfxStatus MyEffectInstance::getViewName(int viewIndex, const char** name) const {
-    if (viewIndex < 0 || viewIndex >= _nViews) {
+    const View* view = getView(viewIndex);
+    if (!view) {
       *name = "";
       return kOfxStatErrBadIndex;
     }
-    *name = _nViews == 1 ? "main" : viewIndex == 0 ? "left" : "right";
+    *name = view->name.c_str();
     return kOfxStatOK;
   }
 #endif

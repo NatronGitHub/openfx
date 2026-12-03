@@ -195,6 +195,9 @@ namespace MyHost {
 
     void setInput(const InputSpec& input) { _input = input; }
     const InputSpec& getInput() const { return _input; }
+    /// with --views, the colour of the default pattern in this view (black for an index that isn't
+    /// one of the views), else nullptr
+    const double* getViewColour(int view) const;
 
     /// set the depth returned by getUnmappedBitDepth() (byte, short or float)
     void setUnmappedBitDepth(const std::string& depth) { _unmappedDepth = depth; }
@@ -213,8 +216,9 @@ namespace MyHost {
     OFX::Host::ImageEffect::Image* forGPU(OFX::Host::ImageEffect::Image* image);
 
     /// the RoD of the clip at the given time and view, in canonical coordinates: the PAL SD frame
-    /// for a connected input (for a PFM file, its size in pixels at the clip's PAR), empty (0,0,0,0) for a disconnected one, and the result of the
-    /// effect's getRegionOfDefinition action for the output clip (empty if the action fails)
+    /// (or the view's --views size) for a connected input (for a PFM file, its size in pixels at the
+    /// clip's PAR), empty (0,0,0,0) for a disconnected one, and the result of the effect's
+    /// getRegionOfDefinition action for the output clip (empty if the action fails)
     OfxRectD getRoD(OfxTime time, int view) const;
 
     /// the RoD that the plug-in gets (getRegionOfDefinition()): getRoD(), or for a connected input

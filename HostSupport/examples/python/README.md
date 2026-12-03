@@ -152,8 +152,8 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - `--format pfm`: PFM, little-endian (scale -1.0), bottom row first (as in OFX images; PFM
   rows are "in left to right, bottom to top order"). Byte and short values are converted to
   float in [0,1], float values (NaN included) are kept. RGB and RGBA images are written as
-  PF (RGB): the alpha of an RGBA image goes to `<prefix>.<t>[l|r].alpha.pfm` (Pf). Alpha
-  images are Pf.
+  PF (RGB): the alpha of an RGBA image goes to `<prefix>.<t>[l|r].alpha.pfm` (Pf;
+  `<prefix>.<t><name>.alpha.pfm` with `--views`). Alpha images are Pf.
 - `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
   scale is rejected), the same at all times. Each file pixel is a clip pixel at the render
   scale (`--scale`, default 1), the bottom-left one at pixel (x1,y1) (default 0,0): the clip's
@@ -332,6 +332,21 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   (`ofxhost.render()` doesn't take `--multiplane` in `extra_args`). No dynamic
   choices (kNatronOfxParamHostPropSupportsDynamicChoices stays 0): SupportExt's multi-plane
   plug-ins see a "V1" host, with the built-in planes only.
+- `--views=name[:WxH],...` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`; not with `--ofx14` or
+  `--ofx11`, which have one view) renders these views instead of left and right, e.g.
+  `--views=left,right,center:400x300`: 1 to 7 views, with distinct names (ignoring the case) of letters, digits and
+  `_`, starting with a letter. The plug-in gets their names and number (the plane suite V2's getViewName and
+  getViewCount, nuke/fnOfxExtensions.h), each time and view is rendered, in order, into `<prefix>.<t><name>` (e.g.
+  `out.0center.pfm`), and the report's renders have their `view` index (the clips are set to each view before its
+  actions, as for every run: see `--frames` below). The default pattern has the colour of its view: red, cyan,
+  green, magenta, blue, yellow and white, times its grey level, and black for an index that isn't one of the views;
+  without `--views` it stays grey, or red and cyan in Vegas builds. `:WxH` sets the RoD of the inputs in that view
+  to (0, 0, W, H) in canonical coordinates (W and H integers in [1,1000000]; the default is 768x576), except for
+  `rod:` and `file:` inputs, which keep theirs, and for a plug-in without multiple resolutions, whose inputs all
+  have the project frame as their RoD (as without `--views`). An index that isn't one of the views gets the default
+  768x576. The project and the clips' format stay PAL SD. `python -m ofxhost.hostdemo` takes it too
+  (`ofxhost.render()` doesn't take it in `extra_args`). This is for the multi-view plug-ins' tests (e.g.
+  https://github.com/NatronGitHub/openfx-misc/pull/512).
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -339,8 +354,12 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   binary, and the first use of the plug-in loads it again.
 - Times, scale and window: `--frames t0,t1,...` (default 0,1; any distinct finite times,
   fractional too, distinct to 12 significant digits) renders each time, in the given order, into
-  `<prefix>.<t>[l|r]` (12 significant digits). begin/endSequenceRender declare a sequential render
-  with the frames' step if they increase with a constant step, else a non-sequential one with step 1.
+  `<prefix>.<t>[l|r]` (12 significant digits; `<prefix>.<t><name>` with `--views`). Before the actions of each
+  time and view, every clip is set to that view (`ClipInstance::setView()`; ofxh's `ClipInstance.view`), so a
+  plug-in's clipGetRegionOfDefinition and clipGetImage without a view answer for it in all of them
+  (getRegionOfDefinition, getRegionsOfInterest, isIdentity...), not only in the render action, which sets it too.
+  begin/endSequenceRender declare a sequential render with the frames' step if they increase with a constant
+  step, else a non-sequential one with step 1.
   The render window is at most 1000000 pixels wide or high and 2^28 pixels in all.
   `--scale s[,sy]` is the render scale, in (0,1]. `--window x1,y1,x2,y2` is the render window in
   pixels at the render scale, clipped to the output RoD; without it, the render window is the
@@ -687,10 +706,10 @@ ofxhost-hostdemo [hostDemo's options]...                                  # the 
 It takes all of hostDemo's options (`-h` lists them) with the same meaning and errors, reads the
 plug-ins of `$OFX_PLUGIN_PATH` (and the standard locations without `--no-std-paths`), keeps them
 loaded after the scan with `OFX_HOSTDEMO_KEEP_LOADED=1` (`ofxh.init(keep_loaded=True)`), writes the
-same output files (`<prefix>.<t>[l|r].ppm`, or `.pfm` and `.alpha.pfm`) and the same `--report`
-and `--describe` JSON, prints the plug-ins' messages on stdout as hostDemo (`<type> <id> <text>`,
-also with `--quiet`), and has the same exit status (0, or 1 on failure). Like hostDemo, it runs in
-the current directory, one run per process (so a harness keeps its crash isolation, timeouts and
+same output files (`<prefix>.<t>[l|r].ppm`, `<prefix>.<t><name>.ppm` with `--views`, or `.pfm` and
+`.alpha.pfm`) and the same `--report` and `--describe` JSON, prints the plug-ins' messages on stdout as hostDemo
+(`<type> <id> <text>`, also with `--quiet`), and has the same exit status (0, or 1 on failure). Like hostDemo, it
+runs in the current directory, one run per process (so a harness keeps its crash isolation, timeouts and
 parallel jobs; the batch mode below runs many in one Python), and unloads the plug-ins at the end, after writing the
 report. `HostSupport/examples/tests/functional/test_hostdemo_cli.py` runs the consumers' command lines with both and compares the files byte for byte, the reports and
 the error messages. The `ofxh` module is that of `PYTHONPATH`, or the installed one. `hostdemo-inprocess` (which
@@ -725,8 +744,8 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   2023.2 can crash at exit when OpenImageIO loaded it.
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
-behave the same where `ofxh` isn't built. Only `--multiplane` imports it at the option, to refuse it
-there, as hostDemo does, when `ofxh` has no Nuke extension.
+behave the same where `ofxh` isn't built. Only `--multiplane` and `--views` import it at the option, to refuse
+them there, as hostDemo does, when `ofxh` has no Nuke extension.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:
@@ -897,8 +916,9 @@ job.
 HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, as subprocesses only (it imports
 neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
 plug-in repositories) and compares their files, reports and errors; `test_hostdemo_renders.py` on the cases of
-`test_isolate.py`; `test_ofx11.py` hostDemo's `--ofx11` alone. What hostDemo was built with (its views, GPU APIs and
-Nuke extension) comes from its own output, and `test_build_facts.py` fails if the Python host says otherwise.
+`test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` hostDemo's `--ofx11` alone. What hostDemo
+was built with (its views, GPU APIs and Nuke extension) comes from its own output, and `test_build_facts.py` fails
+if the Python host says otherwise.
 
 ## Developer notes
 
