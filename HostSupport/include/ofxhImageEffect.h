@@ -1231,7 +1231,8 @@ namespace OFX {
         void installInstanceGetHooks();
       public:
 
-        /// Setup the default clip preferences on the clips
+        /// Setup the default clip preferences on the clips (in the filter context, the Output gets
+        /// the Source's components, as the Output supports them: ofxImageEffectContexts.rst)
         virtual void setDefaultClipPreferences();
 
         /// Initialise the clip preferences arguments, override this to do

@@ -334,6 +334,20 @@ def test_keep_input_components(tmp_path, hosts, keep, source, output, status):
                                                   if status else [])
 
 
+@pytest.mark.parametrize("source, extra, output", [("ramp#alpha", "ramp", ALPHA), ("ramp#alpha", "none", ALPHA),
+                                                   ("ramp", "ramp#alpha", RGBA)])
+def test_filter_output_components(tmp_path, hosts, source, extra, output):
+    """In the filter context, the default Output components are the Source's, whatever the other (optional) inputs
+    ("a plugin cannot change the component type of the *Output* clip, it will always be the same as the *Source*
+    clip", ofxImageEffectContexts.rst): the Tester's optional Extra, RGBA, leaves an Alpha Source's Output Alpha.
+    The same in both hosts (HostSupport's setDefaultClipPreferences())."""
+    args = [*Q, "-p", TESTER, "-c", "filter", "--query", "--frames", "0", "--report", "r.json",
+            "-i", f"Source={source}", "-i", f"Extra={extra}"]
+    s, _, sd, _ = compare(tmp_path, hosts, args)
+    assert s.returncode == 0, s.stderr
+    assert json.loads((sd / "r.json").read_text())["clipPreferences"]["clips"]["Output"]["components"] == output
+
+
 def test_keep_components_usage(tmp_path, hosts):
     """--keep-components (hostDemo only): both hosts refuse a value other than output, inputs or all with the same
     error; python -m ofxhost.hostdemo then refuses the option itself (test_help checks its -h lines)."""
