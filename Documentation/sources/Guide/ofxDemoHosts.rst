@@ -78,16 +78,29 @@ The Makefiles build hostDemo too, but not the ``ofxh`` module:
 
 The ``ofxh`` module and the ``ofxhost`` package
 (``HostSupport/examples/python/ofxhost``) can also be installed as one
-Python package, ``ofxhost``, on macOS and Linux (Python 3.10 or later, with
-NumPy):
+Python package, ``ofxhost`` (Python 3.10 or later, with NumPy). PyPI has
+wheels for CPython 3.11 to 3.15 on Linux (x86_64 and aarch64, glibc 2.34
+or later), macOS 14 or later (arm64 and x86_64) and Windows (x86_64),
+built with openfx's default options (no GPU rendering: build from a
+checkout for that):
+
+.. code-block:: sh
+
+   pip install ofxhost
+
+To build it from a checkout instead (on Windows, the module then needs
+the Visual C++ Redistributable, which the PyPI wheels bundle):
 
 .. code-block:: sh
 
    pip install ./HostSupport/python
 
 This runs CMake through scikit-build-core, and builds only HostSupport and
-the module. It needs a C++17 compiler, CMake 3.21 or later and the
-system's expat. ``HostSupport/python/pyproject.toml`` documents the
+the module. It needs a C++17 compiler and CMake 3.21 or later, and links
+a pinned expat release statically, downloaded by the build (offline:
+``-C cmake.define.FETCHCONTENT_SOURCE_DIR_EXPAT=<its extracted tarball>``;
+the system's expat: ``-C cmake.define.OFX_PYTHON_EXPAT_STATIC=OFF``).
+``HostSupport/python/pyproject.toml`` documents the
 options (for example, ``--no-build-isolation`` to use the nanobind and
 scikit-build-core already installed, and ``-C cmake.define.<option>=...``
 to change an openfx option). The wheel has three console scripts:
@@ -100,10 +113,7 @@ options. It is ``--config FILE``, else ``$OFXHOST_CONFIG`` (``none``: no
 file), else the user's file; the README's
 `command line <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#the-sample-host-and-its-command-line>`__
 section lists the keys. The Python API, ``ofxhost-minimal`` and
-``ofxhost-hostdemo`` never read it. Install the wheel from local files
-(``pip install --no-index --find-links <dir> ofxhost`` for a built wheel):
-the name isn't registered on PyPI (`#462
-<https://github.com/NatronGitHub/openfx/issues/462>`__).
+``ofxhost-hostdemo`` never read it.
 
 
 hostDemo
@@ -533,7 +543,9 @@ above, which puts the sample plug-ins in ``build/Plugins``:
    src = np.random.default_rng(0).random((48, 64, 3), dtype=np.float32)
    r = ofxhost.render("build/Plugins", "net.sf.openfx.invertPlugin",
                       inputs={"Source": src}, depth="float")
-   assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
+   # one output per frame (0 and 1), or per (frame, view) with the Nuke or Vegas extension
+   for out in r.outputs.values():
+       assert np.allclose(out[..., :3], 1 - src, atol=1e-6)
 
 ``ofxhost.testing`` has pytest helpers (``assert_close()``, ``require_ofxh()``).
 ``Support/Plugins/tests`` tests the sample plug-ins this way, and is a

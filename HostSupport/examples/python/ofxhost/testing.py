@@ -5,7 +5,8 @@
     def test_invert():
         require_ofxh()              # skipped without the ofxh module (failed with OFXH_REQUIRE=1, CI)
         r = ofxhost.render(bundles, "net.sf.openfx.invertPlugin", inputs={"Source": src})
-        assert_close(r.outputs[0][..., :3], 1 - src, atol=1e-6)
+        for out in r.outputs.values():     # keys: frames, or (frame, view) with Nuke or Vegas
+            assert_close(out[..., :3], 1 - src, atol=1e-6)
 
 The markers (opencl, metal, cuda) come with pytest_plugins = ["ofxhost.testing"] in the top-level conftest.py, or
 the import above in any conftest.py (one with its own pytest_configure calls ofxhost.testing.pytest_configure()).

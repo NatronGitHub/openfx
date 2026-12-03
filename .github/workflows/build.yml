@@ -22,12 +22,13 @@ name: Build
 # Frugal CI (NatronGitHub runners are shared by all repos): one run per change.
 # Pushes run CI only on master and tags; feature branches run through their pull
 # request (not on every push, and not twice). Draft pull requests don't run CI.
-# Superseded runs are cancelled, except for tags. Jobs time out.
+# Superseded runs are cancelled, except for tags. Jobs time out. The ofxhost-v* tags run pypi.yml
+# only: their commit is on master, which has run this workflow.
 
 on:
   push:
     branches: [master]
-    tags: ['*']
+    tags: ['*', '!ofxhost-v*']
     paths-ignore: ['Documentation/**', '**.md']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -89,7 +90,8 @@ jobs:
         run: |
           ruff check --config HostSupport/python/pyproject.toml \
             HostSupport/examples/python HostSupport/examples/tests HostSupport/python Support/Plugins/tests \
-            scripts/check-props.py scripts/ofx_fork_props.py scripts/audit-propsets.py scripts/gen-ofxhost-py.py
+            scripts/check-props.py scripts/ofx_fork_props.py scripts/audit-propsets.py scripts/gen-ofxhost-py.py \
+            .github/scripts
       - name: The ofxhost wheel's licence copy matches LICENSE.md
         run: cmp LICENSE.md HostSupport/python/LICENSE.md
       - name: Property metadata (@propdef)

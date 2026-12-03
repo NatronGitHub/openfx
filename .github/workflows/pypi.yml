@@ -1,0 +1,227 @@
+name: PyPI
+
+# The ofxhost wheels (HostSupport/python/pyproject.toml: the ofxh module and the ofxhost package),
+# built with cibuildwheel and published to https://pypi.org/project/ofxhost/ (#462).
+#   - On a tag ofxhost-vX.Y.Z: builds, tests and publishes. The tag must be on master and match the
+#     version in pyproject.toml (the version job fails otherwise): bump the version, merge, then tag.
+#   - workflow_dispatch: a dry run, which builds and tests the wheels but never publishes.
+#   - A pull request (not a draft) that changes this workflow or its scripts: the same dry run. An
+#     exception to the guide's three builds per pull request, approved by the maintainer: only when
+#     these files change (not pyproject.toml, which also holds the ruff settings).
+# Wheels: CPython 3.11 to 3.15 (a build from source needs 3.10 or later), each on a native runner
+# (no emulation). macOS runs after Linux and Windows pass (the guide: macOS runners are scarce).
+#   - Linux x86_64 and aarch64: manylinux_2_34 (glibc 2.34, AlmaLinux 9: the symbol versions of
+#     Rocky/EL9, VFX Reference Platform CY2027).
+#   - macOS arm64 and x86_64: MACOSX_DEPLOYMENT_TARGET=14.0. Homebrew is taken off PATH, as in the
+#     other workflows; CMake and Ninja come from PyPI.
+#   - Windows x86_64: MSVC; delvewheel bundles the C++ runtime (msvcp140) into the wheel.
+# expat: every wheel links a pinned expat release statically, its symbols hidden
+# (OFX_PYTHON_EXPAT_STATIC, HostSupport/python/CMakeLists.txt, which says how to bump it): the
+# wheels bundle no expat library, and check-wheels.py fails if one does, or if the module exports
+# an XML_ symbol.
+# No sdist: the build needs the whole openfx tree around HostSupport/python.
+# Each wheel is tested in a fresh environment (cibuildwheel's test command): the imports, the
+# console scripts' --help, and a render of the sample plug-in Invert, built in the same job
+# (.github/scripts/wheel-smoke-test.py).
+# Publishing uses PyPI's Trusted Publishing (OIDC: no stored token), from the GitHub environment
+# "pypi", which must allow only the ofxhost-v* tags and require the maintainer's approval: PyPI
+# checks the repository, this file's name and the environment, not the ref (README.md, "Releasing
+# ofxhost to PyPI", has the one-time setup).
+# Not a weekly run, and not pinned (Natron#2156): the runners' toolchains roll, so each tag rebuilds.
+# A job that gets no runner is re-run on the guide's bounded schedule (CI and packages); the
+# publish job waits for every wheel, and skips the files already on PyPI when it is re-run.
+
+on:
+  push:
+    tags: ['ofxhost-v*']
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/pypi.yml
+      - .github/scripts/wheel-smoke-test.py
+      - .github/scripts/check-wheels.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # superseded pull request runs are cancelled; never a release
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+env:
+  # the wheels of each runner (CIBW_ARCHS=native); check-wheels.py counts them
+  CIBW_BUILD: cp311-* cp312-* cp313-* cp314-* cp315-*
+
+jobs:
+  version:
+    name: Version (pyproject.toml, and the tag)
+    # no CI for draft pull requests (the other jobs need this one)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # (the history of master, for the tag's check)
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The version of pyproject.toml matches the tag, and the tag is on master
+        id: version
+        run: |
+          version=$(python3 -c 'import tomllib
+          with open("HostSupport/python/pyproject.toml", "rb") as f:
+              print(tomllib.load(f)["project"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pyproject.toml: ofxhost $version"
+          if [[ "$GITHUB_REF" == refs/tags/ofxhost-v* ]]; then
+            tag_version=${GITHUB_REF_NAME#ofxhost-v}
+            if [ "$tag_version" != "$version" ]; then
+              echo "::error::the tag $GITHUB_REF_NAME doesn't match the version of HostSupport/python/pyproject.toml ($version)"
+              exit 1
+            fi
+            # (only reviewed code, which build.yml has run on master, is published)
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+              echo "::error::the tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on master"
+              exit 1
+            fi
+          fi
+
+  wheels:
+    name: Wheels (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      # (a dry run shows every platform's failures at once)
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Linux x86_64, os: ubuntu-24.04}
+          - {name: Linux aarch64, os: ubuntu-24.04-arm}
+          - {name: Windows x86_64, os: windows-latest}
+    steps: &wheel-steps
+      - uses: actions/checkout@v5
+        with:
+          # (cibuildwheel copies the checkout into the Linux container)
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          # (the Python that runs cibuildwheel; the wheels are built with cibuildwheel's own Pythons)
+          python-version: '3.12'
+      - name: Remove Homebrew from PATH (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          echo "PATH=$(echo "$PATH" | tr ':' '\n' | grep -v -e homebrew -e '^/usr/local/' | paste -sd: -)" >> "$GITHUB_ENV"
+      - name: cibuildwheel
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && command -v brew; then
+            echo "::error::Homebrew is still on PATH"
+            exit 1
+          fi
+          # (CMake from PyPI on macOS, for the test plug-in: Homebrew's is off PATH)
+          python -m pip install cibuildwheel==4.3.5 ${{ runner.os == 'macOS' && '"cmake>=3.21"' || '' }}
+      - name: The test plug-in (Invert; macOS and Windows; Linux builds it in its container)
+        if: runner.os != 'Linux'
+        run: |
+          cmake -S . -B build-wheel-plugins -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON \
+            -DOFX_BUILD_HOSTSUPPORT=OFF -DOFX_INSTALL=OFF
+          cmake --build build-wheel-plugins --config Release --parallel 4 --target example-Invert-support
+      - name: Build and test the wheels
+        env:
+          CIBW_SKIP: '*-musllinux_*'
+          CIBW_ARCHS: native
+          CIBW_BUILD_VERBOSITY: '1'
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_34
+          # in the container: the OpenGL headers and the test plug-in (the example plug-ins need
+          # OpenGL), built with the image's compiler so that it loads there
+          CIBW_BEFORE_ALL_LINUX: >-
+            dnf install -y mesa-libGL-devel &&
+            cmake -S {project} -B {project}/build-wheel-plugins -DCMAKE_BUILD_TYPE=Release
+            -DBUILD_EXAMPLE_PLUGINS=ON -DOFX_BUILD_HOSTSUPPORT=OFF -DOFX_INSTALL=OFF &&
+            cmake --build {project}/build-wheel-plugins --parallel 4 --target example-Invert-support
+          CIBW_ENVIRONMENT: CMAKE_BUILD_PARALLEL_LEVEL=4
+          CIBW_ENVIRONMENT_MACOS: CMAKE_BUILD_PARALLEL_LEVEL=4 MACOSX_DEPLOYMENT_TARGET=14.0
+          # the imports, the console scripts, and a render of Invert (in a fresh environment, outside
+          # the tree: the wheel's module and package, not the checkout's)
+          CIBW_TEST_COMMAND: python {project}/.github/scripts/wheel-smoke-test.py {project}/build-wheel-plugins/Plugins
+        run: python -m cibuildwheel --output-dir wheelhouse HostSupport/python
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  wheels-macos:
+    name: Wheels (${{ matrix.name }})
+    # macOS runners are scarce: only once the Linux and Windows wheels have passed
+    needs: [version, wheels]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: macOS arm64, os: macos-15}
+          - {name: macOS x86_64, os: macos-15-intel}
+    steps: *wheel-steps
+
+  dist:
+    name: Check the wheels
+    needs: [version, wheels, wheels-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - name: Every wheel, at the version of pyproject.toml, with no expat (check-wheels.py), and their metadata (twine check)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python -m pip install -q twine==7.0.0 lief==1.0.0
+          # 5 platforms (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64)
+          read -ra pythons <<< "$CIBW_BUILD"
+          python .github/scripts/check-wheels.py --version "$VERSION" --platforms 5 --pythons "${pythons[@]}" -- dist/*.whl
+          python -m twine check --strict dist/*.whl
+
+  publish:
+    name: Publish to PyPI
+    needs: [version, dist]
+    # tags only: workflow_dispatch and pull request runs are dry runs
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ofxhost-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ofxhost/${{ needs.version.outputs.version }}/
+    permissions:
+      # Trusted Publishing (OIDC), and the attestations of the action
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # (a re-run after a partial upload finishes the release: PyPI never replaces a file)
+          skip-existing: true

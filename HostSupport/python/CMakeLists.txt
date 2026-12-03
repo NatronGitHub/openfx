@@ -29,6 +29,41 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(OFX_INSTALL OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_PLUGINS OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_HOSTS OFF CACHE BOOL "" FORCE)
+  # OFX_PYTHON_EXPAT_STATIC (on in pyproject.toml, so in every wheel): a pinned expat release, built
+  # here and linked statically into the module, its symbols hidden (expat's CMake compiles its
+  # static library with -fvisibility=hidden, and the module exports only PyInit_ofxh, below): the
+  # wheel then bundles no expat library, and the module never binds to another expat loaded in the
+  # process. OFF: the system's expat (ofx_find_expat()), as the openfx tree's own build.
+  # After an expat security release, bump the version and the SHA256 below: the tarball of
+  # https://github.com/libexpat/libexpat/releases, its .asc signature checked, then shasum -a 256;
+  # and re-copy its COPYING to licenses/expat-COPYING (the wheel's copy: configure checks it).
+  # Offline: -DFETCHCONTENT_SOURCE_DIR_EXPAT=<the extracted tarball>.
+  option(OFX_PYTHON_EXPAT_STATIC "ofxh: link a pinned expat release statically (the wheels)" OFF)
+  if(OFX_PYTHON_EXPAT_STATIC)
+    include(FetchContent)
+    FetchContent_Declare(expat
+      URL https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz
+      URL_HASH SHA256=61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa)
+    # the static library only, not installed (into the wheel)
+    foreach(_opt SHARED_LIBS ENABLE_INSTALL BUILD_TOOLS BUILD_EXAMPLES BUILD_TESTS BUILD_DOCS BUILD_PKGCONFIG)
+      set(EXPAT_${_opt} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    # (linked into a shared module: position-independent code)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    # (its target expat::expat: ofx_find_expat() in the openfx tree then keeps it)
+    FetchContent_MakeAvailable(expat)
+    # the wheel's copy of expat's licence (pyproject.toml's license-files) is this release's. The text
+    # is compared, not the bytes: .gitattributes keeps the copy LF (so every wheel ships the same
+    # file), but a checkout made without that rule (core.autocrlf on Windows) may have CRLF
+    file(READ "${expat_SOURCE_DIR}/COPYING" _ofx_expat_copying)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/licenses/expat-COPYING" _ofx_expat_copying_copy)
+    string(REPLACE "\r\n" "\n" _ofx_expat_copying "${_ofx_expat_copying}")
+    string(REPLACE "\r\n" "\n" _ofx_expat_copying_copy "${_ofx_expat_copying_copy}")
+    if(NOT _ofx_expat_copying STREQUAL _ofx_expat_copying_copy)
+      message(FATAL_ERROR "HostSupport/python/licenses/expat-COPYING differs from the COPYING of the expat "
+        "release being built (${expat_SOURCE_DIR}): copy it there")
+    endif()
+  endif()
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.." openfx EXCLUDE_FROM_ALL)
 else()
   # (a subdirectory of the openfx tree: no cmake_minimum_required, which would reset the policies
@@ -94,6 +129,10 @@ if(APPLE)
   target_link_options(ofxh PRIVATE "LINKER:-exported_symbol,_PyInit_ofxh")
 elseif(NOT WIN32)
   target_link_options(ofxh PRIVATE "LINKER:--exclude-libs,ALL")
+  if(OFX_PYTHON_EXPAT_STATIC)
+    # (the wheels: the module's own references bind inside it, never to another library's symbols)
+    target_link_options(ofxh PRIVATE "LINKER:-Bsymbolic")
+  endif()
 endif()
 
 if(_ofxh_standalone)
