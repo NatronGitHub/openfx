@@ -15,6 +15,7 @@ The OpenFX documentation is organized as follows:
 - The :doc:`programming guide<Guide/index>` contains everything to get started with OpenFX to create a new plug-in or host application
 - The :doc:`reference guide<Reference/index>` contains the full reference documentation about the OpenFX protocol and design
 - The :doc:`release notes<ReleaseNotes/index>` contains release notes, documenting changes in recent OpenFX releases.
+- :doc:`Other software using OpenFX<OtherSoftware>` lists third-party projects that write or host OpenFX plug-ins in languages other than C and C++.
 
 This documentation is also
 `available online <https://docs.openeffects.org>`__.
@@ -29,3 +30,4 @@ The `Creative Commons Attribution 4.0 International License (CC-BY 4.0) <https:/
     Reference/index
     Guide/index
     ReleaseNotes/index
+    OtherSoftware
