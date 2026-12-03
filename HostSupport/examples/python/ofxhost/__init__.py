@@ -12,7 +12,7 @@ are bottom-up, and the wrapper flips them.
     import ofxhost, numpy as np
     r = ofxhost.render("Support/Plugins/Invert/Linux-64-release", "net.sf.openfx.invertPlugin",
                        inputs={"Source": src}, depth="float")
-    out = r.outputs[0]          # H x W x 4 (RGBA), top-down
+    out = r.output              # the first frame (and view): H x W x 4 (RGBA), top-down
 """
 
 from __future__ import annotations

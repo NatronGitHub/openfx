@@ -50,3 +50,8 @@ CMakeLists.txt text whitespace=tab-in-indent,trail,space
 
 *.xml -text
 *.yml -text
+
+# The licence texts of the ofxhost wheel: LF on every platform, so that every wheel ships the same
+# bytes (HostSupport/python/CMakeLists.txt also compares expat-COPYING with the fetched release's)
+HostSupport/python/LICENSE.md text eol=lf
+HostSupport/python/licenses/* text eol=lf

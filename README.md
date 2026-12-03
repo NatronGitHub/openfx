@@ -135,6 +135,31 @@ of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `
 and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them). Docs-only changes run no CI. See the release
 notes for the checks.
 
+### Releasing ofxhost to PyPI
+
+`.github/workflows/pypi.yml` builds the `ofxhost` wheels (`HostSupport/python`) with cibuildwheel, tests them,
+and publishes them to [PyPI](https://pypi.org/project/ofxhost/) on a tag `ofxhost-vX.Y.Z`. To release: bump
+`version` in `HostSupport/python/pyproject.toml` in a pull request and merge it, then tag that commit of `master`
+`ofxhost-v<version>` and push the tag. The workflow fails if the tag and the version differ, or if the tagged
+commit isn't on `master`; PyPI refuses a version it already has. Running the workflow by hand (workflow_dispatch)
+is a dry run: it builds and tests the wheels, and publishes nothing. A pull request that changes the workflow or
+its scripts (`.github/scripts/wheel-smoke-test.py`, `check-wheels.py`) runs the same dry run. The wheels link a
+pinned expat release: after an expat security release, bump it in `HostSupport/python/CMakeLists.txt` (it says
+how), bump the version in `pyproject.toml` too (PyPI refuses a version it has, and the publish step would skip
+every file silently), and release.
+
+Publishing uses PyPI's Trusted Publishing: no token is stored. PyPI trusts any run of `pypi.yml` in this
+repository that uses the environment `pypi`, from any branch or tag, so the environment's rules are the only
+gate. One-time setup, before the first tag:
+- on GitHub, in the repository's Settings, Environments: the environment `pypi`, with the maintainer as a
+  required reviewer (who then approves each upload), and the deployment rule "Selected branches and tags" with
+  only the tag pattern `ofxhost-v*` (no branch);
+- also suggested: a tag ruleset (Settings, Rules) on `ofxhost-v*` that lets only the maintainer create, update or
+  delete those tags;
+- on pypi.org, in the maintainer's account (Publishing), a pending publisher for the project `ofxhost`: owner
+  `NatronGitHub`, repository `openfx`, workflow `pypi.yml`, environment `pypi`. A pending publisher doesn't
+  reserve the name: tag the first release soon after.
+
 Documentation: `cd Documentation && ./build.sh` (see `Documentation/README.md` for the prerequisites).
 
 ## Contributing

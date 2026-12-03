@@ -2,7 +2,7 @@
 
 A test host for OFX plug-ins: `ofxhost.inprocess`, the test host of the demo host `hostDemo`
 (HostSupport/examples) ported to Python on the HostSupport bindings (the `ofxh` module, built with
-`-DOFX_PYTHON_BINDINGS=ON` and found on `PYTHONPATH=<build>/HostSupport/python`, or `pip install ./HostSupport/python`).
+`-DOFX_PYTHON_BINDINGS=ON` and found on `PYTHONPATH=<build>/HostSupport/python`, or installed with `pip install ofxhost`).
 It has hostDemo's inputs, actions, render
 windows, errors and JSON report, without files: each fetch of an input gives the plug-in a new contiguous NumPy
 array at the clip's depth, made from the input (as hostDemo makes a new image per fetch; ofxh passes that array
@@ -20,13 +20,21 @@ holds it and the `ofxh` module, with three console scripts: `ofxhost` (the sampl
 (hostDemo's command line, `python -m ofxhost.hostdemo`):
 
 ```sh
-pip install ./HostSupport/python     # (--no-build-isolation: the installed builders)
+pip install ofxhost
 ofxhost --config my.toml render g.json
 ```
 
-Install it from local files (as above, or a built wheel with `pip install --no-index --find-links <dir> ofxhost`):
-the name isn't registered on PyPI ([#462](https://github.com/NatronGitHub/openfx/issues/462)), so a plain
-`pip install ofxhost` could fetch someone else's project.
+The PyPI wheels are for CPython 3.11 to 3.15 on Linux (x86_64 and aarch64, glibc 2.34 or later), macOS 14 or
+later (arm64 and x86_64) and Windows (x86_64), with openfx's default options (the Natron, Nuke, Vegas and
+TuttleOFX extensions; no GPU API). To build the wheel from a checkout instead (other options, another platform or Python,
+or unreleased changes), with a C++17 compiler and CMake 3.21 or later (the build downloads and
+links a pinned expat release: offline, add `-C cmake.define.FETCHCONTENT_SOURCE_DIR_EXPAT=<its extracted tarball>`,
+or `-C cmake.define.OFX_PYTHON_EXPAT_STATIC=OFF` for the system's expat; on Windows, the module then needs the
+Visual C++ Redistributable):
+
+```sh
+pip install ./HostSupport/python     # (--no-build-isolation: the installed builders)
+```
 
 Without installing it, put this directory on `PYTHONPATH` with the `ofxh` module:
 `PYTHONPATH=<build>/HostSupport/python:HostSupport/examples/python python -m ofxhost ...`.
@@ -36,7 +44,9 @@ import numpy as np, ofxhost
 src = np.random.default_rng(0).random((48, 64, 3), dtype=np.float32)
 r = ofxhost.render("Support/Plugins/Invert/Linux-64-release", "net.sf.openfx.invertPlugin",
                    inputs={"Source": src}, depth="float")
-assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
+# one output per frame (0 and 1), or per (frame, view) with the Nuke or Vegas extension
+for out in r.outputs.values():
+    assert np.allclose(out[..., :3], 1 - src, atol=1e-6)
 ```
 
 - `render(bundle_paths, plugin_id, context="filter", inputs=None, params=None, depth="float",
@@ -63,7 +73,8 @@ assert np.allclose(r.outputs[0][..., :3], 1 - src, atol=1e-6)
     message has the worker's exit status, and `.stderr` what the command and the worker printed. Without a
     `timeout` (the default), a hang waits forever. The timeout bounds the command: the worker's start and exit
     have the batch's own limits (at least 60 s each).
-- The result has `.outputs` (frame to float32 H×W×C, top-down; stereo builds key by `(frame, "l"|"r")`),
+- The result has `.outputs` (frame to float32 H×W×C, top-down; with the Nuke or Vegas extension, on by default
+  and in the PyPI wheels, the keys are `(frame, "l"|"r")`),
   `.output` (the first frame), `.alpha` (frame to H×W), `.report` (hostDemo's `--report` JSON:
   `renders[i].output` has the size, min, max, mean, NaN count and crc32 of each output image), `.images` (the
   same keys to `Image`, with the bounds and the output premultiplication), `.returncode`, `.stdout`, `.stderr`

@@ -327,11 +327,15 @@ private:
 // ---------------------------------------------------------------------------------------------
 // The stored-value C++ parameters
 
+// (the template parameters of the parameter classes below are named HostParam, not Base: the
+// HostSupport parameter classes derive from Param::Base, and MSVC finds that class's injected name
+// Base before a template parameter of the same name, which the standard says it doesn't hide)
+
 /// an animatable stored parameter: its value is a Curve, which gives the KeyframeParam functions
-template <class Base> class CurveParam : public Base {
+template <class HostParam> class CurveParam : public HostParam {
 public:
   CurveParam(PyEffectInstance *e, P::Descriptor &d, Curve::Interpolation interpolation, int n, bool isDouble)
-    : Base(d, e), _curve(e, d, interpolation, numericDefault(d, e, n, isDouble)) {}
+    : HostParam(d, e), _curve(e, d, interpolation, numericDefault(d, e, n, isDouble)) {}
   OfxStatus getNumKeys(unsigned int &n) const override { return _curve.getNumKeys(n); }
   OfxStatus getKeyTime(int nth, OfxTime &t) const override { return _curve.getKeyTime(nth, t); }
   OfxStatus getKeyIndex(OfxTime t, int dir, int &i) const override { return _curve.getKeyIndex(t, dir, i); }
@@ -452,10 +456,10 @@ public:
 };
 
 /// a multi-dimensional stored parameter: getAt() and setAt() for the overrides of its arity
-template <class Base, class T, int N> class StoredN : public CurveParam<Base> {
+template <class HostParam, class T, int N> class StoredN : public CurveParam<HostParam> {
 public:
   StoredN(PyEffectInstance *e, P::Descriptor &d, Curve::Interpolation interpolation)
-    : CurveParam<Base>(e, d, interpolation, N, std::is_same<T, double>::value) {}
+    : CurveParam<HostParam>(e, d, interpolation, N, std::is_same<T, double>::value) {}
 
 protected:
   OfxStatus getAt(const OfxTime *t, T *v)
@@ -484,8 +488,8 @@ protected:
 // The overrides of each arity, which call getAt() and setAt() (and derive and integrate the
 // curve, for the double ones, as hostDemo; the integer ones keep HostSupport's defaults). Macros:
 // one line per class; #undef'd after use.
-#define OFXH_STORED_N(Name, Base, T, N, interpolation, DERIVE)                                        \
-  class Name : public StoredN<Base, T, N> {                                                          \
+#define OFXH_STORED_N(Name, HostParam, T, N, interpolation, DERIVE)                                   \
+  class Name : public StoredN<HostParam, T, N> {                                                     \
   public:                                                                                            \
     Name(PyEffectInstance *e, P::Descriptor &d) : StoredN(e, d, interpolation) {}                    \
     OFXH_SIGNATURES_##N(T)                                                                           \
@@ -756,22 +760,22 @@ static void pyChanged(const PyParamCore &c, const std::string &name)
 }
 
 /// what every Python parameter adapter has: its HostSupport class, and PyParamCore
-template <class Base> class PyParam : public Base, public PyParamCore {
+template <class HostParam> class PyParam : public HostParam, public PyParamCore {
 public:
   PyParam(PyEffectInstance *e, P::Descriptor &d, nb::object py, RefPtr ref)
-    : Base(d, e), PyParamCore(e, this, std::move(py), std::move(ref)) {}
+    : HostParam(d, e), PyParamCore(e, this, std::move(py), std::move(ref)) {}
   /// the setEnabled/setSecret/... notifications: changed(property name), after HostSupport's
   void notify(const std::string &name, bool single, int num) OFX_EXCEPTION_SPEC override
   {
-    Base::notify(name, single, num);
+    HostParam::notify(name, single, num);
     pyChanged(*this, name);
   }
 };
 
 /// a Python parameter with keys: the KeyframeParam functions call its methods
-template <class Base> class PyKeyedParam : public PyParam<Base> {
+template <class HostParam> class PyKeyedParam : public PyParam<HostParam> {
 public:
-  using PyParam<Base>::PyParam;
+  using PyParam<HostParam>::PyParam;
   OfxStatus getNumKeys(unsigned int &n) const override { return pyNumKeys(*this, n); }
   OfxStatus getKeyTime(int nth, OfxTime &t) const override { return pyKeyTime(*this, nth, t); }
   OfxStatus getKeyIndex(OfxTime t, int d, int &i) const override { return pyKeyIndex(*this, t, d, i); }
@@ -780,9 +784,9 @@ public:
 };
 
 /// the Python parameters of one value of type T
-template <class Base, class T> class PyScalar : public PyKeyedParam<Base> {
+template <class HostParam, class T> class PyScalar : public PyKeyedParam<HostParam> {
 public:
-  using PyKeyedParam<Base>::PyKeyedParam;
+  using PyKeyedParam<HostParam>::PyKeyedParam;
   OfxStatus get(T &v) override { return pyGet<T>(*this, nullptr, &v, 1); }
   OfxStatus get(OfxTime t, T &v) override { return pyGet<T>(*this, &t, &v, 1); }
   OfxStatus set(T v) override { return pySet<T>(*this, nullptr, &v, 1); }
@@ -790,9 +794,9 @@ public:
 };
 
 /// the integer and double ones, which derive and integrate too
-template <class Base, class T> class PyNumber : public PyScalar<Base, T> {
+template <class HostParam, class T> class PyNumber : public PyScalar<HostParam, T> {
 public:
-  using PyScalar<Base, T>::PyScalar;
+  using PyScalar<HostParam, T>::PyScalar;
   OfxStatus derive(OfxTime t, T &v) override { return pyDerive<T>(*this, t, &v, 1); }
   OfxStatus integrate(OfxTime t1, OfxTime t2, T &v) override { return pyIntegrate<T>(*this, t1, t2, &v, 1); }
 };
@@ -803,9 +807,9 @@ using PyBoolean = PyScalar<P::BooleanInstance, bool>;
 using PyChoice = PyScalar<P::ChoiceInstance, int>;
 
 /// the string, custom and string choice Python parameters
-template <class Base> class PyStringParam : public PyKeyedParam<Base> {
+template <class HostParam> class PyStringParam : public PyKeyedParam<HostParam> {
 public:
-  using PyKeyedParam<Base>::PyKeyedParam;
+  using PyKeyedParam<HostParam>::PyKeyedParam;
   OfxStatus get(std::string &v) override { return pyGet<std::string>(*this, nullptr, &v, 1); }
   OfxStatus get(OfxTime t, std::string &v) override { return pyGet<std::string>(*this, &t, &v, 1); }
   OfxStatus set(const char *v) override { const std::string s(v ? v : ""); return pySet<std::string>(*this, nullptr, &s, 1); }
@@ -855,9 +859,9 @@ private:
 };
 
 /// a multi-dimensional Python parameter: getAt() and setAt() for the overrides of its arity
-template <class Base, class T, int N> class PyN : public PyKeyedParam<Base> {
+template <class HostParam, class T, int N> class PyN : public PyKeyedParam<HostParam> {
 public:
-  using PyKeyedParam<Base>::PyKeyedParam;
+  using PyKeyedParam<HostParam>::PyKeyedParam;
 
 protected:
   OfxStatus getAt(const OfxTime *t, T *v) { return pyGet<T>(*this, t, v, N); }
@@ -865,8 +869,8 @@ protected:
 };
 
 // the overrides of each arity (macros, for the reason given at OFXH_STORED_N)
-#define OFXH_PY_N(Name, Base, T, N)                                                                   \
-  class Name : public PyN<Base, T, N> {                                                              \
+#define OFXH_PY_N(Name, HostParam, T, N)                                                              \
+  class Name : public PyN<HostParam, T, N> {                                                         \
   public:                                                                                            \
     using PyN::PyN;                                                                                  \
     OFXH_SIGNATURES_##N(T)                                                                           \
