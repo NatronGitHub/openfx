@@ -5560,6 +5560,13 @@ namespace OFX {
         return false;
       }
 
+#ifdef OFX_EXTENSIONS_NUKE
+      bool Host::supportsNukeViewParams() const
+      {
+        return false;
+      }
+#endif
+
       bool Host::preferOverlayInteractV1() const
       {
         return false;

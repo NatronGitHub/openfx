@@ -7,6 +7,7 @@
 #include "ofxParametricParam.h" // kOfxParamTypeParametric, a known type even without OFX_SUPPORTS_PARAMETRIC
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnPublicOfxExtensions.h"
+#include "nuke/fnOfxExtensions.h" // kFnOfxParamTypeViewChooser, kFnOfxParamTypeViewPair
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
 #include "ofxNatron.h"
@@ -180,11 +181,25 @@ namespace OFX {
           paramType == kOfxParamTypeRGB;
       }
 
+#ifdef OFX_EXTENSIONS_NUKE
+      /// the view params of the Nuke extension (Host::supportsNukeViewParams())
+      static
+      bool isNukeViewParam(const std::string &paramType)
+      {
+        return paramType == kFnOfxParamTypeViewChooser ||
+               paramType == kFnOfxParamTypeViewPair;
+      }
+#endif
+
       bool isIntParam(const std::string &paramType)
       {
         return paramType == kOfxParamTypeInteger ||
                paramType == kOfxParamTypeInteger2D ||
-               paramType == kOfxParamTypeInteger3D;
+               paramType == kOfxParamTypeInteger3D
+#ifdef OFX_EXTENSIONS_NUKE
+            || isNukeViewParam(paramType) // ("1D int param", "2D int param")
+#endif
+          ;
       }
 
       static const TypeMap typeMap[] = {
@@ -207,6 +222,12 @@ namespace OFX {
         { kOfxParamTypePushButton,Property::eNone,   0 },
 #ifdef OFX_SUPPORTS_PARAMETRIC
         { kOfxParamTypeParametric,Property::eDouble, 0 },
+#endif
+#ifdef OFX_EXTENSIONS_NUKE
+        // nuke/fnOfxExtensions.h: a "1D int param" and a "2D int param"; paramDefine accepts them
+        // only if the host opts in (Host::supportsNukeViewParams())
+        { kFnOfxParamTypeViewChooser, Property::eInt, 1 },
+        { kFnOfxParamTypeViewPair,    Property::eInt, 2 },
 #endif
         { 0,                      Property::eNone,   0  }
       };
@@ -2539,6 +2560,18 @@ namespace OFX {
 #         endif
           return kOfxStatErrUnknown;
         }
+
+#ifdef OFX_EXTENSIONS_NUKE
+        // the view params of the Nuke extension: a host that doesn't implement them doesn't know
+        // them (kOfxStatErrUnknown, as above), whatever the version of OFX it implements
+        if (isNukeViewParam(paramType) &&
+            !(ImageEffect::gImageEffectHost && ImageEffect::gImageEffectHost->supportsNukeViewParams())) {
+#         ifdef OFX_DEBUG_PARAMETERS
+          std::cout << ' ' << StatStr(kOfxStatErrUnknown) << std::endl;
+#         endif
+          return kOfxStatErrUnknown;
+        }
+#endif
 
         // the spec lists no status for a NULL name (the "unique name of the parameter"):
         // it is "kOfxStatErrValue", "something failed due an illegal value" (ofxCore.h)

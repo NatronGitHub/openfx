@@ -34,6 +34,13 @@
     omits them (#443);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
+  - with OFX_EXTENSIONS_NUKE, the view params (kFnOfxParamTypeViewChooser and
+    kFnOfxParamTypeViewPair): define*Param() returns NULL when the host doesn't know the type
+    (kOfxStatErrUnknown or kOfxStatErrUnsupported) and throws for other failures; their
+    descriptors and instances are Int and Int2D ones of their own types; a plug-in tells them from
+    the Int and Int2D params of its fallback with getParamType(); the hosts on which such a
+    define doesn't call paramDefine, as it would crash them (Natron before 2.6:
+    paramDefineOfUnknownTypeMayCrash());
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
     whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
   - with OFX_EXTENSIONS_NATRON, OFX::Private::decodeNativeOverlayHandle(), which decodes the host's
@@ -42,8 +49,9 @@
   The regression tests: a null action passed to the interact entry point; AutoMutexT's and
   EditBlock's destructors don't throw; define*Param() of an existing name with another type
   throws; setPixelAspectRatio() doesn't write the host's PAR again; ParamDescriptor's interact
-  size setters write the param descriptor (#436); on macOS, this binary has no thread-local
-  variables (#385).
+  size setters write the param descriptor (#436); defineBytesParam() doesn't call paramDefine on
+  Natron 2.5, which would crash (#479); on macOS, this binary has no
+  thread-local variables (#385).
 
   The null action through an image effect's entry point (OfxPlugin::mainEntry) is tested on a
   plug-in bundle, in Support/Plugins/tests/regression/test_entry_point.py.
@@ -55,6 +63,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -66,9 +75,13 @@
 #include "../SupportLibraryTest.h"
 #include "ofxsInteract.h"
 #include "ofxsMultiThread.h"
+#ifdef OFX_EXTENSIONS_NUKE
+#include "nuke/fnOfxExtensions.h"
+#endif
 
 namespace OFX {
   extern bool gHostDescriptionHasInit; // ofxsImageEffect.cpp
+  extern ImageEffectHostDescription gHostDescription;
 }
 
 using namespace SupportLibraryTest;
@@ -1023,6 +1036,267 @@ namespace {
   }
 #endif
 
+#ifdef OFX_EXTENSIONS_NUKE
+  // the view params (Nuke extension, nuke/fnOfxExtensions.h): a host whose paramDefine answers
+  // gViewDefineStatus and records the type, and whose params have the type gViewType and the
+  // values gViewValues
+  OfxStatus gViewDefineStatus = kOfxStatOK;
+  std::string gViewDefinedType;
+  std::string gViewType;
+  int gViewValues[2] = { 0, 0 };
+  int gViewDummy = 0;
+  OfxPropertySetHandle viewProps() { return reinterpret_cast<OfxPropertySetHandle>(&gViewDummy); }
+
+  OfxStatus viewParamDefine(OfxParamSetHandle, const char* type, const char*, OfxPropertySetHandle* props)
+  {
+    gViewDefinedType = type;
+    *props = gViewDefineStatus == kOfxStatOK ? viewProps() : NULL;
+    return gViewDefineStatus;
+  }
+  OfxStatus viewParamGetHandle(OfxParamSetHandle, const char*, OfxParamHandle* h, OfxPropertySetHandle* props)
+  {
+    *h = reinterpret_cast<OfxParamHandle>(&gViewDummy);
+    if (props) {
+      *props = viewProps();
+    }
+    return kOfxStatOK;
+  }
+  OfxStatus viewParamGetPropertySet(OfxParamHandle, OfxPropertySetHandle* props)
+  {
+    *props = viewProps();
+    return kOfxStatOK;
+  }
+  // (one or two int*: the number of ints of gViewType)
+  OfxStatus viewParamGetValues(va_list ap)
+  {
+    const int n = gViewType == kFnOfxParamTypeViewPair || gViewType == kOfxParamTypeInteger2D ? 2 : 1;
+    for (int i = 0; i < n; ++i) {
+      *va_arg(ap, int*) = gViewValues[i];
+    }
+    return kOfxStatOK;
+  }
+  OfxStatus viewParamGetValue(OfxParamHandle h, ...)
+  {
+    va_list ap;
+    va_start(ap, h);
+    const OfxStatus st = viewParamGetValues(ap);
+    va_end(ap);
+    return st;
+  }
+  OfxStatus viewParamGetValueAtTime(OfxParamHandle, OfxTime t, ...)
+  {
+    va_list ap;
+    va_start(ap, t);
+    const OfxStatus st = viewParamGetValues(ap);
+    va_end(ap);
+    return st;
+  }
+  OfxStatus viewPropSetInt(OfxPropertySetHandle, const char*, int, int) { return kOfxStatOK; }
+  OfxStatus viewPropGetInt(OfxPropertySetHandle, const char*, int, int* v) { *v = 0; return kOfxStatOK; }
+  OfxStatus viewPropGetDouble(OfxPropertySetHandle, const char*, int, double* v) { *v = 0.; return kOfxStatOK; }
+  OfxStatus viewPropGetPointer(OfxPropertySetHandle, const char*, int, void** v) { *v = NULL; return kOfxStatOK; }
+  OfxStatus viewPropGetString(OfxPropertySetHandle, const char* name, int, const char** v)
+  {
+    *v = std::strcmp(name, kOfxParamPropType) == 0 ? gViewType.c_str() : "";
+    return kOfxStatOK;
+  }
+  OfxStatus viewPropGetDimension(OfxPropertySetHandle, const char*, int* n) { *n = 1; return kOfxStatOK; }
+
+  // the constructors are protected; getParamType() too
+  struct TestViewParamSetDescriptor : public OFX::ParamSetDescriptor {};
+  struct TestViewParamSet : public OFX::ParamSet {
+    using OFX::ParamSet::getParamType;
+  };
+
+  // the view params of the Nuke extension: a host that doesn't know them (paramDefine returns
+  // kOfxStatErrUnknown, "if the type is unknown", or kOfxStatErrUnsupported) gives NULL and the
+  // plug-in falls back to Int and Int2D params; other failures throw; on a host that has them, Int
+  // and Int2D descriptors and instances of their own types, which the fallback code tells from the
+  // Int and Int2D params with getParamType()
+  void testViewParams()
+  {
+    OfxParameterSuiteV1 paramSuite = OfxParameterSuiteV1();
+    paramSuite.paramDefine = viewParamDefine;
+    paramSuite.paramGetHandle = viewParamGetHandle;
+    paramSuite.paramGetPropertySet = viewParamGetPropertySet;
+    paramSuite.paramGetValue = viewParamGetValue;
+    paramSuite.paramGetValueAtTime = viewParamGetValueAtTime;
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetInt = viewPropSetInt;
+    propSuite.propGetInt = viewPropGetInt;
+    propSuite.propGetDouble = viewPropGetDouble;
+    propSuite.propGetPointer = viewPropGetPointer;
+    propSuite.propGetString = viewPropGetString;
+    propSuite.propGetDimension = viewPropGetDimension;
+    OfxParameterSuiteV1* savedParams = OFX::Private::gParamSuite;
+    OfxPropertySuiteV1* savedProps = OFX::Private::gPropSuite;
+    OFX::Private::gParamSuite = &paramSuite;
+    OFX::Private::gPropSuite = &propSuite;
+
+    // a host that doesn't know the types: NULL, no exception, and the fallback can be defined
+    for (OfxStatus st : {kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
+      TestViewParamSetDescriptor desc;
+      gViewDefineStatus = st;
+      bool caught = false;
+      OFX::ViewChooserParamDescriptor* chooser = NULL;
+      OFX::ViewPairParamDescriptor* pair = NULL;
+      try {
+        chooser = desc.defineViewChooserParam("view");
+        CHECK(gViewDefinedType == kFnOfxParamTypeViewChooser);
+        pair = desc.defineViewPairParam("views");
+        CHECK(gViewDefinedType == kFnOfxParamTypeViewPair);
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(!caught && chooser == NULL && pair == NULL);
+      CHECK(desc.getParamDescriptor("view") == NULL && desc.getParamDescriptor("views") == NULL);
+      gViewDefineStatus = kOfxStatOK;
+      OFX::IntParamDescriptor* fallback = desc.defineIntParam("view");
+      CHECK(fallback != NULL && fallback->getType() == OFX::eIntParam && gViewDefinedType == kOfxParamTypeInteger);
+    }
+
+    // other failures throw, as for the other types
+    {
+      TestViewParamSetDescriptor desc;
+      gViewDefineStatus = kOfxStatErrBadHandle;
+      bool caught = false;
+      try {
+        desc.defineViewChooserParam("view");
+      } catch (const OFX::Exception::Suite& e) {
+        caught = e.status() == kOfxStatErrBadHandle;
+      }
+      CHECK(caught);
+    }
+
+    // a host that has them: Int and Int2D descriptors of their own types, fetched again by name
+    {
+      TestViewParamSetDescriptor desc;
+      gViewDefineStatus = kOfxStatOK;
+      OFX::ViewChooserParamDescriptor* chooser = desc.defineViewChooserParam("view");
+      OFX::IntParamDescriptor* asInt = chooser;
+      CHECK(chooser != NULL && asInt->getType() == OFX::eViewChooserParam);
+      OFX::ViewPairParamDescriptor* pair = desc.defineViewPairParam("views");
+      OFX::Int2DParamDescriptor* asInt2D = pair;
+      CHECK(pair != NULL && asInt2D->getType() == OFX::eViewPairParam);
+      CHECK(desc.fetchViewChooserParam("view") == chooser && desc.fetchViewPairParam("views") == pair);
+      bool caught = false;
+      try {
+        desc.fetchIntParam("view"); // another type
+      } catch (const OFX::Exception::TypeRequest&) {
+        caught = true;
+      }
+      CHECK(caught);
+      CHECK(std::strcmp(OFX::mapParamTypeEnumToString(OFX::eViewChooserParam), kFnOfxParamTypeViewChooser) == 0 &&
+            std::strcmp(OFX::mapParamTypeEnumToString(OFX::eViewPairParam), kFnOfxParamTypeViewPair) == 0);
+    }
+
+    // the instances: the view params where the host has them, else the Int and Int2D params of the
+    // fallback, told apart by getParamType() as ViewChooserParam's documentation says
+    {
+      TestViewParamSet set;
+      gViewType = kFnOfxParamTypeViewChooser;
+      gViewValues[0] = 2;
+      CHECK(set.getParamType("view") == OFX::eViewChooserParam);
+      OFX::IntParam* view = set.fetchViewChooserParam("view");
+      CHECK(view != NULL && view->getType() == OFX::eViewChooserParam);
+      CHECK(view->getValue() == 2 && view->getValueAtTime(1.) == 2);
+      CHECK(set.getParam("view") == view);
+      gViewType = kFnOfxParamTypeViewPair;
+      gViewValues[0] = 1;
+      gViewValues[1] = 3;
+      CHECK(set.getParamType("views") == OFX::eViewPairParam);
+      OFX::Int2DParam* views = set.fetchViewPairParam("views");
+      CHECK(views != NULL && views->getType() == OFX::eViewPairParam);
+      const OfxPointI v = views->getValue();
+      CHECK(v.x == 1 && v.y == 3);
+    }
+    {
+      TestViewParamSet set;
+      gViewType = kOfxParamTypeInteger; // the fallback
+      CHECK(set.getParamType("view") == OFX::eIntParam);
+      bool caught = false;
+      try {
+        set.fetchViewChooserParam("view");
+      } catch (const OFX::Exception::TypeRequest&) {
+        caught = true;
+      }
+      CHECK(caught);
+      gViewType = kOfxParamTypeInteger2D;
+      CHECK(set.getParamType("views") == OFX::eInt2DParam);
+      caught = false;
+      try {
+        set.fetchViewPairParam("views");
+      } catch (const OFX::Exception::TypeRequest&) {
+        caught = true;
+      }
+      CHECK(caught);
+    }
+
+    // Natron 2.5, which would crash in paramDefine (paramDefineOfUnknownTypeMayCrash()): NULL,
+    // without calling it
+    {
+      const bool savedInit = OFX::gHostDescriptionHasInit;
+      const OFX::ImageEffectHostDescription savedHost = OFX::gHostDescription;
+      OFX::gHostDescriptionHasInit = true;
+      OFX::gHostDescription.hostName = "fr.inria.Natron";
+      OFX::gHostDescription.versionMajor = 2;
+      OFX::gHostDescription.versionMinor = 5;
+      TestViewParamSetDescriptor desc;
+      gViewDefineStatus = kOfxStatOK;
+      gViewDefinedType.clear();
+      CHECK(desc.defineViewChooserParam("view") == NULL);
+      CHECK(gViewDefinedType.empty());
+      CHECK(desc.defineViewPairParam("views") == NULL);
+      CHECK(gViewDefinedType.empty());
+      // (defineBytesParam(): testDefineBytesParamOnNatron25(), regression/SupportLibraryRegressions.cpp)
+      OFX::gHostDescription.versionMinor = 6; // Natron 2.6: paramDefine is called
+      CHECK(desc.defineViewChooserParam("view") != NULL && gViewDefinedType == kFnOfxParamTypeViewChooser);
+      OFX::gHostDescription = savedHost;
+      OFX::gHostDescriptionHasInit = savedInit;
+    }
+
+    gViewDefineStatus = kOfxStatOK;
+    OFX::Private::gParamSuite = savedParams;
+    OFX::Private::gPropSuite = savedProps;
+  }
+#endif
+
+  // the hosts on which defineBytesParam() and the view param define functions don't call
+  // paramDefine: Natron before 2.6, which crashes on a type it doesn't know (its
+  // OfxImageEffectDescriptor::paramDefine uses HostSupport's NULL descriptor), by name or, with the
+  // Natron extension, by kNatronOfxHostIsNatron (Natron may give plug-ins another host name)
+  void testParamDefineOfUnknownTypeMayCrash()
+  {
+    using OFX::Private::paramDefineOfUnknownTypeMayCrash;
+    CHECK(!paramDefineOfUnknownTypeMayCrash(NULL));
+    struct Case { const char* name; int major, minor; bool isNatron, mayCrash; };
+    const Case cases[] = {
+      { "fr.inria.Natron", 2, 5, false, true },
+      { "fr.inria.Natron", 2, 4, false, true },
+      { "fr.inria.Natron", 1, 9, false, true },
+      { "fr.inria.Natron", 2, 6, false, false },
+      { "fr.inria.Natron", 3, 0, false, false },
+      { "uk.co.thefoundry.nuke", 2, 5, false, false },
+      { "DaVinciResolve", 1, 0, false, false },
+#ifdef OFX_EXTENSIONS_NATRON
+      { "uk.co.thefoundry.nuke", 2, 5, true, true }, // Natron 2.5 with another host name
+      { "uk.co.thefoundry.nuke", 2, 6, true, false },
+#endif
+    };
+    for (const Case& c : cases) {
+      OFX::ImageEffectHostDescription host;
+      host.hostName = c.name;
+      host.versionMajor = c.major;
+      host.versionMinor = c.minor;
+#ifdef OFX_EXTENSIONS_NATRON
+      host.isNatron = c.isNatron;
+#endif
+      report(paramDefineOfUnknownTypeMayCrash(&host) == c.mayCrash, __FILE__, __LINE__,
+             std::string(c.name) + " " + std::to_string(c.major) + "." + std::to_string(c.minor) +
+             (c.isNatron ? " (kNatronOfxHostIsNatron)" : "") + (c.mayCrash ? ": may crash" : ": doesn't crash"));
+    }
+  }
+
 } // namespace
 
 int main()
@@ -1037,6 +1311,12 @@ int main()
   testThreadSuiteWithoutFunctions();
   testMutexWithoutMutexFunctions();
   testThreadScope();
+  testParamDefineOfUnknownTypeMayCrash();
+#ifdef OFX_EXTENSIONS_NUKE
+  testViewParams();
+#else
+  std::printf("support-library-test: OFX_EXTENSIONS_NUKE is off, the view params not tested\n");
+#endif
 #ifdef OFX_EXTENSIONS_NATRON
   testClipSetLabels();
   testDecodeNativeOverlayHandle();

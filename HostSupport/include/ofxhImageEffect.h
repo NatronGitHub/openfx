@@ -121,6 +121,18 @@ namespace OFX {
         /// implement it will fail the set"). Asked when each RGB or RGBA param is described.
         virtual bool supportsParamColourManagement() const;
 
+#ifdef OFX_EXTENSIONS_NUKE
+        /// Override this and return true if the host implements the view params of the Nuke
+        /// extension (nuke/fnOfxExtensions.h): kFnOfxParamTypeViewChooser, a "1D int param" whose
+        /// value is a view, and kFnOfxParamTypeViewPair, a "2D int param" whose values are two views.
+        /// Then paramDefine accepts them, with the properties of an Integer and an Integer2D param,
+        /// and the host's newParam() must make a Param::IntegerInstance for a view chooser and a
+        /// Param::Integer2DInstance for a view pair. Default: false: paramDefine returns
+        /// kOfxStatErrUnknown for them ("if the type is unknown", ofxParam.h), as for any other type
+        /// the host doesn't have, and plug-ins fall back to other params. Asked at each paramDefine.
+        virtual bool supportsNukeViewParams() const;
+#endif
+
         /// Override this and return true if the host draws overlays with OpenGL (it makes an
         /// OpenGL context current around kOfxInteractActionDraw) and prefers that to the
         /// DrawSuite. Then, when a plug-in sets both kOfxImageEffectPluginPropOverlayInteractV1

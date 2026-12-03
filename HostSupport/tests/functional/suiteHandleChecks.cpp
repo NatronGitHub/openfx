@@ -14,6 +14,7 @@
 /// Run by ctest (cpp-suiteHandleChecks, cmake/OpenFXTests.cmake) and by the Makefile build
 /// (.github/scripts/make-build-test.sh); exits with 1 if a check fails.
 
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <list>
@@ -1362,6 +1363,127 @@ namespace {
     }
   }
 
+#ifdef OFX_EXTENSIONS_NUKE
+  /// a host that implements the view params of the Nuke extension
+  class NukeViewParamsHost : public TestHost {
+  public:
+    virtual bool supportsNukeViewParams() const { return true; }
+  };
+
+  /// integer instances that store their value (the host's newParam() for a view chooser and a
+  /// view pair)
+  class TestStoredInteger : public Param::IntegerInstance {
+    int _v = 0;
+  public:
+    TestStoredInteger(Param::Descriptor &d, Param::SetInstance *s) : Param::IntegerInstance(d, s) {}
+    virtual OfxStatus get(int &v) { v = _v; return kOfxStatOK; }
+    virtual OfxStatus get(OfxTime, int &v) { return get(v); }
+    virtual OfxStatus set(int v) { _v = v; return kOfxStatOK; }
+    virtual OfxStatus set(OfxTime, int v) { return set(v); }
+  };
+  class TestStoredInteger2D : public Param::Integer2DInstance {
+    int _x = 0, _y = 0;
+  public:
+    TestStoredInteger2D(Param::Descriptor &d, Param::SetInstance *s) : Param::Integer2DInstance(d, s) {}
+    virtual OfxStatus get(int &x, int &y) { x = _x; y = _y; return kOfxStatOK; }
+    virtual OfxStatus get(OfxTime, int &x, int &y) { return get(x, y); }
+    virtual OfxStatus set(int x, int y) { _x = x; _y = y; return kOfxStatOK; }
+    virtual OfxStatus set(OfxTime, int x, int y) { return set(x, y); }
+  };
+
+  /// the view params of the Nuke extension (nuke/fnOfxExtensions.h): kFnOfxParamTypeViewChooser, a
+  /// "1D int param", and kFnOfxParamTypeViewPair, a "2D int param". A host that doesn't implement
+  /// them (the HostSupport default, hostDemo and so TestHost) doesn't know them: "kOfxStatErrUnknown
+  /// - if the type is unknown" (ofxParam.h, paramDefine). A host that opts in
+  /// (Host::supportsNukeViewParams()) defines them with the properties of an Integer and an
+  /// Integer2D param, and its integer instances get and set their values; an unknown type stays
+  /// unknown
+  void checkNukeViewParams(TestHost &host, const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
+                           TestSetDescriptor &setDesc, TestSetInstance &setInst)
+  {
+    OfxParamSetHandle descSet = setDesc.getParamSetHandle();
+    const char *const types[] = { kFnOfxParamTypeViewChooser, kFnOfxParamTypeViewPair };
+    const char *const names[] = { "viewChooser", "viewPair" };
+    check("TestHost::supportsNukeViewParams() is false (hostDemo's)", !host.supportsNukeViewParams());
+    for (int t = 0; t < 2; ++t) {
+      OfxPropertySetHandle cp = (OfxPropertySetHandle)&setDesc;
+      check(std::string("host without view params: paramDefine(") + types[t] + ") = kOfxStatErrUnknown, NULL",
+            ps->paramDefine(descSet, types[t], names[t], &cp) == kOfxStatErrUnknown && cp == NULL);
+    }
+    check("host without view params: no descriptor", setDesc.getParams().count(names[0]) == 0 && setDesc.getParams().count(names[1]) == 0);
+
+    NukeViewParamsHost viewHost;
+    ImageEffect::gImageEffectHost = &viewHost;
+    for (int t = 0; t < 2; ++t) {
+      const int dim = t + 1;
+      const std::string what = std::string("host with view params: paramDefine(") + types[t] + ")";
+      OfxPropertySetHandle cp = NULL;
+      check(what + " = kOfxStatOK", ps->paramDefine(descSet, types[t], names[t], &cp) == kOfxStatOK && cp != NULL);
+      if (!cp) {
+        continue;
+      }
+      const char *type = NULL;
+      check(what + ": kOfxParamPropType", propSuite->propGetString(cp, kOfxParamPropType, 0, &type) == kOfxStatOK && type &&
+            std::string(type) == types[t]);
+      // the properties of an integer param of that dimension, with the spec's defaults
+      const struct { const char *name; int value; } ints[] = {
+        { kOfxParamPropDefault, 0 }, { kOfxParamPropMin, INT_MIN }, { kOfxParamPropMax, INT_MAX },
+        { kOfxParamPropDisplayMin, INT_MIN }, { kOfxParamPropDisplayMax, INT_MAX } };
+      for (const auto &p : ints) {
+        int n = -1;
+        bool ok = propSuite->propGetDimension(cp, p.name, &n) == kOfxStatOK && n == dim;
+        for (int i = 0; ok && i < dim; ++i) {
+          int v = -1;
+          ok = propSuite->propGetInt(cp, p.name, i, &v) == kOfxStatOK && v == p.value;
+        }
+        check(what + ": " + p.name + " of dimension " + std::to_string(dim) + ", default " + std::to_string(p.value), ok);
+      }
+      int animates = -1;
+      check(what + ": kOfxParamPropAnimates = 1 (an integer param's default)",
+            propSuite->propGetInt(cp, kOfxParamPropAnimates, 0, &animates) == kOfxStatOK && animates == 1);
+      int n = -1;
+      if (dim == 2) {
+        check(what + ": kOfxParamPropDimensionLabel of dimension 2",
+              propSuite->propGetDimension(cp, kOfxParamPropDimensionLabel, &n) == kOfxStatOK && n == 2);
+      } else {
+        check(what + ": kOfxParamInterpType (1D integer params)",
+              propSuite->propGetDimension(cp, kOfxParamInterpType, &n) == kOfxStatOK && n == 1);
+      }
+      for (int i = 0; i < dim; ++i) {
+        check(what + ": propSetInt(kOfxParamPropDefault) = kOfxStatOK", propSuite->propSetInt(cp, kOfxParamPropDefault, i, i + 1) == kOfxStatOK);
+      }
+    }
+    {
+      OfxPropertySetHandle cp = (OfxPropertySetHandle)&setDesc;
+      check("host with view params: paramDefine(unknown type) = kOfxStatErrUnknown, NULL",
+            ps->paramDefine(descSet, "OfxParamTypeNoSuchType", "noSuchType", &cp) == kOfxStatErrUnknown && cp == NULL);
+    }
+    ImageEffect::gImageEffectHost = &host;
+
+    // the instances (made with the host's integer instances): the descriptor's default, and the
+    // values set and got through the param suite
+    Param::Descriptor *chooserDesc = setDesc.getParams().count(names[0]) ? setDesc.getParams().find(names[0])->second : NULL;
+    Param::Descriptor *pairDesc = setDesc.getParams().count(names[1]) ? setDesc.getParams().find(names[1])->second : NULL;
+    if (chooserDesc) {
+      TestStoredInteger chooser(*chooserDesc, &setInst);
+      const OfxParamHandle h = chooser.getHandle();
+      int def = -1, v = -1, vt = -1;
+      check("view chooser instance: kOfxParamPropDefault, from the descriptor",
+            propSuite->propGetInt(chooser.getPropHandle(), kOfxParamPropDefault, 0, &def) == kOfxStatOK && def == 1);
+      check("view chooser instance: paramSetValue(2), paramGetValue and paramGetValueAtTime give 2",
+            ps->paramSetValue(h, 2) == kOfxStatOK && ps->paramGetValue(h, &v) == kOfxStatOK && v == 2 &&
+            ps->paramGetValueAtTime(h, 1., &vt) == kOfxStatOK && vt == 2);
+    }
+    if (pairDesc) {
+      TestStoredInteger2D pair(*pairDesc, &setInst);
+      const OfxParamHandle h = pair.getHandle();
+      int x = -1, y = -1;
+      check("view pair instance: paramSetValue(1, 3), paramGetValue gives (1, 3)",
+            ps->paramSetValue(h, 1, 3) == kOfxStatOK && ps->paramGetValue(h, &x, &y) == kOfxStatOK && x == 1 && y == 3);
+    }
+  }
+#endif
+
   /// the memory suite (ofxMemory.h; #204): "Allocated memory will be aligned for any use", and a
   /// large block keeps malloc()'s alignment; 0 bytes; too large is kOfxStatErrMemory with a NULL
   /// output; NULL outputs and pointers are kOfxStatErrBadHandle. (memoryFree of a pointer that
@@ -1562,6 +1684,9 @@ int main()
   if (propSuite) {
     checkParamInstanceReadOnly(ps, propSuite, setDesc, setInst, instParam, descParam);
     checkParamColourManagement(host, ps, propSuite, setDesc, setInst, intDesc->getPropHandle());
+#ifdef OFX_EXTENSIONS_NUKE
+    checkNukeViewParams(host, ps, propSuite, setDesc, setInst);
+#endif
     checkLinkedProperties(propSuite, setDesc, setInst);
     Regression::propGetDimension(propSuite, intDesc->getPropHandle());
   }

@@ -77,6 +77,10 @@ namespace OFX {
     class PushButtonParamDescriptor;
     class CustomParamDescriptor;
     class BytesParamDescriptor;
+#ifdef OFX_EXTENSIONS_NUKE
+    class ViewChooserParamDescriptor;
+    class ViewPairParamDescriptor;
+#endif
     class ParamSetDescriptor;
 
     /* forward class declarations of the instances */
@@ -99,6 +103,10 @@ namespace OFX {
     class GroupParam;
     class PageParam;
     class PushButtonParam;
+#ifdef OFX_EXTENSIONS_NUKE
+    class ViewChooserParam;
+    class ViewPairParam;
+#endif
     class ParamSet;
 
 
@@ -136,6 +144,10 @@ namespace OFX {
                         ePushButtonParam,
                         eParametricParam,
                         eBytesParam, // OFX 1.5 kOfxParamTypeBytes (appended: existing values are unchanged)
+#ifdef OFX_EXTENSIONS_NUKE
+                        eViewChooserParam, // kFnOfxParamTypeViewChooser (nuke/fnOfxExtensions.h), appended
+                        eViewPairParam,    // kFnOfxParamTypeViewPair (nuke/fnOfxExtensions.h), appended
+#endif
                         };
 
     /** @brief Enumerates the different types of cache invalidation */
@@ -448,6 +460,9 @@ namespace OFX {
         /** @brief hidden constructor */
         IntParamDescriptor(const std::string &name, OfxPropertySetHandle props);
 
+        /** @brief hidden constructor, for the param types that are 1D int params */
+        IntParamDescriptor(const std::string &name, ParamTypeEnum type, OfxPropertySetHandle props);
+
         friend class ParamSetDescriptor;
 
     public :
@@ -475,6 +490,9 @@ namespace OFX {
         /** @brief hidden constructor */
         Int2DParamDescriptor(const std::string &name, OfxPropertySetHandle props);
 
+        /** @brief hidden constructor, for the param types that are 2D int params */
+        Int2DParamDescriptor(const std::string &name, ParamTypeEnum type, OfxPropertySetHandle props);
+
         friend class ParamSetDescriptor;
 
     public :
@@ -493,6 +511,59 @@ namespace OFX {
         void setDisplayRange(int minX, int minY,
                             int maxX, int maxY);
     };
+
+#ifdef OFX_EXTENSIONS_NUKE
+    ////////////////////////////////////////////////////////////////////////////////
+    /** @brief Wraps up a view chooser param (Nuke extension, kFnOfxParamTypeViewChooser in
+     nuke/fnOfxExtensions.h: "a param as view chooser, which returns an int indicating the view
+     chosen", a "1D int param"). The host draws it as a menu of the project's views.
+
+     Hosts may not support it: use ParamSetDescriptor::defineViewChooserParam(), which returns
+     NULL on such hosts instead of throwing, and fall back to an Int param of the same name. It is
+     an IntParamDescriptor, so the rest of the description can be shared. (A plug-in that falls
+     back to a Choice param instead keeps a separate ChoiceParam pointer, whose
+     ChoiceParam::getValue(int&) gives the view; only the labels and hints are shared then.)
+     @code
+     IntParamDescriptor *param = desc.defineViewChooserParam(kParamView);
+     if (!param) {
+       param = desc.defineIntParam(kParamView); // the host has no view chooser
+     }
+     param->setLabel(kParamViewLabel);
+     param->setDefault(0);
+     param->setAnimates(false); // a view is not animated
+     @endcode
+     */
+    class ViewChooserParamDescriptor : public IntParamDescriptor {
+    protected :
+        mDeclareProtectedAssignAndCCBase(ViewChooserParamDescriptor,IntParamDescriptor);
+
+        /** @brief hidden constructor */
+        ViewChooserParamDescriptor(const std::string &name, OfxPropertySetHandle props);
+
+        friend class ParamSetDescriptor;
+    };
+
+    ////////////////////////////////////////////////////////////////////////////////
+    /** @brief Wraps up a view pair param (Nuke extension, kFnOfxParamTypeViewPair in
+     nuke/fnOfxExtensions.h: a param "which returns an int indicating a pair of views", a "2D int
+     param"). The host draws it as two menus of the project's views.
+
+     Hosts may not support it: use ParamSetDescriptor::defineViewPairParam(), which returns NULL
+     on such hosts instead of throwing, and fall back to an Int2D param of the same name. It is an
+     Int2DParamDescriptor, as ViewChooserParamDescriptor is an IntParamDescriptor. (A plug-in that
+     falls back to two Choice params instead keeps separate ChoiceParam pointers, whose
+     ChoiceParam::getValue(int&) give the views; only the labels and hints are shared then.)
+     */
+    class ViewPairParamDescriptor : public Int2DParamDescriptor {
+    protected :
+        mDeclareProtectedAssignAndCCBase(ViewPairParamDescriptor,Int2DParamDescriptor);
+
+        /** @brief hidden constructor */
+        ViewPairParamDescriptor(const std::string &name, OfxPropertySetHandle props);
+
+        friend class ParamSetDescriptor;
+    };
+#endif
   
     ////////////////////////////////////////////////////////////////////////////////
     /** @brief Wraps up an 3d integer param */
@@ -1093,6 +1164,17 @@ namespace OFX {
             return true;
         }
 
+    private :
+        /** @brief Define a param descriptor of a type that the host may not have: NULL, without
+            throwing, if paramDefine returns kOfxStatErrUnknown ("if the type is unknown") or
+            kOfxStatErrUnsupported ("if the type is known but unsupported"), ofxParam.h, or
+            without calling it on a host that may crash instead (Natron before 2.6:
+            OFX::Private::paramDefineOfUnknownTypeMayCrash()); other failures throw, as in
+            defineParamDescriptor() (ofxsParams.cpp) */
+        template <class T> T *
+        defineParamDescriptorIfSupported(const std::string &name, ParamTypeEnum paramType);
+
+    protected :
         /** @brief Fetch a param of the given name and type */
         template <class T> void
         fetchParamDescriptor(const std::string &name, ParamTypeEnum paramType, T * &paramPtr) const
@@ -1197,8 +1279,23 @@ namespace OFX {
 
         /** @brief Define a Bytes param (OFX 1.5).
          Returns NULL, without throwing, if the host doesn't support Bytes params
-         (paramDefine returns kOfxStatErrUnsupported or kOfxStatErrUnknown). */
+         (paramDefine returns kOfxStatErrUnsupported or kOfxStatErrUnknown), and on Natron before
+         2.6 without calling paramDefine (Natron 2.5 crashes on a type it doesn't know). */
         BytesParamDescriptor *defineBytesParam(const std::string &name);
+
+#ifdef OFX_EXTENSIONS_NUKE
+        /** @brief Define a view chooser param (Nuke extension, kFnOfxParamTypeViewChooser).
+         Returns NULL, without throwing, if the host doesn't know the type (paramDefine returns
+         kOfxStatErrUnknown, as OFX 1.4 and 1.5 hosts do for a type they don't have, or
+         kOfxStatErrUnsupported), and on Natron before 2.6 without calling paramDefine (Natron
+         2.5 crashes on a type it doesn't know): then define an Int param instead (see
+         ViewChooserParamDescriptor). */
+        ViewChooserParamDescriptor *defineViewChooserParam(const std::string &name);
+
+        /** @brief Define a view pair param (Nuke extension, kFnOfxParamTypeViewPair).
+         Returns NULL, without throwing, if the host doesn't know the type, as defineViewChooserParam(). */
+        ViewPairParamDescriptor *defineViewPairParam(const std::string &name);
+#endif
 
         
         /** @brief Fetch an integer param */
@@ -1248,6 +1345,14 @@ namespace OFX {
 
         /** @brief Fetch a Bytes param (OFX 1.5) */
         BytesParamDescriptor *fetchBytesParam(const std::string &name) const;
+
+#ifdef OFX_EXTENSIONS_NUKE
+        /** @brief Fetch a view chooser param (Nuke extension) */
+        ViewChooserParamDescriptor *fetchViewChooserParam(const std::string &name) const;
+
+        /** @brief Fetch a view pair param (Nuke extension) */
+        ViewPairParamDescriptor *fetchViewPairParam(const std::string &name) const;
+#endif
 
         /** @brief Fetch a parametric param */
         ParametricParamDescriptor *fetchParametricParam(const std::string &name) const;
@@ -1445,6 +1550,9 @@ namespace OFX {
         /** @brief hidden constructor */
         IntParam(const ParamSet *paramSet, const std::string &name, OfxParamHandle handle);
 
+        /** @brief hidden constructor, for the param types that are 1D int params */
+        IntParam(const ParamSet *paramSet, const std::string &name, ParamTypeEnum type, OfxParamHandle handle);
+
         friend class ParamSet;
     public :
         /** @brief set the default value */
@@ -1499,6 +1607,9 @@ namespace OFX {
     protected :
         /** @brief hidden constructor */
         Int2DParam(const ParamSet *paramSet, const std::string &name, OfxParamHandle handle);
+
+        /** @brief hidden constructor, for the param types that are 2D int params */
+        Int2DParam(const ParamSet *paramSet, const std::string &name, ParamTypeEnum type, OfxParamHandle handle);
 
         friend class ParamSet;
     public :
@@ -1557,6 +1668,43 @@ namespace OFX {
         /** @brief delete all keys and set to default value */
         void resetToDefault();
     };
+
+#ifdef OFX_EXTENSIONS_NUKE
+    ////////////////////////////////////////////////////////////////////////////////
+    /** @brief Wraps up a view chooser param (Nuke extension, kFnOfxParamTypeViewChooser): an
+     IntParam whose value is the chosen view.
+
+     On a host without view chooser params the plug-in defined an Int param of the same name
+     instead (ParamSetDescriptor::defineViewChooserParam()); fetch the one that exists:
+     @code
+     IntParam *view = (getParamType(kParamView) == eViewChooserParam) ?
+                      fetchViewChooserParam(kParamView) : fetchIntParam(kParamView);
+     @endcode
+     */
+    class ViewChooserParam : public IntParam {
+    protected :
+        mDeclareProtectedAssignAndCCBase(ViewChooserParam,IntParam);
+
+        /** @brief hidden constructor */
+        ViewChooserParam(const ParamSet *paramSet, const std::string &name, OfxParamHandle handle);
+
+        friend class ParamSet;
+    };
+
+    ////////////////////////////////////////////////////////////////////////////////
+    /** @brief Wraps up a view pair param (Nuke extension, kFnOfxParamTypeViewPair): an
+     Int2DParam whose two values are the chosen views. Fetch it as ViewChooserParam, with
+     eViewPairParam and fetchInt2DParam() for the fallback. */
+    class ViewPairParam : public Int2DParam {
+    protected :
+        mDeclareProtectedAssignAndCCBase(ViewPairParam,Int2DParam);
+
+        /** @brief hidden constructor */
+        ViewPairParam(const ParamSet *paramSet, const std::string &name, OfxParamHandle handle);
+
+        friend class ParamSet;
+    };
+#endif
 
     ////////////////////////////////////////////////////////////////////////////////
     /** @brief Wraps up an integer param */
@@ -2381,6 +2529,8 @@ namespace OFX {
     class ParamSet { 
     protected :
         mDeclareProtectedAssignAndCC(ParamSet);
+        /** @brief the type of the param of that name (e.g. to tell a param that a host may not
+         support, such as a view chooser, from its fallback); throws if there is none */
         ParamTypeEnum getParamType(const std::string& name) const;
     private :
         /** @brief Properties that belong to this param set */
@@ -2495,6 +2645,15 @@ namespace OFX {
 
         /** @brief Fetch a Bytes param (OFX 1.5) */
         BytesParam *fetchBytesParam(const std::string &name) const;
+
+#ifdef OFX_EXTENSIONS_NUKE
+        /** @brief Fetch a view chooser param (Nuke extension); throws OFX::Exception::TypeRequest
+         if the param has another type (e.g. the Int param of the fallback: see ViewChooserParam) */
+        ViewChooserParam *fetchViewChooserParam(const std::string &name) const;
+
+        /** @brief Fetch a view pair param (Nuke extension), as fetchViewChooserParam() */
+        ViewPairParam *fetchViewPairParam(const std::string &name) const;
+#endif
 
         /** @brief Fetch a parametric param */
         ParametricParam* fetchParametricParam(const std::string &name) const;
