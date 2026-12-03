@@ -12,10 +12,11 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -30,7 +31,8 @@ __all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "HOST_COMPONENTS", 
            "WINDOW_EXPECTED", "not_found", "valid_scale", "valid_window", "frame_named_twice", "Spec", "SpecError",
            "parse_double", "parse_int", "parse_bool", "parse_n", "parse_host_components", "parse_spec", "array_spec",
            "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
-           "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS"]
+           "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS", "MAX_VIEWS",
+           "MAX_VIEW_SIZE", "VIEWS_EXPECTED", "View", "parse_views"]
 
 CLIP_LENGTH = 1.0  # (hostDemo's OFXHOSTDEMOCLIPLENGTH: the default input is black at t=0, white at t=1)
 _MAX_FLOAT32 = 3.4028234663852886e38
@@ -99,6 +101,49 @@ INPUT_FORMS = ("Clip=default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none|f
                "[#premult|#unpremult|#opaque]")
 WINDOW_EXPECTED = ("expected x1,y1,x2,y2 with x1<x2 and y1<y2, at most 1000000 pixels wide or high and 2^28 "
                    "pixels in all")
+
+
+# --views: the most views (each has its own colour in the default pattern: _VIEW_COLOURS), and the largest W and H
+MAX_VIEWS = 7
+MAX_VIEW_SIZE = 1000000
+VIEWS_EXPECTED = (f"expected name[:WxH],...: 1 to {MAX_VIEWS} distinct names of letters, digits and _, starting with "
+                  f"a letter, W and H in [1,{MAX_VIEW_SIZE}]")
+_VIEW_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+# the default pattern's colour in each view with --views (hostDemo's kViewColours): red and cyan (as the
+# Vegas builds' default views), then green, magenta, blue, yellow and white
+_VIEW_COLOURS = ((1., 0., 0.), (0., 1., 1.), (0., 1., 0.), (1., 0., 1.), (0., 0., 1.), (1., 1., 0.), (1., 1., 1.))
+
+
+class View(NamedTuple):
+    """A view of --views.
+
+    name: its name, also the suffix of the output files after the time. width, height: the canonical size of the
+    inputs' RoD in it (0, 0: hostDemo's 768x576).
+    """
+    name: str
+    width: int = 0
+    height: int = 0
+
+
+def parse_views(s: str) -> list[View] | None:
+    """--views=name[:WxH],..., as hostDemo's parseViews; None if invalid.
+
+    1 to MAX_VIEWS views with distinct names (ignoring the case: they name the output files), W and H in
+    [1, MAX_VIEW_SIZE].
+    """
+    views: list[View] = []
+    for item in s.split(","):
+        name, colon, size = item.partition(":")
+        if not _VIEW_NAME.fullmatch(name) or name.lower() in (v.name.lower() for v in views):
+            return None
+        w = h = 0
+        if colon:
+            ws, x, hs = size.partition("x")
+            w, h = parse_int(ws), parse_int(hs)
+            if not x or w is None or h is None or not (1 <= w <= MAX_VIEW_SIZE and 1 <= h <= MAX_VIEW_SIZE):
+                return None
+        views.append(View(name, w, h))
+    return views if len(views) <= MAX_VIEWS else None
 
 
 def parse_host_components(s: str) -> tuple[str, ...] | None:
@@ -344,7 +389,7 @@ def _text_mask(time: float, view: int, px: np.ndarray, py: np.ndarray) -> np.nda
 
 
 def pattern(spec: Spec, time: float, view: int, b: Sequence[int], rod_px: Sequence[int], rs: Sequence[float], *,
-            vegas: bool = False) -> np.ndarray:
+            vegas: bool = False, view_count: int = 0) -> np.ndarray:
     """An input's pixels, as hostDemo's evalPattern at the pixel centres.
 
     Args:
@@ -354,6 +399,8 @@ def pattern(spec: Spec, time: float, view: int, b: Sequence[int], rod_px: Sequen
         rod_px: the input's RoD in pixels (the ramp spans its width).
         rs: the render scale (sx, sy).
         vegas: the Vegas extension's default pattern (view 0 red, view 1 cyan).
+        view_count: with --views, the number of views: the default pattern has the colour of its view
+            (_VIEW_COLOURS), black for an index that isn't one of them (0: no view colours).
 
     Returns:
         H x W x 4, float64, unpremultiplied RGBA, bottom-up (may be read-only).
@@ -392,7 +439,11 @@ def pattern(spec: Spec, time: float, view: int, b: Sequence[int], rod_px: Sequen
     v0 = time / CLIP_LENGTH
     v[m] = 1. - v0 if v0 <= 1. else 0.
     out = np.empty((h, w, 4), np.float64)
-    if vegas:
+    if view_count:
+        colour = _VIEW_COLOURS[view] if 0 <= view < view_count else (0., 0., 0.)
+        for c in range(3):
+            out[..., c] = v * colour[c]
+    elif vegas:
         out[..., 0] = v if view == 0 else 0.
         out[..., 1] = v if view == 1 else 0.
         out[..., 2] = v if view == 1 else 0.

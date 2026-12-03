@@ -2424,7 +2424,22 @@ static void bindClipInstance(nb::module_ &m)
       if (d == kOfxBitDepthFloat) return nb::str("float32");
       return nb::none();
     }, "The NumPy dtype name of the images (from pixel_depth), or None.")
-    .def_prop_ro("view", [](ClipBase &s) { return s.get()->view(); })
+    .def_prop_rw("view", [](ClipBase &s) { return s.get()->view(); },
+                 [](ClipBase &s, int view) {
+                   PyClipInstance *c = s.get(); // (ReferenceError for a deleted clip, in every build)
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+                   c->setView(view);
+#else
+                   (void)c;
+                   if (view != 0) {
+                     raiseError(PyExc_ValueError, "view " + std::to_string(view) + ": this build of ofxh has one "
+                                "view (no Nuke or Vegas extension)");
+                   }
+#endif
+                 },
+                 "The view of the plug-in's fetches and RoDs without a view argument (clipGetImage,\n"
+                 "clipGetRegionOfDefinition): the render action sets it, and a host sets it before the other actions\n"
+                 "of a view (as hostDemo). Setting another view releases the output image of the last render.")
     .def_prop_ro("instance", [](ClipBase &s) { return s.get()->_effect->_py; })
     .def_prop_ro("props", [](ClipBase &s) { s.get(); return PropertySetView{s.ref, PropertySetView::Kind::clip}; })
     .def("new_image", [](ClipBase &s, const RectI &b) {

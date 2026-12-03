@@ -48,7 +48,7 @@ from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS,
-                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, check_extra_args, frame_named_twice,
+                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, View, check_extra_args, frame_named_twice,
                     from_components,
                     gpu_build_error, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error, input_spec,
                     not_found, parse_bool,
@@ -193,9 +193,9 @@ class _Instance(ofxh.ImageEffectInstance):
         self.view_count = run.n_views  # (the views rendered for each frame)
 
     def view_name(self, index):
-        """hostDemo's getViewName: "main" for a single view, else "left" and "right" (index < view_count: ofxh
-        refuses the others)."""
-        return "main" if self.run.n_views == 1 else ("left", "right")[index]
+        """hostDemo's getViewName: "main" for a single view, else "left" and "right", or the names of --views
+        (index < view_count: ofxh refuses the others)."""
+        return self.run.views[index][0]
 
     def new_clip_instance(self, desc, index):
         return _Clip(self.run, desc)
@@ -295,7 +295,9 @@ class _Clip(ofxh.ClipInstance):
             return s.rod
         if s.type == "file":
             return s.file_rod(self.aspect_ratio)
-        return (0., 0., 768., 576.)
+        # (or the view's size, --views name:WxH)
+        size = self.run.job.views[view] if self.run.job.views and 0 <= view < len(self.run.job.views) else None
+        return (0., 0., float(size.width), float(size.height)) if size and size.width else (0., 0., 768., 576.)
 
     def get_image(self, time, view, bounds, plane="Colour"):
         """hostDemo's fetchImage: the output covers the render window, an input the region it needs.
@@ -325,11 +327,12 @@ class _Clip(ofxh.ClipInstance):
             # another plane of the input (ofxh asks only for those of components_present): its two
             # components are the first two of its spec's pattern, as hostDemo's
             b = self._checked(b, time, depth, "rgba", 2)
-            rgba = pattern(self.planes[plane], time, view, b, rod, rs, vegas=_VEGAS)
+            rgba = pattern(self.planes[plane], time, view, b, rod, rs, vegas=_VEGAS,
+                           view_count=len(run.job.views or ()))
             return ofxh.ImageData(np.ascontiguousarray(to_depth(rgba, depth, "rgba")[..., :2]), b, rod=rod)
         b = self._checked(b, time, depth, comps)
-        pixels = to_depth(from_components(pattern(self.spec, time, view, b, rod, rs, vegas=_VEGAS),
-                                          self.spec.components), depth, comps)
+        rgba = pattern(self.spec, time, view, b, rod, rs, vegas=_VEGAS, view_count=len(run.job.views or ()))
+        pixels = to_depth(from_components(rgba, self.spec.components), depth, comps)
         return ofxh.ImageData(pixels, b, rod=rod)
 
     def _output_bounds(self, rod, rs) -> tuple:
@@ -651,12 +654,13 @@ class Job:
     context: kOfxImageEffectContextFilter or ...General. inputs: [(clip, specs.Spec)], in order.
     assignments: hostDemo's -s values, in order. frames: the times, distinct. scale: (sx, sy).
     window: pixels at the render scale, or None. fmt: write the outputs to
-    <prefix>.<t>[l|r].<fmt> ("ppm" or "pfm"), in out_dir (None: the current directory), or None:
-    no files. keep_loaded, use_std_paths, normalised_defaults: of the host (see ofxh.init()).
+    <prefix>.<t>[l|r].<fmt> ("ppm" or "pfm"; <prefix>.<t><view>.<fmt> with views), in out_dir (None: the
+    current directory), or None: no files. keep_loaded, use_std_paths, normalised_defaults: of the host (see
+    ofxh.init()).
     multiplane: a multi-plane host (hostDemo's --multiplane, Nuke extension builds); planes: the
     other planes of the inputs, [(clip, plane, specs.Spec)] (-i Clip@Plane=spec; plane: a short name,
     e.g. BackMotionVector). components: the host's supported components, OFX names (hostDemo's
-    --components).
+    --components). views: hostDemo's --views (specs.View), or None.
     """
     plugin_id: str
     context: str
@@ -682,6 +686,7 @@ class Job:
     gpu: str = ""  # hostDemo's --gpu=opengl, opencl, metal or cuda: "opengl", "opencl", "metal" or "cuda"
     gpu_renderer: str = ""  # with gpu "opengl": hostDemo's --gpu-renderer=BACKEND:ID
     gpu_accept_software: bool = True  # False: ofxhost's --gpu-no-software (see ensure_host())
+    views: list[View] | None = None  # hostDemo's --views (Nuke extension builds; None: the default views)
 
 
 class _Run:
@@ -689,7 +694,14 @@ class _Run:
 
     def __init__(self, job: Job):
         self.job = job
-        self.n_views = 1 if job.ofx14 else (2 if (_VEGAS or _NUKE) else 1)
+        # the views rendered for each frame: (name, suffix of the output files), as hostDemo's Host::views()
+        if job.views:
+            self.views = [(v.name, v.name) for v in job.views]
+        elif job.ofx14 or not (_VEGAS or _NUKE):
+            self.views = [("main", "")]
+        else:
+            self.views = [("left", "l"), ("right", "r")]
+        self.n_views = len(self.views)
         self.instance: _Instance | None = None
         self.rendering = False
         self.rois: dict = {}
@@ -854,6 +866,10 @@ def _render_frame(run: _Run, inst, out_clip, t: float, view: int, sequential: bo
     """
     fname = base + (".ppm" if run.job.fmt == "ppm" else ".pfm")
     rs = run.job.scale
+    # the clips' view first, as hostDemo: the plug-in's clipGetRegionOfDefinition and clipGetImage without a view
+    # answer for it in all the actions of this view, not only in the render action, which sets it too
+    for clip in inst.clips.values():
+        clip.view = view
     r["time"] = t
     r["view"] = view
     r["renderScale"] = list(rs)
@@ -1407,7 +1423,7 @@ def _render_frames(run: _Run, inst, out_clip, sequential: bool, renders: list) -
     """Each time and view, in order, until one fails (_Failed)."""
     for t in run.job.frames:
         for view in range(run.n_views):
-            v = "" if run.n_views == 1 else "lr"[view]
+            v = run.views[view][1]
             base = f"{run.job.prefix}.{_time_name(t)}{v}"
             key = _output_key(t, v)
             r: dict = {}

@@ -467,10 +467,19 @@ namespace MyHost {
     return digitPixel(std::abs(view)%10, x, y, scale, px, py);
   }
 
+  // the colours of the default pattern in each view with --views: view 0 red and view 1 cyan (as
+  // the Vegas builds' default views), then green, magenta, blue, yellow and white
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+  constexpr double kViewColours[kMaxViews][3] = {
+    {1., 0., 0.}, {0., 1., 1.}, {0., 1., 0.}, {1., 0., 1.}, {0., 0., 1.}, {1., 1., 0.}, {1., 1., 1.}};
+  constexpr double kNoViewColour[3] = {0., 0., 0.}; ///< a view of another index: black
+#endif
+
   // evaluate the input pattern at the full-resolution pixel coordinates (X,Y) (render scale 1),
-  // in an image of full-resolution size W×H pixels
-  static void evalPattern(const InputSpec& spec, OfxTime time, int view, double X, double Y, double W, double H,
-                          double rgba[4])
+  // in an image of full-resolution size W×H pixels. viewColour: with --views, the colour of the
+  // default pattern in this view (MyClipInstance::getViewColour()), else nullptr
+  static void evalPattern(const InputSpec& spec, OfxTime time, int view, const double* viewColour, double X,
+                          double Y, double W, double H, double rgba[4])
   {
     switch (spec.type) {
       case InputSpec::eSolid:
@@ -523,6 +532,13 @@ namespace MyHost {
     // the time and the view number are drawn in the reverse colour
     if (textPixel(time, view, (int)std::floor(X), (int)std::floor(Y))) {
       v = (v <= 1.) ? 1. - v : 0.;
+    }
+    if (viewColour) {
+      for (int c = 0; c < 3; ++c) {
+        rgba[c] = v * viewColour[c];
+      }
+      rgba[3] = 1.;
+      return;
     }
 #ifdef OFX_EXTENSIONS_VEGAS
     rgba[0] = view == 0 ? v : 0.;
@@ -639,6 +655,7 @@ namespace MyHost {
       }
     } else {
       const InputSpec& spec = plane ? plane->spec : clip.getInput();
+      const double* viewColour = clip.getViewColour(view);
       // full-resolution size of the RoD, in pixels
       const double W = (rod.x2 - rod.x1) / renderScale.x;
       const double H = (rod.y2 - rod.y1) / renderScale.y;
@@ -657,7 +674,7 @@ namespace MyHost {
           if (frame && (x < rod.x1 || x >= rod.x2 || y < rod.y1 || y >= rod.y2)) {
             rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.;
           } else {
-            evalPattern(spec, time, view, X, Y, W, H, rgba);
+            evalPattern(spec, time, view, viewColour, X, Y, W, H, rgba);
           }
           // what is connected: RGB is opaque, Alpha is the alpha (in all four, as a Pf file)
           if (spec.components == kOfxImageComponentRGB) {
@@ -977,9 +994,20 @@ namespace MyHost {
     return getRoD(time, view);
   }
 
+  const double* MyClipInstance::getViewColour(int view) const
+  {
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+    if (_effect->hasViewColours()) {
+      return _effect->getView(view) ? kViewColours[view] : kNoViewColour;
+    }
+#else
+    (void)view;
+#endif
+    return nullptr;
+  }
+
   OfxRectD MyClipInstance::getRoD(OfxTime time, int view) const
   {
-    (void)view;
     OfxRectD v;
     v.x1 = v.y1 = v.x2 = v.y2 = 0.;
     if (isOutput()) {
@@ -1022,9 +1050,19 @@ namespace MyHost {
       v.y2 = (_input.fileY + _input.file.height) / _input.fileScaleY;
       return v;
     }
-    /// our clip is pretending to be progressive PAL SD, so return 0<=x<768, 0<=y<576
+    /// our clip is pretending to be progressive PAL SD, so return 0<=x<768, 0<=y<576, or the
+    /// view's size (--views name:WxH)
     v.x2 = 768;
     v.y2 = 576;
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+    const View* size = _effect->getView(view);
+    if (size && size->width > 0.) {
+      v.x2 = size->width;
+      v.y2 = size->height;
+    }
+#else
+    (void)view;
+#endif
     return v;
   }
   

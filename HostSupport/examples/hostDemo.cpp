@@ -11,6 +11,7 @@
 #include <limits>
 #include <fstream>
 #include <cassert>
+#include <cctype> // (--views)
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <string>
@@ -755,7 +756,8 @@ static void usage(const char* prog)
     "  -p id              plug-in identifier (default: net.sf.openfx.invertPlugin)\n"
     "  -m major           plug-in major version (default: the highest one)\n"
     "  -c filter|general  context (default: filter)\n"
-    "  -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output)\n"
+    "  -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output; <prefix>.<t><view>.ppm|pfm\n"
+    "                     with --views)\n"
     "  --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM\n"
     "  -d byte|short|float  input depth before clip preferences (default: byte)\n"
     "  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or\n"
@@ -810,6 +812,13 @@ static void usage(const char* prog)
     "                     devices as PLATFORM:DEVICE, the Metal (macOS) and CUDA (not macOS) devices as\n"
     "                     their index (the ids of the ofxh module's init(): --gpu=opencl, metal and cuda\n"
     "                     take the default device); \"(none)\" under an empty heading, and why on stderr\n"
+    "  --views=name[:WxH],...  render these views instead of left and right (Nuke-extension\n"
+    "                     builds, not with --ofx14 or --ofx11): 1 to 7 distinct names of letters,\n"
+    "                     digits and _, starting with a letter. WxH: the canonical size of the\n"
+    "                     inputs' RoD in that view (W and H in [1,1000000]; default 768x576), but\n"
+    "                     for rod: and file: inputs and for plug-ins without multi-resolution. The\n"
+    "                     default pattern gets the colour of its view: red, cyan, green, magenta,\n"
+    "                     blue, yellow and white\n"
     "  --multiplane       be a multi-plane host (kFnOfxImageEffectPropMultiPlanar, the plane suites,\n"
     "                     the GetClipComponents action; Nuke-extension builds only)\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
@@ -876,6 +885,46 @@ static bool parseDoubles(const std::string& s, int n, double* d)
   }
   return true;
 }
+
+#ifdef OFX_EXTENSIONS_NUKE
+// --views=name[:WxH],...: 1 to kMaxViews views, with distinct names (ignoring case: they name the output files) of
+// letters, digits and '_', starting with a letter (after the time in the file names), and optionally the canonical
+// size of the inputs' RoD in that view, W and H integers in [1,kMaxViewSize]
+static bool parseViews(const std::string& s, std::vector<MyHost::View>& views)
+{
+  views.clear();
+  std::set<std::string> names;
+  for (const std::string& item : splitValues(s)) {
+    const std::string::size_type colon = item.find(':');
+    MyHost::View v;
+    v.name = item.substr(0, colon);
+    v.suffix = v.name;
+    std::string lower;
+    for (char c : v.name) {
+      if (!(std::isalnum((unsigned char)c) || c == '_')) {
+        return false;
+      }
+      lower += (char)std::tolower((unsigned char)c);
+    }
+    if (v.name.empty() || !std::isalpha((unsigned char)v.name[0]) || !names.insert(lower).second) {
+      return false;
+    }
+    if (colon != std::string::npos) {
+      const std::string size = item.substr(colon + 1);
+      const std::string::size_type x = size.find('x');
+      int w = 0, h = 0;
+      if (x == std::string::npos || !parseInt(size.substr(0, x), w) || !parseInt(size.substr(x + 1), h) ||
+          w < 1 || w > MyHost::kMaxViewSize || h < 1 || h > MyHost::kMaxViewSize) {
+        return false;
+      }
+      v.width = w;
+      v.height = h;
+    }
+    views.push_back(v);
+  }
+  return views.size() <= (size_t)MyHost::kMaxViews;
+}
+#endif
 
 // parse n ints, separated by commas
 static bool parseInts(const std::string& s, int n, int* d)
@@ -1256,6 +1305,15 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
 {
   const std::string fname = base + (format == eFormatPFM ? ".pfm" : ".ppm");
   (void)nViews;
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+  // the clips' view first: a plug-in's clipGetRegionOfDefinition and clipGetImage without a view
+  // ("the current view being rendered") answer for it in all the actions of this view, not only in
+  // the render action, which sets it too (this releases the output image of the previous view,
+  // already written)
+  for (const auto& clip : instance->getClipInstances()) {
+    clip.second->setView(view);
+  }
+#endif
   const double par = instance->getProjectPixelAspectRatio();
   Json dummy;
   Json& r = rep ? *rep : dummy;
@@ -1705,6 +1763,7 @@ static int run(int argc, char **argv)
   bool gpuMetal = false;       ///< --gpu=metal
   bool gpuCUDA = false;        ///< --gpu=cuda
   bool multiPlane = false;     ///< --multiplane
+  std::vector<MyHost::View> views; ///< --views (empty: the default views)
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -1759,6 +1818,18 @@ static int run(int argc, char **argv)
       multiPlane = true;
 #else
       std::cerr << "Error: --multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE" << std::endl;
+      return 1;
+#endif
+    } else if (arg.compare(0, 8, "--views=") == 0) {
+#ifdef OFX_EXTENSIONS_NUKE
+      if (!parseViews(arg.substr(8), views)) {
+        std::cerr << "Error: invalid views \"" << arg.substr(8) << "\", expected name[:WxH],...: 1 to "
+                  << MyHost::kMaxViews << " distinct names of letters, digits and _, starting with a letter,"
+                  << " W and H in [1," << MyHost::kMaxViewSize << "]" << std::endl;
+        return 1;
+      }
+#else
+      std::cerr << "Error: --views needs a hostDemo built with OFX_EXTENSIONS_NUKE" << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2075,6 +2146,11 @@ static int run(int argc, char **argv)
     std::cerr << "Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe or --gpu=opengl" << std::endl;
     return 1;
   }
+  if (!views.empty() && profile != MyHost::Profile::eDefault) {
+    std::cerr << "Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)"
+              << std::endl;
+    return 1;
+  }
   // (the OpenCL properties are OFX 1.5: an OFX 1.4 or 1.1 host has none)
   if (profile != MyHost::Profile::eDefault && gpuOpenCL) {
     std::cerr << "Error: --gpu=opencl can't be used with --ofx14 or --ofx11 (OpenCL render is OFX 1.5)" << std::endl;
@@ -2215,6 +2291,9 @@ static int run(int argc, char **argv)
   } else if (profile == MyHost::Profile::eOFX11) {
     myHost.restrictToOFX11();
   }
+#ifdef OFX_EXTENSIONS_NUKE
+  myHost.setViews(views);
+#endif
   if (openglDescribe || hostOpenGL) {
     // (an OFX 1.4 host property: also with --ofx14)
     myHost.getProperties().setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "true");
@@ -2773,12 +2852,13 @@ static int run(int argc, char **argv)
         tname.precision(12);
         tname << t;
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
-        // render a stereoscopic frame: left and right views (one view with --ofx14 or --ofx11:
-        // views are an extension)
-        const int nViews = myHost.viewCount();
+        // render a stereoscopic frame: left and right views, or those of --views (one view with
+        // --ofx14 or --ofx11: views are an extension)
+        const std::vector<MyHost::View> hostViews = myHost.views();
+        const int nViews = (int)hostViews.size();
         for (int view = 0; ret == 0 && view < nViews; ++view) {
           std::ostringstream ss;
-          ss << outputPrefix << "." << tname.str() << (nViews == 1 ? "" : view == 0 ? "l" : "r");
+          ss << outputPrefix << "." << tname.str() << hostViews[view].suffix;
           Json* r = reportPath.empty() ? NULL : &renders.push(Json::object());
           if (!renderFrame(myInstance, outputClip, t, view, nViews, renderScale, win, query, sequential, allowUnwritten, ss.str(), format, multiPlane, r, openGLArg, openCLArg, metalArg, cudaArg)) {
             ret = 1;
