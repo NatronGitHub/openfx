@@ -232,6 +232,24 @@ its own plug-in cache file, e.g.
 may describe itself differently to such a host. ``python -m
 ofxhost.hostdemo`` takes the same option.
 
+Ignored Component Requests: ``--keep-components``
+-------------------------------------------------
+
+``--keep-components=output``, ``inputs`` or ``all`` makes hostDemo a host
+that ignores the components a plug-in requests in
+:c:macro:`kOfxImageEffectActionGetClipPreferences`: the output keeps
+HostSupport's default (``setDefaultClipPreferences()``: the most chromatic
+components of the connected inputs as their clips support them, RGBA if
+they mix Alpha and colour, RGBA without a connected input, as the output
+clip supports them), the inputs keep their source's (as the clip supports
+them: no remap, not even HostSupport's default remap of an optional input
+to the components of the other inputs), or both. The clips'
+:c:macro:`kOfxImageClipPropComponents` and the
+images say what the host delivers, so a plug-in can be tested for how it
+handles such a host. The option has no effect on the plug-in cache. Only
+hostDemo has it (``ImageEffect::Host::keepClipComponents()``): ``python -m
+ofxhost.hostdemo`` refuses it.
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

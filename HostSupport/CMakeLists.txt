@@ -19,7 +19,8 @@ target_compile_features(OfxHost PUBLIC cxx_std_17)
 target_compile_definitions(OfxHost PUBLIC ${OFX_DEFINITIONS})
 # expat.h is included by the public header ofxhPluginCache.h
 target_link_libraries(OfxHost PUBLIC OfxApi expat::expat)
-# the multi-thread suite's std::threads (ImageEffect::setNumThreads())
+# the multi-thread suite's threads (ImageEffect::setNumThreads()): pthread_create (_beginthreadex
+# on Windows), and std::thread only for the thread ids
 find_package(Threads REQUIRED)
 target_link_libraries(OfxHost PUBLIC Threads::Threads)
 if(UNIX)

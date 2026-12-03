@@ -79,7 +79,7 @@ def test_params(ofx, tmp_path):
     node = doc["nodes"]["basicPlugin"]
     assert node["plugin"] == BASIC and node["version"] == [1, 0] and node["context"] == "general"
     assert node["params"] == {"scale": 1.0, "scaleComponents": True, "scaleR": 1.0, "scaleG": 1.0, "scaleB": 1.0,
-                              "scaleA": 1.0}
+                              "scaleA": 1.0, "rgbaSource": False}
     assert node["inputs"] == {"Source": "default"}  # (the optional Mask left out: disconnected)
     assert doc["outputs"] == {"basicPlugin": "basicPlugin.####.pfm"}
     (tmp_path / "g.json").write_text(out)

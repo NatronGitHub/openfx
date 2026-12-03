@@ -105,6 +105,7 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      the GetClipComponents action; Nuke-extension builds only)
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
+  --keep-components=WHICH  (hostDemo only: a host that ignores the requested components; refused here)
   --no-std-paths     only look for plug-ins in OFX_PLUGIN_PATH
   --no-cache         (no-op: ofxh has no plug-in cache file)
   --quiet            print only the plug-in's messages on stdout
@@ -408,7 +409,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "gpu_accept_software": True,
-         "views": None}
+         "views": None, "keep_components": False}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -420,6 +421,10 @@ def _parse(argv: list[str], prog: str) -> dict:
             _check_nuke(arg)
         if arg == "--ofx11":
             o["ofx11"] = True  # (refused after the listings, see below)
+        elif arg.startswith("--keep-components="):
+            if arg[len("--keep-components="):] not in ("output", "inputs", "all"):
+                _fail(f"Error: invalid {arg}, expected --keep-components=output, inputs or all")
+            o["keep_components"] = True  # (refused after the listings, as --ofx11)
         elif specs.parse_gpu_flag(arg) is not None:
             o["gpu"] = specs.parse_gpu_flag(arg)
         elif arg.startswith("--gpu-renderer="):
@@ -468,6 +473,9 @@ def _parse(argv: list[str], prog: str) -> dict:
         # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
         # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
         _fail("Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo")
+    if o["keep_components"]:
+        # ImageEffect::Host::keepClipComponents(), a hook for hostDemo's tests: ofxh doesn't expose it
+        _fail("Error: --keep-components: the Python host applies the requested components: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:

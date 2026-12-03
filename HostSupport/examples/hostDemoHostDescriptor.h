@@ -55,6 +55,22 @@ namespace MyHost {
     /// before the plug-in scan.
     void disableNormalisedDefaults() { _normalisedDefaults = false; }
 
+    /// --keep-components=output|inputs|all: behave as a host that doesn't honour the components
+    /// a plug-in requests in kOfxImageEffectActionGetClipPreferences, for the output, the inputs
+    /// (which then aren't remapped at all), or both (keepClipComponents()). Before the instance is
+    /// created.
+    void keepComponents(bool output, bool inputs)
+    {
+      _keepOutputComponents = output;
+      _keepInputComponents = inputs;
+    }
+
+    /// keepComponents(): true for the clips whose requested components are ignored
+    virtual bool keepClipComponents(const OFX::Host::ImageEffect::ClipInstance &clip) const
+    {
+      return clip.isOutput() ? _keepOutputComponents : _keepInputComponents;
+    }
+
     /// the base class suites, or only the OFX 1.4 (1.1) ones with restrictToOFX14() (restrictToOFX11())
     virtual const void *fetchSuite(const char *suiteName, int suiteVersion);
 
@@ -154,6 +170,8 @@ namespace MyHost {
     Profile _profile; ///< restrictToOFX14(), restrictToOFX11()
     bool _keepLoaded; ///< OFX_HOSTDEMO_KEEP_LOADED=1
     bool _normalisedDefaults; ///< false after disableNormalisedDefaults()
+    bool _keepOutputComponents = false; ///< keepComponents()
+    bool _keepInputComponents = false;  ///< keepComponents()
     OpenCLProgramCompiler _compileOpenCLProgram; ///< setOpenCLProgramCompiler()
     std::vector<View> _views; ///< setViews() (empty: the default views)
   };
