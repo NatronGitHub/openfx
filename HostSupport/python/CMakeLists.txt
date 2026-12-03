@@ -4,8 +4,9 @@
 #   directory): the module is <build>/HostSupport/python/ofxh.*;
 # - as its own project, which adds the openfx tree (../..) with the options it needs: this is
 #   what pyproject.toml does (scikit-build-core: pip install ./HostSupport/python), and the
-#   module is installed at the top of the wheel. The other openfx options (the extensions...)
-#   keep their defaults; set them with -C cmake.define.OFX_EXTENSIONS_VEGAS=OFF, for example.
+#   module is installed at the top of the ofxhost wheel, next to the ofxhost package. The other
+#   openfx options (the extensions...) keep their defaults; set them with
+#   -C cmake.define.OFX_EXTENSIONS_VEGAS=OFF, for example.
 # Needs Python >= 3.10 (Interpreter and Development.Module) and nanobind, found from the Python
 # interpreter (pip install nanobind; or set nanobind_DIR). The module links OfxHost, so it is
 # compiled with the same OFX_* definitions (PUBLIC usage requirements of OfxHost).
@@ -96,6 +97,6 @@ elseif(NOT WIN32)
 endif()
 
 if(_ofxh_standalone)
-  # the wheel (scikit-build-core): the module at its top
+  # the ofxhost wheel (scikit-build-core): the module at its top (pyproject.toml adds the package)
   install(TARGETS ofxh LIBRARY DESTINATION .)
 endif()

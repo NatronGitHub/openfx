@@ -181,6 +181,18 @@ def test_rectangle_matches_hostdemo(plugin_dir, hostdemo, tmp_path):
     assert not np.array_equal(out.pixels, image)  # (it drew something)
 
 
+@pytest.mark.parametrize("option", ["-h", "--help"])
+def test_cli_help(option, capsys):
+    """ofxhost.minimal's command line (ofxhost-minimal): -h/--help prints the usage and succeeds, as the other
+    console scripts; wrong arguments still print it on stderr, with status 2."""
+    assert minimal_host.main([option]) == 0
+    out, err = capsys.readouterr()
+    assert "ofxhost-minimal <plugin dir> <plugin id> in.npy out.npy" in out and not err
+    assert minimal_host.main([]) == 2
+    out, err = capsys.readouterr()
+    assert "ofxhost-minimal <plugin dir>" in err and not out
+
+
 def test_cli_main(plugin_dir, tmp_path):
     """ofxhost.minimal's command line, in a new process; an instance left open is closed at exit,
     and nanobind reports no leak. (#194)"""

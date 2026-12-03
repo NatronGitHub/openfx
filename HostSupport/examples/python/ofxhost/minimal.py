@@ -149,8 +149,19 @@ def render(plugin_dirs, plugin_id, inputs, time=0., use_env_path=True):
 
 
 def main(argv=None):
-    """The command line argv (default: sys.argv[1:]): <plugin dir> <plugin id> in.npy out.npy; the exit status."""
+    """The ofxhost-minimal command line: <plugin dir> <plugin id> in.npy out.npy, or -h/--help.
+
+    Args:
+        argv: the arguments (default: sys.argv[1:]).
+
+    Returns:
+        The exit status: 0 (also for -h/--help, the usage on stdout), or 2 and the usage on stderr for other
+        arguments.
+    """
     argv = sys.argv[1:] if argv is None else argv
+    if argv in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2

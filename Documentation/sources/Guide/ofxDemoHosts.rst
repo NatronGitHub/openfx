@@ -76,8 +76,10 @@ The Makefiles build hostDemo too, but not the ``ofxh`` module:
 ``HostSupport/examples/<OS>-release`` (``<OS>-debug`` with
 ``DEBUG=true``). Both builds use the system's expat.
 
-The ``ofxh`` module can also be installed on its own, as a Python package,
-on macOS and Linux:
+The ``ofxh`` module and the ``ofxhost`` package
+(``HostSupport/examples/python/ofxhost``) can also be installed as one
+Python package, ``ofxhost``, on macOS and Linux (Python 3.10 or later, with
+NumPy):
 
 .. code-block:: sh
 
@@ -88,17 +90,9 @@ the module. It needs a C++17 compiler, CMake 3.21 or later and the
 system's expat. ``HostSupport/python/pyproject.toml`` documents the
 options (for example, ``--no-build-isolation`` to use the nanobind and
 scikit-build-core already installed, and ``-C cmake.define.<option>=...``
-to change an openfx option).
-
-The ``ofxhost`` package (``HostSupport/examples/python``) is a pure-Python
-wheel that depends on ``ofxh`` and NumPy (Python 3.11 or later), with three
-console scripts: ``ofxhost`` (the sample host's command line, below),
-``ofxhost-minimal`` (the minimal host) and ``ofxhost-hostdemo`` (hostDemo's
-command line):
-
-.. code-block:: sh
-
-   pip install ./HostSupport/python ./HostSupport/examples/python
+to change an openfx option). The wheel has three console scripts:
+``ofxhost`` (the sample host's command line, below), ``ofxhost-minimal``
+(the minimal host) and ``ofxhost-hostdemo`` (hostDemo's command line).
 
 The ``ofxhost`` command line also reads a configuration file (TOML): the
 plug-in path, the scan options and the GPU settings, as defaults of its
@@ -106,9 +100,9 @@ options. It is ``--config FILE``, else ``$OFXHOST_CONFIG`` (``none``: no
 file), else the user's file; the README's
 `command line <https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md#the-sample-host-and-its-command-line>`__
 section lists the keys. The Python API, ``ofxhost-minimal`` and
-``ofxhost-hostdemo`` never read it. Install both wheels from local files in
-one command (``pip install --no-index --find-links <dir> ofxh ofxhost`` for
-built wheels): neither name is registered on PyPI (`#462
+``ofxhost-hostdemo`` never read it. Install the wheel from local files
+(``pip install --no-index --find-links <dir> ofxhost`` for a built wheel):
+the name isn't registered on PyPI (`#462
 <https://github.com/NatronGitHub/openfx/issues/462>`__).
 
 
@@ -445,7 +439,7 @@ Run it on a NumPy image (``.npy``, bottom-up rows, as OFX images):
 
 .. code-block:: sh
 
-   ofxhost-minimal build/Plugins net.sf.openfx.invertPlugin in.npy out.npy   # pip install ./HostSupport/examples/python
+   ofxhost-minimal build/Plugins net.sf.openfx.invertPlugin in.npy out.npy   # pip install ./HostSupport/python
    PYTHONPATH=build/HostSupport/python:HostSupport/examples/python python -m ofxhost.minimal \
        build/Plugins net.sf.openfx.invertPlugin in.npy out.npy
 
@@ -571,7 +565,7 @@ own output), ``py-plugins-*`` for the sample plug-ins
 (``Support/Plugins/tests``). pytest runs with the Python of the
 build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
 ``OFX_PYTHON_BINDINGS`` can test an installed ``ofxh`` module (``pip install
-./HostSupport/python``) instead: ``-DOFX_TEST_OFXH_PYTHON=<the absolute
+./HostSupport/python``, the ``ofxhost`` wheel) instead: ``-DOFX_TEST_OFXH_PYTHON=<the absolute
 path of its Python>`` registers the same pytest suites, with that Python and
 this build's plug-ins and hostDemo (CMake warns if the path doesn't exist,
 and ignores the variable with ``OFX_PYTHON_BINDINGS``).
