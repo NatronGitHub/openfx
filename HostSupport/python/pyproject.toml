@@ -1,9 +1,12 @@
-# The ofxh module (the HostSupport Python bindings) as a Python package:
+# The ofxhost distribution: the ofxh module (the HostSupport Python bindings, compiled) and the ofxhost package
+# (OFX hosts in Python on ofxh, HostSupport/examples/python/ofxhost), as one wheel:
 #   pip install ./HostSupport/python
 # scikit-build-core runs CMakeLists.txt of this directory, which adds the openfx tree (../..)
 # and builds only HostSupport and the module, for the interpreter's architecture. It needs a C++17
 # compiler, CMake >= 3.21 and expat (the system's, as the openfx build), and installs the module
-# alone (ofxh.*.so, which imports numpy). To use the build
+# (ofxh.*.so, which imports numpy), the ofxhost package and three console scripts: ofxhost (the sample
+# host's command line, ofxhost.cli), ofxhost-minimal (the minimal host, ofxhost.minimal) and
+# ofxhost-hostdemo (hostDemo's command line, ofxhost.hostdemo). To use the build
 # requirements already installed (e.g. MacPorts py311-nanobind and py311-scikit-build-core):
 #   pip install --no-build-isolation ./HostSupport/python
 # The openfx options keep their defaults (the Natron, Nuke, Vegas and TuttleOFX extensions on,
@@ -14,25 +17,35 @@
 # A wheel meant for other machines must be built with MACOSX_DEPLOYMENT_TARGET=14.0 (VFX Reference
 # Platform CY2027): otherwise scikit-build-core tags it with the build machine's macOS (the build
 # defaults to 14.0 in CMakeLists.txt only when MACOSX_DEPLOYMENT_TARGET is unset).
-# The tests (HostSupport/python/tests) need the sample plug-ins and hostDemo of an openfx build:
-# set OFX_TEST_PLUGIN_PATH and OFX_TEST_HOSTDEMO.
+# ofxhost isn't registered on PyPI (https://github.com/NatronGitHub/openfx/issues/462): install it from
+# local files (this directory, or a built wheel: pip install --no-index --find-links <dir> ofxhost).
+# The tests (HostSupport/python/tests, HostSupport/examples/python/tests) need the sample plug-ins and
+# hostDemo of an openfx build: set OFX_TEST_PLUGIN_PATH and OFX_TEST_HOSTDEMO. They, and the scripts
+# next to the package (hostdemo-inprocess, list_gpus.py), are not in the wheel.
 
 [build-system]
 requires = ["scikit-build-core>=0.11", "nanobind>=2.0,<4"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "ofxh"
+name = "ofxhost"
 version = "0.2.0"
-description = "Python bindings of the OpenFX HostSupport library: OFX hosts in Python, in-process"
+description = "OFX hosts in Python, in-process: the OpenFX HostSupport bindings (ofxh) and hosts on them (ofxhost)"
+readme = "../examples/python/README.md"
+# 3.10: ofxhost.config reads TOML with tomli (tomllib from 3.11)
 requires-python = ">=3.10"
 license = "BSD-3-Clause"
 # a copy of the repository's LICENSE.md (PEP 639 wants it in this directory; CI checks the copy)
 license-files = ["LICENSE.md"]
-dependencies = ["numpy"]
+dependencies = ["numpy", "tomli; python_version < '3.11'"]
 
 [project.optional-dependencies]
 test = ["pytest"]
+
+[project.scripts]
+ofxhost = "ofxhost.cli:main"
+ofxhost-minimal = "ofxhost.cli:minimal_main"
+ofxhost-hostdemo = "ofxhost.hostdemo:main"
 
 [project.urls]
 Homepage = "https://github.com/NatronGitHub/openfx"
@@ -41,10 +54,10 @@ Homepage = "https://github.com/NatronGitHub/openfx"
 minimum-version = "0.11"
 cmake.version = ">=3.21"
 cmake.build-type = "Release"
-# the module only (installed by CMakeLists.txt at the top of the wheel), no Python package. The
-# build directory is temporary (-C build-dir=<dir> to keep it). An sdist can't hold the openfx
-# tree around this directory: install from a checkout.
-wheel.packages = []
+# the module is installed at the top of the wheel by CMakeLists.txt; the ofxhost package is copied
+# from HostSupport/examples/python. The build directory is temporary (-C build-dir=<dir> to keep
+# it). An sdist can't hold the openfx tree around this directory: install from a checkout.
+wheel.packages = { ofxhost = "../examples/python/ofxhost" }
 
 [tool.ruff]
 # The house limit of the Python code (the Google Python Style Guide says 80), here and in

@@ -24,10 +24,14 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: the tomli package (the wheel depends on it there), the same API
+    import tomli as tomllib
 
 from .specs import parse_gpu_flag
 

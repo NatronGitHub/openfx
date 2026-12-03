@@ -4,7 +4,8 @@
 # $OFXHOST_PYTHON is the Python to run (default: python3): the one of the ofxh module, with NumPy.
 # The ofxh module is that of PYTHONPATH (e.g. <build>/HostSupport/python), or the one installed in
 # that Python; the ofxhost package is the one next to this script. "python -m ofxhost.hostdemo ARGS"
-# is the same, and so is the ofxhost wheel's console script, ofxhost-hostdemo.
+# is the same, and so is the console script of the ofxhost wheel (pip install ./HostSupport/python),
+# ofxhost-hostdemo.
 # MSYS2/Cygwin (cygpath exists): the Python is a native Windows one (e.g. UCRT64's), so the path
 # added to PYTHONPATH is a Windows path, and the PYTHONPATH separator is ";".
 dir=$(cd "$(dirname "$0")" && pwd)

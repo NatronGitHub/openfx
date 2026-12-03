@@ -358,14 +358,13 @@ jobs:
           retention-days: 30
 
   macos-ofxh:
-    name: macOS 15 arm64 weekly (the ofxh and ofxhost wheels from pip install, MacPorts Python 3.11)
+    name: macOS 15 arm64 weekly (the ofxhost wheel from pip install, MacPorts Python 3.11)
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
-    # The HostSupport Python bindings as a package (HostSupport/python/pyproject.toml,
-    # scikit-build-core), built with MacPorts' nanobind and scikit-build-core, and their tests
+    # The ofxhost wheel (HostSupport/python/pyproject.toml, scikit-build-core: the ofxh module and
+    # the ofxhost package), built with MacPorts' nanobind and scikit-build-core, and its tests
     # against the sample plug-ins and hostDemo of a CMake build (same extension options),
     # with MacPorts' current nanobind, NumPy and scikit-build-core (pyproject.toml only bounds them);
-    # and the pure-Python ofxhost wheel (HostSupport/examples/python/pyproject.toml, setuptools) with
-    # its console scripts, run from outside the tree.
+    # and its console scripts, run from outside the tree.
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -394,14 +393,14 @@ jobs:
           ! command -v brew
           test "$(command -v c++)" = /usr/bin/c++
           python3.11 -c "import nanobind, scikit_build_core, numpy, pytest; print(nanobind.__version__, scikit_build_core.__version__, numpy.__version__)"
-      - name: pip install ./HostSupport/python (the extensions off) and ./HostSupport/examples/python
+      - name: pip install ./HostSupport/python (the extensions off)
         id: pip-install
         run: |
           python3.11 -m venv --system-site-packages venv
           venv/bin/python -m pip install -v --no-build-isolation \
             -C cmake.define.OFX_EXTENSIONS_NATRON=OFF -C cmake.define.OFX_EXTENSIONS_NUKE=OFF \
             -C cmake.define.OFX_EXTENSIONS_VEGAS=OFF -C cmake.define.OFX_EXTENSIONS_TUTTLE=OFF \
-            -C cmake.define.OFX_EXTENSIONS_RESOLVE=OFF ./HostSupport/python ./HostSupport/examples/python
+            -C cmake.define.OFX_EXTENSIONS_RESOLVE=OFF ./HostSupport/python
           (cd /tmp && "$GITHUB_WORKSPACE/venv/bin/python" -c "import ofxh; print(ofxh.__file__, ofxh.build_config)")
       - name: Build the sample plug-ins and hostDemo (CMake, the same options), with the tests on the installed module
         id: build
@@ -432,6 +431,7 @@ jobs:
           "$venv/bin/python" -c "import ofxhost, os, sys; f = os.path.realpath(ofxhost.__file__); print(f); sys.exit(not f.startswith(os.path.realpath('$venv') + '/'))"
           "$venv/bin/ofxhost" -b "$plugins" list invert | grep -q '^net.sf.openfx.invertPlugin '
           "$venv/bin/python" -c "import numpy; numpy.save('in.npy', numpy.full((8, 8, 4), 0.25, numpy.float32))"
+          "$venv/bin/ofxhost-minimal" --help > /dev/null
           "$venv/bin/ofxhost-minimal" "$plugins" net.sf.openfx.invertPlugin in.npy out.npy
           OFX_PLUGIN_PATH="$plugins" "$venv/bin/ofxhost-hostdemo" --no-std-paths --no-cache --quiet \
             -p net.sf.openfx.invertPlugin --describe d.json

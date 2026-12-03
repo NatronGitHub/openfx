@@ -12,21 +12,21 @@ HostSupport/examples/tests checks it against hostDemo, on the same command lines
 A render runs in this process, or with `isolate=True` in a worker process of ofxhost's own (the batch mode of
 `python -m ofxhost.hostdemo`, below), so that a plug-in that crashes can't take down the interpreter, nor one that
 hangs, given a `timeout`.
-Needs Python 3.11 or later and NumPy (and pytest for the tests).
+Needs Python 3.10 or later and NumPy (3.10: and tomli, for the configuration file; pytest for the tests).
 
-ofxhost is a pure-Python package, also a wheel (`pyproject.toml`), with three console scripts: `ofxhost` (the
-sample host's command line, `python -m ofxhost`), `ofxhost-minimal` (the minimal host, `python -m ofxhost.minimal`)
-and `ofxhost-hostdemo` (hostDemo's command line, `python -m ofxhost.hostdemo`). It depends on the `ofxh` wheel:
+ofxhost is a pure-Python package. The `ofxhost` wheel (`HostSupport/python/pyproject.toml`, scikit-build-core)
+holds it and the `ofxh` module, with three console scripts: `ofxhost` (the sample host's command line,
+`python -m ofxhost`), `ofxhost-minimal` (the minimal host, `python -m ofxhost.minimal`) and `ofxhost-hostdemo`
+(hostDemo's command line, `python -m ofxhost.hostdemo`):
 
 ```sh
-pip install ./HostSupport/python ./HostSupport/examples/python     # (--no-build-isolation: the installed builders)
+pip install ./HostSupport/python     # (--no-build-isolation: the installed builders)
 ofxhost --config my.toml render g.json
 ```
 
-Install both wheels from local files, in one command (as above, or built wheels with
-`pip install --no-index --find-links <dir> ofxh ofxhost`): neither name is registered on PyPI
-([#462](https://github.com/NatronGitHub/openfx/issues/462)), so a plain `pip install ofxhost` could fetch someone
-else's `ofxh`.
+Install it from local files (as above, or a built wheel with `pip install --no-index --find-links <dir> ofxhost`):
+the name isn't registered on PyPI ([#462](https://github.com/NatronGitHub/openfx/issues/462)), so a plain
+`pip install ofxhost` could fetch someone else's project.
 
 Without installing it, put this directory on `PYTHONPATH` with the `ofxh` module:
 `PYTHONPATH=<build>/HostSupport/python:HostSupport/examples/python python -m ofxhost ...`.
@@ -141,8 +141,8 @@ with the `ofxh.init()` arguments that choose each (`python list_gpus.py [--json]
 everywhere but macOS (`--json` has no key for the other). An empty list says why: `ofxh.opencl_devices()`,
 `metal_devices()` and `cuda_devices()` take `with_error=True` and then return `(list, why)` (`why` is `""` if
 the list isn't empty); `opengl_renderers()` has no reason to give.
-The module can also be installed alone, with `pip install ./HostSupport/python`
-(`HostSupport/python/pyproject.toml`, scikit-build-core). Its tests are in `HostSupport/python/tests`.
+The module is installed with the package, by `pip install ./HostSupport/python` (above). Its tests are in
+`HostSupport/python/tests`.
 
 ## hostDemo file formats
 

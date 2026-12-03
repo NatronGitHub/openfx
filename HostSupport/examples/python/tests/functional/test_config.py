@@ -6,8 +6,10 @@ whose relative entries are relative to the file's directory (a symlink's own); a
 which names the file: test_lookup_order uses that to see which file was read.
 """
 
+import importlib
 import json
 import sys
+import types
 
 import numpy as np
 import pytest
@@ -117,6 +119,23 @@ def test_bad_file(home, tmp_path, run, text, message):
     f = write(tmp_path / "c.toml", text)
     status, out, err = run("--config", f, "list")
     assert status == 2 and out == "" and str(f) in err and message in err, err
+
+
+def test_tomli_fallback(tmp_path, monkeypatch):
+    """Without tomllib (Python 3.10), ofxhost.config reads the file with the tomli package (the wheel's dependency
+    there), which has the same API: here a stand-in for tomli, in a new import of the module."""
+    tomllib = pytest.importorskip("tomllib")
+    tomli = types.ModuleType("tomli")
+    tomli.load, tomli.TOMLDecodeError = tomllib.load, tomllib.TOMLDecodeError
+    monkeypatch.setitem(sys.modules, "tomli", tomli)
+    monkeypatch.setitem(sys.modules, "tomllib", None)  # (import tomllib: ModuleNotFoundError)
+    monkeypatch.delitem(sys.modules, "ofxhost.config")
+    monkeypatch.setattr(ofxhost, "config", config)  # (restored after the new import has replaced it)
+    fresh = importlib.import_module("ofxhost.config")
+    assert fresh is not config and fresh.tomllib is tomli
+    assert fresh.load(write(tmp_path / "c.toml", "std_paths = true\n")).std_paths
+    with pytest.raises(fresh.ConfigError, match="c2.toml"):
+        fresh.load(write(tmp_path / "c2.toml", "env_path = \n"))
 
 
 @pytest.mark.parametrize("how", ["option", "env"])
