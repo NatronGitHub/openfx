@@ -221,7 +221,11 @@ Alpha and colour, RGBA without a connected input), as the output clip
 supports them. This differs from the list in ``ofxClipPreferences.rst``
 ("RGBA if any of the inputs is RGBA, otherwise A if the effect has any
 inputs"): disconnected inputs don't count, and RGB inputs can give an RGB
-output.
+output. In the filter context, they are the *Source*'s components, as the
+output clip supports them, whatever the other (optional) inputs:
+``ofxImageEffectContexts.rst`` says "a plugin cannot change the component
+type of the *Output* clip, it will always be the same as the *Source*
+clip".
 
 ``getClipPreferences()`` applies the components that the plug-in
 requests on every clip, in every context. This is more lenient than

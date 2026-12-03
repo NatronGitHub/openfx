@@ -664,6 +664,16 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   srcClip->setSupportsTiles(true);
   srcClip->setIsMask(false);
 
+  // an optional input that the plug-in doesn't read: in the filter context, the host's default
+  // Output components are the Source's, whatever this clip's ("a plugin cannot change the
+  // component type of the *Output* clip, it will always be the same as the *Source* clip",
+  // ofxImageEffectContexts.rst; HostSupport/examples/tests/functional/test_hostdemo_cli.py)
+  ClipDescriptor *extraClip = desc.defineClip("Extra");
+  extraClip->addSupportedComponent(ePixelComponentRGBA);
+  extraClip->addSupportedComponent(ePixelComponentAlpha);
+  extraClip->setOptional(true);
+  extraClip->setSupportsTiles(true);
+
   ClipDescriptor *dstClip = desc.defineClip(kOfxImageEffectOutputClipName);
   dstClip->addSupportedComponent(ePixelComponentRGBA);
   dstClip->addSupportedComponent(ePixelComponentAlpha);

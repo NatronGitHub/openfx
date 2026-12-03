@@ -3141,6 +3141,19 @@ namespace OFX {
           mostComponents = kOfxImageComponentRGBA;
           deepestBitDepth = kOfxBitDepthFloat;
         }
+        // the output's components: in the filter context, the Source's ("a plugin cannot change the
+        // component type of the *Output* clip, it will always be the same as the *Source* clip",
+        // ofxImageEffectContexts.rst), whatever the other inputs (which "must all be optional")
+        std::string outputComponents = mostComponents;
+        if (_context == kOfxImageEffectContextFilter) {
+          const ClipInstance *source = getClip(kOfxImageEffectSimpleSourceClipName);
+          if (source && source->getConnected()) {
+            const std::string sourceComp = source->findSupportedComp(source->getUnmappedComponents());
+            if (isChromaticComponent(sourceComp)) {
+              outputComponents = sourceComp;
+            }
+          }
+        }
 
         /// set some stuff up
         _outputFrameRate           = frameRate;
@@ -3170,7 +3183,7 @@ namespace OFX {
               // "Optional input clips can always have their component types remapped"
               // http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#id482755
               depth = deepestBitDepth;
-              comp = clip->findSupportedComp(mostComponents);
+              comp = clip->findSupportedComp(clip->isOutput() ? outputComponents : mostComponents);
                   
               clip->setPixelDepth(depth);
               clip->setComponents(comp);

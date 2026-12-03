@@ -192,11 +192,11 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - With other `--components` than the default, hostDemo uses its own plug-in cache file, e.g.
   hostDemoPluginCache-components-rgba-rgb-alpha.xml (a plug-in may describe itself differently to
   such a host). In Python: `extra_args=["--components", "rgba,rgb,alpha"]`.
-- `--keep-components=output|inputs|all` (hostDemo only) makes hostDemo a host that ignores the components a
-  plug-in requests in getClipPreferences: the output keeps HostSupport's default (setDefaultClipPreferences():
-  the most chromatic components of the connected inputs, RGBA if they mix Alpha and colour, RGBA without a
-  connected input), the inputs those of their source (as the clip supports them: no remap, not even the default
-  one of an optional input), or both. kOfxImageClipPropComponents, the images and the report's
+- `--keep-components=output|inputs|all` (hostDemo only) makes hostDemo a host that ignores the components a plug-in
+  requests in getClipPreferences: the output keeps HostSupport's default (setDefaultClipPreferences(): the most
+  chromatic components of the connected inputs, RGBA if they mix Alpha and colour, RGBA without a connected input;
+  in the filter context, the Source's), the inputs those of their source (as the clip supports them: no remap, not
+  even the default one of an optional input), or both. kOfxImageClipPropComponents, the images and the report's
   `clipPreferences.clips` say what hostDemo delivers (https://github.com/NatronGitHub/openfx-misc/issues/487).
 - The other `-i` specs: `default` (a grey level t: black at t=0, white at t=1, with the time
   drawn in the reverse colour), `solid:r,g,b,a`, `ramp` (0 at the left to 1 at the right),

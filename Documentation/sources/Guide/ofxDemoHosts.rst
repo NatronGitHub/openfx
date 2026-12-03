@@ -241,13 +241,13 @@ that ignores the components a plug-in requests in
 HostSupport's default (``setDefaultClipPreferences()``: the most chromatic
 components of the connected inputs as their clips support them, RGBA if
 they mix Alpha and colour, RGBA without a connected input, as the output
-clip supports them), the inputs keep their source's (as the clip supports
-them: no remap, not even HostSupport's default remap of an optional input
-to the components of the other inputs), or both. The clips'
-:c:macro:`kOfxImageClipPropComponents` and the
-images say what the host delivers, so a plug-in can be tested for how it
-handles such a host. The option has no effect on the plug-in cache. Only
-hostDemo has it (``ImageEffect::Host::keepClipComponents()``): ``python -m
+clip supports them; in the filter context, the Source's), the inputs keep
+their source's (as the clip supports them: no remap, not even HostSupport's
+default remap of an optional input to the components of the other inputs),
+or both. The clips' :c:macro:`kOfxImageClipPropComponents` and the images
+say what the host delivers, so a plug-in can be tested for how it handles
+such a host. The option has no effect on the plug-in cache. Only hostDemo
+has it (``ImageEffect::Host::keepClipComponents()``): ``python -m
 ofxhost.hostdemo`` refuses it.
 
 OpenGL Rendering: ``--gpu=opengl``
