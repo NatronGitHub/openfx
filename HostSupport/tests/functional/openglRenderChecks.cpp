@@ -1362,7 +1362,11 @@ namespace {
       ImageEffect::Image *input = source->getImage(0., &canonical);
       MyHost::MyImage *in = dynamic_cast<MyHost::MyImage *>(input);
       MyHost::MyImage *out = dynamic_cast<MyHost::MyImage *>(outputImage);
-      if (in && out) {
+      // compared only where the input has pixels over the whole window: an input smaller than the
+      // window (the one wider than GL_MAX_TEXTURE_SIZE is 1 pixel high) leaves maxError at INFINITY,
+      // and its pixels aren't read out of its bounds (it crashed in the Windows CI of PR #473)
+      const OfxRectI b = in ? in->getBounds() : OfxRectI{ 0, 0, 0, 0 };
+      if (in && out && b.x1 <= window.x1 && b.y1 <= window.y1 && b.x2 >= window.x2 && b.y2 >= window.y2) {
         result.maxError = 0.f;
         float lo = INFINITY, hi = -INFINITY;
         for (int y = window.y1; y < window.y2; ++y) {
