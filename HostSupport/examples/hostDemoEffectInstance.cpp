@@ -239,7 +239,8 @@ namespace MyHost {
       return new MyStringInstance(this,name,descriptor);
     else if(descriptor.getType()==kOfxParamTypeBytes)
       return new MyBytesInstance(this,name,descriptor);
-    else if(descriptor.getType()==kOfxParamTypeInteger)
+    // (and a view chooser, valueType(); a view pair is an Integer2D instance below)
+    else if(valueType(descriptor.getType())==kOfxParamTypeInteger)
       return new MyIntegerInstance(this,name,descriptor);
     else if(descriptor.getType()==kOfxParamTypeDouble)
       return new MyDoubleInstance(this,name,descriptor);
@@ -255,7 +256,7 @@ namespace MyHost {
       return new MyRGBInstance(this,name,descriptor);
     else if(descriptor.getType()==kOfxParamTypeDouble2D)
       return new MyDouble2DInstance(this,name,descriptor);
-    else if(descriptor.getType()==kOfxParamTypeInteger2D)
+    else if(valueType(descriptor.getType())==kOfxParamTypeInteger2D)
       return new MyInteger2DInstance(this,name,descriptor);
     else if(descriptor.getType()==kOfxParamTypeDouble3D)
       return new MyDouble3DInstance(this,name,descriptor);

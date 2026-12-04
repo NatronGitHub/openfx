@@ -87,6 +87,17 @@ namespace MyHost {
     void setViews(std::vector<View> views) { _views = std::move(views); }
 #endif
 
+#ifdef OFX_EXTENSIONS_NUKE
+    /// --view-params: implement the view params of the Nuke extension (nuke/fnOfxExtensions.h),
+    /// kFnOfxParamTypeViewChooser and kFnOfxParamTypeViewPair, as Integer and Integer2D params
+    /// (MyEffectInstance::newParam()). Call it before the plug-in describes its contexts.
+    void enableNukeViewParams() { _nukeViewParams = true; }
+
+    /// false (the default: paramDefine returns kOfxStatErrUnknown for them), or true after
+    /// enableNukeViewParams()
+    virtual bool supportsNukeViewParams() const { return _nukeViewParams; }
+#endif
+
     /// true if the environment variable OFX_HOSTDEMO_KEEP_LOADED is 1: the scanned plug-ins stay
     /// loaded (one kOfxActionLoad and kOfxActionDescribe), instead of being unloaded after the
     /// scan and loaded again at their first use (for the checks of both behaviours)
@@ -174,6 +185,9 @@ namespace MyHost {
     bool _keepInputComponents = false;  ///< keepComponents()
     OpenCLProgramCompiler _compileOpenCLProgram; ///< setOpenCLProgramCompiler()
     std::vector<View> _views; ///< setViews() (empty: the default views)
+#ifdef OFX_EXTENSIONS_NUKE
+    bool _nukeViewParams = false; ///< enableNukeViewParams()
+#endif
   };
 
   // my ofx host object

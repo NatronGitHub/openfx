@@ -250,6 +250,24 @@ such a host. The option has no effect on the plug-in cache. Only hostDemo
 has it (``ImageEffect::Host::keepClipComponents()``): ``python -m
 ofxhost.hostdemo`` refuses it.
 
+The View Parameters: ``--view-params``
+--------------------------------------
+
+The Nuke extension (``nuke/fnOfxExtensions.h``) has two parameter types
+whose values are views: ``kFnOfxParamTypeViewChooser``, a "1D int
+param", and ``kFnOfxParamTypeViewPair``, a "2D int param". By default
+hostDemo doesn't have them: ``paramDefine`` returns
+``kOfxStatErrUnknown``, and a plug-in defines its fallback, e.g. an
+Integer and an Integer2D parameter (the Support library's
+``defineViewChooserParam`` and ``defineViewPairParam`` return NULL).
+With ``--view-params`` (builds with ``OFX_EXTENSIONS_NUKE``), hostDemo
+has them: integer parameters (one and two dimensions) whose type is the
+view type, which ``--describe`` and the report give, and which ``-s``
+sets as integers. This also works with ``--ofx14`` and ``--ofx11`` (the
+view parameters are parameter types of the extension, not host
+properties or suites). The plug-in cache file is the same. The Python
+host (``ofxhost``) has no such option.
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 
