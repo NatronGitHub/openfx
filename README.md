@@ -44,18 +44,20 @@ Plug-ins must keep working in hosts that implement only OFX 1.4. The Support lib
 lacks an OFX 1.5 or extension suite (views, image planes, render planes), and `hostDemo --ofx14` emulates such a
 host for the tests.
 
-The gaps found when these features were merged (read-only properties, the Win-arm64ec and Linux arch bundle
-folders, the NoSpatialAwareness render argument, and a property-set audit) are fixed ([#76](https://github.com/NatronGitHub/openfx/issues/76)–[#79](https://github.com/NatronGitHub/openfx/issues/79), closed). The host
-side of these features (for example in Natron) must be implemented by each host; see the HostSupport header
-comments.
+HostSupport refuses plug-in writes to read-only properties (the default of `setPluginReadOnlyPolicy()`) and
+finds binaries in the Win-arm64ec and `Linux-$(uname -m)` bundle folders; Support has the NoSpatialAwareness
+descriptor setter and the `isNoSpatialAwareness` render arguments; `scripts/audit-propsets.py` checks
+HostSupport and Support against the property-set metadata.
+
+The host side of the OFX 1.5.1 features (for example in Natron) must be implemented by each host; see the
+HostSupport header comments.
 
 ## Extensions
 
 The fork keeps these extension sets:
 - **Natron** (`ofxNatron.h`): extra params, multi-plane images, in-viewer params, and others. It also has the proposed
-  **interact cursor** extension ([#4](https://github.com/NatronGitHub/openfx/issues/4)), which lets overlays set the
-  mouse cursor (`kOfxInteractPropCursor`). It's enabled with `OFX_EXTENSIONS_NATRON` and described in
-  `Documentation/proposals/interact-cursor.md`.
+  **interact cursor** extension, which lets overlays set the mouse cursor (`kOfxInteractPropCursor`). It's enabled
+  with `OFX_EXTENSIONS_NATRON` and described in `Documentation/proposals/interact-cursor.md`.
 - **Nuke** (`nuke/`): camera, multi-plane and transform extensions.
 - **Vegas** (`ofxSonyVegas.h`).
 - **TuttleOFX** (`tuttle/`).
@@ -107,7 +109,7 @@ Main options (see below for the rule on the `OFX_EXTENSIONS_*` and `OFX_SUPPORTS
 - `OFX_EXAMPLE_GPUGAIN_METAL` (ON on macOS): the Metal render of the GPUGain sample of `Support/Plugins`;
 - `OFX_DEPLOY_BUNDLES` (for plug-in projects, macOS only, by design): make the installed bundles self-contained with `ofx_deploy_bundle()`. Build every macOS bundle you ship with it ON: it also checks the deployment target (14.0). On Linux and Windows, the installers bundle the third-party libraries (on Linux, in `<bundle>/Libraries`, found through the `$ORIGIN/../../Libraries` rpath), and the system libraries are never bundled.
 
-The `OFX_EXTENSIONS_*` and `OFX_SUPPORTS_*` definitions change class layouts, virtual signatures and enum values in Support and HostSupport. Every source file of one plug-in or host binary, including the Support or HostSupport sources compiled into it or into the library it links, must be compiled with the same set. Different binaries may use different sets: in particular, a host built with HostSupport and the plug-ins it loads, built with Support, are separate binaries and need not support the same extensions, so the HostSupport and Support configurations need not match (the extensions are negotiated at run time through properties and suites). A mismatch is a silent ODR violation, not detected at build time (NatronGitHub/openfx#226).
+The `OFX_EXTENSIONS_*` and `OFX_SUPPORTS_*` definitions change class layouts, virtual signatures and enum values in Support and HostSupport. Every source file of one plug-in or host binary, including the Support or HostSupport sources compiled into it or into the library it links, must be compiled with the same set. Different binaries may use different sets: in particular, a host built with HostSupport and the plug-ins it loads, built with Support, are separate binaries and need not support the same extensions, so the HostSupport and Support configurations need not match (the extensions are negotiated at run time through properties and suites). A mismatch is a silent ODR violation, not detected at build time.
 - With CMake, choose them through these options (and `OFX_EXTRA_DEFINITIONS`), which `openfx::Api`, `openfx::Support` and `openfx::HostSupport` pass on to the targets that link them. Don't add or remove one on such a target or on a single file.
 - A build that compiles the Support or HostSupport sources itself (a Makefile, qmake, or a CMake target that lists them) chooses its own set for each binary, as long as all the sources of that binary get it.
 - The same holds for the consumers' own layout macros, e.g. SupportExt's `OFXS_HAVE_DRAWSUITE`.
