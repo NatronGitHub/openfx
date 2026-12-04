@@ -2460,6 +2460,14 @@ namespace OFX {
           for(std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
               it!=_clips.end();
               ++it) {
+            // only the clips that have an RoI in outArgs (see above): the output has none
+            if (it->second->isOutput()
+#ifdef OFX_EXTENSIONS_TUTTLE
+                && getContext() != kOfxImageEffectContextReader
+#endif
+                ) {
+              continue;
+            }
             std::string name = kClipPropRoIPrefix + it->first;
             OfxRectD thisRoi;
             thisRoi.x1 = outArgs.getDoubleProperty(name,0);
