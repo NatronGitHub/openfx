@@ -22,7 +22,7 @@ every action's inArgs/outArgs) it reports:
   - type and dimension mismatches;
   - with --check-read-only, plug-in read-only flag mismatches: HostSupport stores the
     flag of each property, and refuses plug-in writes to read-only ones by default
-    (setPluginReadOnlyPolicy()).
+    (setPluginReadOnlyPolicy()). KNOWN entries are reported as known.
 Known, deliberate differences are listed in KNOWN below and reported separately.
 
 It also lists the properties the Support library reads or writes that HostSupport
@@ -106,6 +106,9 @@ KNOWN = [
     (r'action:.*', 'OfxImageEffectPropOpenGLEnabled|OfxImageEffectPropOpenGLTextureIndex|'
      'OfxImageEffectPropOpenGLTextureTarget',
      'only declared with OFX_SUPPORTS_OPENGLRENDER, i.e. when the host can do OpenGL rendering'),
+    (r'ClipInstance', 'OfxPropLabel|OfxPropShortLabel|OfxPropLongLabel',
+     'plug-in writable with OFX_EXTENSIONS_NATRON only (Support\'s Clip::setLabel and setLabels); '
+     'standard OFX: "clip instance (read only)" (ofxPropertiesByObject.rst, OFX 1.5.1)'),
 ]
 
 
@@ -165,6 +168,7 @@ def expected_for(setname, sets, actions):
 
 
 def known_reason(setname, prop):
+    # a KNOWN entry excuses every finding kind (missing, dimension, read-only) for its set and property
     for pat, props, why in KNOWN:
         if re.fullmatch(pat, setname) and prop in props.split('|'):
             return why
@@ -222,8 +226,12 @@ def audit(dump, props, sets, actions, ext_props, check_ro=False):
             # descriptors (written by the plug-in) and outArgs: plug-in may write;
             # host-written sets and inArgs: read-only for the plug-in
             if check_ro and exp_ro != d['pluginReadOnly'] and not setname.startswith('Param'):
-                findings.append(('read-only', setname, prop,
-                                 f"HostSupport pluginReadOnly={d['pluginReadOnly']}, spec write={pw}"))
+                why = known_reason(setname, prop)
+                if why:
+                    findings.append(('known', setname, prop, why))
+                else:
+                    findings.append(('read-only', setname, prop,
+                                     f"HostSupport pluginReadOnly={d['pluginReadOnly']}, spec write={pw}"))
         for prop in declared:
             if prop not in exp:
                 kind = 'extra-extension' if (prop in ext_props or prop not in props) else 'extra'
