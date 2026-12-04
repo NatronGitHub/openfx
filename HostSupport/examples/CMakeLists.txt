@@ -6,6 +6,10 @@ add_executable(hostDemo
 	hostDemoHostDescriptor.cpp
 	hostDemoParamInstance.cpp)
 target_link_libraries(hostDemo PRIVATE OfxHost)
+if(WIN32)
+	# CommandLineToArgvW (main(): the UTF-16 command line)
+	target_link_libraries(hostDemo PRIVATE shell32)
+endif()
 if(OFX_HOSTSUPPORT_OPENGL)
 	# --gpu=opengl (openfx::HostSupportOpenGL)
 	target_link_libraries(hostDemo PRIVATE OfxHostOpenGL)

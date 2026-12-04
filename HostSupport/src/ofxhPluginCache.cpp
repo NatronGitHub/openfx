@@ -548,19 +548,20 @@ PluginCache::getStdOFXPluginPath(const std::string &hostId)
 }
 #endif
 
+// the value of the environment variable e, in UTF-8 (on Windows, the narrow getenv gives the ANSI
+// code page: the plug-in paths, which are UTF-8, are read in UTF-16)
 static
 std::string OFXGetEnv(const char* e)
 {
-#if defined(WINDOWS) && !defined(__MINGW32__)
-  size_t requiredSize;
-  getenv_s(&requiredSize, 0, 0, e);
-  std::vector<char> buffer(requiredSize);
-  if(requiredSize >0)
-    {
-      getenv_s(&requiredSize, &buffer.front(), requiredSize, e);
-      return &buffer.front();
-    }
-  return "";
+#ifdef WINDOWS
+  const std::wstring name = OFX::utf8_to_utf16(e);
+  const DWORD size = GetEnvironmentVariableW(name.c_str(), NULL, 0); // with the terminating null
+  if (size == 0) {
+    return "";
+  }
+  std::wstring value(size, L'\0');
+  value.resize(GetEnvironmentVariableW(name.c_str(), &value[0], size)); // without it
+  return OFX::utf16_to_utf8(value);
 #else
   if(getenv(e))
     return getenv(e);

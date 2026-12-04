@@ -3,7 +3,8 @@
 # hostDemo.exe: one --describe and one small render of Invert, with hostDemo.exe, with
 # python -m ofxhost.hostdemo, and with the hostdemo-inprocess script (which converts its path for
 # the native python.exe), then the same runs in the batch mode, with a worker killed by the test
-# hook. All must give the same exit status, describe JSON, files and crc32.
+# hook, then renders with non-ASCII UTF-8 paths (files, and a plug-in directory) with both. All must
+# give the same exit status, describe JSON, files and crc32.
 # usage: windows-hostdemo-smoke.sh <CMake build directory>; the outputs are written in the current
 # directory (ctest's script-windows-hostdemo-smoke: cmake/OpenFXTests.cmake).
 set -eo pipefail
@@ -29,6 +30,35 @@ for h in hd py sh; do
   ls out.0*.pfm
   cd "$work"
 done
+# UTF-8 paths with characters outside the ANSI code page (openfx-arena#352): an input file, the
+# outputs and the report, with hostDemo.exe (its UTF-16 command line) and with ofxhost.hostdemo
+u="entrée-日本"
+for h in hd py; do
+  mkdir -p "smoke/u$h" && cd "smoke/u$h"
+  cp "$(ls ../hd/out.0*.pfm | grep -v alpha | head -1)" "$u.pfm"
+  case $h in
+    hd) run=("$hd") ;;
+    py) run=(python -m ofxhost.hostdemo) ;;
+  esac
+  "${run[@]}" --no-std-paths --no-cache --quiet -p net.sf.openfx.invertPlugin -d float --frames 0 \
+    -i "Source=file:$u.pfm" --format pfm -o "$u" --report "$u.json"
+  ls "$u".0*.pfm "$u.json"
+  cd "$work"
+done
+# ... and a plug-in directory in OFX_PLUGIN_PATH (HostSupport reads it in UTF-16): Invert's bundle in
+# smoke/<u>-plugins, the first render again with both
+mkdir -p "smoke/$u-plugins"
+cp -r "$build"/Plugins/example-Invert-support.ofx.bundle "smoke/$u-plugins/"
+for h in hd py; do
+  mkdir -p "smoke/p$h" && cd "smoke/p$h"
+  case $h in
+    hd) run=("$hd") ;;
+    py) run=(python -m ofxhost.hostdemo) ;;
+  esac
+  OFX_PLUGIN_PATH="$(cygpath -w "$work/smoke/$u-plugins")" "${run[@]}" "${args[@]}"
+  ls out.0*.pfm
+  cd "$work"
+done
 # the batch mode: the same two runs in two workers, then a worker killed by the test hook
 # (the command is crashed, the worker replaced: the next command runs)
 mkdir -p smoke/bt && cd smoke/bt
@@ -50,7 +80,7 @@ for h in ("py", "sh", "bt"):
         g = f"smoke/{h}/{os.path.basename(f)}"
         assert open(f, "rb").read() == open(g, "rb").read(), g
 def load(p):
-    return json.load(open(p), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+    return json.load(open(p, encoding="utf-8"), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
 def nopath(d):  # plugin.filePath: as found by hostDemo, absolute in ofxh (a documented difference)
     if isinstance(d, dict):
         return {k: nopath(v) for k, v in d.items() if k != "filePath"}
@@ -58,6 +88,20 @@ def nopath(d):  # plugin.filePath: as found by hostDemo, absolute in ofxh (a doc
 for h in ("py", "sh", "bt"):
     assert nopath(load(f"smoke/{h}/d.json")) == nopath(load("smoke/hd/d.json")), h
     crc = lambda p: [r["output"]["crc32"] for r in load(p)["renders"]]
+    assert crc(f"smoke/{h}/r.json") == crc("smoke/hd/r.json"), h
+# the non-ASCII paths: the same files and crc32 (the names are found by glob: this script is ASCII)
+files = sorted(glob.glob("smoke/uhd/*.0*.pfm"))
+assert files
+for f in files:
+    g = f"smoke/upy/{os.path.basename(f)}"
+    assert open(f, "rb").read() == open(g, "rb").read(), g
+report = os.path.basename(glob.glob("smoke/uhd/*.json")[0])
+assert crc(f"smoke/upy/{report}") == crc(f"smoke/uhd/{report}")
+# the non-ASCII plug-in directory: the same files and crc32 as the first render
+for h in ("phd", "ppy"):
+    for f in sorted(glob.glob("smoke/hd/out.0*.pfm")):
+        g = f"smoke/{h}/{os.path.basename(f)}"
+        assert open(f, "rb").read() == open(g, "rb").read(), g
     assert crc(f"smoke/{h}/r.json") == crc("smoke/hd/r.json"), h
 recs = [json.loads(x) for x in open("smoke/bt/recs.jsonl")]
 assert [(r["ok"], r["crashed"]) for r in recs] == [(True, False)] * 2 + [(False, True), (True, False)], recs
