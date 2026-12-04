@@ -11,6 +11,9 @@
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
 #include "ofxPixels.h"
+#ifdef OFX_EXTENSIONS_NUKE
+#include "nuke/fnOfxExtensions.h" // kFnOfxParamTypeViewChooser, kFnOfxParamTypeViewPair
+#endif
 
 // ofx host
 #include "ofxhBinary.h"
@@ -32,6 +35,19 @@
 #include "hostDemoParamInstance.h"
 
 namespace MyHost {
+
+  std::string valueType(const std::string& type)
+  {
+#ifdef OFX_EXTENSIONS_NUKE
+    if (type == kFnOfxParamTypeViewChooser) {
+      return kOfxParamTypeInteger;
+    }
+    if (type == kFnOfxParamTypeViewPair) {
+      return kOfxParamTypeInteger2D;
+    }
+#endif
+    return type;
+  }
 
   // All the param instances belong to the effect's parameter set (so that HostSupport sends
   // kOfxActionInstanceChanged, kOfxChangePluginEdited, when the plug-in sets a value), and store

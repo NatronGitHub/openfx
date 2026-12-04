@@ -103,6 +103,7 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      blue, yellow and white
   --multiplane       be a multi-plane host (kFnOfxImageEffectPropMultiPlanar, the plane suites,
                      the GetClipComponents action; Nuke-extension builds only)
+  --view-params      (hostDemo only: the view params of the Nuke extension; refused here)
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
   --keep-components=WHICH  (hostDemo only: a host that ignores the requested components; refused here)
@@ -125,7 +126,8 @@ _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
           "--opengl-describe": ("opengl_describe", True), "--no-normalised-defaults": ("normalised_defaults", False),
           "--multiplane": ("multiplane", True), "--no-cache": (None, None),
-          "--gpu-no-software": ("gpu_accept_software", False)}
+          "--gpu-no-software": ("gpu_accept_software", False),
+          "--view-params": ("view_params", True)}  # (refused after the listings, as --ofx11)
 # -i Clip@Plane=spec: the short plane names (the kPlanes table of hostDemo's parseInputPlaneArg())
 _PLANES = ("ForwardMotionVector", "BackMotionVector", "StereoDisparityLeft", "StereoDisparityRight")
 _DEPTHS = {"byte": "byte", "short": "short", "float": "float", kOfxBitDepthByte: "byte", kOfxBitDepthShort: "short",
@@ -408,8 +410,8 @@ def _parse(argv: list[str], prog: str) -> dict:
          "planes": [], "multiplane": False, "quiet": False, "ofx14": False, "opengl_describe": False, "gpu": "",
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
-         "list_renderers": False, "list_devices": False, "ofx11": False, "gpu_accept_software": True,
-         "views": None, "keep_components": False}
+         "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False,
+         "gpu_accept_software": True, "views": None, "keep_components": False}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -476,6 +478,10 @@ def _parse(argv: list[str], prog: str) -> dict:
     if o["keep_components"]:
         # ImageEffect::Host::keepClipComponents(), a hook for hostDemo's tests: ofxh doesn't expose it
         _fail("Error: --keep-components: the Python host applies the requested components: use hostDemo")
+    if o["view_params"]:
+        # hostDemo's view params (Host::supportsNukeViewParams() and their instances): ofxh.init() has no such
+        # option
+        _fail("Error: --view-params: the Python host has no view params of the Nuke extension: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:

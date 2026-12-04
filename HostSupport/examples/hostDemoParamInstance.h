@@ -4,9 +4,16 @@
 #define HOST_DEMO_PARAM_INSTANCE_H
 
 #include <map>
+#include <string>
 #include <vector>
 
 namespace MyHost {
+
+  /// the parameter type whose values a parameter of this type has: the type itself, but
+  /// kOfxParamTypeInteger for kFnOfxParamTypeViewChooser and kOfxParamTypeInteger2D for
+  /// kFnOfxParamTypeViewPair, a "1D int param" and a "2D int param" (nuke/fnOfxExtensions.h,
+  /// Host::enableNukeViewParams())
+  std::string valueType(const std::string& type);
 
   // All the param instances below store their value, initialised from the
   // default value of the descriptor (kOfxParamPropDefault). The numeric ones (MyCurve) may have

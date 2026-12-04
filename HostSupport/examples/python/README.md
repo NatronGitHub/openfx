@@ -353,6 +353,16 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   768x576. The project and the clips' format stay PAL SD. `python -m ofxhost.hostdemo` takes it too
   (`ofxhost.render()` doesn't take it in `extra_args`). This is for the multi-view plug-ins' tests (e.g.
   https://github.com/NatronGitHub/openfx-misc/pull/512).
+- `--view-params` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`) gives hostDemo the view params
+  of the Nuke extension: paramDefine accepts kFnOfxParamTypeViewChooser, a "1D int param", and
+  kFnOfxParamTypeViewPair, a "2D int param" (nuke/fnOfxExtensions.h), with the properties of an Integer and an
+  Integer2D param (`Host::supportsNukeViewParams()`), and hostDemo makes Integer and Integer2D instances for them.
+  `--describe` gives their own types, `-s` sets them as integers, and the report gives their values as integers.
+  Also with `--ofx14` and `--ofx11` (the view params are param types of the extension, not host properties or
+  suites). Without the option, paramDefine returns kOfxStatErrUnknown for them, and a plug-in defines its fallback
+  (Tester: an Integer and an Integer2D param of the same names). The plug-in cache file is the same (the params are
+  described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). ofxhost has no such option:
+  `python -m ofxhost.hostdemo --view-params` is an error, and `ofxhost.render()` doesn't take it in `extra_args`.
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -740,6 +750,9 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   which list and exit first, as in hostDemo;
 - `--keep-components=WHICH` is an error (ofxh applies the components a plug-in requests; a valid WHICH is
   checked first, as in hostDemo), but with `--gpu-devices` and `--gpu-renderers`, as `--ofx11`;
+- `--view-params` is an error (ofxh has no view params of the Nuke extension), but with `--gpu-devices` and
+  `--gpu-renderers`, as `--ofx11`; in a build without the Nuke extension, hostDemo refuses it at the option, also
+  with the listings, as `--multiplane`;
 - a GPU API the build lacks: "ofxh was built without OFX_HOSTSUPPORT_...", where hostDemo says "hostDemo was
   built without ..."; and in a build without OpenGL, `--gpu=opengl --gpu-renderer=X` with a malformed X
   gives the malformed-renderer error, where hostDemo gives the built-without one (both exit with status 1);
@@ -924,9 +937,9 @@ job.
 HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, as subprocesses only (it imports
 neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
 plug-in repositories) and compares their files, reports and errors; `test_hostdemo_renders.py` on the cases of
-`test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` hostDemo's `--ofx11` alone. What hostDemo
-was built with (its views, GPU APIs and Nuke extension) comes from its own output, and `test_build_facts.py` fails
-if the Python host says otherwise.
+`test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` hostDemo's `--ofx11` alone, and
+`test_view_params.py` its `--view-params`. What hostDemo was built with (its views, GPU APIs and Nuke extension) comes
+from its own output, and `test_build_facts.py` fails if the Python host says otherwise.
 
 ## Developer notes
 

@@ -670,8 +670,9 @@ static const MyHost::MyCurve* curveOf(OFX::Host::Param::Instance* param)
 
 // a value of a curve as JSON, with the type of the parameter: a boolean, an integer, a number, or
 // an array of them (multi-dimensional parameters)
-static Json curveValueJson(const std::string& type, const double* v, int n)
+static Json curveValueJson(const std::string& paramType, const double* v, int n)
 {
+  const std::string type = MyHost::valueType(paramType); // (a view chooser or pair: integers)
   const bool isBool = type == kOfxParamTypeBoolean;
   const bool isInt = type == kOfxParamTypeInteger || type == kOfxParamTypeChoice ||
                      type == kOfxParamTypeInteger2D || type == kOfxParamTypeInteger3D;
@@ -821,6 +822,9 @@ static void usage(const char* prog)
     "                     blue, yellow and white\n"
     "  --multiplane       be a multi-plane host (kFnOfxImageEffectPropMultiPlanar, the plane suites,\n"
     "                     the GetClipComponents action; Nuke-extension builds only)\n"
+    "  --view-params      have the view params of the Nuke extension (kFnOfxParamTypeViewChooser and\n"
+    "                     kFnOfxParamTypeViewPair, integer params whose values are views); without it\n"
+    "                     paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
     "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
@@ -1034,7 +1038,7 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
     if (parsed && p) {
       stat = hasTime ? p->set(time, b) : p->set(b);
     }
-  } else if (type == kOfxParamTypeInteger) {
+  } else if (MyHost::valueType(type) == kOfxParamTypeInteger) { // (and a view chooser)
     OFX::Host::Param::IntegerInstance* p = dynamic_cast<OFX::Host::Param::IntegerInstance*>(param);
     parsed = parseInts(value, 1, i);
     if (parsed && p) {
@@ -1070,7 +1074,7 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
     if (parsed && p) {
       stat = hasTime ? p->set(time, d[0], d[1]) : p->set(d[0], d[1]);
     }
-  } else if (type == kOfxParamTypeInteger2D) {
+  } else if (MyHost::valueType(type) == kOfxParamTypeInteger2D) { // (and a view pair)
     OFX::Host::Param::Integer2DInstance* p = dynamic_cast<OFX::Host::Param::Integer2DInstance*>(param);
     parsed = parseInts(value, 2, i);
     if (parsed && p) {
@@ -1768,6 +1772,9 @@ static int run(int argc, char **argv)
   bool gpuCUDA = false;        ///< --gpu=cuda
   bool multiPlane = false;     ///< --multiplane
   std::vector<MyHost::View> views; ///< --views (empty: the default views)
+#ifdef OFX_EXTENSIONS_NUKE
+  bool viewParams = false;     ///< --view-params
+#endif
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -1836,6 +1843,13 @@ static int run(int argc, char **argv)
       }
 #else
       std::cerr << "Error: --views needs a hostDemo built with OFX_EXTENSIONS_NUKE" << std::endl;
+      return 1;
+#endif
+    } else if (arg == "--view-params") {
+#ifdef OFX_EXTENSIONS_NUKE
+      viewParams = true;
+#else
+      std::cerr << "Error: --view-params needs a hostDemo built with OFX_EXTENSIONS_NUKE" << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2362,6 +2376,11 @@ static int run(int argc, char **argv)
     // "Indicates that a host or plugin can fetch more than a type of image from a clip"
     // (nuke/fnOfxExtensions.h): with the plane suites, which HostSupport gives in these builds
     myHost.getProperties().setIntProperty(kFnOfxImageEffectPropMultiPlanar, 1);
+  }
+  if (viewParams) {
+    // (the params are described in kOfxImageEffectActionDescribeInContext, which the plug-in
+    // cache doesn't keep: the same cache file)
+    myHost.enableNukeViewParams();
   }
 #endif
   if (!normalisedDefaults) {

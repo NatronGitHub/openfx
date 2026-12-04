@@ -243,7 +243,8 @@ def test_help(tmp_path, hosts):
     assert s.returncode == i.returncode == 0
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
-                "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH"):
+                "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH",
+                "--view-params"):
         assert opt in s.stdout and opt in i.stdout
 
 
