@@ -20,9 +20,9 @@ every action's inArgs/outArgs) it reports:
     (split into required and host_optional);
   - extra: declared by HostSupport, not listed (extension properties are marked);
   - type and dimension mismatches;
-  - with --check-read-only, plug-in read-only flag mismatches. HostSupport currently
-    drops the flag (PropertyTemplate ignores pluginReadOnly), so every property is
-    plug-in writable; see NatronGitHub/openfx#76.
+  - with --check-read-only, plug-in read-only flag mismatches: HostSupport stores the
+    flag of each property, and refuses plug-in writes to read-only ones by default
+    (setPluginReadOnlyPolicy()).
 Known, deliberate differences are listed in KNOWN below and reported separately.
 
 It also lists the properties the Support library reads or writes that HostSupport
@@ -239,8 +239,8 @@ def main():
     ap.add_argument('--json', help='write all findings as JSON')
     ap.add_argument('--strict', action='store_true')
     ap.add_argument('--check-read-only', action='store_true',
-                    help='also compare the plug-in read-only flags (meaningless until HostSupport '
-                         'stores them: PropertyTemplate ignores pluginReadOnly, see #76)')
+                    help='also compare the plug-in read-only flags of HostSupport with the metadata '
+                         '(the parameter sets are not compared)')
     args = ap.parse_args()
 
     props = u.get_properties_from_headers(args.include)
