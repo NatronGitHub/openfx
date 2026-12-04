@@ -359,7 +359,7 @@ OR:
     \ref OfxImageEffectSuiteV1::clipGetRegionOfDefinition works in that action.
 
  Fork note (NatronGitHub/openfx): \ref kOfxChangePluginEdited here, as in
- \ref kOfxActionInstanceChanged (upstream has \ref kOfxChangeUserEdited here; upstream openfx#294).
+ \ref kOfxActionInstanceChanged (upstream has \ref kOfxChangeUserEdited here, an open question upstream).
 
  @param  handle handle to the plug-in instance, cast to an \ref OfxImageEffectHandle
  @param  inArgs is redundant and is set to NULL
