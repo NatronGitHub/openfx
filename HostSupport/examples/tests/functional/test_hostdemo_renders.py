@@ -83,6 +83,10 @@ RENDERS = [
     # test_generator: no input (the output gets the -d depth), an infinite RoD
     _case("generator-byte", NOISE, "-i", "Source=none", "--frames", "0,1", context="general", depth="byte"),
     _case("generator-float-query", NOISE, "-i", "Source=none", "--frames", "0", "--query", context="general"),
+    # ... and in the generator context (-c generator: only the Output clip is mandated; Noise's Source is optional)
+    _case("generator-context", NOISE, "-i", "Source=none", "--frames", "0,1", context="generator", depth="byte"),
+    # ... with its optional Source left to the default input, as a host may connect it
+    _case("generator-context-source", NOISE, "--frames", "0", context="generator"),
     # test_temporal: Retimer's frames needed (filter) and time domain (general)
     _case("temporal-filter", RETIMER, "-i", "Source=default", "--frames", "0,1,3", "-s", "Speed=0.5"),
     _case("temporal-general", RETIMER, "-i", "Source=default", "--frames", "0", "-s", "Duration=2",

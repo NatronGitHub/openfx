@@ -22,13 +22,14 @@ import numpy as np
 
 from . import Image, _time_name, resolve_file_spec, split_components
 from .constants import (kOfxImageComponentAlpha, kOfxImageComponentRGB, kOfxImageComponentRGBA,
-                        kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral)
+                        kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral, kOfxImageEffectContextGenerator)
 from .pfm import merge_alpha, read_pfm
 from .pixels import check_array, to_rgba
 from .rects import INT_MAX, INT_MIN, MAX_IMAGE_PIXELS
 
-__all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "HOST_COMPONENTS", "INPUT_FORMS", "SCALE_EXPECTED",
-           "WINDOW_EXPECTED", "not_found", "valid_scale", "valid_window", "frame_named_twice", "Spec", "SpecError",
+__all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "CONTEXTS_EXPECTED", "HOST_COMPONENTS", "INPUT_FORMS",
+           "SCALE_EXPECTED", "WINDOW_EXPECTED", "not_found", "valid_scale", "valid_window", "frame_named_twice", "Spec",
+           "SpecError",
            "parse_double", "parse_int", "parse_bool", "parse_n", "parse_host_components", "parse_spec", "array_spec",
            "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
            "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS", "MAX_VIEWS",
@@ -90,7 +91,10 @@ def parse_n(s: str, n: int, parse: Callable[[str], Any]) -> list | None:
 
 # -c: the short and the OFX names of the contexts
 CONTEXTS = {"filter": kOfxImageEffectContextFilter, kOfxImageEffectContextFilter: kOfxImageEffectContextFilter,
-            "general": kOfxImageEffectContextGeneral, kOfxImageEffectContextGeneral: kOfxImageEffectContextGeneral}
+            "general": kOfxImageEffectContextGeneral, kOfxImageEffectContextGeneral: kOfxImageEffectContextGeneral,
+            "generator": kOfxImageEffectContextGenerator,
+            kOfxImageEffectContextGenerator: kOfxImageEffectContextGenerator}
+CONTEXTS_EXPECTED = "expected filter, general or generator"
 SCALE_EXPECTED = "expected s or sx,sy in (0,1]"
 # --components: the host's kOfxImageEffectPropSupportedComponents by default (hostDemoHostDescriptor.cpp)
 HOST_COMPONENTS = (kOfxImageComponentRGBA, kOfxImageComponentAlpha)

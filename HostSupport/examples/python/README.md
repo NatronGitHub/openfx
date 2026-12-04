@@ -54,7 +54,8 @@ for out in r.outputs.values():
   isolate=False, timeout=None)` renders a plug-in as hostDemo would with
   `--no-std-paths --no-cache --quiet`, on the plug-ins of `bundle_paths` (directories, or `.ofx.bundle` paths,
   which stand for their parent directory; hostDemo's `OFX_PLUGIN_PATH`), by default at frames 0 and 1. `frames`,
-  `scale`, `window` and `query` are hostDemo's `--frames`, `--scale`, `--window` and `--query`.
+  `scale`, `window` and `query` are hostDemo's `--frames`, `--scale`, `--window` and `--query`; `context` is
+  `-c`: `"filter"`, `"general"` or `"generator"` (or their OFX names).
   - `inputs`: clip name to a NumPy array (H×W, H×W×1, H×W×3 or H×W×4; top-down; at pixel 0,0), an
     `ofxhost.Image` (pixels, bounds at the render scale, and premultiplication: e.g. an output of another
     render), a `pathlib.Path` or `"file:x.pfm"`, or a hostDemo spec: `"none"` (disconnected), `"default"`,

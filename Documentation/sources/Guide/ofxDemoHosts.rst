@@ -147,6 +147,13 @@ key on its ``scale`` parameter, as float PFM files, and to write a report:
        -p net.sf.openfx.basicPlugin -c general -i Source=ramp -i Mask=none \
        -s scale@0=1 -s scale@1=2 --format pfm --report report.json
 
+``-c generator`` renders a generator, such as the Support library's Noise
+example, in the generator context: the plug-in has no mandated input
+clip, only its ``Output`` clip, and its region of definition defaults to
+the project extent (``ofxImageEffect.h``: "generator context - defaults
+to the project window"). An optional input clip that the plug-in defines
+gets the default input unless ``-i Clip=none`` disconnects it.
+
 Parameters given with ``-s`` are set after the create instance action, as
 a user would set them, each followed by an instance changed action. A
 host that loads a saved project would instead set them before the create
