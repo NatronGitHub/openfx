@@ -884,7 +884,8 @@ namespace OFX {
         /* name                                 type                   dim.   r/o    default value */
         { kOfxImageEffectPropContext,           Property::eString,     1, true, "" },
         { kOfxPropInstanceData,                 Property::ePointer,    1, false, NULL },
-        { kOfxImageEffectPropPluginHandle,      Property::ePointer,    1, false, NULL },
+        // "plugin instance, (read only)" (ofxImageEffect.h, OFX 1.5.1)
+        { kOfxImageEffectPropPluginHandle,      Property::ePointer,    1, true,  NULL },
         { kOfxImageEffectPropProjectSize,       Property::eDouble,     2, true,  "0" },
         { kOfxImageEffectPropProjectOffset,     Property::eDouble,     2, true,  "0" },
         { kOfxImageEffectPropProjectExtent,     Property::eDouble,     2, true,  "0" },

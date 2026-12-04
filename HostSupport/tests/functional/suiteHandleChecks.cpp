@@ -47,6 +47,7 @@
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "ofxGPURender.h"
+#include "ofxColour.h"
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -871,10 +872,99 @@ namespace {
   }
 #endif
 
+  /// the plug-in read-only flags of the effect, clip and image property sets, against OFX 1.5.1
+  /// (the "Property Set" lines of the headers and ofxPropertiesByObject.rst): kOfxPropType is
+  /// "any object handle (read only)", a clip descriptor's kOfxPropName is "(read only) the name the
+  /// clip was created with", and a clip instance's kOfxImageClipPropPreferredColourspaces is
+  /// "clip instance (read only)" (the plug-in sets it in the GetClipPreferences out args). Their
+  /// writes are refused with kOfxStatErrValue (the default ePluginReadOnlyEnforce policy); the
+  /// host's own writes are not. The clip instance labels are writable with the Natron extension
+  /// only (checkClipInstanceLabelsSeenByHost()).
+  void checkClipAndImageReadOnly(const OfxPropertySuiteV1 *ps)
+  {
+    {
+      ImageEffect::Descriptor effect("/nonexistent", NULL);
+      check("effect descriptor: propSetString(kOfxPropType) = kOfxStatErrValue",
+            ps->propSetString(effect.getProps().getHandle(), kOfxPropType, 0, "x") == kOfxStatErrValue);
+    }
+    ImageEffect::ClipDescriptor desc("Source");
+    OfxPropertySetHandle dh = desc.getPropHandle();
+    const char *value = nullptr;
+    check("clip descriptor: propSetString(kOfxPropType) = kOfxStatErrValue",
+          ps->propSetString(dh, kOfxPropType, 0, "x") == kOfxStatErrValue);
+    check("clip descriptor: propSetString(kOfxPropName) = kOfxStatErrValue, unchanged",
+          ps->propSetString(dh, kOfxPropName, 0, "x") == kOfxStatErrValue &&
+          ps->propGetString(dh, kOfxPropName, 0, &value) == kOfxStatOK && std::string(value) == "Source");
+    check("clip descriptor: propSetString(kOfxPropLabel) = kOfxStatOK",
+          ps->propSetString(dh, kOfxPropLabel, 0, "Input") == kOfxStatOK);
+
+    MyHost::MyClipInstance clip(nullptr, &desc);
+    OfxPropertySetHandle ch = clip.getPropHandle();
+    check("clip instance: propSetString(kOfxPropType) = kOfxStatErrValue",
+          ps->propSetString(ch, kOfxPropType, 0, "x") == kOfxStatErrValue);
+    check("clip instance: propSetString(kOfxImageClipPropPreferredColourspaces) = kOfxStatErrValue",
+          ps->propSetString(ch, kOfxImageClipPropPreferredColourspaces, 0, kOfxColourspaceRaw) == kOfxStatErrValue);
+    std::vector<std::string> prefs;
+    clip.setPreferredColourspaces({ kOfxColourspaceRaw });
+    clip.getPreferredColourspaces(prefs);
+    check("clip instance: the host's setPreferredColourspaces() is not refused",
+          prefs.size() == 1 && prefs[0] == kOfxColourspaceRaw);
+#ifdef OFX_EXTENSIONS_NATRON
+    check("clip instance, Natron extension: propSetString(kOfxPropLabel) = kOfxStatOK",
+          ps->propSetString(ch, kOfxPropLabel, 0, "In") == kOfxStatOK);
+#else
+    check("clip instance: propSetString(kOfxPropLabel) = kOfxStatErrValue",
+          ps->propSetString(ch, kOfxPropLabel, 0, "In") == kOfxStatErrValue);
+#endif
+
+    ImageEffect::Image image;
+    check("image: propSetString(kOfxPropType) = kOfxStatErrValue, unchanged",
+          ps->propSetString(image.getPropHandle(), kOfxPropType, 0, "x") == kOfxStatErrValue &&
+          ps->propGetString(image.getPropHandle(), kOfxPropType, 0, &value) == kOfxStatOK &&
+          std::string(value) == kOfxTypeImage);
+  }
+
+  /// the plug-in read-only flags of an effect instance (see checkClipAndImageReadOnly()):
+  /// kOfxImageEffectPropPluginHandle is "plugin instance, (read only)"; the plug-in may change
+  /// kOfxImageEffectInstancePropSequentialRender ("plugin instance (read/write)"),
+  /// kOfxImageEffectPropSupportsTiles ("instance (read/write)"), and
+  /// kOfxImageEffectPropOpenGLRenderSupported and kOfxImageEffectPropCPURenderSupported ("plug-in
+  /// instance change (read/write)")
+  void checkEffectInstanceReadOnly(TestEffectInstance &instance)
+  {
+    const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+    OfxPropertySetHandle h = instance.getProps().getHandle();
+    void *handle = nullptr;
+    void *after = nullptr;
+    int dummy = 0;
+    check("effect instance: propSetPointer(kOfxImageEffectPropPluginHandle) = kOfxStatErrValue, unchanged",
+          ps->propGetPointer(h, kOfxImageEffectPropPluginHandle, 0, &handle) == kOfxStatOK && handle != nullptr &&
+          ps->propSetPointer(h, kOfxImageEffectPropPluginHandle, 0, &dummy) == kOfxStatErrValue &&
+          ps->propGetPointer(h, kOfxImageEffectPropPluginHandle, 0, &after) == kOfxStatOK && after == handle);
+    check("effect instance: propSetString(kOfxPropType) = kOfxStatErrValue",
+          ps->propSetString(h, kOfxPropType, 0, "x") == kOfxStatErrValue);
+    for (const char *prop : { kOfxImageEffectInstancePropSequentialRender, kOfxImageEffectPropSupportsTiles }) {
+      int old = -1, now = -1;
+      const bool ok = ps->propGetInt(h, prop, 0, &old) == kOfxStatOK &&
+                      ps->propSetInt(h, prop, 0, old ? 0 : 1) == kOfxStatOK &&
+                      ps->propGetInt(h, prop, 0, &now) == kOfxStatOK && now == (old ? 0 : 1);
+      ps->propSetInt(h, prop, 0, old);
+      check((std::string("effect instance: propSetInt(") + prop + ") = kOfxStatOK").c_str(), ok);
+    }
+    for (const char *prop : { kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCPURenderSupported }) {
+      const char *old = nullptr;
+      const bool ok = ps->propGetString(h, prop, 0, &old) == kOfxStatOK;
+      const std::string saved = ok && old ? old : "";
+      check((std::string("effect instance: propSetString(") + prop + ") = kOfxStatOK").c_str(),
+            ok && ps->propSetString(h, prop, 0, saved.c_str()) == kOfxStatOK);
+    }
+  }
+
   /// the labels of clip and param descriptors and of param instances (see checkLabels()), and the
   /// display range of numeric params (ofxParam.h, kOfxParamPropMin: "Setting this will also reset
   /// ::kOfxParamPropDisplayMin"; Max: DisplayMax): it takes the new Min (Max), per dimension; the
-  /// host's own writes don't (#384)
+  /// host's own writes don't (#384); and the plug-in read-only flags of the effect descriptor, clip
+  /// and image sets (checkClipAndImageReadOnly())
   void checkLinkedProperties(const OfxPropertySuiteV1 *ps, TestSetDescriptor &setDesc, TestSetInstance &setInst)
   {
     {
@@ -884,6 +974,7 @@ namespace {
 #ifdef OFX_EXTENSIONS_NATRON
     checkClipInstanceLabelsSeenByHost(ps);
 #endif
+    checkClipAndImageReadOnly(ps);
     Param::Descriptor *d2 = setDesc.paramDefine(kOfxParamTypeDouble2D, "d2");
     check("paramDefine(Double2D)", d2 != nullptr);
     if (!d2) {
@@ -1209,6 +1300,7 @@ namespace {
         checkGPURenderScope(host, *test, *plugin);
         checkCudaStreamArg(host, *test);
         checkNeedsSyncing(*test);
+        checkEffectInstanceReadOnly(*test);
       } else {
         Regression::abort(host, descriptor, nullptr);
       }

@@ -266,8 +266,11 @@ namespace OFX {
         // OfxImageComponentAlpha, colour management is disabled and this property must be
         // unset": it stays empty.
         { kOfxImageClipPropColourspace, Property::eString, 1, true, "" },
-        // ordered list of colourspaces requested by the plug-in (see kOfxImageEffectActionGetClipPreferences)
-        { kOfxImageClipPropPreferredColourspaces, Property::eString, 0, false, "" },
+        // ordered list of colourspaces requested by the plug-in: "clip instance (read only) and
+        // kOfxImageEffectActionGetClipPreferences action out args property (read/write)"
+        // (ofxColour.h, OFX 1.5.1). The plug-in sets it in the out args, the host copies it here
+        // (Instance::getClipPreferences(), with setPreferredColourspaces()).
+        { kOfxImageClipPropPreferredColourspaces, Property::eString, 0, true, "" },
         Property::propSpecEnd
       };
 
@@ -729,7 +732,7 @@ namespace OFX {
       //
 
       static const Property::PropSpec imageBaseStuffs[] = {
-        { kOfxPropType, Property::eString, 1, false, kOfxTypeImage },
+        { kOfxPropType, Property::eString, 1, true, kOfxTypeImage }, // "any object handle (read only)" (ofxCore.h)
         { kOfxImageEffectPropPixelDepth, Property::eString, 1, true, kOfxBitDepthNone  },
         { kOfxImageEffectPropComponents, Property::eString, 1, true, kOfxImageComponentNone },
         { kOfxImageEffectPropPreMultiplication, Property::eString, 1, true, kOfxImageOpaque  },
