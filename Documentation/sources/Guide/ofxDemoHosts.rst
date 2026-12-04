@@ -16,7 +16,8 @@ openfx ships two sample hosts built on the HostSupport library
 - **the Python host**: the HostSupport Python bindings (the ``ofxh``
   module, ``HostSupport/python``), and the ``ofxhost`` package on top of
   them (``HostSupport/examples/python``). ``ofxhost`` renders plug-ins
-  from Python tests, either through hostDemo or in-process, and has a
+  from Python tests in-process, or in a worker process of its own with
+  ``isolate=True``, and has a
   sample host that runs a graph of plug-in instances, described in JSON,
   over a frame sequence.
 

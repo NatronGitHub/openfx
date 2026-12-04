@@ -1,6 +1,6 @@
 # DRAFT: Open Effects Proposal for Standard Change: Interact cursors
 
-Status: draft, written for NatronGitHub/openfx#4. Not yet submitted upstream.
+Status: draft, implemented in NatronGitHub/openfx behind `OFX_EXTENSIONS_NATRON`. Not yet submitted upstream.
 Under the OpenFX AI policy, a human author must submit and defend it.
 
 ## Summary
@@ -9,7 +9,7 @@ Let an overlay interact choose the window-system cursor shown over its view, or 
 
 ## Motivation
 
-Overlays often need a cursor that shows what a click would do: move, rotate or scale a handle, pick a colour, or paint with a brush. Today a plug-in can draw a cursor with OpenGL or the DrawSuite, but the system cursor is always drawn on top of it, because no interact "owns" the cursor (NatronGitHub/openfx#4, Natron#704). OFX 1.5 does not address this: `ofxInteract.h`, `ofxDrawSuite.h` and the reference docs define nothing about the cursor.
+Overlays often need a cursor that shows what a click would do: move, rotate or scale a handle, pick a colour, or paint with a brush. Today a plug-in can draw a cursor with OpenGL or the DrawSuite, but the system cursor is always drawn on top of it, because no interact "owns" the cursor. OFX 1.5 does not address this: `ofxInteract.h`, `ofxDrawSuite.h` and the reference docs define nothing about the cursor.
 
 ## Problem
 

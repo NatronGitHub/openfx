@@ -1,6 +1,13 @@
 # hostDemo as a plug-in test host, and a Python test wrapper (`ofxhost`)
 
-Status: implemented ([#109](https://github.com/NatronGitHub/openfx/issues/109): #111, #117–#120, #122, #123, #126, #128, #132), except steps 6 (host profiles, `--host`) and 7 (readers and writers, #135, closed unmerged), dropped when hostDemo was frozen. hostDemo is now frozen: new host features go to the Python sample hosts on HostSupport bindings ([#136](https://github.com/NatronGitHub/openfx/issues/136)). The one exception, approved by the user on 2026-11-19, is `--ofx14` ([#170](https://github.com/NatronGitHub/openfx/pull/170)), an OFX 1.4-only host profile: it is kept as the only CI check of the rule that every plug-in works in OFX 1.4 hosts, until the Python bindings exist. This document is the design as it was proposed; the code, `hostDemo --help` and `HostSupport/examples/python/README.md` are the reference. It doesn't change the OFX API.
+Status:
+- **Implemented:** steps 1 to 5 and 8, and the multi-plane and multi-view items of step 9 (`--multiplane`, `--views`, `--view-params`, in Nuke-extension builds). hostDemo also has the generator context (`-c generator`).
+- **Step 6** became fixed host profiles instead of `--host`: `--ofx14` (an OFX 1.4-only host, the CI check that every plug-in works in OFX 1.4 hosts) and `--ofx11` (an OFX 1.1 host modelled on VEGAS Pro), plus single-capability options such as `--components` and `--keep-components`.
+- **Not in hostDemo:** readers and writers (step 7); the Python hosts' `ofxhost.graphhost` runs the reader and writer contexts.
+- **In neither hostDemo nor the Python hosts:** concurrent host-side renders, host-side parametric parameters and headless overlays (step 9).
+- **hostDemo is frozen:** it gets bug fixes and test hooks only, no new features. New host features go to the Python hosts, on the HostSupport bindings.
+
+Apart from "Implementation status", this document is the design as it was proposed; the code, `hostDemo --help` and `HostSupport/examples/python/README.md` are the reference. It doesn't change the OFX API.
 
 ## Goal
 
@@ -9,11 +16,11 @@ Let the plug-in repositories (openfx-misc, openfx-io, openfx-arena, openfx-gmic,
 - check pixels, RoD, RoI, frames needed and identity;
 - run in CI within the frugal policy: three per-PR builds, a weekly extended run.
 
-It already works for debugging: hostDemo found a real ReadPSD regression from openfx-io #65 (Opaque premultiplication), comparing two builds headlessly.
+It already works for debugging: hostDemo found a real ReadPSD regression in openfx-io (Opaque premultiplication), comparing two builds headlessly.
 
-## Today's hostDemo, and what's wrong with it
+## hostDemo before this work, and what was wrong with it
 
-After #96 and #99, hostDemo:
+Before this work, hostDemo:
 - picks a plug-in, a context and parameter values;
 - renders 2 frames of a synthetic 720×576 clip (768×576 canonical, PAR 768/720);
 - writes 8-bit PPM files.
@@ -22,7 +29,7 @@ The reviews found blocking problems:
 - **Images ignore clip preferences.** `MyImage` always allocates RGBA bytes (`hostDemoClipInstance.cpp`), while the clip advertises the depth and components negotiated in getClipPreferences. A plug-in that maps a clip to float or Alpha (Merge's Mask) reads the wrong data, or past the buffer. `~MyImage` uses `delete` on `new[]` memory.
 - **The output image** is created once, at time 0 with fixed bounds, pre-filled with the input pattern and never cleared. Unwritten pixels look valid, and render windows, render scales and concurrent renders can't work.
 - **Every clip is connected** (`getConnected()` always returns true), so masks and optional inputs can't be tested.
-- **The host capabilities are hard-coded:** RGBA and Alpha only (no RGB), `SupportsMultiResolution=0` (since #359: 1, and the inputs of a plug-in that declares 0 are cropped and padded to the project extent), `SupportsMultipleClipDepths=0`, `SupportsMultipleClipPARs=0`, and no reader, writer or paint contexts. Plug-ins branch on these.
+- **The host capabilities are hard-coded:** RGBA and Alpha only (no RGB; now RGB too, with `--components` and `#rgb` inputs), `SupportsMultiResolution=0` (now 1, and the inputs of a plug-in that declares 0 are cropped and padded to the project extent), `SupportsMultipleClipDepths=0`, `SupportsMultipleClipPARs=0`, and no reader, writer or paint contexts. Plug-ins branch on these.
 - **Plug-in loading isn't deterministic.** It scans the system folders (`/Library/OFX/Plugins`, `/usr/OFX/Plugins`), reads and writes `hostDemoPluginCache.xml` in the current directory (so parallel tests race, and a stale cache can hide a rebuilt bundle), and dumps the whole cache to stdout.
 - **Parameters are set before createInstance,** so `instanceChanged` never fires.
 - **No parametric parameters:** `newParam` returns no instance, and `ofxhParametricParam.h` lives in Natron, not HostSupport.
@@ -58,7 +65,7 @@ PRs in this order. Each adds a CI check to the existing per-PR jobs.
 9. **Later:**
    - multi-plane and multi-view (Nuke/Natron extensions);
    - concurrent host-side renders, honouring `kOfxImageEffectPluginRenderThreadSafety`. A real multithread suite needs `OFX_SUPPORTS_MULTITHREAD`, which changes HostSupport's `ImageEffect::Host` vtable (9 pure virtuals), so it waits for the suites proposal;
-   - headless overlays: the DrawSuite plumbing in ofxhInteract.cpp, plus pen events and the cursor (#63);
+   - headless overlays: the DrawSuite plumbing in ofxhInteract.cpp, plus pen events and the cursor;
    - host-side parametric parameters, which are a library change with their own proposal.
 
 Builds use the same extension flags as the consumers (NATRON, NUKE...), so Natron-specific code paths (e.g. Transform's getTransform) are tested.
@@ -81,7 +88,7 @@ Builds use the same extension flags as the consumers (NATRON, NUKE...), so Natro
   - `-i Clip=file:path.pfm`: PF or Pf, little-endian only (a positive scale is rejected), the same image at all times. Each file pixel is a clip pixel at render scale 1: the clip's RoD is the file size in pixels at the project PAR (hostDemo doesn't support multiple clip PARs). PF gives (r,g,b,1), Pf gives r=g=b=a. The values are converted to the clip's mapped depth and components. Malformed files (identifier, size, scale, truncated or trailing data) are rejected.
   - The output numbers (size, bounds, depth, components, per-component min, max and mean in the native range with NaN left out, the number of NaN pixels, and a CRC-32 (zlib's) of the pixel bytes within the bounds, row by row from the bottom, components little-endian) are in the report's `renders[].output`.
   - CI: a PFM round trip (the file orientation is checked at known pixels) and the rejection of a big-endian file.
-- **Part B (Python wrapper) is implemented** in `HostSupport/examples/python`: the `ofxhost` package (`render()`, `describe()`, PFM read/write), `ofxhost.testing` (`assert_close`, a `hostdemo` fixture that skips when hostDemo isn't built), and a thin `hostDemo.py` command line. It doesn't use a JSON job file: `render()` builds the hostDemo command line (`--no-std-paths --no-cache --quiet --format pfm --report`, `-i Clip=file:` for NumPy inputs) and runs it in a temporary directory, with `OFX_PLUGIN_PATH` from the given bundles and a timeout; hostDemo renders frames 0 and 1, and the output numbers come from `.report`. ofxhost and hostDemo ship together, so there is no feature detection. `hostDemo.py` saves the outputs as `.npy`. hostDemo's PFM input has no alpha (PF gives alpha 1), so RGBA NumPy inputs must have alpha 1. The pytest suite covers only the wrapper (NumPy/PFM round trip, orientation, an error on failure, one Invert; hostDemo's semantics are checked by the CI script) and runs in the Linux CI job.
+- **Part B (Python wrapper) is implemented** in `HostSupport/examples/python`, on the HostSupport Python bindings (the `ofxh` module) rather than around the hostDemo binary, which it doesn't use: the `ofxhost` package (`render()`, `describe()`, PFM read/write) renders in the calling process, or with `isolate=True` in a worker process of its own, so that a crashing plug-in can't take down the interpreter; `ofxhost.testing` has the pytest helpers (`assert_close`...), and `ofxhost.hostdemo` takes hostDemo's command line, with the same files and JSON report. The README describes the API and its limits.
 
 - **PR 3 is implemented:** the report.
   - `--report out.json`, written after the run even if it failed (`ok`, `exitStatus`): the plug-in (id, version, label), context, host name and profile, depth and inputs (`-i` spec, connected, optional, mask); the actions in order with their status (`ok`, and the status name, e.g. `kOfxStatReplyDefault`); the clip preferences (per clip depth, components, PAR and unmapped values, plus output premultiplication, fielding, frame rate, continuous samples and frame varying); the time domain (general context only: "Only effects instantiated in the General Context can have this called on them"); then one `renders` item per time and view, with the input RoDs, getRegionOfDefinition, the render window, isIdentity (identity, clip and time), getFramesNeeded (per input), getRegionsOfInterest (per input, for the render window), the render status and the output's numbers and files. At the end come the parameter values and enabled/secret states, the messages (message suite and persistent messages: type, id, text) and the progresses (start, end, update count). hostDemo now calls isIdentity and getFramesNeeded before each render; an identity effect is still rendered, so its output can be checked.
@@ -89,13 +96,13 @@ Builds use the same extension flags as the consumers (NATRON, NUKE...), so Natro
   - Both use one small JSON writer (`hostDemoJson.h`): strings are escaped (invalid UTF-8 becomes U+FFFD), numbers have 17 significant digits in the classic locale, NaN is null. Keys are camelCase; depths and components are OFX strings, except in the output numbers, which use short names (byte, RGBA...).
   - Command-line parameters are set after createInstance and the first getClipPreferences, one at a time, each followed by begin/instanceChanged/end (kOfxChangeUserEdited, time 0); getClipPreferences runs again if a slave param changed. Setting values before createInstance (as when a host loads a project) isn't offered: a user edit is what tests the changedParam logic, and no CI check needed the old order.
   - CI (checked with Python's standard `json` module): the Invert report (RoD = input RoD, not an identity, frames needed [t,t], clip preferences, exact output numbers), `--describe` of the basic plug-in (clips, mask, params, ranges, pages, groups), instanceChanged (the basic plug-in disables its component scales), the dot example's RoD and output size, a failed run's report, and string escaping. The checks were mutation-tested: a wrong RoD, a missing field, no instanceChanged, a wrong mask flag, a wrong identity, a missing quote escape and no report on failure are each caught.
-- **Trimmed option set:** `-h -p -m -c -o --format ppm|pfm -d -i -s --report --describe --no-std-paths --no-cache --quiet --allow-unwritten`. `--stats`, `--format ppm16`, `--cache PATH`, big-endian PFM input, and ofxhost's `render(frames=)`, feature detection and `hostDemo.py --describe`/`-f`/`--save pfm` were removed: the report carries the output numbers, and the only external user (openfx-supportext's `tests/hostdemo/run.sh`) needs only `--no-std-paths --no-cache -p -c -o` and parameters. `hostDemo -h` has one line per option; the file formats and JSON schemas are in `HostSupport/examples/python/README.md`.
+- **Trimmed option set:** `--stats`, `--format ppm16`, `--cache PATH` and big-endian PFM input were removed: the report carries the output numbers. `hostDemo -h` has one line per option; the file formats and JSON schemas are in `HostSupport/examples/python/README.md`.
 
 - **PR 4 is implemented:** the node primitives. `--frames` (any distinct times), `--scale` (render scale in (0,1]), `--window` (pixels at the render scale, clipped to the RoD), a positioned PFM input `file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque]` (pixels at the render scale, with the alpha file and premultiplication state of an RGBA output, so an output with its bounds is the next node's input with the same RoD and alpha), and `--query` (RoD, identity, frames needed and regions of interest at each time; no begin/endSequenceRender, no render, no file). The report has the `frames`, `renderScale`, `window` and `query`. CI: an Invert at fractional times, scale 0.5 and a window (exact RoI and output), the same output as a positioned input (same RoD, inverted back), with its alpha file and premultiplication, a query run, and the option errors.
 
-- **Part B, graph execution, is implemented:** `ofxhost.graph` (about 180 lines): `Node`, `topological_order` (with cycle detection), `load` (a JSON graph file) and `execute(output, bundles, frames, scale, window)`. Outputs first, `--query` gives each node's frames needed and regions of interest. Requests for the same node and time are merged (the union of the windows). Inputs first, each node is rendered once per time, and its output becomes an `ofxhost.Image` input (bounds, alpha, premultiplication). `render()` takes `frames`, `scale`, `window` and `query`, and returns `images`; RGBA array inputs may have any alpha. `hostDemo.py -g graph.json` runs a graph file. Limits: the queries use project-sized inputs, and a node can use only one frame of each input node. Tests: topological order and cycles, loading, Invert(Invert(x)) = x at a render scale and window, alpha included, and a diamond (one node feeding two inputs) rendered once.
+- **Part B, graph execution, is implemented:** `ofxhost.graph` builds, saves and loads plug-in instance graphs (`Node`, `Graph`, `load`, and `topological_order` with cycle detection), and the sample host `ofxhost.graphhost` runs a graph over a frame sequence in the calling process, with the images in memory between the nodes (`python -m ofxhost render graph.json`). Its limits are in the README.
 
-- **Review of #117–#123 (two independent reviewers, after the merge), fixed:**
+- **Review of PRs 1 to 4 and of the first graph executor (two independent reviewers, after the merge), fixed:**
   - images larger than 2^28 pixels are refused instead of overflowing (a blocker: `--window` had no limit);
   - a clip given twice, times with the same file name, and NaN or infinite PFM input values are refused;
   - begin/endSequenceRender and the render action declare the real frame step and sequential state;
@@ -104,7 +111,9 @@ Builds use the same extension flags as the consumers (NATRON, NUKE...), so Natro
   - the graph executor computes each node's RoD inputs first, so the queries see the real input RoDs (inputs outside the project were dropped or clipped), gives a transparent input with the right RoD when a node renders nothing, raises a clear error when the output renders nothing, and refuses a range of frames needed instead of collapsing it;
   - graph files with errors give messages instead of tracebacks.
 
-## Part B: Python test wrapper (`ofxhost`), subprocess first
+## Part B as proposed: Python test wrapper (`ofxhost`), subprocess first
+
+What was built differs: ofxhost runs on the HostSupport Python bindings (the `ofxh` module), in the calling process or, with `isolate=True`, in a worker process of its own (see Implementation status).
 
 Each test must run in its own process anyway: HostSupport has process-wide singletons (`PluginCache::getPluginCache()`, `gImageEffectHost`), plug-ins can't be unloaded, and a crashing plug-in would take down the interpreter. So v1 is a pure-Python wrapper around the hostDemo CLI, not in-process bindings:
 - **`ofxhost.py`** (~200 lines): writes a JSON job (plug-in, context, host profile, inputs, parameters, times), runs hostDemo with a timeout, and reads back the PFM images (`numpy.fromfile`) and the JSON report;
@@ -122,7 +131,7 @@ assert frame["regionOfDefinition"]["rod"] == frame["inputs"]["Source"]["regionOf
 
 In-process bindings (nanobind) are deferred until file I/O is a measured bottleneck. Stable-ABI wheels would need Python ≥ 3.12.
 
-## CI cost (frugal policy)
+## CI cost (frugal policy), as proposed
 
 - **Per PR:** Part A adds about a minute to the existing Linux and macOS jobs. Turn on `BUILD_EXAMPLE_HOSTS` on Windows (MSYS2), so all three jobs run the checks. Python tests run in the Linux job only, which already sets up Python; no new jobs.
 - **Weekly (extended.yml):** the Python tests on macOS (MacPorts Python and NumPy) and MSYS2, all depths, profiles and scales, and an ASan/UBSan run of hostDemo over the openfx-misc plug-ins.

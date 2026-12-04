@@ -656,8 +656,8 @@ plug-in has to have OpenGL support, without which it cannot work"
 (:c:macro:`kOfxImageEffectPropOpenGLRenderSupported`). Upstream's property
 definitions list it for CUDA, Metal and OpenCL Buffers (and CUDA streams)
 too, but the spec's prose doesn't define it for these APIs. HostSupport's
-reading of those ``@propdef``\ s (#418; reported upstream as ASWF openfx
-#295) is the OpenGL one for all four: the plug-in renders
+reading of those ``@propdef``\ s (the question is open upstream) is the
+OpenGL one for all four: the plug-in renders
 with the API, as with ``"true"``, and it can't render on the CPU, so
 ``chooseRenderMode()`` gives the GPU mode or ``None``, and
 ``cpuRetryAllowed()`` is false. Except: a plug-in that also set

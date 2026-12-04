@@ -310,7 +310,7 @@ Run `scripts/gen-props.py` to validate the metadata. It checks that:
 
 - The fork's extension pages are `sources/Reference/ofxForkExtensions.rst` and
   `sources/Reference/ofxInteractCursors.rst` (the proposed interact cursor
-  extension, NatronGitHub/openfx#4).
+  extension).
 - Extension properties have `@propdef` metadata with an `extension:` key. Validate
   the metadata of the standard and extension headers with
   `python scripts/check-props.py -v` (it runs upstream's `gen-props.py` checks).

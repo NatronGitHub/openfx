@@ -140,8 +140,7 @@ This is used to indicate the status of the 'pen' in an interact. If a pen has on
 #ifdef OFX_EXTENSIONS_NATRON
 /** @defgroup InteractCursor Interact cursors (proposed extension)
 
-PROPOSED standard extension (NatronGitHub/openfx#4,
-Documentation/proposals/interact-cursor.md), not yet part of the OFX
+PROPOSED standard extension (Documentation/proposals/interact-cursor.md), not yet part of the OFX
 standard. Implemented by the NatronGitHub HostSupport and Support libraries
 under OFX_EXTENSIONS_NATRON. The names are the proposed standard names; they
 may change during standardization.

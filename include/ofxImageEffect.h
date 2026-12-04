@@ -2469,7 +2469,7 @@ They range from 1000 until 1999
 
 If set to 1, this indicates the plugin has been made obsolete by a different version of the same plugin contained in the same bundle (i.e. same pluginIdentifier but different pluginVersionMajor and/or pluginVersionMinor). At least one version of the plugin in the bundle (typically the newest) must have this property omitted or set to 0.
 
-Fork note (NatronGitHub/openfx): a plugin superseded by another plugin or by a host-internal node may set it even if it is its only version (for example openfx-io's ReadEXR, superseded by ReadOIIO; upstream openfx#221). The host hides it in its OFX browser UI and still loads it in existing projects.
+Fork note (NatronGitHub/openfx): a plugin superseded by another plugin or by a host-internal node may set it even if it is its only version (for example openfx-io's ReadEXR, superseded by ReadOIIO). The host hides it in its OFX browser UI and still loads it in existing projects.
 
    - Valid Values -
        - 0 - the host will show the plugin in its OFX browser UI,
