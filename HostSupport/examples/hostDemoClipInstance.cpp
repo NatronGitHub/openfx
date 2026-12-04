@@ -172,7 +172,7 @@ namespace MyHost {
   bool readPFM(const std::string& path, PFMImage& image, std::string& error)
   {
     image = PFMImage();
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = openFile(path, "rb");
     if (!f) {
       error = "cannot open " + path;
       return false;

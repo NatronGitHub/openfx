@@ -28,6 +28,13 @@
 #include <set>
 #include <map>
 #include <utility> // pair
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX // as ofxhBinary.h: no min/max macros
+#endif
+#include <windows.h> // GetCommandLineW, LocalFree
+#include <shellapi.h> // CommandLineToArgvW (shell32: CMakeLists.txt)
+#endif
 
 // ofx
 #include "ofxCore.h"
@@ -135,7 +142,7 @@ static long countNaNPixels(const MyHost::MyImage& im)
 // images are written as grey levels. Unwritten (NaN) float pixels are written as 0.
 static bool exportToPPM(const std::string& fname, const MyHost::MyImage& im)
 {
-  std::ofstream op(fname.c_str());
+  std::ofstream op(MyHost::filePath(fname));
   if (!op) {
     std::cerr << "Error: cannot open " << fname << " for writing" << std::endl;
     return false;
@@ -180,7 +187,7 @@ static bool closeBinary(FILE* f, const std::string& fname)
 // byte and short values are divided by 255 and 65535, float values are unchanged (NaN included).
 static bool writePFM(const std::string& fname, const MyHost::MyImage& im, int nOut, int c0)
 {
-  FILE* f = std::fopen(fname.c_str(), "wb");
+  FILE* f = MyHost::openFile(fname, "wb");
   if (!f) {
     std::cerr << "Error: cannot open " << fname << " for writing" << std::endl;
     return false;
@@ -732,7 +739,7 @@ static void fillMessagesJson(const MyHost::MyEffectInstance& instance, Json& rep
 // write the JSON document to path. Returns false (after printing an error) on failure.
 static bool writeJson(const std::string& path, const Json& doc)
 {
-  std::ofstream os(path.c_str(), std::ios::out | std::ios::binary);
+  std::ofstream os(MyHost::filePath(path), std::ios::out | std::ios::binary);
   if (!os) {
     std::cerr << "Error: cannot open " << path << " for writing" << std::endl;
     return false;
@@ -2960,10 +2967,32 @@ static int run(int argc, char **argv)
   return ret;
 }
 
-int main(int argc, char **argv)
+int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv)
 {
   try {
+#ifdef _WIN32
+    // argv is in the ANSI code page: take the UTF-16 command line, in UTF-8 (as on macOS and
+    // Linux), so that UTF-8 paths with any character can be given (openfx-arena#352)
+    int wargc = 0;
+    const std::unique_ptr<LPWSTR, HLOCAL (WINAPI*)(HLOCAL)> wargv(CommandLineToArgvW(GetCommandLineW(), &wargc),
+                                                                  &LocalFree);
+    if (!wargv) {
+      std::cerr << "Error: cannot read the command line" << std::endl;
+      return 1;
+    }
+    std::vector<std::string> args;
+    for (int i = 0; i < wargc; ++i) {
+      args.push_back(OFX::utf16_to_utf8(wargv.get()[i]));
+    }
+    std::vector<char*> utf8argv;
+    for (std::string& a : args) {
+      utf8argv.push_back(&a[0]);
+    }
+    utf8argv.push_back(nullptr);
+    return run(wargc, utf8argv.data());
+#else
     return run(argc, argv);
+#endif
   } catch (const std::exception& e) {
     std::cerr << "Error: exception: " << e.what() << std::endl;
   } catch (...) {

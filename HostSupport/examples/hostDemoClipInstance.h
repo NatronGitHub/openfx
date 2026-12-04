@@ -6,11 +6,29 @@
 
 #define OFXHOSTDEMOCLIPLENGTH 1.0
 
+#include <cstdio>
 #include <map>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <filesystem>
+#include "ofxhUtilities.h" // utf8_to_utf16
+#endif
 
 namespace MyHost {
+
+  /// The paths of hostDemo are UTF-8 (its command line, see main()). On Windows, where the narrow
+  /// file APIs take the ANSI code page, they are opened as UTF-16; elsewhere, as they are.
+#ifdef _WIN32
+  inline std::filesystem::path filePath(const std::string& utf8) { return std::filesystem::path(OFX::utf8_to_utf16(utf8)); }
+  inline FILE* openFile(const std::string& utf8, const char* mode)
+  {
+    return _wfopen(OFX::utf8_to_utf16(utf8).c_str(), OFX::utf8_to_utf16(mode).c_str());
+  }
+#else
+  inline const std::string& filePath(const std::string& utf8) { return utf8; }
+  inline FILE* openFile(const std::string& utf8, const char* mode) { return std::fopen(utf8.c_str(), mode); }
+#endif
 
   // forward
   class MyClipInstance;

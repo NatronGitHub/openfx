@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 
 from hostdemo_helpers import (BASIC, CHOICES, GPUGAIN, INVERT, NOISE, OPENGL, PROPTESTER, PYDIR, Q, RETIMER, TESTER,
-                              both, compare, encode_pfm, errors, output_files, read_pfm, run, same_json, skip_or_fail,
-                              strict_json)
+                              both, compare, encode_pfm, errors, normalized, output_files, read_pfm, run, same_json,
+                              skip_or_fail, strict_json)
 
 RGBA, RGB, ALPHA = "OfxImageComponentRGBA", "OfxImageComponentRGB", "OfxImageComponentAlpha"
 COLOUR_PLANE = "uk.co.thefoundry.OfxImagePlaneColour"
@@ -60,6 +60,28 @@ def test_same_as_hostdemo(tmp_path, hosts, args):
     s, i, sd, idir = compare(tmp_path, hosts, args, files=[("in.pfm", encode_pfm(rgb))])
     assert s.returncode == 0, s.stderr
     assert output_files(sd)
+
+
+def test_non_ascii_paths(tmp_path, hosts):
+    """UTF-8 paths with non-ASCII characters (as Natron passes them) for an input file, the outputs, the report
+    and --describe: both hosts read and write them, with the same files. On Windows, hostDemo takes its command
+    line and opens its files as UTF-16 (openfx-arena#352); CI checks that in windows-hostdemo-smoke.sh, as this
+    suite doesn't run on Windows."""
+    rgb = np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)
+    name = "entrée-日本"
+    runs = both(tmp_path, hosts, [*Q, "-p", INVERT, "-d", "float", "--format", "pfm", "--frames", "0", "-o", name,
+                                  "--report", f"{name}.json", "-i", f"Source=file:{name}.pfm"],
+                files=[(f"{name}.pfm", encode_pfm(rgb))])
+    (s, sd), (i, idir) = runs
+    for p, d in runs:
+        assert p.returncode == 0, p.stderr
+        assert any(f.startswith(f"{name}.0") for f in output_files(d))  # <name>.0[l|r].pfm
+        assert (d / f"{name}.json").is_file()
+    assert output_files(sd) == output_files(idir)
+    same_json(*[normalized(strict_json((d / f"{name}.json").read_text(encoding="utf-8"))) for _, d in runs])
+    for p, d in both(tmp_path / "describe", hosts, [*Q, "-p", INVERT, "--describe", f"{name}.json"]):
+        assert p.returncode == 0, p.stderr
+        assert (d / f"{name}.json").is_file()
 
 
 def test_describe(tmp_path, hosts):
