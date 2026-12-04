@@ -116,6 +116,16 @@ def test_same_render(tmp_path, hosts, args, files):
     assert s.returncode == 0, s.stderr
 
 
+def test_generator_regions_of_interest(tmp_path, hosts):
+    """In the generator context, the regions of interest are those of the input clips only ("one for each of the
+    input clips", kOfxImageEffectActionGetRegionsOfInterest), in both hosts: Noise's connected Source, not its
+    Output."""
+    s, _, sd, _ = compare(tmp_path, hosts, _args(NOISE, "--frames", "0", "--query", context="generator"))
+    assert s.returncode == 0, s.stderr
+    for r in strict_json((sd / "r.json").read_text())["renders"]:
+        assert sorted(r["regionsOfInterest"]["clips"]) == ["Source"]
+
+
 def test_ofx14_describe(tmp_path, hosts):
     """With --ofx14, neither host describes ChoiceParams' StrChoice param (OFX 1.5), and both give the same describe
     JSON (#207)."""
