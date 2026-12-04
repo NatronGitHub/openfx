@@ -2402,15 +2402,18 @@ namespace OFX {
         inArgs.setIntProperty(kFnOfxImageEffectPropView, view);
 #       endif
 
+        // "outArgs has a set of 4 dimensional double properties, one for each of the input clips to
+        // the effect" (ofxImageEffect.h, kOfxImageEffectActionGetRegionsOfInterest): none for the
+        // output clip, in the generator context too
         Property::Set outArgs;
         for (std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
             it!=_clips.end();
             ++it) {
-          if (!it->second->isOutput() ||
+          if (!it->second->isOutput()
 #             ifdef OFX_EXTENSIONS_TUTTLE
-              getContext() == kOfxImageEffectContextReader ||
+              || getContext() == kOfxImageEffectContextReader
 #             endif
-              getContext() == kOfxImageEffectContextGenerator) {
+              ) {
             Property::PropSpec s;
             std::string name = kClipPropRoIPrefix + it->first;
 
@@ -2472,11 +2475,11 @@ namespace OFX {
         for (std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
              it!=_clips.end();
              ++it) {
-          if (!it->second->isOutput() ||
+          if (!it->second->isOutput()
 #ifdef OFX_EXTENSIONS_TUTTLE
-              getContext() == kOfxImageEffectContextReader ||
+              || getContext() == kOfxImageEffectContextReader
 #endif
-              getContext() == kOfxImageEffectContextGenerator) {
+              ) {
             if (it->second->isOutput() || it->second->getConnected()) { // needed to be able to fetch the RoD
                   
               std::string name = kClipPropRoIPrefix + it->first;

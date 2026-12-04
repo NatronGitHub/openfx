@@ -82,4 +82,5 @@ def test_generator_context(render):
     assert gen.report["context"] == "OfxImageEffectContextGenerator"
     assert gen.report["renders"][0]["renderWindow"] == [0, 0, 720, 576]
     assert gen.output.shape == (576, 720, 4)
+    assert gen.report["renders"][0]["regionsOfInterest"]["clips"] == {}  # input clips only: Source is disconnected
     assert np.array_equal(gen.output, render(PLUGIN, context="general", inputs=INPUTS, frames=[0]).output)
