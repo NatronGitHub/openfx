@@ -376,15 +376,16 @@ namespace Regression {
     check((what + "RGBA and Alpha are listed").c_str(),
           p.findStringPropValueIndex(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA) != -1 &&
           p.findStringPropValueIndex(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha) != -1);
-    check((what + "kOfxImageEffectPropSupportedContexts lists filter and general (-c)").c_str(),
+    check((what + "kOfxImageEffectPropSupportedContexts lists filter, general and generator (-c)").c_str(),
           p.findStringPropValueIndex(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter) != -1 &&
-          p.findStringPropValueIndex(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral) != -1);
+          p.findStringPropValueIndex(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral) != -1 &&
+          p.findStringPropValueIndex(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGenerator) != -1);
   }
 
   /// #213, for openfx-misc#222 (HostSupport left them empty): the host descriptor lists the pixel
   /// depths, components and contexts that hostDemo supports: the depths and components of
-  /// MyImage, and the contexts of -c; in the default profile and with --ofx14 (they are OFX 1.4
-  /// host properties)
+  /// MyImage, and the contexts of -c (filter, general and generator); in the default profile and
+  /// with --ofx14 (they are OFX 1.4 host properties)
   void hostDescriptor(MyHost::Host &host)
   {
     RegressionSection section;

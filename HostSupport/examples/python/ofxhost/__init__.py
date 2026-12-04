@@ -334,7 +334,7 @@ def render(bundle_paths, plugin_id: str, context: str = "filter",
             directory is used), or a list of these. They become OFX_PLUGIN_PATH; the standard
             plug-in locations and the plug-in cache are not used.
         plugin_id: the plug-in identifier.
-        context: "filter" or "general" (or their kOfxImageEffectContext* names).
+        context: "filter", "general" or "generator" (or their kOfxImageEffectContext* names).
         inputs: clip name -> a NumPy array (H x W, H x W x 1, H x W x 3 or H x W x 4; top-down; at
             pixel 0,0), an Image (positioned at its bounds, with its premultiplication), a
             pathlib.Path or "file:path.pfm", or a hostDemo spec string: "none" (disconnected),

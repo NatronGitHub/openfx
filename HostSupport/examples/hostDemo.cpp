@@ -78,7 +78,7 @@
    
 ////////////////////////////////////////////////////////////////////////////////
 // By default, this example code renders the example 'invert' plugin built
-// with the OFX C++ support library. Other filter or general plug-ins can be
+// with the OFX C++ support library. Other filter, general or generator plug-ins can be
 // rendered with the -p and -c options, and their parameters can be set from
 // the command line (run "hostDemo -h" for the usage).
 //
@@ -756,7 +756,8 @@ static void usage(const char* prog)
     "  -h                 print this help and exit\n"
     "  -p id              plug-in identifier (default: net.sf.openfx.invertPlugin)\n"
     "  -m major           plug-in major version (default: the highest one)\n"
-    "  -c filter|general  context (default: filter)\n"
+    "  -c filter|general|generator  context (default: filter); a generator has no mandated input,\n"
+    "                     only its Output clip, whose RoD defaults to the project extent\n"
     "  -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output; <prefix>.<t><view>.ppm|pfm\n"
     "                     with --views)\n"
     "  --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM\n"
@@ -1884,8 +1885,10 @@ static int run(int argc, char **argv)
           context = kOfxImageEffectContextFilter;
         } else if (optarg == "general" || optarg == kOfxImageEffectContextGeneral) {
           context = kOfxImageEffectContextGeneral;
+        } else if (optarg == "generator" || optarg == kOfxImageEffectContextGenerator) {
+          context = kOfxImageEffectContextGenerator;
         } else {
-          std::cerr << "Error: unsupported context \"" << optarg << "\", expected filter or general" << std::endl;
+          std::cerr << "Error: unsupported context \"" << optarg << "\", expected filter, general or generator" << std::endl;
           return 1;
         }
       } else if (arg == "-o") {

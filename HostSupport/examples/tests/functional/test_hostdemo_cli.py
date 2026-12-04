@@ -99,6 +99,15 @@ def test_run_errors(tmp_path, hosts, args):
         [x for x in i.stderr.splitlines() if x.startswith("Error")]
 
 
+def test_no_generator_context(tmp_path, hosts):
+    """-c generator on a plug-in without that context (Invert: filter only) is a run error in both hosts: exit status
+    1, the same Error line, which names the context, and the report written."""
+    s, i, _, _ = compare(tmp_path, hosts, [*Q, "-p", INVERT, "-c", "generator", "--report", "r.json"])
+    assert s.returncode == 1
+    for p in (s, i):
+        assert errors(p) == [f'Error: plug-in "{INVERT}" does not support the OfxImageEffectContextGenerator context.']
+
+
 USAGE_ERRORS = [
     ["--frames", "0,0"], ["--frames", "0,x"], ["--frames", "1e-400"], ["--scale", "0"], ["--scale", "1,2"],
     ["--window", "1,1,1,1"],

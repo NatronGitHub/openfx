@@ -1,8 +1,8 @@
 """Generator (Noise): a generator, without an input.
 
 Patterns:
-- no input: the optional Source clip is disconnected ("none"). hostDemo has no generator
-  context, so the plug-in runs in the general context;
+- no input: the optional Source clip is disconnected ("none"). The plug-in runs in the general
+  context, and in the generator context, where it renders the same;
 - an infinite RoD: the host renders the project size (PAL SD, 720x576);
 - deterministic output: the same parameters give the same output. The sample has no seed
   parameter: the seed is the time, so frames 0 and 1 differ. It also depends on how the
@@ -73,3 +73,13 @@ def test_rgb_output(render):
     # without rgbOutput, the host's components don't change the output
     plain = render(PLUGIN, context="general", inputs=INPUTS, frames=[0], extra_args=host_rgb)
     assert np.array_equal(plain.output, rgba.output)
+
+
+def test_generator_context(render):
+    """In the generator context (only the Output clip is mandated), Noise renders the project size, RGBA, as in the
+    general context."""
+    gen = render(PLUGIN, context="generator", inputs=INPUTS, frames=[0])
+    assert gen.report["context"] == "OfxImageEffectContextGenerator"
+    assert gen.report["renders"][0]["renderWindow"] == [0, 0, 720, 576]
+    assert gen.output.shape == (576, 720, 4)
+    assert np.array_equal(gen.output, render(PLUGIN, context="general", inputs=INPUTS, frames=[0]).output)

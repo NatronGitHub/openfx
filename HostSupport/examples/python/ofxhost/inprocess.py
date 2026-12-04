@@ -47,8 +47,9 @@ from .constants import (kFnOfxImageEffectPropComponentsPresent, kFnOfxImageEffec
 from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
-from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS,
-                    SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, View, check_extra_args, frame_named_twice,
+from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, GPU_NAMES, HOST_COMPONENTS,
+                    INPUT_FORMS, SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, View, check_extra_args,
+                    frame_named_twice,
                     from_components,
                     gpu_build_error, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error, input_spec,
                     not_found, parse_bool,
@@ -651,7 +652,7 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
 class Job:
     """A run of hostDemo, its command line parsed (see ofxhost.hostdemo for the options).
 
-    context: kOfxImageEffectContextFilter or ...General. inputs: [(clip, specs.Spec)], in order.
+    context: kOfxImageEffectContextFilter, ...General or ...Generator. inputs: [(clip, specs.Spec)], in order.
     assignments: hostDemo's -s values, in order. frames: the times, distinct. scale: (sx, sy).
     window: pixels at the render scale, or None. fmt: write the outputs to
     <prefix>.<t>[l|r].<fmt> ("ppm" or "pfm"; <prefix>.<t><view>.<fmt> with views), in out_dir (None: the
@@ -1163,7 +1164,7 @@ def _plugin_json(plugin) -> dict:
 def _context(context: str) -> str:
     c = CONTEXTS.get(context)
     if c is None:
-        raise _Usage(f'Error: unsupported context "{context}", expected filter or general')
+        raise _Usage(f'Error: unsupported context "{context}", {CONTEXTS_EXPECTED}')
     return c
 
 

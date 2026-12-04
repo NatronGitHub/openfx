@@ -38,7 +38,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   -h                 print this help and exit
   -p id              plug-in identifier (default: net.sf.openfx.invertPlugin)
   -m major           plug-in major version (default: the highest one)
-  -c filter|general  context (default: filter)
+  -c filter|general|generator  context (default: filter); a generator has no mandated input,
+                     only its Output clip, whose RoD defaults to the project extent
   -o prefix          write <prefix>.<t>[l|r].ppm|pfm (default: Output; <prefix>.<t><view>.ppm|pfm
                      with --views)
   --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM
@@ -375,7 +376,7 @@ def _parse_value(o: dict, arg: str, v: str, seen: set) -> None:
         o["major"] = m
     elif arg == "-c":
         if v not in specs.CONTEXTS:
-            _fail(f'Error: unsupported context "{v}", expected filter or general')
+            _fail(f'Error: unsupported context "{v}", {specs.CONTEXTS_EXPECTED}')
         o["context"] = specs.CONTEXTS[v]
     elif arg == "--format":
         if v not in ("ppm", "pfm"):

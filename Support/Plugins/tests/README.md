@@ -14,7 +14,7 @@ back):
 | functional/test_invert.py | exact pixels at byte, short and float depth (`assert_close`); the report |
 | functional/test_basic.py | parameters; a mask clip (an image, or disconnected); instanceChanged enabling params |
 | functional/test_multibundle.py | two plug-ins in a bundle: a formula (gamma), an output RoD that is not the input's (dot) |
-| functional/test_generator.py | no input; an infinite RoD; deterministic output |
+| functional/test_generator.py | no input, in the general and generator contexts; an infinite RoD; deterministic output |
 | functional/test_retimer.py | a temporal effect: frames needed, output depending on time and speed, time domain |
 | functional/test_transition.py | two inputs and a transition value |
 | functional/test_field.py | unfielded rendering; the plug-in's stdout |
