@@ -2036,8 +2036,8 @@ This will be in \ref PixelCoordinates
 /** @propset ClipDescriptor
     write: plugin
     props:
-      - OfxPropType
-      - OfxPropName
+      - OfxPropType | write=host
+      - OfxPropName | write=host
       - OfxPropLabel
       - OfxPropShortLabel
       - OfxPropLongLabel
@@ -2061,10 +2061,10 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropProjectExtent
       - OfxImageEffectPropPixelAspectRatio
       - OfxImageEffectInstancePropEffectDuration
-      - OfxImageEffectInstancePropSequentialRender
-      - OfxImageEffectPropSupportsTiles
-      - OfxImageEffectPropOpenGLRenderSupported
-      - OfxImageEffectPropCPURenderSupported | host_optional=true
+      - OfxImageEffectInstancePropSequentialRender | write=all
+      - OfxImageEffectPropSupportsTiles | write=all
+      - OfxImageEffectPropOpenGLRenderSupported | write=all
+      - OfxImageEffectPropCPURenderSupported | host_optional=true, write=all
       - OfxImageEffectPropFrameRate
       - OfxPropIsInteractive
       - OfxImageEffectPropOCIOConfig
@@ -2080,7 +2080,7 @@ This will be in \ref PixelCoordinates
 /** @propset EffectDescriptor
     write: plugin
     props:
-      - OfxPropType
+      - OfxPropType | write=host
       - OfxPropLabel
       - OfxPropShortLabel
       - OfxPropLongLabel

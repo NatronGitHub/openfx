@@ -112,12 +112,14 @@ class ClipDescriptor : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
 
-    const char* type(bool error_if_missing = true) const {
-        return props_.get<PropId::OfxPropType>(0, error_if_missing);
+    ClipDescriptor& setType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxPropType>(value, 0, error_if_missing);
+        return *this;
     }
 
-    const char* name(bool error_if_missing = true) const {
-        return props_.get<PropId::OfxPropName>(0, error_if_missing);
+    ClipDescriptor& setName(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxPropName>(value, 0, error_if_missing);
+        return *this;
     }
 
     const char* label(bool error_if_missing = true) const {
@@ -402,8 +404,9 @@ class EffectDescriptor : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
 
-    const char* type(bool error_if_missing = true) const {
-        return props_.get<PropId::OfxPropType>(0, error_if_missing);
+    EffectDescriptor& setType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxPropType>(value, 0, error_if_missing);
+        return *this;
     }
 
     const char* label(bool error_if_missing = true) const {
@@ -606,9 +609,17 @@ public:
         return *this;
     }
 
+    int imageEffectInstancePropSequentialRender(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxImageEffectInstancePropSequentialRender>(0, error_if_missing);
+    }
+
     EffectInstance& setImageEffectInstancePropSequentialRender(int value, bool error_if_missing = true) {
         props_.set<PropId::OfxImageEffectInstancePropSequentialRender>(value, 0, error_if_missing);
         return *this;
+    }
+
+    bool supportsTiles(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxImageEffectPropSupportsTiles>(0, error_if_missing);
     }
 
     EffectInstance& setSupportsTiles(bool value, bool error_if_missing = true) {
@@ -616,9 +627,17 @@ public:
         return *this;
     }
 
+    const char* openGLRenderSupported(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxImageEffectPropOpenGLRenderSupported>(0, error_if_missing);
+    }
+
     EffectInstance& setOpenGLRenderSupported(const char* value, bool error_if_missing = true) {
         props_.set<PropId::OfxImageEffectPropOpenGLRenderSupported>(value, 0, error_if_missing);
         return *this;
+    }
+
+    const char* cPURenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropCPURenderSupported>(0, error_if_missing);
     }
 
     EffectInstance& setCPURenderSupported(const char* value, bool error_if_missing = false) {

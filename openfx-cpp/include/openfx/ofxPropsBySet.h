@@ -35,8 +35,8 @@ struct Prop {
 static inline const std::map<const char *, std::vector<Prop>> prop_sets {
 // ClipDescriptor
 { "ClipDescriptor", {
-   { "OfxPropType", prop_defs[PropId::OfxPropType], false, true, false },
-   { "OfxPropName", prop_defs[PropId::OfxPropName], false, true, false },
+   { "OfxPropType", prop_defs[PropId::OfxPropType], true, false, false },
+   { "OfxPropName", prop_defs[PropId::OfxPropName], true, false, false },
    { "OfxPropLabel", prop_defs[PropId::OfxPropLabel], false, true, false },
    { "OfxPropShortLabel", prop_defs[PropId::OfxPropShortLabel], false, true, false },
    { "OfxPropLongLabel", prop_defs[PropId::OfxPropLongLabel], false, true, false },
@@ -77,7 +77,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "kOfxImageClipPropDisplayTimeOffset", prop_defs[PropId::OfxImageClipPropDisplayTimeOffset], true, false, false } } },
 // EffectDescriptor
 { "EffectDescriptor", {
-   { "OfxPropType", prop_defs[PropId::OfxPropType], false, true, false },
+   { "OfxPropType", prop_defs[PropId::OfxPropType], true, false, false },
    { "OfxPropLabel", prop_defs[PropId::OfxPropLabel], false, true, false },
    { "OfxPropShortLabel", prop_defs[PropId::OfxPropShortLabel], false, true, false },
    { "OfxPropLongLabel", prop_defs[PropId::OfxPropLongLabel], false, true, false },
@@ -124,10 +124,10 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxImageEffectPropProjectExtent", prop_defs[PropId::OfxImageEffectPropProjectExtent], true, false, false },
    { "OfxImageEffectPropPixelAspectRatio", prop_defs[PropId::OfxImageEffectPropPixelAspectRatio], true, false, false },
    { "OfxImageEffectInstancePropEffectDuration", prop_defs[PropId::OfxImageEffectInstancePropEffectDuration], true, false, false },
-   { "OfxImageEffectInstancePropSequentialRender", prop_defs[PropId::OfxImageEffectInstancePropSequentialRender], true, false, false },
-   { "OfxImageEffectPropSupportsTiles", prop_defs[PropId::OfxImageEffectPropSupportsTiles], true, false, false },
-   { "OfxImageEffectPropOpenGLRenderSupported", prop_defs[PropId::OfxImageEffectPropOpenGLRenderSupported], true, false, false },
-   { "OfxImageEffectPropCPURenderSupported", prop_defs[PropId::OfxImageEffectPropCPURenderSupported], true, false, true },
+   { "OfxImageEffectInstancePropSequentialRender", prop_defs[PropId::OfxImageEffectInstancePropSequentialRender], true, true, false },
+   { "OfxImageEffectPropSupportsTiles", prop_defs[PropId::OfxImageEffectPropSupportsTiles], true, true, false },
+   { "OfxImageEffectPropOpenGLRenderSupported", prop_defs[PropId::OfxImageEffectPropOpenGLRenderSupported], true, true, false },
+   { "OfxImageEffectPropCPURenderSupported", prop_defs[PropId::OfxImageEffectPropCPURenderSupported], true, true, true },
    { "OfxImageEffectPropFrameRate", prop_defs[PropId::OfxImageEffectPropFrameRate], true, false, false },
    { "OfxPropIsInteractive", prop_defs[PropId::OfxPropIsInteractive], true, false, false },
    { "OfxImageEffectPropOCIOConfig", prop_defs[PropId::OfxImageEffectPropOCIOConfig], true, false, false },
