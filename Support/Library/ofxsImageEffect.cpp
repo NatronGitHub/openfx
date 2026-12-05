@@ -4323,7 +4323,8 @@ namespace OFX {
     } catch (const OFX::Exception::PropertyValueIllegalToHost&) {
       // kOfxStatErrValue: the property is read-only
       OFX::Log::warning(true, "setClipBitDepth(%s, %s): the host refused to set %s: the plug-in may only "
-                        "set clip depths if it and the host both support multiple clip depths",
+                        "set clip depths if it and the host both support multiple clip depths, and not those of the "
+                        "output and the mandated inputs in the paint, retimer and transition contexts",
                         clip.name().c_str(), depth, propName.c_str());
     } catch (const OFX::Exception::PropertyUnknownToHost&) {
       // kOfxStatErrUnknown / kOfxStatErrUnsupported: the host doesn't let the plug-in map clip depths

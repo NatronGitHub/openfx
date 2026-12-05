@@ -276,6 +276,17 @@ public :
     // the output PAR is the source's: a host without multiple clip PARs
     // (kOfxImageEffectPropSupportsMultipleClipPARs 0, e.g. VEGAS and hostDemo) refuses it
     clipPreferences.setPixelAspectRatio(*dstClip_, srcClip_->getPixelAspectRatio());
+    // a test hook: requests that a host ignores on the mandated clips in the paint context ("a
+    // plugin cannot change any of the pixel preferences of any of the clips",
+    // ofxImageEffectContexts.rst), but applies on the optional Extra; the output PAR needs a host
+    // and a plug-in with multiple clip PARs
+    if (fetchBooleanParam("clipPreferencesRequest")->getValue()) {
+      for (OFX::Clip *clip : { srcClip_, fetchClip("Extra"), dstClip_ }) {
+        clipPreferences.setClipComponents(*clip, OFX::ePixelComponentAlpha);
+        clipPreferences.setClipBitDepth(*clip, OFX::eBitDepthFloat);
+      }
+      clipPreferences.setPixelAspectRatio(*dstClip_, 2.);
+    }
     // kOfxParamPropDefaultCoordinateSystem (OFX 1.2) is canonical in a host without it
     // (hostDemo --ofx11 or --no-normalised-defaults)
     OFX::DefaultCoordinateSystemEnum coords;
@@ -640,6 +651,8 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
   desc.setLabels("GenericTest", "GenericTest", "GenericTest");
   desc.setPluginGrouping("OFX");
   desc.addSupportedContext(eContextFilter);
+  // (a host's default clip preferences in the paint context: HostSupport/python/tests)
+  desc.addSupportedContext(eContextPaint);
   desc.addSupportedBitDepth(eBitDepthUByte);
   desc.addSupportedBitDepth(eBitDepthUShort);
   desc.addSupportedBitDepth(eBitDepthFloat);
@@ -655,7 +668,7 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
   desc.setOverlayInteractDescriptor( new PositionOverlayDescriptor);
 }
 
-void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc, OFX::ContextEnum /*context*/)
+void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc, OFX::ContextEnum context)
 {
   ClipDescriptor *srcClip = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
   srcClip->addSupportedComponent(ePixelComponentRGBA);
@@ -664,10 +677,21 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   srcClip->setSupportsTiles(true);
   srcClip->setIsMask(false);
 
-  // an optional input that the plug-in doesn't read: in the filter context, the host's default
-  // Output components are the Source's, whatever this clip's ("a plugin cannot change the
-  // component type of the *Output* clip, it will always be the same as the *Source* clip",
-  // ofxImageEffectContexts.rst; HostSupport/examples/tests/functional/test_hostdemo_cli.py)
+  // the paint context's mandated Brush, which the plug-in doesn't read ("the only component
+  // type it supports is 'alpha'", ofxImageEffectContexts.rst)
+  if (context == eContextPaint) {
+    ClipDescriptor *brushClip = desc.defineClip("Brush");
+    brushClip->addSupportedComponent(ePixelComponentAlpha);
+    brushClip->setSupportsTiles(true);
+    brushClip->setIsMask(true);
+  }
+
+  // an optional input that the plug-in doesn't read: the host's default Output components are the
+  // Source's, whatever this clip's (ofxImageEffectContexts.rst, the filter context: "a plugin cannot
+  // change the component type of the *Output* clip, it will always be the same as the *Source*
+  // clip"; the paint context: "the component type of *Source* and *Output* will always be the
+  // same"; HostSupport/examples/tests/functional/test_hostdemo_cli.py,
+  // HostSupport/python/tests/functional/test_context_clip_preferences.py)
   ClipDescriptor *extraClip = desc.defineClip("Extra");
   extraClip->addSupportedComponent(ePixelComponentRGBA);
   extraClip->addSupportedComponent(ePixelComponentAlpha);
@@ -701,6 +725,15 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   bparam->setLabels("Insignificant", "Insignificant", "Insignificant");
   bparam->setHint("Shouldn't cause a re-render.");
   bparam->setEvaluateOnChange(false);
+
+  // test_context_clip_preferences.py: getClipPreferences requests Alpha float on Source, Extra
+  // and Output, and an output PAR of 2
+  BooleanParamDescriptor* clipPrefsRequest = desc.defineBooleanParam("clipPreferencesRequest");
+  clipPrefsRequest->setLabels("Clip Preferences Request", "Clip Preferences Request", "Clip Preferences Request");
+  clipPrefsRequest->setHint("Request Alpha float images on Source, Extra and Output, and an output PAR of 2, in "
+                            "the clip preferences.");
+  clipPrefsRequest->setAnimates(false);
+  clipPrefsRequest->setIsSecret(true);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

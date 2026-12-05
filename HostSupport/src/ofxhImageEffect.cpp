@@ -45,6 +45,7 @@
 #include "ofxhPluginCache.h"
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
+#include <sstream>
 #include "ofxhUtilities.h"
 #include "gpu/ofxhGPUSupport.h" // GPU::pluginSupports(), GPU::hostSupports()
 #include "ofxParametricParam.h" // kOfxParamHostPropSupportsParametricAnimation, declared by every host
@@ -3096,6 +3097,28 @@ namespace OFX {
         bool hasSetCompsAndDepth = false;
         std::string deepestBitDepth = kOfxBitDepthNone;
         std::string mostComponents  = kOfxImageComponentNone;       
+        // the union of two chromatic components (or kOfxImageComponentNone, none yet): if one is
+        // Alpha and the other anything else than just Alpha, RGBA; else the most chromatic. Alpha
+        // alone gives Alpha, as the spec and Support's ImageEffect::getDefaultOutputClipComponents() say
+        auto joinComponents = [this](const std::string &a, const std::string &b) -> std::string {
+          if (a != kOfxImageComponentNone && b != kOfxImageComponentNone &&
+              (a == kOfxImageComponentAlpha) != (b == kOfxImageComponentAlpha)) {
+            return kOfxImageComponentRGBA;
+          }
+          return findMostChromaticComponents(a, b);
+        };
+        // the components of a connected input clip, as it supports them, if they are chromatic;
+        // else kOfxImageComponentNone
+        auto connectedComponents = [this](const char *name) -> std::string {
+          const ClipInstance *clip = getClip(name);
+          if (clip && clip->getConnected()) {
+            const std::string comp = clip->findSupportedComp(clip->getUnmappedComponents());
+            if (isChromaticComponent(comp)) {
+              return comp;
+            }
+          }
+          return kOfxImageComponentNone;
+        };
         double frameRate = getFrameRate(); //< default to the project frame rate
         double par = getProjectPixelAspectRatio(); //< the first connected input's, else the project's
         bool parSet = false;
@@ -3136,15 +3159,7 @@ namespace OFX {
                 //Update deepest bitdepth and most components only if the infos are relevant, i.e: only if the clip is connected
                 hasSetCompsAndDepth = true;
                 deepestBitDepth = FindDeepestBitDepth(deepestBitDepth, rawDepth);
-                bool mostIsAlpha = (mostComponents == kOfxImageComponentAlpha);
-                bool rawIsAlpha = (rawComp == kOfxImageComponentAlpha);
-                if (mostIsAlpha != rawIsAlpha && mostComponents != kOfxImageComponentNone) {
-                  // one is alpha, the other is anything else than just alpha: the union is RGBA
-                  // (not before a connected input has set mostComponents: Alpha inputs alone give
-                  // Alpha, as the spec and Support's ImageEffect::getDefaultOutputClipComponents() say)
-                  mostComponents = kOfxImageComponentRGBA;
-                }
-                mostComponents  = findMostChromaticComponents(mostComponents, rawComp);
+                mostComponents = joinComponents(mostComponents, rawComp);
               }
             }
           }
@@ -3153,17 +3168,35 @@ namespace OFX {
           mostComponents = kOfxImageComponentRGBA;
           deepestBitDepth = kOfxBitDepthFloat;
         }
-        // the output's components: in the filter context, the Source's ("a plugin cannot change the
-        // component type of the *Output* clip, it will always be the same as the *Source* clip",
-        // ofxImageEffectContexts.rst), whatever the other inputs (which "must all be optional")
+        // the output's components follow the context's rules (ofxImageEffectContexts.rst), whatever
+        // the other inputs (which "must all be optional"):
+        // - filter: "a plugin cannot change the component type of the *Output* clip, it will
+        //   always be the same as the *Source* clip";
+        // - paint and retimer: "the component type of *Source* and *Output* will always be the
+        //   same" (the paint context's Brush stays Alpha);
+        // - transition: "the component types of the "SourceFrom", "SourceTo" and *Output* clips
+        //   will always be the same": all three get the union of the two sources' components.
+        // The general context has "no constraints": the union of all the connected inputs.
+        // The clips get the same default pixel depth in all these contexts, as
+        // canCurrentlyHandleMultipleClipDepths() is false there. In the paint, retimer and
+        // transition contexts ("the pixel depths of [these] clips will always be the same", "a
+        // plugin cannot change any of the pixel preferences of any of the clips"),
+        // getClipPreferences() also ignores the plug-in's components, depths and output pixel aspect
+        // ratio on the mandated clips (pluginMayNotSetPixelPreferences()).
         std::string outputComponents = mostComponents;
-        if (_context == kOfxImageEffectContextFilter) {
-          const ClipInstance *source = getClip(kOfxImageEffectSimpleSourceClipName);
-          if (source && source->getConnected()) {
-            const std::string sourceComp = source->findSupportedComp(source->getUnmappedComponents());
-            if (isChromaticComponent(sourceComp)) {
-              outputComponents = sourceComp;
-            }
+        std::string transitionComponents = kOfxImageComponentNone; // transition: SourceFrom's and SourceTo's
+        if (_context == kOfxImageEffectContextFilter ||
+            _context == kOfxImageEffectContextPaint ||
+            _context == kOfxImageEffectContextRetimer) {
+          const std::string sourceComp = connectedComponents(kOfxImageEffectSimpleSourceClipName);
+          if (sourceComp != kOfxImageComponentNone) {
+            outputComponents = sourceComp;
+          }
+        } else if (_context == kOfxImageEffectContextTransition) {
+          const std::string sources = joinComponents(connectedComponents(kOfxImageEffectTransitionSourceFromClipName),
+                                                     connectedComponents(kOfxImageEffectTransitionSourceToClipName));
+          if (sources != kOfxImageComponentNone) {
+            outputComponents = transitionComponents = sources;
           }
         }
 
@@ -3204,8 +3237,13 @@ namespace OFX {
                 premult = kOfxImagePreMultiplied;
               }
             }
-            else {                 
-              comp  = rawComp;
+            else {
+              // a mandated input keeps its own components, but for the transition context's
+              // SourceFrom and SourceTo, which get the same as the Output (see above)
+              const bool transitionSource = transitionComponents != kOfxImageComponentNone &&
+                (it->first == kOfxImageEffectTransitionSourceFromClipName ||
+                 it->first == kOfxImageEffectTransitionSourceToClipName);
+              comp  = transitionSource ? clip->findSupportedComp(transitionComponents) : rawComp;
               depth = multiBitDepth ? bestSupportedDepth(rawDepth) : deepestBitDepth;
                   
               clip->setPixelDepth(depth);
@@ -3250,7 +3288,8 @@ namespace OFX {
         
         /// set the default for those
 
-        /// the plug-in may set the clip depths iff the host and the plug-in both support multiple clip depths
+        /// the plug-in may set the clip depths iff the host and the plug-in both support multiple clip
+        /// depths, but not those of the mandated clips in the paint, retimer and transition contexts
         const bool pluginMaySetDepths =
           gImageEffectHost->getProperties().getIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths) != 0 &&
           supportsMultipleClipDepths();
@@ -3323,8 +3362,11 @@ namespace OFX {
           // depths (ofxClipPreferences.rst: "If both the plugin and host set this to 1, then the plugin can,
           // during the kOfxImageEffectActionGetClipPreferences, specify how the host is to map each clip,
           // including the output clip. Note that this is the only case where a plugin may set the output
-          // depth."), whatever the context. Otherwise the property is read-only, and plug-in writes are refused.
-          Property::PropSpec specDep = {depthParamName.c_str(),       Property::eString, 1, !pluginMaySetDepths, clip->getPixelDepth().c_str()};
+          // depth."), but not on a mandated clip in the paint, retimer and transition contexts ("a plugin
+          // cannot change any of the pixel preferences of any of the clips", ofxImageEffectContexts.rst).
+          // Otherwise the property is read-only, and plug-in writes are refused.
+          const bool pluginMaySetDepth = pluginMaySetDepths && !pluginMayNotSetPixelPreferences(*clip);
+          Property::PropSpec specDep = {depthParamName.c_str(),       Property::eString, 1, !pluginMaySetDepth, clip->getPixelDepth().c_str()};
           outArgs.createProperty(specDep);
 
           // The plug-in may set a clip's PAR if the host supports multiple clip PARs and either the
@@ -3417,6 +3459,7 @@ namespace OFX {
           std::cout << ": ";
 #       endif
         /// OK, go pump the components/depths back into the clips themselves
+        std::string ignored; // the requests ignored in the paint, retimer and transition contexts
         for(std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
             it!=_clips.end();
             ++it) {
@@ -3436,14 +3479,24 @@ namespace OFX {
             // transparently map all of an effect's input and output clips to a single depth"
             // (ofxClipPreferences.rst)
             const Property::String *depthProp = outArgs.fetchStringProperty(depthParamName);
+            const bool fixedPixelPreferences = pluginMayNotSetPixelPreferences(*clip);
             if (depthProp && !depthProp->getPluginReadOnly()) {
               clip->setPixelDepth(depthProp->getValue());
+            } else if (depthProp && fixedPixelPreferences && depthProp->getValue() != clip->getPixelDepth()) {
+              // (written despite the read-only flag: the ePluginReadOnlyWarn or Ignore policy)
+              ignored += " " + depthParamName + " " + depthProp->getValue() + ";";
             }
-            if (!gImageEffectHost->keepClipComponents(*clip)) {
-              clip->setComponents(outArgs.getStringProperty(componentParamName));
-            } else if (!clip->isOutput()) {
-              // the output keeps the default that setDefaultClipPreferences() chose
-              clip->setComponents(clip->findSupportedComp(clip->getUnmappedComponents()));
+            const std::string components = outArgs.getStringProperty(componentParamName);
+            if (gImageEffectHost->keepClipComponents(*clip)) {
+              if (!clip->isOutput()) {
+                // the output keeps the default that setDefaultClipPreferences() chose
+                clip->setComponents(clip->findSupportedComp(clip->getUnmappedComponents()));
+              }
+            } else if (!fixedPixelPreferences) {
+              clip->setComponents(components);
+            } else if (components != clip->getComponents()) {
+              // the default stays
+              ignored += " " + componentParamName + " " + components + ";";
             }
             // only the output PAR is kept: the input PARs belong to the host (ClipInstance has no PAR
             // setter). The PAR "must be set to a positive non zero double value" (ofxImageEffect.h):
@@ -3451,11 +3504,25 @@ namespace OFX {
             if (clip->isOutput()) {
               const double par = outArgs.getDoubleProperty(parParamName);
               if (par > 0. && !OFX::IsNaN(par) && !OFX::IsInfinite(par)) {
-                _outputPixelAspectRatio = par;
+                if (!fixedPixelPreferences) {
+                  _outputPixelAspectRatio = par;
+                } else if (par != _outputPixelAspectRatio) {
+                  // the default stays
+                  std::ostringstream value;
+                  value << par;
+                  ignored += " " + parParamName + " " + value.str() + ";";
+                }
               }
             }
           }
 
+        if (!ignored.empty()) {
+          // once per action call, naming each clip and property
+          const std::string id = _plugin ? _plugin->getIdentifier() : std::string("(no plug-in)");
+          logMessage(LogLevel::Warning, "OFX: warning: " + id + ": kOfxImageEffectActionGetClipPreferences in " +
+                     _context + ": \"a plugin cannot change any of the pixel preferences of any of the clips\" "
+                     "(ofxImageEffectContexts.rst), ignored:" + ignored);
+        }
         _outputFrameRate           = outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate);
         _outputFielding            = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
         _outputPreMultiplication   = outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication);
@@ -3475,6 +3542,20 @@ namespace OFX {
         // e.g. the plug-in returned NaN values in outArgs (Set::getDoubleProperty() throws
         // kOfxStatErrValue): the action failed, but the exception must not reach the host
         return false;
+      }
+
+      /// ofxImageEffectContexts.rst, the paint, retimer and transition contexts: "a plugin cannot
+      /// change any of the pixel preferences of any of the clips"; ofxClipPreferences.rst lists the
+      /// per-clip ones: "the depth of a clip's pixels, input or output clip", "the components of a
+      /// clip's pixels, input or output clip", "the pixel aspect ratio of a clip, input or output
+      /// clip"; and "optional input clips do not have any context specific restrictions on plugin set
+      /// preferences"
+      bool Instance::pluginMayNotSetPixelPreferences(const ClipInstance &clip) const
+      {
+        return (_context == kOfxImageEffectContextPaint ||
+                _context == kOfxImageEffectContextRetimer ||
+                _context == kOfxImageEffectContextTransition) &&
+          (clip.isOutput() || !clip.isOptional());
       }
 
       /// find the most chromatic components out of the two. Override this if you define
