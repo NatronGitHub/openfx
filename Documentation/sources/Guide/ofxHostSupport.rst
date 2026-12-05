@@ -221,14 +221,43 @@ Alpha and colour, RGBA without a connected input), as the output clip
 supports them. This differs from the list in ``ofxClipPreferences.rst``
 ("RGBA if any of the inputs is RGBA, otherwise A if the effect has any
 inputs"): disconnected inputs don't count, and RGB inputs can give an RGB
-output. In the filter context, they are the *Source*'s components, as the
-output clip supports them, whatever the other (optional) inputs:
-``ofxImageEffectContexts.rst`` says "a plugin cannot change the component
-type of the *Output* clip, it will always be the same as the *Source*
-clip".
+output. The other contexts have their own rules
+(``ofxImageEffectContexts.rst``), whatever their optional inputs; each
+clip gets these components as it supports them:
+
+- filter: the output has the *Source*'s components ("a plugin cannot
+  change the component type of the *Output* clip, it will always be the
+  same as the *Source* clip");
+- paint and retimer: the same ("the component type of *Source* and
+  *Output* will always be the same"); the paint context's *Brush* stays
+  Alpha;
+- transition: *SourceFrom*, *SourceTo* and the output get the union of
+  the two sources' components ("the component types of the "SourceFrom",
+  "SourceTo" and *Output* clips will always be the same").
+
+In all these contexts, the clips get the same default pixel depth.
 
 ``getClipPreferences()`` applies the components that the plug-in
-requests on every clip, in every context. This is more lenient than
+requests, and its depths when the host and the plug-in both support
+multiple clip depths. In the paint, retimer and transition contexts, it
+ignores the components and the depth that the plug-in requests on the
+output and on the mandated inputs, and the output pixel aspect ratio,
+and logs one warning per action that names each ignored property: there,
+"a plugin cannot change any of the pixel preferences of any of the
+clips", and "the pixel depths of" these clips "will always be the same"
+(``ofxImageEffectContexts.rst``). ``ofxClipPreferences.rst`` lists these
+per-clip preferences: "the depth of a clip's pixels, input or output
+clip", "the components of a clip's pixels, input or output clip", "the
+pixel aspect ratio of a clip, input or output clip" (HostSupport applies
+only the output's pixel aspect ratio, in any context). The depth
+properties of these clips are read-only for the plug-in. The optional
+inputs keep the plug-in's requests ("optional input clips do not have
+any context specific restrictions on plugin set preferences",
+``ofxClipPreferences.rst``), and the other clip preferences (frame rate,
+fielding, premultiplication, frame varying, continuous samples) are
+unchanged.
+
+In the other contexts, this is more lenient than
 ``ofxClipPreferences.rst``, which says:
 
     In all contexts, except for the general context, mandated input

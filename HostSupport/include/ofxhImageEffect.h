@@ -159,7 +159,8 @@ namespace OFX {
         /// Instance::setDefaultClipPreferences() chose. An input gets the components of its source
         /// (ClipInstance::getUnmappedComponents(), as the clip supports them): no remap, neither the
         /// plug-in's request nor the default one of an optional input (to the most chromatic
-        /// components of the connected inputs). The clip's kOfxImageClipPropComponents reports
+        /// components of the connected inputs) or of a transition's SourceFrom and SourceTo (to
+        /// their union). The clip's kOfxImageClipPropComponents reports
         /// them. Default: false (the requests are applied).
         virtual bool keepClipComponents(const ClipInstance &clip) const;
 
@@ -1231,8 +1232,10 @@ namespace OFX {
         void installInstanceGetHooks();
       public:
 
-        /// Setup the default clip preferences on the clips (in the filter context, the Output gets
-        /// the Source's components, as the Output supports them: ofxImageEffectContexts.rst)
+        /// Setup the default clip preferences on the clips (ofxImageEffectContexts.rst: in the
+        /// filter, paint and retimer contexts, the Output gets the Source's components; in the
+        /// transition context, SourceFrom, SourceTo and the Output get the union of the two
+        /// sources' components; each as its clip supports them)
         virtual void setDefaultClipPreferences();
 
         /// Initialise the clip preferences arguments, override this to do
@@ -1275,6 +1278,13 @@ namespace OFX {
         /// find the best supported bit depth for the given one. Override this if you define
         /// more depths
         virtual const std::string &bestSupportedDepth(const std::string &depth) const;
+
+        /// true if the plug-in's clip preferences may not change the components, depth and pixel
+        /// aspect ratio of this clip: a mandated clip (the output, or a non-optional input) in the
+        /// paint, retimer and transition contexts (ofxImageEffectContexts.rst: "a plugin cannot change
+        /// any of the pixel preferences of any of the clips"). getClipPreferences() ignores them and
+        /// logs a warning.
+        bool pluginMayNotSetPixelPreferences(const ClipInstance &clip) const;
 
         /// find the most chromatic components out of the two. Override this if you define
         /// more chromatic components

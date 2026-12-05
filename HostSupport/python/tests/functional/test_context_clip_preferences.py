@@ -1,0 +1,211 @@
+"""HostSupport's default clip preferences (Instance::setDefaultClipPreferences()) follow the rules of each context
+(ofxImageEffectContexts.rst, OFX 1.5.1): the Output has the Source's components in the paint and retimer contexts,
+and SourceFrom, SourceTo and the Output have the same components in the transition context; the clips of these
+contexts have the same pixel depth. In these three contexts, HostSupport ignores the components and depths that the
+plug-in requests on the mandated clips ("a plugin cannot change any of the pixel preferences of any of the clips"),
+with a warning. The general context keeps its union of the inputs (Alpha and colour give RGBA).
+The filter context's rule is checked in both hosts by HostSupport/examples/tests: test_hostdemo_cli.py::
+test_filter_output_components. Instances of Support/Plugins samples (Tester, Basic, Cross Fade, Retimer), on clips
+that only say their components and depths: no render. (#488)"""
+
+import pytest
+
+ofxh = pytest.importorskip("ofxh")
+from ofxh_helpers import OK  # noqa: E402
+from ofxhost import constants as k  # noqa: E402
+
+# Source, an Alpha Brush (paint), an optional Extra (RGBA or Alpha); clipPreferencesRequest: it requests Alpha float on
+# Source, Extra and Output, and an Output PAR of 2
+TESTER = "net.sf.openfx.GenericTestPlugin"
+BASIC = "net.sf.openfx.basicPlugin"  # Source and an Alpha Brush (paint), or an optional Alpha Mask (general)
+# SourceFrom, SourceTo (RGBA or Alpha); clipPreferencesRequest (transition): it requests Alpha float on all the clips
+CROSSFADE = "net.sf.openfx.crossFade"
+RETIMER = "net.sf.openfx.retimer"  # Source (RGBA or Alpha)
+
+
+class Host(ofxh.Host):
+    """A host with every context (the ofxh default has neither paint nor retimer), and with multiple clip depths and
+    PARs if multiple."""
+
+    def __init__(self, multiple=False):
+        super().__init__()
+        self.multiple = multiple
+
+    def init_properties(self, props):
+        props[k.kOfxImageEffectPropSupportedContexts] = (
+            k.kOfxImageEffectContextGenerator, k.kOfxImageEffectContextFilter, k.kOfxImageEffectContextGeneral,
+            k.kOfxImageEffectContextTransition, k.kOfxImageEffectContextPaint, k.kOfxImageEffectContextRetimer)
+        props[k.kOfxImageEffectPropSupportsMultipleClipDepths] = int(self.multiple)
+        props[k.kOfxImageEffectPropSupportsMultipleClipPARs] = int(self.multiple)
+
+
+def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, logs=None, pars=None):
+    """The clip preferences of an instance of plugin_id in context, whose inputs are {clip name: (components,
+    depth)} (the other inputs are disconnected): {clip name: (components, depth)} of every clip.
+
+    request: the plug-in's clipPreferencesRequest is on, and the host and the plug-in support multiple clip depths
+    and PARs (so that the plug-in may set them where the context allows it). logs: a list that gets HostSupport's
+    messages of the clip preferences action. pars: a list that gets the Output PAR before and after the action."""
+
+    class Clip(ofxh.ClipInstance):
+        def __init__(self, spec):
+            super().__init__()
+            self.spec = spec
+
+        @property
+        def connected(self):
+            return self.is_output or self.spec is not None
+
+        @property
+        def unmapped_components(self):
+            return self.spec[0] if self.spec else "rgba"
+
+        @property
+        def unmapped_bit_depth(self):
+            return self.spec[1] if self.spec else "byte"
+
+    class Instance(ofxh.ImageEffectInstance):
+        def new_clip_instance(self, desc, index):
+            return Clip(None if desc.is_output else inputs.get(desc.name))
+
+    ofxh.init(Host(multiple=request), [plugin_dir], use_env_path=False)
+    plugin = ofxh.get_plugin(plugin_id)
+    assert plugin is not None and context in plugin.contexts, (plugin_id, context)
+    with ofxh.create_instance(plugin, context, Instance()) as inst:
+        assert inst.create_instance_action() in OK
+        if request:
+            assert inst.set_param("clipPreferencesRequest", True) in OK
+            inst.props.set_as_plugin(k.kOfxImageEffectPropSupportsMultipleClipDepths, [1])
+            inst.props.set_as_plugin(k.kOfxImageEffectPropSupportsMultipleClipPARs, [1])
+        if pars is not None:
+            pars.append(inst.output_pixel_aspect_ratio)
+        if logs is not None:
+            ofxh.set_log_hook(lambda level, message: logs.append(message))
+        try:
+            assert inst.get_clip_preferences_action() in OK
+        finally:
+            ofxh.set_log_hook(None)
+        if pars is not None:
+            pars.append(inst.output_pixel_aspect_ratio)
+        return {name: (clip.components, clip.pixel_depth) for name, clip in inst.clips.items()}
+
+
+@pytest.mark.parametrize("source, extra, output", [("alpha", "rgba", "alpha"), ("alpha", None, "alpha"),
+                                                   ("rgba", "alpha", "rgba")])
+def test_paint_output_has_the_source_components(plugin_dir, source, extra, output):
+    """Paint: "the component type of *Source* and *Output* will always be the same", whatever the optional inputs
+    (Tester's Extra, RGBA, left an Alpha Source's Output RGBA before #488); the Brush stays Alpha; "the pixel depths
+    of the *Source*, *Brush* and *Output* clips will always be the same" (the deepest: a float Brush makes them all
+    float)."""
+    inputs = {"Source": (source, "byte"), "Brush": ("alpha", "float")}
+    if extra:
+        inputs["Extra"] = (extra, "byte")
+    clips = _clip_preferences(plugin_dir, TESTER, "paint", inputs)
+    assert clips["Output"] == (output, "float")
+    assert clips["Source"] == (source, "float") and clips["Brush"] == ("alpha", "float")
+
+
+@pytest.mark.parametrize("source, output", [("alpha", "alpha"), ("rgba", "rgba")])
+def test_paint_brush_does_not_change_the_output(plugin_dir, source, output):
+    """Paint, Basic (Source and an Alpha Brush, no other input): the Output has the Source's components."""
+    clips = _clip_preferences(plugin_dir, BASIC, "paint", {"Source": (source, "short"), "Brush": ("alpha", "short")})
+    assert clips["Output"] == (output, "short") and clips["Brush"] == ("alpha", "short")
+
+
+@pytest.mark.parametrize("source_from, source_to, components",
+                         [("alpha", "rgba", "rgba"), ("rgba", "alpha", "rgba"), ("alpha", "alpha", "alpha"),
+                          ("rgba", "rgba", "rgba"), ("alpha", None, "alpha"), (None, "rgba", "rgba")])
+def test_transition_clips_have_the_same_components(plugin_dir, source_from, source_to, components):
+    """Transition: "the component types of the "SourceFrom", "SourceTo" and *Output* clips will always be the same":
+    the union of the connected sources' (an Alpha and an RGBA source give RGBA; before #488, the Alpha source stayed
+    Alpha); "the pixel depths of the "SourceFrom", "SourceTo" and *Output* clips will always be the same" (the
+    deepest connected one). A disconnected source reports no components and no depth."""
+    inputs = {}
+    if source_from:
+        inputs["SourceFrom"] = (source_from, "byte")
+    if source_to:
+        inputs["SourceTo"] = (source_to, "float")
+    depth = "float" if source_to else "byte"
+    clips = _clip_preferences(plugin_dir, CROSSFADE, "transition", inputs)
+    assert clips == {name: (components, depth) if name in inputs or name == "Output" else ("none", "none")
+                     for name in ("SourceFrom", "SourceTo", "Output")}
+
+
+@pytest.mark.parametrize("source", ["alpha", "rgba"])
+def test_retimer_output_has_the_source_components(plugin_dir, source):
+    """Retimer: "the component type of *Source* and *Output* will always be the same", and their pixel depths."""
+    clips = _clip_preferences(plugin_dir, RETIMER, "retimer", {"Source": (source, "short")})
+    assert clips == {"Source": (source, "short"), "Output": (source, "short")}
+
+
+@pytest.mark.parametrize("source, mask, output", [("alpha", "alpha", "alpha"), ("rgba", "alpha", "rgba"),
+                                                  ("alpha", None, "alpha")])
+def test_general_output_is_the_union(plugin_dir, source, mask, output):
+    """General ("no constraints on its input clips, nor on the pixel preferences actions"): the union of the
+    connected inputs, unchanged by #488; Basic's Alpha Mask with an Alpha Source gives Alpha."""
+    inputs = {"Source": (source, "byte")}
+    if mask:
+        inputs["Mask"] = (mask, "byte")
+    assert _clip_preferences(plugin_dir, BASIC, "general", inputs)["Output"] == (output, "byte")
+
+
+def test_general_alpha_and_colour_give_rgba(plugin_dir):
+    """General: an Alpha input and a colour input give an RGBA Output (Cross Fade's SourceFrom and SourceTo, which
+    keep their own components in this context)."""
+    clips = _clip_preferences(plugin_dir, CROSSFADE, "general",
+                              {"SourceFrom": ("alpha", "byte"), "SourceTo": ("rgba", "byte")})
+    assert clips == {"SourceFrom": ("alpha", "byte"), "SourceTo": ("rgba", "byte"), "Output": ("rgba", "byte")}
+
+
+def _ignored(logs, context, requests):
+    """The one warning of the action, which names the ignored requests ("<property>_<clip> <value>;")."""
+    warnings = [m for m in logs if "cannot change any of the pixel preferences" in m]
+    assert len(warnings) == 1, logs
+    assert context in warnings[0]
+    for r in requests:
+        assert f" {r};" in warnings[0], (r, warnings[0])
+    return warnings[0]
+
+
+def test_paint_ignores_the_plugin_requests(plugin_dir):
+    """Paint: "a plugin cannot change any of the pixel preferences of any of the clips". Tester requests Alpha float
+    on Source, Extra and Output, and an Output PAR of 2, in a host and a plug-in with multiple clip depths and PARs
+    (ofxClipPreferences.rst lists "the depth of a clip's pixels", "the components of a clip's pixels" and "the pixel
+    aspect ratio of a clip"): the mandated Source and Output keep the host's RGBA short and the Output its PAR, with
+    one warning that names the components and the PAR ignored (the depth properties are read-only on the mandated
+    clips, so their writes are refused); the optional Extra gets Alpha float ("optional input clips do not have any
+    context specific restrictions on plugin set preferences")."""
+    logs, pars = [], []
+    clips = _clip_preferences(plugin_dir, TESTER, "paint", {"Source": ("rgba", "short"), "Brush": ("alpha", "short"),
+                                                            "Extra": ("rgba", "short")}, request=True, logs=logs,
+                              pars=pars)
+    assert clips == {"Source": ("rgba", "short"), "Brush": ("alpha", "short"), "Extra": ("alpha", "float"),
+                     "Output": ("rgba", "short")}
+    assert pars[1] == pars[0] != 2.
+    warning = _ignored(logs, k.kOfxImageEffectContextPaint,
+                       ["OfxImageClipPropComponents_Source OfxImageComponentAlpha",
+                        "OfxImageClipPropComponents_Output OfxImageComponentAlpha", "OfxImageClipPropPAR_Output 2"])
+    assert "Extra" not in warning
+
+
+def test_filter_applies_the_plugin_requests(plugin_dir):
+    """Filter (unchanged): HostSupport applies the plug-in's requests, the Output PAR included, with no warning
+    (ofxHostSupport.rst)."""
+    logs, pars = [], []
+    clips = _clip_preferences(plugin_dir, TESTER, "filter", {"Source": ("rgba", "short")}, request=True, logs=logs,
+                              pars=pars)
+    assert clips["Source"] == ("alpha", "float") and clips["Output"] == ("alpha", "float")
+    assert pars[1] == 2.
+    assert not [m for m in logs if "pixel preferences" in m]
+
+
+def test_transition_ignores_the_plugin_requests(plugin_dir):
+    """Transition: "a plugin cannot change any of the pixel preferences of any of the clips". Cross Fade requests
+    Alpha float on SourceFrom, SourceTo and Output: they keep the host's RGBA short, with one warning."""
+    logs = []
+    clips = _clip_preferences(plugin_dir, CROSSFADE, "transition",
+                              {"SourceFrom": ("rgba", "short"), "SourceTo": ("alpha", "short")},
+                              request=True, logs=logs)
+    assert clips == {"SourceFrom": ("rgba", "short"), "SourceTo": ("rgba", "short"), "Output": ("rgba", "short")}
+    _ignored(logs, k.kOfxImageEffectContextTransition,
+             [f"OfxImageClipPropComponents_{c} OfxImageComponentAlpha" for c in ("SourceFrom", "SourceTo", "Output")])

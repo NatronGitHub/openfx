@@ -49,6 +49,18 @@ public :
   /* set up and run a processor */
   void
     setupAndProcess(OFX::ImageBlenderBase &, const OFX::RenderArguments &args);
+
+  /* a test hook: requests that a host ignores in the transition context ("a plugin cannot change
+     any of the pixel preferences of any of the clips", ofxImageEffectContexts.rst) */
+  virtual void getClipPreferences(OFX::ClipPreferencesSetter &clipPreferences)
+  {
+    if (getContext() == OFX::eContextTransition && fetchBooleanParam("clipPreferencesRequest")->getValue()) {
+      for (OFX::Clip *clip : { fromClip_, toClip_, dstClip_ }) {
+        clipPreferences.setClipComponents(*clip, OFX::ePixelComponentAlpha);
+        clipPreferences.setClipBitDepth(*clip, OFX::eBitDepthFloat);
+      }
+    }
+  }
 };
 
 
@@ -216,7 +228,7 @@ void CrossFadeExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
 
 }
 
-void CrossFadeExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc, ContextEnum /*context*/)
+void CrossFadeExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc, ContextEnum context)
 {
   // we are a transition, so define the sourceFrom input clip
   ClipDescriptor *fromClip = desc.defineClip(kOfxImageEffectTransitionSourceFromClipName);
@@ -243,6 +255,16 @@ void CrossFadeExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor
   // the transition it is. It appears on no plug-in side UI, it is purely the hosts to manage.
   DoubleParamDescriptor *param = desc.defineDoubleParam("Transition");
   (void)param;
+
+  if (context == eContextTransition) {
+    // HostSupport/python/tests/functional/test_context_clip_preferences.py: getClipPreferences
+    // requests Alpha float on all the clips
+    BooleanParamDescriptor *request = desc.defineBooleanParam("clipPreferencesRequest");
+    request->setLabels("Clip Preferences Request", "Clip Preferences Request", "Clip Preferences Request");
+    request->setHint("Request Alpha float images on all the clips in the clip preferences.");
+    request->setAnimates(false);
+    request->setIsSecret(true);
+  }
 }
 
 ImageEffect* CrossFadeExamplePluginFactory::createInstance(OfxImageEffectHandle handle, ContextEnum /*context*/)
