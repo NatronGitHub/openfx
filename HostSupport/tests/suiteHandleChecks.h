@@ -122,7 +122,11 @@ namespace SuiteHandleChecks {
   /// - a write to the output clip's depth in the GetClipPreferences outArgs, through the property
   ///   suite as a plug-in would, just before the plug-in's action: outputDepthWrite (none if empty),
   ///   with its status in outputDepthWriteStatus;
-  /// - the kOfxActionSyncPrivateData actions sent to the plug-in: syncs
+  /// - the kOfxActionSyncPrivateData actions sent to the plug-in: syncs;
+  /// - with the Natron extension, a transform action answered in place of the plug-in
+  ///   (transformReply): it writes transformEdgesReply (unless -1) as
+  ///   kNatronOfxImageEffectPropTransformEdges in the outArgs, through the property suite as a
+  ///   plug-in would, with its status in transformEdgesWriteStatus
   class TestEffectInstance : public MyHost::MyEffectInstance {
     bool ongoing() const { return !_progress.empty() && _progress.back().ends == 0; }
   public:
@@ -134,6 +138,9 @@ namespace SuiteHandleChecks {
     std::string outputDepthWrite;
     OfxStatus outputDepthWriteStatus;
     int syncs;
+    bool transformReply = false;
+    int transformEdgesReply = -1;
+    OfxStatus transformEdgesWriteStatus = kOfxStatOK;
     TestEffectInstance(ImageEffect::ImageEffectPlugin *plugin, ImageEffect::Descriptor &desc, const std::string &context)
       : MyHost::MyEffectInstance(plugin, desc, context), abortValue(0), outputDepthWriteStatus(kOfxStatOK), syncs(0) {}
     /// a copy, as a host's render clone (Natron's OfxEffectInstance::createRenderClone())
@@ -143,6 +150,17 @@ namespace SuiteHandleChecks {
       if (action && std::string(action) == kOfxActionSyncPrivateData) {
         ++syncs;
       }
+#ifdef OFX_EXTENSIONS_NATRON
+      if (transformReply && action && std::string(action) == kFnOfxImageEffectActionGetTransform && outArgs) {
+        const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+        transformEdgesWriteStatus = transformEdgesReply == -1 ? kOfxStatOK :
+          ps->propSetInt(outArgs->getHandle(), kNatronOfxImageEffectPropTransformEdges, 0, transformEdgesReply);
+        const double m[9] = { 1., 0., 10., 0., 1., 20., 0., 0., 1. };
+        ps->propSetString(outArgs->getHandle(), kOfxPropName, 0, kOfxImageEffectSimpleSourceClipName);
+        ps->propSetDoubleN(outArgs->getHandle(), kFnOfxPropMatrix2D, 9, m);
+        return kOfxStatOK;
+      }
+#endif
       return MyHost::MyEffectInstance::mainEntry(action, handle, inArgs, outArgs);
     }
     virtual void setCustomOutArgs(const std::string &action, Property::Set &outArgs)

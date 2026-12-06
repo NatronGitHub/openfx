@@ -1992,7 +1992,12 @@ namespace OFX {
                                              bool draftRender,
                                              int view,
                                              std::string& clip,
-                                             double transform[9])
+                                             double transform[9]
+#                                         ifdef OFX_EXTENSIONS_NATRON
+                                             ,
+                                             int* transformEdges
+#                                         endif
+                                             )
       try {
         if ( OFX::IsNaN(time) ) {
           return kOfxStatFailed;
@@ -2009,6 +2014,11 @@ namespace OFX {
         static const Property::PropSpec outStuff[] = {
           { kOfxPropName, Property::eString, 1, false, "" },
           { kFnOfxPropMatrix2D, Property::eDouble, 9, false, "0.0" },
+#       ifdef OFX_EXTENSIONS_NATRON
+          // the plug-in's edge handling (ofxNatron.h); the host application decides whether it
+          // reads it (kNatronOfxImageEffectHostPropSupportsTransformEdges)
+          { kNatronOfxImageEffectPropTransformEdges, Property::eInt, 1, false, "0" },
+#       endif
           Property::propSpecEnd
         };
 
@@ -2040,6 +2050,13 @@ namespace OFX {
         if(st == kOfxStatOK) {
           clip = outArgs.getStringProperty(kOfxPropName);
           outArgs.getDoublePropertyN(kFnOfxPropMatrix2D, transform, 9);
+#       ifdef OFX_EXTENSIONS_NATRON
+          if (transformEdges) {
+            const int edges = outArgs.getIntProperty(kNatronOfxImageEffectPropTransformEdges);
+            *transformEdges = (edges == kNatronOfxImageEffectPropTransformEdgesBlackOutside ||
+                               edges == kNatronOfxImageEffectPropTransformEdgesExtend) ? edges : kNatronOfxImageEffectPropTransformEdgesNone;
+          }
+#       endif
         }
 
         return st;
@@ -5620,6 +5637,10 @@ namespace OFX {
         // (overlay and parameter interacts); the interacts that don't get no property, and their
         // plug-ins fall back to tracking the modifier keys
         { kNatronOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
+        // a host application that folds the edge handling of transforms sets this to 1, passes
+        // transformEdges to Instance::getTransformAction(), and sets the folded
+        // kNatronOfxImageEffectPropTransformEdges on the images next to kFnOfxPropMatrix2D
+        { kNatronOfxImageEffectHostPropSupportsTransformEdges, Property::eInt, 1, true, "0" },
 #      ifdef kOfxInteractHostPropSupportsKeyModifiers
         { kOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
 #      endif

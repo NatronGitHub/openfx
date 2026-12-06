@@ -324,6 +324,51 @@ namespace {
     instance.unlicensedBehaviour.clear();
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  /// the edge handling of folded transforms (ofxNatron.h, #495): the host descriptor has
+  /// kNatronOfxImageEffectHostPropSupportsTransformEdges, 0 by default ("Hosts that predate it
+  /// don't set it"); the outArgs of kFnOfxImageEffectActionGetTransform have
+  /// kNatronOfxImageEffectPropTransformEdges, which the plug-in writes ("the plug-in sets the edge
+  /// handling of its own transform"), and getTransformAction() passes its value when asked for it:
+  /// 1 or 2, else 0 ("missing or another value: 0"), with the clip and the matrix as before
+  void checkTransformEdges(MyHost::Host &host, TestEffectInstance &instance)
+  {
+    Property::Set &hostProps = host.getProperties();
+    check("host descriptor: kNatronOfxImageEffectHostPropSupportsTransformEdges, 0 by default",
+          hostProps.fetchProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges) != nullptr &&
+          hostProps.getIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges) == 0);
+    static const struct { int reply; int expected; } cases[] = {
+      { -1, kNatronOfxImageEffectPropTransformEdgesNone }, // not set by the plug-in
+      { kNatronOfxImageEffectPropTransformEdgesNone, kNatronOfxImageEffectPropTransformEdgesNone },
+      { kNatronOfxImageEffectPropTransformEdgesBlackOutside, kNatronOfxImageEffectPropTransformEdgesBlackOutside },
+      { kNatronOfxImageEffectPropTransformEdgesExtend, kNatronOfxImageEffectPropTransformEdgesExtend },
+      { 3, kNatronOfxImageEffectPropTransformEdgesNone },
+    };
+    instance.transformReply = true;
+    for (const auto &c : cases) {
+      instance.transformEdgesReply = c.reply;
+      std::string clip;
+      double m[9] = { 0. };
+      int edges = -1;
+      const OfxStatus st = instance.getTransformAction(1., kOfxImageFieldNone, OfxPointD{ 1., 1. }, false, 0, clip, m, &edges);
+      check("getTransformAction(), the plug-in's kNatronOfxImageEffectPropTransformEdges " + std::to_string(c.reply) +
+            " (-1: not set): written, and passed as " + std::to_string(c.expected),
+            st == kOfxStatOK && instance.transformEdgesWriteStatus == kOfxStatOK && edges == c.expected);
+      check("getTransformAction(): the clip and the matrix with kNatronOfxImageEffectPropTransformEdges",
+            clip == kOfxImageEffectSimpleSourceClipName && m[2] == 10. && m[5] == 20.);
+    }
+    // a host application that doesn't ask for it (Natron 2.5's call)
+    instance.transformEdgesReply = kNatronOfxImageEffectPropTransformEdgesExtend;
+    std::string clip;
+    double m[9] = { 0. };
+    check("getTransformAction() without transformEdges",
+          instance.getTransformAction(1., kOfxImageFieldNone, OfxPointD{ 1., 1. }, false, 0, clip, m) == kOfxStatOK &&
+          clip == kOfxImageEffectSimpleSourceClipName && m[2] == 10.);
+    instance.transformReply = false;
+    instance.transformEdgesReply = -1;
+  }
+#endif
+
   /// a copy of an instance (a host's render clone) reports the host's values of the hooked
   /// instance properties, not their stored defaults (0), finds the descriptor's properties through
   /// the chain, and starts with a NULL kOfxPropInstanceData (ofxCore.h: "This data pointer is
@@ -1301,6 +1346,9 @@ namespace {
         checkCudaStreamArg(host, *test);
         checkNeedsSyncing(*test);
         checkEffectInstanceReadOnly(*test);
+#ifdef OFX_EXTENSIONS_NATRON
+        checkTransformEdges(host, *test);
+#endif
       } else {
         Regression::abort(host, descriptor, nullptr);
       }

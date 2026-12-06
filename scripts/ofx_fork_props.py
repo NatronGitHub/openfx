@@ -57,6 +57,10 @@ EXTRA_VALUES = {
         "kNatronOfxParamPropInViewerContextLayoutHintNormal",
         "kNatronOfxParamPropInViewerContextLayoutHintNormalDivider",
         "kNatronOfxParamPropInViewerContextLayoutHintAddNewLine"],
+    "NatronOfxImageEffectPropTransformEdges": [
+        "kNatronOfxImageEffectPropTransformEdgesNone",
+        "kNatronOfxImageEffectPropTransformEdgesBlackOutside",
+        "kNatronOfxImageEffectPropTransformEdgesExtend"],
     # special children of a page parameter
     "OfxParamPropPageChild": ["kOfxParamPageSkipRow", "kOfxParamPageSkipColumn"],
 }
