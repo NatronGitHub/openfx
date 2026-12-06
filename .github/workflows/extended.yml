@@ -300,8 +300,9 @@ jobs:
   make-linux:
     name: Linux weekly (Makefiles)
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
-    # The Makefile builds (still used by Natron's build-plugins.sh until it switches to CMake,
-    # Natron#1181), with the hostDemo checks; the per-PR builds use CMake (build.yml)
+    # The Makefile builds (upstream's, kept for hosts and plug-ins built with them; Natron and the
+    # plug-in repositories build with CMake), with the hostDemo checks; the per-PR builds use CMake
+    # (build.yml)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -331,8 +332,9 @@ jobs:
   macos:
     name: macOS 15 arm64 weekly (Makefiles, Xcode clang, MacPorts)
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
-    # The Makefile builds (still used by Natron's build-plugins.sh until it switches to CMake,
-    # Natron#1181), with the hostDemo checks; the per-PR builds use CMake (build.yml)
+    # The Makefile builds (upstream's, kept for hosts and plug-ins built with them; Natron and the
+    # plug-in repositories build with CMake), with the hostDemo checks; the per-PR builds use CMake
+    # (build.yml)
     runs-on: macos-15
     timeout-minutes: 45
     steps:

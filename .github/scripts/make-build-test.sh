@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build everything with the Makefiles (what the consumers use) and check that
-# the sample plug-ins load (cacheDemo). Used by the weekly Makefile jobs (extended.yml); the
+# Build everything with the Makefiles (upstream's; Natron and its plug-in repositories use CMake)
+# and check that the sample plug-ins load (cacheDemo). Used by the weekly Makefile jobs (extended.yml); the
 # per-PR jobs use cmake-build-test.sh. The Makefiles have no ctest: the checks run from here.
 set -eo pipefail
 cd "$(dirname "$0")/../.."

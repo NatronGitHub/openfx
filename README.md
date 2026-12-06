@@ -69,7 +69,7 @@ Each set is enabled with the matching `OFX_EXTENSIONS_*` define. The documentati
 
 The libraries are usually compiled as part of a host or plug-in build. The repository can also be built on its own.
 
-With Make (still used by the consumers' release builds, e.g. Natron's `build-plugins.sh`; their CI builds with CMake):
+With Make (upstream's Makefiles, kept for the hosts and plug-ins that build with them; Natron and its plug-in repositories build with CMake):
 ```sh
 make -C Support/Library        # libOfxSupport.a
 make -C HostSupport            # libofxHost.a (needs expat: pkg-config, or EXPAT_INCLUDE=<dir>)
