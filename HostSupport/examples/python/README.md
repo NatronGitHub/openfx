@@ -334,9 +334,8 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   with `--ofx14`. As in every profile, a plug-in may only set the clip depths and PARs in its clip
   preferences if both the host and the plug-in support multiple clip depths and PARs: otherwise
   hostDemo refuses the write. The report's `host.profile` is "ofx11", and it uses its own plug-in
-  cache file, hostDemoPluginCache-ofx11.xml. ofxhost has no such profile: `python
-  -m ofxhost.hostdemo --ofx11` is an error, and `ofxhost.render()` doesn't take
-  it in `extra_args`.
+  cache file, hostDemoPluginCache-ofx11.xml. `python -m ofxhost.hostdemo` takes it too
+  (`ofxh.init(profile="ofx11")`; `ofxhost.render()` doesn't take it in `extra_args`).
 - `--multiplane` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`; not with
   `--ofx14`) makes hostDemo a multi-plane host, as Nuke is: the host descriptor has
   kFnOfxImageEffectPropMultiPlanar 1, with the plane suite (V1 and V2) that HostSupport
@@ -766,11 +765,15 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   (e.g. the property tester with `OFX_PROPTESTER_TRACE=1`) prints fewer RoD actions;
 - `--no-cache` is a no-op (ofxh has no cache file), and without `--quiet` the list of the plug-ins
   is shorter than hostDemo's dump;
-- `--ofx11` is an error (ofxh has no OFX 1.1 host profile), but with `--gpu-devices` and `--gpu-renderers`,
-  which list and exit first, as in hostDemo;
-- a GPU API the build lacks: "ofxh was built without OFX_HOSTSUPPORT_...", where hostDemo says "hostDemo was
-  built without ..."; and in a build without OpenGL, `--gpu=opengl --gpu-renderer=X` with a malformed X
-  gives the malformed-renderer error, where hostDemo gives the built-without one (both exit with status 1);
+- a GPU feature the build lacks (`--gpu=API`, `--gpu-renderers`, `--opengl-describe`): "ofxh was built without
+  ...", where hostDemo says "hostDemo was built without ...". hostDemo refuses the OpenGL options (`--gpu=opengl`,
+  `--gpu-renderers`, `--opengl-describe`) that its build lacks before most of its usage checks, and ofxhost checks
+  its build only after reading the whole command line (hostDemo checks the OpenCL, Metal and CUDA builds after the
+  option conflicts, as ofxhost does). So in a build without the feature, a usage error that hostDemo checks after
+  it, together with such an OpenGL option, gives that error in ofxhost and the built-without one in hostDemo (both
+  exit with status 1): e.g. without OpenGL, `--ofx11 --gpu=opengl`,
+  `-i Clip@Plane=spec --gpu=opengl` without `--multiplane`, or `--gpu=opengl` with a malformed
+  `--gpu-renderer=X`; without OFX_SUPPORTS_OPENGLRENDER, `--ofx11 --describe FILE --opengl-describe`;
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
 - beyond hostDemo: `--gpu-no-software` refuses the software OpenGL renderers and the OpenCL devices that aren't
@@ -952,7 +955,7 @@ job.
 HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, as subprocesses only (it imports
 neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
 plug-in repositories) and compares their files, reports and errors; `test_hostdemo_renders.py` on the cases of
-`test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` hostDemo's `--ofx11` alone, and
+`test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` `--ofx11`, and
 `test_view_params.py` `--view-params`. What hostDemo was built with (its views, GPU APIs and Nuke extension) comes
 from its own output, and `test_build_facts.py` fails if the Python host says otherwise.
 

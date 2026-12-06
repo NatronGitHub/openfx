@@ -501,7 +501,7 @@ def gpu_renderer_error(text: str) -> str:
 # (GPU_NAMES, parse_gpu_flag(), parse_gpu_device(), gpu_device_error(), gpu_option_error(), gpu_build_error() and
 # gpu_init_options(), gpu_made() and gpu_option(): ofxhost's own, not in __all__)
 
-# the APIs of --gpu besides OpenGL, with their names in hostDemo's messages: OFX 1.5 render, not with --ofx14
+# the APIs of --gpu besides OpenGL, with their names in hostDemo's messages: OFX 1.5 render, not with --ofx14 or --ofx11
 GPU_NAMES = {"opencl": "OpenCL", "metal": "Metal", "cuda": "CUDA"}
 
 
@@ -570,7 +570,7 @@ def gpu_option_error(gpu: str, gpu_renderer: str = "", ofx14: bool = False, acce
     Args:
         gpu: --gpu=opengl, opencl, metal or cuda: "opengl"... ("" for none, or --gpu=cpu).
         gpu_renderer: --gpu-renderer=BACKEND:ID ("" for none).
-        ofx14: --ofx14.
+        ofx14: --ofx14 or --ofx11 (a profile without the OFX 1.5 GPU APIs).
         accept_software: False for --gpu-no-software (ofxhost's own: hostDemo has no such option).
         gpu_device: the graph host's --gpu-device=ID ("" for none; hostDemo and ofxhost.hostdemo have no such
             option: they take the default device).

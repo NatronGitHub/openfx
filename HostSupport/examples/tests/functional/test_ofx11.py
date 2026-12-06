@@ -1,17 +1,15 @@
-"""hostDemo --ofx11, an OFX 1.1 host such as VEGAS Pro ("An OFX 1.1 Host" in
-Documentation/sources/Guide/ofxDemoHosts.rst): the Support library works without the OFX 1.2+ properties, and the
-host reports no multi-resolution
+"""--ofx11, an OFX 1.1 host such as VEGAS Pro ("An OFX 1.1 Host" in Documentation/sources/Guide/ofxDemoHosts.rst):
+the Support library works without the OFX 1.2+ properties, and the host reports no multi-resolution
 (kOfxImageEffectPropSupportsMultiResolution 0), so every plug-in gets every image in one frame, the project extent
 rooted at the origin, each input cropped or padded with black and transparent pixels (ofxProcessingArch.rst: "pad
-images with an appropriate amount of black/transparent pixels to enable them to work"). --ofx11 is a hostDemo test
-hook, which python -m ofxhost.hostdemo refuses (test_hostdemo_cli.py::test_ofx11_usage): these tests run hostDemo
-only. (#351, #359)
+images with an appropriate amount of black/transparent pixels to enable them to work"). Every run is compared with
+python -m ofxhost.hostdemo --ofx11 (ofxh.init(profile="ofx11")): the same files, report and stdout. (#351, #359)
 """
 
 import numpy as np
 import pytest
 
-from hostdemo_helpers import BASIC, INVERT, TESTER, hostdemo_render
+from hostdemo_helpers import BASIC, INVERT, Q, TESTER, both, compared_render, same_json, strict_json
 
 OFX11 = ["--ofx11"]
 TWICE = ["-s", "messageText=hi", "-s", "messageText=hi"]
@@ -35,11 +33,11 @@ def _same_with_padding(ofx11, default):
 
 @pytest.mark.parametrize("plugin, depth", [(TESTER, "float"), (INVERT, "byte")], ids=["tester", "invert"])
 def test_same_in_ofx11_host(tmp_path, hosts, facts, plugin, depth):
-    """Tester (which uses what an OFX 1.1 host lacks: Tester.cpp says where) and Invert render in hostDemo --ofx11 as
-    in the default host: the host keeps its single PAR on the clips, and the --ofx11 output is the default one,
+    """Tester (which uses what an OFX 1.1 host lacks: Tester.cpp says where) and Invert render with --ofx11 as in the
+    default host: the host keeps its single PAR on the clips, and the --ofx11 output is the default one,
     padded (#351). (Moved from Support/Plugins/tests, #449.)"""
     args = ["-p", plugin, "-d", depth, "--frames", "0"]
-    runs = [hostdemo_render(tmp_path / name, hosts, args + extra, {"Source": SRC})
+    runs = [compared_render(tmp_path / name, hosts, args + extra, {"Source": SRC})
             for name, extra in (("default", []), ("ofx11", OFX11))]
     for (p, report, _), profile in zip(runs, ("default", "ofx11")):
         assert p.returncode == 0, p.stderr
@@ -54,7 +52,7 @@ def test_same_in_ofx11_host(tmp_path, hosts, facts, plugin, depth):
 def test_tester_refused_persistent_messages(tmp_path, hosts):
     """The profile refuses persistent messages, as DaVinci Resolve and Fusion 2026 do: Tester's messageText, set
     twice, sends two plain messages and no persistent one. (#351; moved from Support/Plugins/tests, #449.)"""
-    p, report, _ = hostdemo_render(tmp_path, hosts, ["-p", TESTER, "-d", "float", "--frames", "0", *OFX11, *TWICE],
+    p, report, _ = compared_render(tmp_path, hosts, ["-p", TESTER, "-d", "float", "--frames", "0", *OFX11, *TWICE],
                                    {"Source": SRC})
     assert p.returncode == 0, p.stderr
     kinds = [m["kind"] for m in report["messages"]]
@@ -62,12 +60,12 @@ def test_tester_refused_persistent_messages(tmp_path, hosts):
 
 
 def test_host_reporting_0_pads_every_plugin(tmp_path, hosts):
-    """hostDemo --ofx11 reports 0: Invert, which supports multiple resolutions, gets the frame, its input padded
+    """--ofx11 reports 0: Invert, which supports multiple resolutions, gets the frame, its input padded
     (the transparent black padding inverted to 1); a tile in the padding matches the full render (#359; moved from
     HostSupport/examples/python/tests/functional/test_multires.py, #449, where the Python host that reports 0 stays
     tested)."""
     args = ["-p", INVERT, "-d", "float", "--frames", "0", *OFX11]
-    p, r, outputs = hostdemo_render(tmp_path / "full", hosts, args, {"Source": (SRC_AT, AT[:2])})
+    p, r, outputs = compared_render(tmp_path / "full", hosts, args, {"Source": (SRC_AT, AT[:2])})
     assert p.returncode == 0, p.stderr
     assert r["host"]["profile"] == "ofx11" and list(outputs) == ["out.0"]
     assert r["renders"][0]["output"]["bounds"] == FRAME_PX
@@ -76,7 +74,7 @@ def test_host_reporting_0_pads_every_plugin(tmp_path, hosts):
     inside[AT[1]:AT[3], AT[0]:AT[2]] = True
     assert np.all(out[~inside] == 1.)
     np.testing.assert_allclose(out[inside].reshape(16, 24, 4)[..., :3], 1. - SRC_AT[::-1][..., :3], atol=1e-6)
-    p, w, tile = hostdemo_render(tmp_path / "tile", hosts, args + ["--window", "0,0,50,30"],
+    p, w, tile = compared_render(tmp_path / "tile", hosts, args + ["--window", "0,0,50,30"],
                                  {"Source": (SRC_AT, AT[:2])})
     assert p.returncode == 0, p.stderr
     assert w["renders"][0]["output"]["bounds"] == [0, 0, 50, 30]
@@ -84,13 +82,30 @@ def test_host_reporting_0_pads_every_plugin(tmp_path, hosts):
 
 
 def test_ofx11_two_inputs_get_the_frame(tmp_path, hosts):
-    """Basic (general context) in hostDemo --ofx11 (reports 0): Source and Mask, of different sizes and offsets, both
+    """Basic (general context) with --ofx11 (reports 0): Source and Mask, of different sizes and offsets, both
     get the frame as their RoI (no tiles), and so do the output's RoD and image (#359; moved from
     HostSupport/examples/python/tests/functional/test_multires.py, #449)."""
-    p, r, _ = hostdemo_render(tmp_path, hosts, ["-p", BASIC, "-c", "general", "-d", "float", "--frames", "0", *OFX11],
+    p, r, _ = compared_render(tmp_path, hosts, ["-p", BASIC, "-c", "general", "-d", "float", "--frames", "0", *OFX11],
                               {"Source": (SRC_AT, AT[:2]), "Mask": (MASK, (300, 7))})
     assert p.returncode == 0, p.stderr
     x = r["renders"][0]
     assert x["regionOfDefinition"]["rod"] == FRAME
     assert x["regionsOfInterest"]["clips"] == {"Source": FRAME, "Mask": FRAME}
     assert x["output"]["bounds"] == FRAME_PX
+
+
+def test_describe(tmp_path, hosts):
+    """--ofx11 --describe: the same JSON with both hosts, and the descriptors of every context have no
+    kOfxImageEffectInstancePropSequentialRender (as Resolve and Nuke; the default host has it)."""
+    for profile in ([], OFX11):
+        (s, sd), (i, idir) = both(tmp_path / (profile[0][2:] if profile else "default"), hosts,
+                                  [*Q, *profile, "-p", TESTER, "--describe", "d.json"])
+        assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+        d = strict_json((sd / "d.json").read_text())
+        same_json(d, strict_json((idir / "d.json").read_text()))
+        flags = [c["flags"]["sequentialRender"] for c in d["contexts"].values()]
+        assert flags
+        if profile:
+            assert all(f is None for f in flags)
+        else:
+            assert None not in flags

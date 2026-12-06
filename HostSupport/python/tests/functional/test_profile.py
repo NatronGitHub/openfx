@@ -1,7 +1,7 @@
-"""The OFX 1.4 host profile (ofxh.init(profile="ofx14"), as hostDemo --ofx14), the one host per process,
-PropertySet.__delitem__ on the host descriptor, default_output_depth, keep_loaded and a host without normalised
-defaults (ofxh.init(normalised_defaults=False)). (The host's supported lists and a generator's output PAR are
-regression tests: regression/test_host_descriptor.py, regression/test_output_par.py.)"""
+"""The OFX 1.4 and 1.1 host profiles (ofxh.init(profile="ofx14") and "ofx11", as hostDemo --ofx14 and --ofx11), the
+one host per process, PropertySet.__delitem__ on the host descriptor, default_output_depth, keep_loaded and a host
+without normalised defaults (ofxh.init(normalised_defaults=False)). (The host's supported lists and a generator's
+output PAR are regression tests: regression/test_host_descriptor.py, regression/test_output_par.py.)"""
 
 import json
 import os
@@ -19,17 +19,17 @@ NOISE = "net.sf.openfx.noisePlugin"
 HOST_POINTER = "sf.openfx.net.OfxHostSupportHostPointer"  # kOfxHostSupportHostPointer (ofxhHost.h)
 
 
-def _hostdemo_ofx14_lists():
-    """kOFX14HostProps and kOFX14Suites of hostDemo (hostDemoHostDescriptor.cpp), resolved with
-    ofxhost.constants: ofxh's OFX 1.4 profile must be the same."""
+def _hostdemo_lists(version="14"):
+    """kOFX<version>HostProps and kOFX<version>Suites of hostDemo (hostDemoHostDescriptor.cpp), resolved with
+    ofxhost.constants: ofxh's OFX 1.4 (1.1) profile must be the same."""
     src = (REPO_ROOT / "HostSupport" / "examples" / "hostDemoHostDescriptor.cpp").read_text()
-    props_src = re.search(r"kOFX14HostProps\[\] = \{(.*?)\};", src, re.S).group(1)
+    props_src = re.search(rf"kOFX{version}HostProps\[\] = \{{(.*?)\}};", src, re.S).group(1)
     props = set()
     for name in re.findall(r"\b(k\w+)\b", re.sub(r"//[^\n]*", "", props_src)):
         props.add(HOST_POINTER if name == "kOfxHostSupportHostPointer" else getattr(k, name))
-    suites_src = re.search(r"kOFX14Suites\[\] = \{(.*?)\};", src, re.S).group(1)
+    suites_src = re.search(rf"kOFX{version}Suites\[\] = \{{(.*?)\}};", src, re.S).group(1)
     suites = {(getattr(k, n), int(v)) for n, v in re.findall(r"\{\s*(k\w+),\s*(\d+)\s*\}", suites_src)}
-    assert len(props) > 25 and len(suites) > 10
+    assert len(props) > 20 and len(suites) > 8
     return props, suites
 
 
@@ -54,7 +54,7 @@ def test_ofx14_profile_is_hostdemos(plugin_dir):
     """ofxh's OFX 1.4 profile has exactly hostDemo --ofx14's host properties and suites (kOFX14HostProps and
     kOFX14Suites, parsed from hostDemoHostDescriptor.cpp), among those of the default profile: no StrChoice support
     property, no DrawSuite; the C++ and Python hosts must offer plug-ins the same OFX 1.4 host. (#207)"""
-    props14, suites14 = _hostdemo_ofx14_lists()
+    props14, suites14 = _hostdemo_lists()
     names, suites = _host_state(plugin_dir, "default")
     names14, s14 = _host_state(plugin_dir, "ofx14")
     assert ofxh.profile() is None  # (not initialized)
@@ -68,6 +68,32 @@ def test_ofx14_profile_is_hostdemos(plugin_dir):
     # (the DrawSuite, for one, is there with the extensions that build it, and hidden in OFX 1.4)
     assert not s14[(k.kOfxDrawSuite, 1)]
     assert s14[(k.kOfxParameterSuite, 1)] and s14[(k.kOfxMessageSuite, 2)]
+
+
+def test_ofx11_profile_is_hostdemos(plugin_dir):
+    """ofxh's OFX 1.1 profile has exactly hostDemo --ofx11's host properties and suites (kOFX11HostProps and
+    kOFX11Suites), among those of the default profile, and VEGAS Pro 12's values: API version 1.1, no tiles, no
+    multi-resolution, no overlays, no custom interacts, one clip PAR, byte and float depths. (The renders:
+    HostSupport/examples/tests/functional/test_ofx11.py.)"""
+    props11, suites11 = _hostdemo_lists("11")
+    names, suites = _host_state(plugin_dir, "default")
+    names11, s11 = _host_state(plugin_dir, "ofx11")
+    assert names11 == names & props11
+    for s, ok in s11.items():
+        assert ok == (suites[s] and s in suites11), s
+    assert not s11[(k.kOfxInteractSuite, 1)] and s11[(k.kOfxMessageSuite, 2)]
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile="ofx11")
+    try:
+        props = ofxh.host().props
+        assert props[k.kOfxPropAPIVersion] == (1, 1)
+        assert props[k.kOfxImageEffectPropSupportsTiles] == (0,)
+        assert props[k.kOfxImageEffectPropSupportsMultiResolution] == (0,)
+        assert props[k.kOfxImageEffectPropSupportsOverlays] == (0,)
+        assert props[k.kOfxParamHostPropSupportsCustomInteract] == (0,)
+        assert props[k.kOfxImageEffectPropSupportsMultipleClipPARs] == (0,)
+        assert props[k.kOfxImageEffectPropSupportedPixelDepths] == (k.kOfxBitDepthByte, k.kOfxBitDepthFloat)
+    finally:
+        ofxh.shutdown()
 
 
 def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo, tmp_path):

@@ -67,7 +67,11 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --describe file.json  describe the plug-in as JSON (no instance, no render)
   --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,
                      no OfxSetHost, no StrChoice or Bytes params, one view
-  --ofx11            (hostDemo only: an OFX 1.1 host such as VEGAS Pro; refused here)
+  --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties
+                     (API version 1.1) and suites, no interact suite, message suite V2 that refuses
+                     persistent messages, no tiles, no multi-resolution,
+                     no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no
+                     kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults, one view
   --opengl-describe  with --describe only: say the host supports OpenGL render
                      (kOfxImageEffectPropOpenGLRenderSupported "true"), to describe OpenGL-only plug-ins
   --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):
@@ -441,7 +445,7 @@ def _parse(argv: list[str], prog: str) -> dict:
         if arg in ("--multiplane", "--view-params"):
             _check_nuke(arg)
         if arg == "--ofx11":
-            o["ofx11"] = True  # (refused after the listings, see below)
+            o["ofx11"] = True
         elif arg.startswith("--keep-components="):
             if arg[len("--keep-components="):] not in ("output", "inputs", "all"):
                 _fail(f"Error: invalid {arg}, expected --keep-components=output, inputs or all")
@@ -490,19 +494,19 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail(error)
     if o["list_renderers"] or o["list_devices"]:
         return o  # (as hostDemo: the listings come before the other checks, and exit)
-    if o["ofx11"]:
-        # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
-        # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
-        _fail("Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:
         _fail("Error: --multiplane and --ofx14 can't be used together (OFX 1.4 has no plane suite)")
-    if o["views"] and o["ofx14"]:
+    if o["ofx11"] and (o["ofx14"] or o["multiplane"] or o["opengl_describe"] or o["gpu"] == "opengl"):
+        _fail("Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe or --gpu=opengl")
+    if o["views"] and (o["ofx14"] or o["ofx11"]):
         _fail("Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)")
-    error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"])
+    error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"] or o["ofx11"])
     if error:
         _fail(error)
+    if o["ofx11"] and o["depth"] == "short":
+        _fail("Error: -d short: the --ofx11 host only supports byte and float depths")
     return o
 
 
@@ -574,7 +578,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         return 0
     keep = os.environ.get("OFX_HOSTDEMO_KEEP_LOADED") == "1"
     dirs = host_dirs()
-    profile = "ofx14" if o["ofx14"] else "default"
+    profile = "ofx11" if o["ofx11"] else "ofx14" if o["ofx14"] else "default"
     if o["gpu_renderer"]:
         # (as hostDemo: a renderer the user chose and can't be used is an error before the run)
         # (ofxh.init() refuses it before the scan, so no plug-in is loaded, as in hostDemo)
@@ -596,8 +600,9 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            keep_components=o["keep_components"], view_params=o["view_params"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
-                     o["window"], query=o["query"], ofx14=o["ofx14"], allow_unwritten=o["allow_unwritten"],
-                     major=o["major"], fmt=o["format"], prefix=o["prefix"], keep_loaded=keep,
+                     o["window"], query=o["query"], ofx14=o["ofx14"], ofx11=o["ofx11"],
+                     allow_unwritten=o["allow_unwritten"], major=o["major"], fmt=o["format"], prefix=o["prefix"],
+                     keep_loaded=keep,
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],

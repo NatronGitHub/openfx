@@ -325,7 +325,10 @@ public:
   nb::object _py;
   RefPtr _ref;
 
-  bool _ofx14 = false;  ///< the OFX 1.4 host profile (ofxh.init(profile="ofx14")), see restrictToOFX14()
+  /// the host profiles of ofxh.init(profile=...): "default", "ofx14" (restrictToOFX14()) and "ofx11"
+  /// (restrictToOFX11()), as hostDemo's
+  enum class Profile { eDefault, eOFX14, eOFX11 };
+  Profile _profile = Profile::eDefault;
   bool _keepLoaded = false;  ///< ofxh.init(keep_loaded=True): keepPluginsLoadedAfterScan()
   /// ofxh.init(normalised_defaults=False), as hostDemo --no-normalised-defaults: the double param
   /// descriptors have no kOfxParamPropDefaultCoordinateSystem (makeDescriptor())
@@ -369,11 +372,18 @@ public:
   /// properties that OFX 1.4 doesn't have; fetchSuite() then gives only the OFX 1.4 suites, and
   /// OfxSetHost isn't called. Before the plug-in scan.
   void restrictToOFX14();
+  /// the OFX 1.1 host profile, as hostDemo --ofx11 (hostDemoHostDescriptor.cpp: VEGAS Pro 12, and
+  /// the quirks of other old hosts): only the OFX 1.1 host properties, API version 1.1, no tiles,
+  /// multi-resolution or overlays, byte and float depths, one clip PAR; fetchSuite() gives the OFX 1.1
+  /// suites but the interact suite, plus the message suite V2; no OfxSetHost; no normalised defaults;
+  /// no kOfxImageEffectInstancePropSequentialRender on the plug-in descriptors and instances; the
+  /// instances refuse the persistent messages. After Host.init_properties(), before the plug-in scan.
+  void restrictToOFX11();
   const void *fetchSuite(const char *suiteName, int suiteVersion) override;
-  bool supportsOfxSetHost() const override { return !_ofx14; }
+  bool supportsOfxSetHost() const override { return _profile == Profile::eDefault; }
   /// kOfxParamPropColourManagement on RGB and RGBA params (so that the tests exercise it); false
-  /// with the OFX 1.4 profile
-  bool supportsParamColourManagement() const override { return !_ofx14; }
+  /// with the OFX 1.4 and 1.1 profiles
+  bool supportsParamColourManagement() const override { return _profile == Profile::eDefault; }
   /// ofxh.init(keep_loaded=True), as hostDemo with OFX_HOSTDEMO_KEEP_LOADED=1: the scanned
   /// plug-ins stay loaded (one Load and Describe), instead of being unloaded after the scan and
   /// loaded again at their first use
@@ -402,6 +412,9 @@ public:
   OfxStatus setPersistentMessage(const char *type, const char *id, const char *format,
                                  va_list args) override;
   OfxStatus clearPersistentMessage() override;
+  /// the OFX 1.1 profile: remove kOfxImageEffectInstancePropSequentialRender from a plug-in
+  /// descriptor or instance (as Resolve and Nuke, hostDemo --ofx11)
+  void removeSequentialRender(OH::Property::Set &props) const;
 #ifdef OFX_SUPPORTS_OPENGLRENDER
   /// "kOfxStatReplyDefault - nothing the host could do.." (flushResources): one OpenGL context,
   /// which the calling render uses, and no other GPU resource kept (as hostDemo)
@@ -570,6 +583,9 @@ public:
   bool takeOutputFailed() { return _outputFailed.exchange(false); }
   /// the kOfxActionInstanceChanged sent for parameters (counted by paramInstanceChangedAction())
   int paramChangedCount() const { return _paramChangedCount; }
+  /// the OFX 1.1 profile (PyHost::restrictToOFX11()): setPersistentMessage and
+  /// clearPersistentMessage fail (kOfxStatFailed, Python not called), as DaVinci Resolve and Fusion
+  bool _refusePersistentMessages = false;
 #ifdef OFXH_OPENGL
   /// the OpenGL attachment (kOfxActionOpenGLContextAttached), made by the first OpenGL action
   std::unique_ptr<OFX::Host::OpenGL::Attachment> _glAttachment;
