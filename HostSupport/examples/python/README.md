@@ -13,6 +13,13 @@ A render runs in this process, or with `isolate=True` in a worker process of ofx
 `python -m ofxhost.hostdemo`, below), so that a plug-in that crashes can't take down the interpreter, nor one that
 hangs, given a `timeout`.
 Needs Python 3.10 or later and NumPy (3.10: and tomli, for the configuration file; pytest for the tests).
+On Windows, the plug-ins' actions (and thread 0 of their multi-thread suite) run on the stack of the thread that
+calls ofxh, and the main thread of `python.exe` reserves about 2 MB in the python.org release builds, where Natron
+gives its threads 8 MB: a plug-in that keeps large buffers on the stack may overflow it there. Call ofxh,
+`ofxh.init()` and every render, from one thread started after `threading.stack_size(8 << 20)` (ofxh must be called
+from a single thread, which can be any thread). The threads that ofxh starts for the multi-thread suite already have
+8 MB. The worker processes of `isolate=True` and of the batch mode run the actions on their main thread, so they
+keep python.exe's stack.
 
 ofxhost is a pure-Python package. The `ofxhost` wheel (`HostSupport/python/pyproject.toml`, scikit-build-core)
 holds it and the `ofxh` module, with three console scripts: `ofxhost` (the sample host's command line,
@@ -209,7 +216,7 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   chromatic components of the connected inputs, RGBA if they mix Alpha and colour, RGBA without a connected input;
   in the filter context, the Source's), the inputs those of their source (as the clip supports them: no remap, not
   even the default one of an optional input), or both. kOfxImageClipPropComponents, the images and the report's
-  `clipPreferences.clips` say what hostDemo delivers (https://github.com/NatronGitHub/openfx-misc/issues/487).
+  `clipPreferences.clips` say what hostDemo delivers.
 - The other `-i` specs: `default` (a grey level t: black at t=0, white at t=1, with the time
   drawn in the reverse colour), `solid:r,g,b,a`, `ramp` (0 at the left to 1 at the right),
   `checker:N` (N-pixel squares of 0 and 1), `none` (disconnected, optional clips only).
@@ -363,8 +370,7 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   `rod:` and `file:` inputs, which keep theirs, and for a plug-in without multiple resolutions, whose inputs all
   have the project frame as their RoD (as without `--views`). An index that isn't one of the views gets the default
   768x576. The project and the clips' format stay PAL SD. `python -m ofxhost.hostdemo` takes it too
-  (`ofxhost.render()` doesn't take it in `extra_args`). This is for the multi-view plug-ins' tests (e.g.
-  https://github.com/NatronGitHub/openfx-misc/pull/512).
+  (`ofxhost.render()` doesn't take it in `extra_args`). This is for the tests of multi-view plug-ins.
 - `--view-params` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`) gives hostDemo the view params
   of the Nuke extension: paramDefine accepts kFnOfxParamTypeViewChooser, a "1D int param", and
   kFnOfxParamTypeViewPair, a "2D int param" (nuke/fnOfxExtensions.h), with the properties of an Integer and an
@@ -587,22 +593,22 @@ What it does (see its docstring):
   image: the window, or the region of interest, as hostDemo). An identity (isIdentity) isn't rendered: its
   output is the image of the clip and time it gives. Each input gets its image at its clip's
   depth and components.
-- **GPU renders** (#452): with a `gpu` API (the graph's, or the command line's), ofxh makes its context or device
+- **GPU renders**: with a `gpu` API (the graph's, or the command line's), ofxh makes its context or device
   before the scan (the host then says it supports that API's render), and each node renders with it if the plug-in
   can, as `ofxhost.hostdemo --gpu=API` (HostSupport's choice: the plug-in's and the host's support properties, and
-  `ImageEffect::canRenderOnCPU()`, #420), else on the CPU. Each render, begin and end sequence render gets the API
+  `ImageEffect::canRenderOnCPU()`), else on the CPU. Each render, begin and end sequence render gets the API
   the instance renders with when it is sent (the end: its begin's, unless the instance no longer renders with it),
   so the three may differ in one sequence: a plug-in that changes its support property in its begin, a sticky CUDA
   error in a render, an attach that failed, or a render on the CPU during an OpenGL render (below). The spec allows
   it: each of these actions has its own Enabled flag in its inArgs (`kOfxImageEffectPropOpenGLEnabled`, and
-  OpenCL's, Metal's and CUDA's), and nothing says they match (#460). A GPU render that ofxh couldn't send, or that
+  OpenCL's, Metal's and CUDA's), and nothing says they match. A GPU render that ofxh couldn't send, or that
   failed with a status that allows a CPU retry (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory,
   or an input it couldn't copy), is rendered again on the CPU if the plug-in can render there. A plug-in that can't
   render on the CPU and can't use the API fails the run. Without a context or device, the run renders on the CPU (a
   warning), unless the device (OpenGL's renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`.
   An input node that an OpenGL render fetches and that wasn't rendered before it (a fetch that wasn't planned)
   renders on the CPU, so that no render nests in the OpenGL render: HostSupport would restore only the framebuffer
-  and the viewport after it, not the rest of the GL state the outer plug-in keeps through its render (#457).
+  and the viewport after it, not the rest of the GL state the outer plug-in keeps through its render.
   Outside the input node's sequence render, it gets its own [t, t] begin and end, without OpenGL; inside its
   sequence render, which may have begun with OpenGL, it gets no begin or end of its own: that sequence's begin and
   end keep their OpenGL. Such an input that can't render on the CPU (e.g. OpenGL "needed") still renders with
@@ -653,7 +659,7 @@ What it does (see its docstring):
   then, and the file and spec inputs; it runs no action (ofxh refuses them there). Its fetch of an input node at
   another time or over a region larger than the region of interest fails the render with an error; on the render's
   thread (the suite's thread 0) the host renders it. That includes a time between those frames, e.g. t + 0.5 in
-  [t, t + 1] (frame blending, motion blur), a known limit (#463): each range is "a continuous range of frames"
+  [t, t + 1] (frame blending, motion blur), a known limit: each range is "a continuous range of frames"
   (ofxImageEffect.h), but the host can't know which of its times a plug-in will fetch. Its worker threads may fetch
   the output image first, see ofxhost.render().
 - Limits: one view (view 0), the colour plane, no interacts, no worker-thread fetches of input nodes at times
@@ -917,7 +923,7 @@ OFX_TEST_PLUGIN_PATH=build/Plugins PYTHONPATH=build/HostSupport/python OFX_TEST_
 (The Makefiles build no ofxh module and register no ctest test.)
 The ctest tests and their labels are described in the Guide's "Running the Tests" (`Documentation/sources/Guide/ofxDemoHosts.rst`).
 
-`OFX_TEST_CHILD_WRAPPER=<program>` (local runs; CI leaves it unset, #472): the four pytest suites (these,
+`OFX_TEST_CHILD_WRAPPER=<program>` (local runs; CI leaves it unset): the four pytest suites (these,
 HostSupport/python/tests and Support/Plugins/tests) start each process they spawn as `<program> <command>...`: the
 Python and hostDemo command lines, and ofxhost's batch workers (`--batch`, `isolate=True`; a test-only hook of
 `ofxhost/_batch.py`, not API). The program must pass the stdin, stdout, stderr and exit status through (a child
