@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from . import stdio
-from .hostdemo import host_components, host_dirs, host_gpu, is_batch, scan_options
+from .hostdemo import host_components, host_dirs, host_gpu, host_keep_components, is_batch, scan_options
 
 __all__ = ["run_batch", "parse_batch", "parse_command", "Command", "BatchSyntaxError", "OnRecordError", "HOSTS",
            "main", "BATCH_USAGE"]
@@ -218,7 +218,8 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
                         use_std_paths="--no-std-paths" not in flags, opengl_render="--opengl-describe" in flags,
                         normalised_defaults="--no-normalised-defaults" not in flags,
                         multiplane="--multiplane" in flags, components=host_components(args),
-                        gpu=gpu, gpu_renderer=gpu_renderer, gpu_accept_software="--gpu-no-software" not in flags))
+                        gpu=gpu, gpu_renderer=gpu_renderer, gpu_accept_software="--gpu-no-software" not in flags,
+                        keep_components=host_keep_components(args)))
 
 
 _hosts: list = []  # (the test hook "host": the hosts seen, kept so that their ids aren't reused)

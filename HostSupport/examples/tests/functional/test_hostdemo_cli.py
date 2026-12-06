@@ -333,15 +333,15 @@ def test_no_normalised_defaults(tmp_path, hosts, extra):
 
 @pytest.mark.parametrize("keep, output", [(None, RGB), ("output", RGBA), ("all", RGBA), ("inputs", RGB)])
 def test_keep_components(tmp_path, hosts, keep, output):
-    """hostDemo --keep-components=output|inputs|all (hostDemo only: a host that ignores the components a plug-in
-    requests, openfx-misc#487): Noise asks for an RGB output (rgbOutput, in a host that supports RGB); with output
-    or all, the output keeps HostSupport's default, RGBA (no connected input), and the rendered image and the
-    report say so; inputs leaves the output's request applied."""
+    """--keep-components=output|inputs|all (a host that ignores the components a plug-in requests,
+    openfx-misc#487): Noise asks for an RGB output (rgbOutput, in a host that supports RGB); with output or all, the
+    output keeps HostSupport's default, RGBA (no connected input), and the rendered image and the report say so;
+    inputs leaves the output's request applied. The same files, report and stdout with both hosts."""
     args = [*Q, "--components", "rgba,rgb,alpha", "-p", NOISE, "-c", "general", "-d", "float", "--format", "pfm",
             "-o", "out", "--report", "r.json", "--frames", "0", "-i", "Source=none", "rgbOutput=1"]
-    p = run([str(hosts.hostdemo), *([f"--keep-components={keep}"] if keep else []), *args], tmp_path, hosts.env())
+    p, _, sd, _ = compare(tmp_path, hosts, [*([f"--keep-components={keep}"] if keep else []), *args])
     assert p.returncode == 0, p.stderr
-    r = json.loads((tmp_path / "r.json").read_text())
+    r = json.loads((sd / "r.json").read_text())
     assert r["clipPreferences"]["clips"]["Output"]["components"] == output
     assert {render["output"]["comps"] for render in r["renders"]} == {"RGBA" if output == RGBA else "RGB"}
 
@@ -349,17 +349,18 @@ def test_keep_components(tmp_path, hosts, keep, output):
 @pytest.mark.parametrize("keep, source, output, status", [(None, RGBA, RGBA, 0), ("inputs", ALPHA, RGBA, 1),
                                                            ("all", ALPHA, ALPHA, 0), ("output", RGBA, ALPHA, 1)])
 def test_keep_input_components(tmp_path, hosts, keep, source, output, status):
-    """hostDemo --keep-components and the inputs (openfx-misc#487): Basic's rgbaSource asks for its Alpha Source and
-    its output to be mapped to RGBA. With inputs or all, the Source keeps its Alpha; with output or all, the output
-    keeps HostSupport's default, Alpha. The report gives the components the plug-in got; where they differ, Basic,
-    which checks that its Source image matches its output, fails its render, as the plug-ins of openfx-misc#487.
+    """--keep-components and the inputs (openfx-misc#487), the same with both hosts: Basic's rgbaSource asks for its
+    Alpha Source and its output to be mapped to RGBA. With inputs or all, the Source keeps its Alpha; with output or
+    all, the output keeps HostSupport's default, Alpha. The report gives the components the plug-in got; where they
+    differ, Basic, which checks that its Source image matches its output, fails its render, as the plug-ins of
+    openfx-misc#487.
     (Source is mandated, so HostSupport's default is already its source's components: the branch for an optional
     input next to inputs of other components is covered by openfx-misc's Merge test, openfx-misc#487.)"""
     args = [*Q, "-p", BASIC, "-m", "1", "-c", "general", "-d", "float", "--format", "pfm", "-o", "out", "--report",
             "r.json", "--frames", "0", "-i", "Source=ramp#alpha", "-i", "Mask=none", "rgbaSource=1", "scale=0.5"]
-    p = run([str(hosts.hostdemo), *([f"--keep-components={keep}"] if keep else []), *args], tmp_path, hosts.env())
+    p, _, sd, _ = compare(tmp_path, hosts, [*([f"--keep-components={keep}"] if keep else []), *args])
     assert p.returncode == status, p.stderr
-    r = json.loads((tmp_path / "r.json").read_text())
+    r = json.loads((sd / "r.json").read_text())
     clips = r["clipPreferences"]["clips"]
     assert (clips["Source"]["components"], clips["Output"]["components"]) == (source, output)
     assert [m["text"] for m in r["messages"]] == (["The source and output images differ in depth or components"]
@@ -381,18 +382,13 @@ def test_filter_output_components(tmp_path, hosts, source, extra, output):
 
 
 def test_keep_components_usage(tmp_path, hosts):
-    """--keep-components (hostDemo only): both hosts refuse a value other than output, inputs or all with the same
-    error; python -m ofxhost.hostdemo then refuses the option itself (test_help checks its -h lines)."""
+    """--keep-components: both hosts refuse a value other than output, inputs or all with the same error (test_help
+    checks the -h lines)."""
     for bad in ("--keep-components=", "--keep-components=Output"):
         (s, _), (i, _) = both(tmp_path / bad.replace("=", "-"), hosts, [*Q, bad, "-p", NOISE])
         assert s.returncode == i.returncode == 1
         assert errors(s)[:1] == errors(i)[:1] == [
             f"Error: invalid {bad}, expected --keep-components=output, inputs or all"]
-    args = [*Q, "--keep-components=all", "-p", NOISE, "-c", "general", "-i", "Source=none", "--frames", "0"]
-    (s, _), (i, _) = both(tmp_path / "valid", hosts, args)
-    assert s.returncode == 0, s.stderr
-    assert i.returncode == 1
-    assert errors(i)[:1] == ["Error: --keep-components: the Python host applies the requested components: use hostDemo"]
 
 
 def test_entry_points(tmp_path, hosts):

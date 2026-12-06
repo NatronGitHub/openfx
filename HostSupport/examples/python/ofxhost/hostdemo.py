@@ -27,7 +27,8 @@ from . import _ofxh_missing, specs, split_components, write_json
 from .constants import kOfxBitDepthByte, kOfxBitDepthFloat, kOfxBitDepthShort, kOfxImageEffectContextFilter
 from .specs import CLIP_LENGTH, parse_double, parse_int, parse_n
 
-__all__ = ["main", "run", "run_batch", "is_batch", "scan_options", "host_components", "host_gpu", "USAGE"]
+__all__ = ["main", "run", "run_batch", "is_batch", "scan_options", "host_components", "host_gpu",
+           "host_keep_components", "USAGE"]
 
 _DEFAULT_PLUGIN = "net.sf.openfx.invertPlugin"
 
@@ -107,7 +108,10 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --view-params      (hostDemo only: the view params of the Nuke extension; refused here)
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
-  --keep-components=WHICH  (hostDemo only: a host that ignores the requested components; refused here)
+  --keep-components=WHICH  be a host that ignores the components the plug-in requests in
+                     getClipPreferences: output (the output keeps HostSupport's default), inputs
+                     (the inputs keep their source's: no remap, not even the default one of an
+                     optional input) or all (both)
   --no-std-paths     only look for plug-ins in OFX_PLUGIN_PATH
   --no-cache         (no-op: ofxh has no plug-in cache file)
   --quiet            print only the plug-in's messages on stdout
@@ -284,6 +288,19 @@ def host_gpu(args: Sequence[str]) -> tuple[str, str]:
     return gpu, renderer
 
 
+def host_keep_components(args: Sequence[str]) -> str:
+    """The host's --keep-components that a command line gives, as _parse() takes it.
+
+    The value of its last --keep-components= that isn't the value of another option ("output", "inputs" or "all"),
+    or "" without one.
+    """
+    keep = ""
+    for a in _scan(args)[0]:
+        if a.startswith("--keep-components="):
+            keep = a[len("--keep-components="):]
+    return keep
+
+
 def _parse_input_plane(o: dict, v: str) -> None:
     """-i Clip@Plane=spec, checked as hostDemo checks it: into o["planes"], (clip, plane, specs.Spec)."""
     at, eq = v.find("@"), v.find("=")
@@ -412,7 +429,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False,
-         "gpu_accept_software": True, "views": None, "keep_components": False}
+         "gpu_accept_software": True, "views": None, "keep_components": ""}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -427,7 +444,7 @@ def _parse(argv: list[str], prog: str) -> dict:
         elif arg.startswith("--keep-components="):
             if arg[len("--keep-components="):] not in ("output", "inputs", "all"):
                 _fail(f"Error: invalid {arg}, expected --keep-components=output, inputs or all")
-            o["keep_components"] = True  # (refused after the listings, as --ofx11)
+            o["keep_components"] = arg[len("--keep-components="):]
         elif specs.parse_gpu_flag(arg) is not None:
             o["gpu"] = specs.parse_gpu_flag(arg)
         elif arg.startswith("--gpu-renderer="):
@@ -476,9 +493,6 @@ def _parse(argv: list[str], prog: str) -> dict:
         # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
         # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
         _fail("Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo")
-    if o["keep_components"]:
-        # ImageEffect::Host::keepClipComponents(), a hook for hostDemo's tests: ofxh doesn't expose it
-        _fail("Error: --keep-components: the Python host applies the requested components: use hostDemo")
     if o["view_params"]:
         # hostDemo's view params (Host::supportsNukeViewParams() and their instances): ofxh.init() has no such
         # option
@@ -570,7 +584,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         try:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu="opengl",
-                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
+                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
+                           keep_components=o["keep_components"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -580,7 +595,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
         if not o["quiet"]:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu=o["gpu"],
-                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"])
+                           gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
+                           keep_components=o["keep_components"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], allow_unwritten=o["allow_unwritten"],
@@ -588,7 +604,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                     views=o["views"])
+                     views=o["views"], keep_components=o["keep_components"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1
@@ -608,7 +624,7 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
     ip.ensure_host(dirs, profile, keep, o["std_paths"], opengl_render=o["opengl_describe"],
                    normalised_defaults=o["normalised_defaults"], multiplane=o["multiplane"],
                    components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"],
-                   gpu_accept_software=o["gpu_accept_software"])
+                   gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

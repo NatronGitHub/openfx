@@ -211,12 +211,14 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - With other `--components` than the default, hostDemo uses its own plug-in cache file, e.g.
   hostDemoPluginCache-components-rgba-rgb-alpha.xml (a plug-in may describe itself differently to
   such a host). In Python: `extra_args=["--components", "rgba,rgb,alpha"]`.
-- `--keep-components=output|inputs|all` (hostDemo only) makes hostDemo a host that ignores the components a plug-in
+- `--keep-components=output|inputs|all` makes hostDemo a host that ignores the components a plug-in
   requests in getClipPreferences: the output keeps HostSupport's default (setDefaultClipPreferences(): the most
   chromatic components of the connected inputs, RGBA if they mix Alpha and colour, RGBA without a connected input;
-  in the filter context, the Source's), the inputs those of their source (as the clip supports them: no remap, not
-  even the default one of an optional input), or both. kOfxImageClipPropComponents, the images and the report's
-  `clipPreferences.clips` say what hostDemo delivers.
+  in the filter, paint and retimer contexts, the Source's; in the transition context, the union of SourceFrom's
+  and SourceTo's), the inputs those of their source (as the clip supports them: no remap, not even the default one
+  of an optional input), or both. kOfxImageClipPropComponents, the images and the report's `clipPreferences.clips`
+  say what hostDemo delivers. `python -m ofxhost.hostdemo` takes it too
+  (`ofxh.init(keep_components="output"|"inputs"|"all")`; `ofxhost.render()` doesn't take it in `extra_args`).
 - The other `-i` specs: `default` (a grey level t: black at t=0, white at t=1, with the time
   drawn in the reverse colour), `solid:r,g,b,a`, `ramp` (0 at the left to 1 at the right),
   `checker:N` (N-pixel squares of 0 and 1), `none` (disconnected, optional clips only).
@@ -766,8 +768,6 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   is shorter than hostDemo's dump;
 - `--ofx11` is an error (ofxh has no OFX 1.1 host profile), but with `--gpu-devices` and `--gpu-renderers`,
   which list and exit first, as in hostDemo;
-- `--keep-components=WHICH` is an error (ofxh applies the components a plug-in requests; a valid WHICH is
-  checked first, as in hostDemo), but with `--gpu-devices` and `--gpu-renderers`, as `--ofx11`;
 - `--view-params` is an error (ofxh has no view params of the Nuke extension), but with `--gpu-devices` and
   `--gpu-renderers`, as `--ofx11`; in a build without the Nuke extension, hostDemo refuses it at the option, also
   with the listings, as `--multiplane`;

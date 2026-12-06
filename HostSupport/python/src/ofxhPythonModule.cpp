@@ -994,7 +994,8 @@ static nb::dict rendererDict(const GL::RendererInfo &info)
 static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnvPath, const std::string &profile,
                  bool keepLoaded, bool normalisedDefaults, bool opengl, nb::object openglBackends, int openglRenderer,
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
-                 const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware)
+                 const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware,
+                 const std::string &keepComponents)
 {
   State &st = state();
   if (st.initialized) {
@@ -1004,6 +1005,10 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
   requireNoAction("ofxh.init()");
   if (profile != "default" && profile != "ofx14") {
     raiseError(PyExc_ValueError, "ofxh.init(): profile \"" + profile + "\": expected \"default\" or \"ofx14\"");
+  }
+  if (!keepComponents.empty() && keepComponents != "output" && keepComponents != "inputs" && keepComponents != "all") {
+    raiseError(PyExc_ValueError, "ofxh.init(): keep_components \"" + keepComponents +
+                                 "\": expected \"\", \"output\", \"inputs\" or \"all\"");
   }
 #ifndef OFXH_OPENGL
   if (opengl) {
@@ -1114,6 +1119,8 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
   st.host = std::make_unique<PyHost>(host, hb.ref);
   st.host->_keepLoaded = keepLoaded;
   st.host->_normalisedDefaults = normalisedDefaults;
+  st.host->_keepOutputComponents = keepComponents == "output" || keepComponents == "all";
+  st.host->_keepInputComponents = keepComponents == "inputs" || keepComponents == "all";
 #ifdef OFXH_OPENGL
   st.host->_glContext = std::move(glContext);
   st.host->_glError = glError;
@@ -2700,7 +2707,7 @@ static void bindFunctions(nb::module_ &m)
         "opengl"_a = false, "opengl_backends"_a.none() = nb::none(), "opengl_renderer"_a = -1,
         "opencl"_a = false, "opencl_device"_a.none() = nb::none(), "metal"_a = false, "metal_device"_a = -1,
         "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "", "opengl_accept_software"_a = true,
-        "opencl_accept_software"_a = true,
+        "opencl_accept_software"_a = true, "keep_components"_a = "",
         "Initialize HostSupport with this host (an ofxh.Host), and scan the plug-ins of plugin_dirs, of\n"
         "OFX_PLUGIN_PATH if use_env_path, and of the standard locations if use_std_paths. One host per\n"
         "process: RuntimeError if one is initialized; call shutdown() before another init(). If it raises,\n"
@@ -2718,6 +2725,11 @@ static void bindFunctions(nb::module_ &m)
         "normalised_defaults: False for a host without normalised parameter defaults, as hostDemo\n"
         "--no-normalised-defaults: the double param descriptors have no kOfxParamPropDefaultCoordinateSystem\n"
         "(a plug-in's set fails with kOfxStatErrUnknown), so their defaults are canonical.\n"
+        "keep_components: \"output\", \"inputs\" or \"all\" for a host that ignores the components a plug-in\n"
+        "requests in kOfxImageEffectActionGetClipPreferences, as hostDemo --keep-components\n"
+        "(Host::keepClipComponents()): the output keeps HostSupport's default (setDefaultClipPreferences()),\n"
+        "the inputs their source's (as the clip supports them: no remap), or both; \"\" (the default) applies\n"
+        "the requests.\n"
         "opengl: create an offscreen OpenGL context (openfx::HostSupportOpenGL, builds with\n"
         "OFX_HOSTSUPPORT_OPENGL) before the scan; if it is made, the host's\n"
         "kOfxImageEffectPropOpenGLRenderSupported is \"true\", and the actions may take opengl=True. See\n"
