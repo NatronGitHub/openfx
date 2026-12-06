@@ -11,6 +11,10 @@
 # (functional, regression; a program or a GPU selection with both has both, or none), and the GPU API
 # or OpenGL backend (opengl, opencl, metal, cuda; glx: under xvfb-run, Linux).
 #   ctest --test-dir build -L python -LE 'opencl|metal|cuda|glx'   (what CI runs is in build.yml)
+# CI has no CUDA device: cpp-cudaRenderChecks runs there on its fake CUDA driver and skips its
+# checks on a device. Those checks, and the py-*-cuda suites (registered with OFX_HOSTSUPPORT_CUDA
+# and a GPUGain built with CUDA, OFX_SUPPORTS_CUDARENDER), run only by hand on a machine with a CUDA
+# device (ctest -L cuda, with OFXH_REQUIRE_CUDA=1).
 #
 # Environment: ENVIRONMENT has this build tree's paths, and the settings that CI always gives that
 # test. OFXH_REQUIRE, OFXH_REQUIRE_OPENGL, OFXH_REQUIRE_CUDA, PYTEST_ADDOPTS... come from the
