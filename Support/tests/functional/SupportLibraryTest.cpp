@@ -28,7 +28,9 @@
   - ImageEffectDescriptor::setSequentialRender(): the three values of
     kOfxImageEffectInstancePropSequentialRender, read back by getSequentialRender(), and the bool
     overload, another value as eSequentialRenderYes; a host without the property gives
-    eSequentialRenderNo (#437);
+    eSequentialRenderNo (#437); at compile time, setSequentialRender(int) doesn't compile on
+    ImageEffectDescriptor and ImageEffect (it used to write 1 for 2), while bool and the enum do
+    (week review 2026-12-06, openfx#395);
   - OFX::EndSequenceRenderArguments' frameRange and frameStep, from the inArgs of
     kOfxImageEffectActionEndSequenceRender through a plug-in's entry point, or 0 if the host
     omits them (#443);
@@ -70,6 +72,8 @@
 #include <thread>
 #include <stdexcept>
 #include <string>
+#include <type_traits> // canSetSequentialRender
+#include <utility> // std::declval
 #include <vector>
 
 #include "../SupportLibraryTest.h"
@@ -528,6 +532,21 @@ namespace {
     *v = gSequential;
     return kOfxStatOK;
   }
+
+  // week review 2026-12-06 (openfx#395): setSequentialRender(int) is deleted on both classes, so an
+  // int (or another integer, or another unscoped enum) no longer picks the bool overload silently,
+  // e.g. setSequentialRender(2) writing 1 instead of eSequentialRenderIfPossible; bool and the enum
+  // are still accepted. Checked at compile time: whether T::setSequentialRender(A) can be called.
+  template <class T, class A, class = void>
+  struct canSetSequentialRender : std::false_type {};
+  template <class T, class A>
+  struct canSetSequentialRender<T, A, decltype(void(std::declval<T &>().setSequentialRender(std::declval<A>())))> : std::true_type {};
+  static_assert(!canSetSequentialRender<OFX::ImageEffectDescriptor, int>::value, "ImageEffectDescriptor::setSequentialRender(int) must not compile");
+  static_assert(!canSetSequentialRender<OFX::ImageEffect, int>::value, "ImageEffect::setSequentialRender(int) must not compile");
+  static_assert(canSetSequentialRender<OFX::ImageEffectDescriptor, bool>::value && canSetSequentialRender<OFX::ImageEffectDescriptor, OFX::SequentialRenderEnum>::value,
+                "ImageEffectDescriptor::setSequentialRender() takes a bool and the enum");
+  static_assert(canSetSequentialRender<OFX::ImageEffect, bool>::value && canSetSequentialRender<OFX::ImageEffect, OFX::SequentialRenderEnum>::value,
+                "ImageEffect::setSequentialRender() takes a bool and the enum");
 
   // #437: ImageEffectDescriptor::setSequentialRender(SequentialRenderEnum) writes the three values of
   // kOfxImageEffectInstancePropSequentialRender, "int X 1" (OFX 1.5.1 ofxImageEffect.h: 0 "does not

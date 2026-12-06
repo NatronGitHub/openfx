@@ -848,9 +848,13 @@ namespace OFX {
         not (eSequentialRenderNo, the default) */
     void setSequentialRender(SequentialRenderEnum v);
 
-    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo. An int argument picks this
-        overload (no implicit int to enum conversion): setSequentialRender(2) writes 1. */
+    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo */
     void setSequentialRender(bool v) { setSequentialRender(v ? eSequentialRenderYes : eSequentialRenderNo); }
+
+    /** @brief an int is refused: it would pick the bool overload (no implicit int to enum
+        conversion), and setSequentialRender(2) would write 1. setSequentialRender(2) doesn't
+        compile; write setSequentialRender(eSequentialRenderIfPossible). */
+    void setSequentialRender(int) = delete;
 
     /** @brief the value set by setSequentialRender(), eSequentialRenderNo if the host doesn't have it */
     SequentialRenderEnum getSequentialRender(void) const;
@@ -2173,9 +2177,13 @@ namespace OFX {
         not (eSequentialRenderNo, the default) */
     void setSequentialRender(SequentialRenderEnum v);
 
-    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo. An int argument picks this
-        overload (no implicit int to enum conversion): setSequentialRender(2) writes 1. */
+    /** @brief true means eSequentialRenderYes, false eSequentialRenderNo */
     void setSequentialRender(bool v) { setSequentialRender(v ? eSequentialRenderYes : eSequentialRenderNo); }
+
+    /** @brief an int is refused: it would pick the bool overload (no implicit int to enum
+        conversion), and setSequentialRender(2) would write 1. setSequentialRender(2) doesn't
+        compile; write setSequentialRender(eSequentialRenderIfPossible). */
+    void setSequentialRender(int) = delete;
 
     /** @brief the value set by setSequentialRender(), eSequentialRenderNo if the host doesn't have it */
     SequentialRenderEnum getSequentialRender(void) const;
