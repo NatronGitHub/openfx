@@ -300,6 +300,7 @@ namespace SuiteHandleChecks {
     void setCopyThrows();
     void effectLabels();
     void pluginHostPath();
+    void seekPluginFileUtf8();
     CacheSnapshot pluginCacheRescanAndRead(MyHost::Host &host, ImageEffect::PluginCache &imageEffectPluginCache,
                                            ImageEffect::Instance &instance, const std::string &pluginId);
     void clips(ImageEffect::Instance *instance);

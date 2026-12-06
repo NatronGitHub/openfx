@@ -12,6 +12,7 @@
 #endif
 #include <cmath> // kept for the code that relies on it (IsNaN no longer uses std::isnan)
 #include <cstring> // memcpy (IsNaN, IsInfinite)
+#include <cstdio> // FILE (fopenUtf8)
 
 #include "ofxCore.h"
 #include "ofxhPlatformDefines.h"
@@ -236,6 +237,11 @@ namespace OFX {
   std::wstring  utf8_to_utf16(const std::string& s);
   std::string  utf16_to_utf8(const std::wstring& s);
 # endif
+
+  /// std::fopen() of a UTF-8 path (the paths of HostSupport, OFX_PLUGIN_PATH included, are UTF-8).
+  /// On Windows, whose narrow file functions take the ANSI code page, the path and the mode are
+  /// passed to _wfopen() in UTF-16; elsewhere, it is std::fopen().
+  std::FILE *fopenUtf8(const std::string &path, const char *mode);
 }
 #endif
 

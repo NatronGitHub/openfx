@@ -6,7 +6,7 @@
 #include <map>
 #include <memory> // unique_ptr (scanDirectory)
 #include <string>
-#include <cstdio> // fopen (binaryMatchesHost)
+#include <cstdio> // fclose (binaryMatchesHost, seekPluginFile)
 #include <algorithm> // std::find
 #include <iostream>
 #include <fstream>
@@ -201,11 +201,7 @@ static bool binaryMatchesHost(const std::string &path)
 {
   unsigned char h[4096];
   size_t n = 0;
-#if defined (WINDOWS)
-  FILE *f = _wfopen(OFX::utf8_to_utf16(path).c_str(), L"rb");
-#else
-  FILE *f = fopen(path.c_str(), "rb");
-#endif
+  FILE *f = OFX::fopenUtf8(path, "rb");
   if (!f) {
     return true;
   }
@@ -800,7 +796,7 @@ std::string PluginCache::seekPluginFile(const std::string &baseName) const {
        paths != _pluginDirs.end();
        paths++) {
     std::string candidate = *paths + DIRSEP + baseName;
-    FILE *f = fopen(candidate.c_str(), "r");
+    FILE *f = OFX::fopenUtf8(candidate, "r");
     if (f) {
       fclose(f);
       return candidate;

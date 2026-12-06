@@ -98,4 +98,13 @@ namespace OFX {
   }
 # endif
 
+  std::FILE *fopenUtf8(const std::string &path, const char *mode)
+  {
+# ifdef WINDOWS
+    return _wfopen(utf8_to_utf16(path).c_str(), utf8_to_utf16(mode).c_str());
+# else
+    return std::fopen(path.c_str(), mode);
+# endif
+  }
+
 }

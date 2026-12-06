@@ -1836,6 +1836,7 @@ int main()
 
   // the host's plug-in directories
   Regression::pluginHostPath();
+  Regression::seekPluginFileUtf8();
 
   // a real effect instance (the progress and timeline functions on a valid handle, and on NULL
   // and on an effect descriptor, which needs no plug-in)
