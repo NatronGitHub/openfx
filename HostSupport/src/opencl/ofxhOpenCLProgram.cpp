@@ -7,6 +7,7 @@
 #include "ofxhOpenCLFunctions.h"
 
 #include "ofxCore.h"
+#include "ofxhUtilities.h" // fopenUtf8, utf8_to_utf16 (Windows)
 
 #include <algorithm>
 #include <atomic>
@@ -71,21 +72,6 @@ namespace OFX {
           return directory + (last == '/' || last == '\\' ? "" : "/") + name;
         }
 
-#if defined(_WIN32)
-        /// Hooks::programCacheDirectory is UTF-8: the wide path of the Windows API
-        std::wstring widePath(const std::string &utf8)
-        {
-          const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-          if (n <= 0) {
-            return std::wstring();
-          }
-          std::wstring w(static_cast<size_t>(n), L'\0');
-          MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &w[0], n);
-          w.resize(static_cast<size_t>(n - 1));
-          return w;
-        }
-#endif
-
         /// the whole file, false if it can't be read. On POSIX, not through a symbolic link, and only
         /// a regular file owned by the user (one someone else wrote before the directory was made
         /// private is refused: a file only costs a build)
@@ -93,7 +79,7 @@ namespace OFX {
         {
           typedef std::unique_ptr<FILE, int (*)(FILE *)> File; // (closed on every path, R.1)
 #if defined(_WIN32)
-          File f(_wfopen(widePath(path).c_str(), L"rbN"), &std::fclose); // (N: not inherited)
+          File f(OFX::fopenUtf8(path, "rbN"), &std::fclose); // (N: not inherited)
 #else
           const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
           if (fd < 0) {
@@ -185,7 +171,7 @@ namespace OFX {
           const std::string path = cacheFile(directory, key);
           const std::string tmp = temporaryName(path);
 #if defined(_WIN32)
-          const std::wstring wtmp = widePath(tmp);
+          const std::wstring wtmp = OFX::utf8_to_utf16(tmp);
           const int fd = _wopen(wtmp.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
                                 _S_IREAD | _S_IWRITE);
 #else
@@ -208,7 +194,7 @@ namespace OFX {
           }
 #if defined(_WIN32)
           ok = _close(fd) == 0 && ok;
-          ok = ok && MoveFileExW(wtmp.c_str(), widePath(path).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+          ok = ok && MoveFileExW(wtmp.c_str(), OFX::utf8_to_utf16(path).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
           if (!ok) {
             _wremove(wtmp.c_str());
           }
@@ -251,7 +237,7 @@ namespace OFX {
 #if defined(_WIN32)
           else {
             // (no cheap equivalent of the owner and mode check: the host keeps the directory private)
-            const DWORD attributes = GetFileAttributesW(widePath(dir).c_str());
+            const DWORD attributes = GetFileAttributesW(OFX::utf8_to_utf16(dir).c_str());
             if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
               why = "not a directory";
             }
