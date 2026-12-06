@@ -64,7 +64,7 @@ PRs in this order. Each adds a CI check to the existing per-PR jobs.
 8. **Python (Part B):** `ofxhost.Node(plugin, context, params, inputs={clip: Node | array | pattern})` and an executor, `render(node, time, window)` (DAG execution, see above); a JSON graph loader; animation helpers that produce keys; `hostDemo.py` as a sample graph runner.
 9. **Later:**
    - multi-plane and multi-view (Nuke/Natron extensions);
-   - concurrent host-side renders, honouring `kOfxImageEffectPluginRenderThreadSafety`. A real multithread suite needs `OFX_SUPPORTS_MULTITHREAD`, which changes HostSupport's `ImageEffect::Host` vtable (9 pure virtuals), so it waits for the suites proposal;
+   - concurrent host-side renders, honouring `kOfxImageEffectPluginRenderThreadSafety` (the plug-ins' own threads already run on HostSupport's multi-thread suite, `ImageEffect::setNumThreads()`);
    - headless overlays: the DrawSuite plumbing in ofxhInteract.cpp, plus pen events and the cursor;
    - host-side parametric parameters, which are a library change with their own proposal.
 
