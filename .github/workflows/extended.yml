@@ -66,8 +66,10 @@ jobs:
   #     has one (cmake/OpenFXTests.cmake). No CI tree builds GPUGain with CUDA, so no py-*-cuda
   #     suite is registered (-LE cuda only keeps them out if one were), the pytest marker deselects
   #     the CUDA tests of the other suites, and cpp-cudaRenderChecks runs on its fake driver only.
-  #   - MSVC: the cpp label only. The example hosts are not built here (not known to build with
-  #     MSVC), so there are no HostSupport checks and no script tests.
+  #   - MSVC: the example hosts and HostSupport's check programs (no GPU component, no ofxh module),
+  #     and the cpp and script labels: the Support self-tests, suiteHandleChecks, multiThreadChecks
+  #     (the _beginthreadex threads of HostSupport's multi-thread suite) and script-stack-reserve
+  #     (the /STACK reserve of MSVC links). The MSYS2 job of build.yml runs the rest on Windows.
   # The MSYS2 build runs on every pull request (build.yml).
   cmake:
     name: CMake (${{ matrix.os }}, ${{ matrix.config }}, extensions ${{ matrix.extensions }}${{ matrix.cxx && format(', C++{0}', matrix.cxx) || '' }}${{ matrix.ubsan && ', UBSan' || '' }})
@@ -257,10 +259,9 @@ jobs:
       - name: Configure (MSVC)
         id: msvc-configure
         if: runner.os == 'Windows'
-        # (the example hosts are not built here: they are not known to build with MSVC)
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-          -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=OFF
+          -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON
           -DOFX_EXTENSIONS_NATRON=${{ matrix.extensions }} -DOFX_EXTENSIONS_NUKE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_VEGAS=${{ matrix.extensions }} -DOFX_EXTENSIONS_TUTTLE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_RESOLVE=${{ matrix.extensions }}
@@ -269,13 +270,13 @@ jobs:
         id: msvc-build
         if: runner.os == 'Windows'
         run: cmake --build build --config ${{ matrix.config }} --parallel
-      - name: Tests (MSVC; ctest, the cpp label)
+      - name: Tests (MSVC; ctest, the cpp and script labels)
         id: msvc-tests
         if: runner.os == 'Windows'
-        # the Support self-tests (drawsuite-opengl-test, support-library-test). No script label: this
-        # build has no example hosts, and hostdemo-checks.sh is not for Windows (build.yml's MSYS2 job
-        # runs windows-hostdemo-smoke.sh)
-        run: ctest --test-dir build -C ${{ matrix.config }} -V --no-tests=error -L cpp -O build/Testing/ctest-cpp.log
+        # the Support self-tests (drawsuite-opengl-test, support-library-test), suiteHandleChecks and
+        # multiThreadChecks, and script-stack-reserve (cmake -P). hostdemo-checks.sh is not for
+        # Windows, and windows-hostdemo-smoke.sh needs the ofxh module (build.yml's MSYS2 job runs it)
+        run: ctest --test-dir build -C ${{ matrix.config }} -V --no-tests=error -L 'cpp|script' -O build/Testing/ctest-cpp-script.log
       - name: Install (MSVC)
         id: msvc-install
         if: runner.os == 'Windows'
