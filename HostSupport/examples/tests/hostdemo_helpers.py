@@ -248,21 +248,19 @@ def hostdemo_host_strings(prop: str) -> tuple:
     return tuple(v for v, _ in sorted(calls, key=lambda c: int(c[1])))
 
 
-# --- a hostDemo render with array inputs -------------------------------------------------------------------
+# --- a compared render with array inputs -------------------------------------------------------------------
 
-def hostdemo_render(directory: Path, hosts, args, inputs=None):
-    """Run hostDemo with args, --format pfm -o out --report r.json, in directory (made if needed), and inputs: clip -> a
-    top-down array, or (array, (x1, y1)): its position in pixels (written by pfm_input()). Returns the
-    CompletedProcess, the report and the output images, {file name stem: top-down array (RGBA: alpha merged)}."""
-    directory.mkdir(parents=True, exist_ok=True)
-    cmd = [str(hosts.hostdemo), *Q, "--format", "pfm", "-o", "out", "--report", "r.json", *args]
+def compared_render(directory: Path, hosts, args, inputs=None):
+    """Run hostDemo and python -m ofxhost.hostdemo with args, --format pfm -o out --report r.json, and inputs: clip
+    -> a top-down array, or (array, (x1, y1)): its position in pixels (written by pfm_input()), and compare their
+    files, reports and stdout (compare()). Returns hostDemo's CompletedProcess, report and output images, {file name
+    stem: top-down array (RGBA: alpha merged)}."""
+    files, cmd = [], [*Q, "--format", "pfm", "-o", "out", "--report", "r.json", *args]
     for clip, value in (inputs or {}).items():
         a, at = value if isinstance(value, tuple) else (value, None)
-        files, spec = pfm_input(clip, a, f"@{at[0]},{at[1]}" if at else "")
-        for name, data in files:
-            (directory / name).write_bytes(data)
+        clip_files, spec = pfm_input(clip, a, f"@{at[0]},{at[1]}" if at else "")
+        files += clip_files
         cmd += ["-i", f"{clip}={spec}"]
-    p = run(cmd, directory, hosts.env())
-    report = strict_json((directory / "r.json").read_text())
-    stems = sorted(f.name[:-4] for f in directory.glob("out.*.pfm") if not f.name.endswith(".alpha.pfm"))
-    return p, report, {s: read_output(directory, s) for s in stems}
+    p, _, d, _ = compare(directory, hosts, cmd, files)
+    stems = sorted(f.name[:-4] for f in d.glob("out.*.pfm") if not f.name.endswith(".alpha.pfm"))
+    return p, strict_json((d / "r.json").read_text()), {s: read_output(d, s) for s in stems}

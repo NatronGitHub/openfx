@@ -656,10 +656,11 @@ static const char *const kOFX14HostProps[] = {
 
 // The suites of OFX 1.4 (the suite structs of the OFX 1.4 headers): not the DrawSuite, the OpenCL
 // program suite (OFX 1.5), or the Natron, Nuke and Vegas extension suites.
-static const struct {
+struct SuiteVersion {
   const char *name;
   int version;
-} kOFX14Suites[] = {
+};
+static const SuiteVersion kOFX14Suites[] = {
   {kOfxPropertySuite, 1}, {kOfxMemorySuite, 1}, {kOfxImageEffectSuite, 1},
   {kOfxParameterSuite, 1}, {kOfxParametricParameterSuite, 1}, {kOfxInteractSuite, 1},
   {kOfxMessageSuite, 1}, {kOfxMessageSuite, 2}, {kOfxProgressSuite, 1}, {kOfxProgressSuite, 2},
@@ -667,15 +668,42 @@ static const struct {
   {kOfxDialogSuite, 1},
   {nullptr, 0}};
 
-void PyHost::restrictToOFX14()
+// The OFX 1.1 host profile: the same lists as hostDemo --ofx11 (hostDemoHostDescriptor.cpp, which is
+// frozen: keep them in sync). The host descriptor properties of OFX 1.1, found as for
+// kOFX14HostProps in the OFX 1.1 headers (tag OFX_Release_1_1_TAG), plus kOfxPropAPIVersion: an OFX
+// 1.2 property that VEGAS Pro reports (1.1).
+static const char *const kOFX11HostProps[] = {
+  kOfxPropAPIVersion, kOfxPropType, kOfxPropName, kOfxPropLabel,
+  kOfxImageEffectHostPropIsBackground, kOfxImageEffectPropSupportsOverlays,
+  kOfxImageEffectPropSupportsMultiResolution, kOfxImageEffectPropSupportsTiles,
+  kOfxImageEffectPropTemporalClipAccess, kOfxImageEffectPropSupportedComponents,
+  kOfxImageEffectPropSupportedPixelDepths, kOfxImageEffectPropSupportedContexts,
+  kOfxImageEffectPropSupportsMultipleClipDepths, kOfxImageEffectPropSupportsMultipleClipPARs,
+  kOfxImageEffectPropSetableFrameRate, kOfxImageEffectPropSetableFielding,
+  kOfxParamHostPropSupportsCustomInteract, kOfxParamHostPropSupportsStringAnimation,
+  kOfxParamHostPropSupportsChoiceAnimation, kOfxParamHostPropSupportsBooleanAnimation,
+  kOfxParamHostPropSupportsCustomAnimation,
+  kOfxParamHostPropMaxParameters, kOfxParamHostPropMaxPages, kOfxParamHostPropPageRowColumnCount,
+  kOfxHostSupportHostPointer,  // not an OFX property: HostSupport's fetchSuite needs it
+  nullptr};
+
+// The suites of OFX 1.1 but the interact suite, plus the message suite V2 (OFX 1.2), as VEGAS Pro 12
+// lists them.
+static const SuiteVersion kOFX11Suites[] = {
+  {kOfxPropertySuite, 1}, {kOfxMemorySuite, 1}, {kOfxImageEffectSuite, 1},
+  {kOfxParameterSuite, 1}, {kOfxMessageSuite, 1}, {kOfxMessageSuite, 2}, {kOfxProgressSuite, 1},
+  {kOfxTimeLineSuite, 1}, {kOfxMultiThreadSuite, 1},
+  {nullptr, 0}};
+
+/// keep only the host properties of keepList
+static void keepHostProperties(OH::Property::Set &properties, const char *const *keepList)
 {
-  _ofx14 = true;
   std::set<std::string> keep;
-  for (int i = 0; kOFX14HostProps[i]; ++i) {
-    keep.insert(kOFX14HostProps[i]);
+  for (int i = 0; keepList[i]; ++i) {
+    keep.insert(keepList[i]);
   }
   std::vector<std::string> extra;
-  const OH::Property::PropertyMap &props = _properties.getProperties();
+  const OH::Property::PropertyMap &props = properties.getProperties();
   for (OH::Property::PropertyMap::const_iterator it = props.begin(); it != props.end(); ++it) {
     if (!keep.count(it->first)) {
       extra.push_back(it->first);
@@ -685,19 +713,54 @@ void PyHost::restrictToOFX14()
   // Bytes param (no kOfxParamHostPropSupportsStrChoice or kOfxHostSupportHostPropSupportsBytes)
   // returns kOfxStatErrUnknown, as for an unknown type
   for (size_t i = 0; i < extra.size(); ++i) {
-    _properties.removeProperty(extra[i]);
+    properties.removeProperty(extra[i]);
+  }
+}
+
+void PyHost::restrictToOFX14()
+{
+  _profile = Profile::eOFX14;
+  keepHostProperties(_properties, kOFX14HostProps);
+}
+
+void PyHost::restrictToOFX11()
+{
+  _profile = Profile::eOFX11;
+  keepHostProperties(_properties, kOFX11HostProps);
+  // VEGAS Pro 12's host description (openfx-misc's README-hosts.txt): API version 1.1, no tiles, no
+  // multi-resolution, no overlays, 8-bit and float depths only, a single clip PAR
+  _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
+  _properties.setIntProperty(kOfxPropAPIVersion, 1, 1);
+  _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
+  _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
+  _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
+  _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 0);
+  _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
+  _properties.removeProperty(kOfxImageEffectPropSupportedPixelDepths);
+  const OH::Property::PropSpec depths = {kOfxImageEffectPropSupportedPixelDepths, OH::Property::eString, 0, true, ""};
+  _properties.createProperty(depths);
+  _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
+  _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 1);
+  // kOfxParamPropDefaultCoordinateSystem is OFX 1.2: as normalised_defaults=False
+  _normalisedDefaults = false;
+}
+
+void PyHost::removeSequentialRender(OH::Property::Set &props) const
+{
+  if (_profile == Profile::eOFX11) {
+    props.removeProperty(kOfxImageEffectInstancePropSequentialRender);
   }
 }
 
 const void *PyHost::fetchSuite(const char *suiteName, int suiteVersion)
 {
-  if (_ofx14 && suiteName) {
+  if (_profile != Profile::eDefault && suiteName) {
+    const SuiteVersion *suites = _profile == Profile::eOFX14 ? kOFX14Suites : kOFX11Suites;
     int i = 0;
-    while (kOFX14Suites[i].name &&
-           !(std::strcmp(suiteName, kOFX14Suites[i].name) == 0 && suiteVersion == kOFX14Suites[i].version)) {
+    while (suites[i].name && !(std::strcmp(suiteName, suites[i].name) == 0 && suiteVersion == suites[i].version)) {
       ++i;
     }
-    if (!kOFX14Suites[i].name) {
+    if (!suites[i].name) {
       return nullptr;
     }
   }
@@ -733,13 +796,18 @@ OHIE::Instance *PyHost::newInstance(void *clientData, OHIE::ImageEffectPlugin *p
     }
     nb::object py = nb::borrow(static_cast<PyObject *>(clientData));
     InstanceBase &ib = nb::cast<InstanceBase &>(py);
-    return new PyEffectInstance(plugin, desc, context, py, ib.ref);
+    PyEffectInstance *instance = new PyEffectInstance(plugin, desc, context, py, ib.ref);
+    removeSequentialRender(instance->getProps());
+    instance->_refusePersistentMessages = _profile == Profile::eOFX11;
+    return instance;
   });
 }
 
 OHIE::Descriptor *PyHost::makeDescriptor(OHIE::ImageEffectPlugin *plugin)
 {
-  return new OHIE::Descriptor(plugin);
+  OHIE::Descriptor *desc = new OHIE::Descriptor(plugin);
+  removeSequentialRender(desc->getProps());
+  return desc;
 }
 
 namespace {
@@ -763,15 +831,17 @@ public:
 
 OHIE::Descriptor *PyHost::makeDescriptor(const OHIE::Descriptor &rootContext, OHIE::ImageEffectPlugin *plugin)
 {
-  if (!_normalisedDefaults) {
-    return new NoNormalisedDefaultsDescriptor(rootContext, plugin);
-  }
-  return new OHIE::Descriptor(rootContext, plugin);
+  OHIE::Descriptor *desc = _normalisedDefaults ? new OHIE::Descriptor(rootContext, plugin)
+                                               : new NoNormalisedDefaultsDescriptor(rootContext, plugin);
+  removeSequentialRender(desc->getProps());
+  return desc;
 }
 
 OHIE::Descriptor *PyHost::makeDescriptor(const std::string &bundlePath, OHIE::ImageEffectPlugin *plugin)
 {
-  return new OHIE::Descriptor(bundlePath, plugin);
+  OHIE::Descriptor *desc = new OHIE::Descriptor(bundlePath, plugin);
+  removeSequentialRender(desc->getProps());
+  return desc;
 }
 
 /// call a message callback (message or persistent_message) with the short message type
@@ -1568,11 +1638,17 @@ OfxStatus PyEffectInstance::vmessage(const char *type, const char *id, const cha
 
 OfxStatus PyEffectInstance::setPersistentMessage(const char *type, const char *id, const char *format, va_list args)
 {
+  if (_refusePersistentMessages) {
+    return kOfxStatFailed;
+  }
   return callMessage(_py, "persistent_message", type, id, format, args);
 }
 
 OfxStatus PyEffectInstance::clearPersistentMessage()
 {
+  if (_refusePersistentMessages) {
+    return kOfxStatFailed;
+  }
   return callPython(StatusFallback{kOfxStatFailed}, [&] { return statusFromResult(_py.attr("clear_persistent_message")()); });
 }
 

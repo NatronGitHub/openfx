@@ -255,17 +255,27 @@ def test_multiplane_describe_and_usage(tmp_path, hosts, facts):
     assert first == [x for x in i.stderr.splitlines() if x.startswith("Error")][:1]
 
 
-def test_ofx11_usage(tmp_path, hosts):
-    """--ofx11 (hostDemo only, README.md): hostDemo refuses -d short (the profile has byte and float depths
-    only) and another profile with it; the Python host refuses --ofx11 itself (#351)."""
+def test_ofx11_usage(tmp_path, hosts, facts):
+    """--ofx11: both hosts refuse -d short (the profile has byte and float depths only), another profile, --multiplane,
+    --gpu=opengl and --gpu=opencl with it, with the same errors (#351; its renders: test_ofx11.py). A build without
+    the Nuke extension refuses --multiplane first, at the option, in both. In a build without OpenGL, hostDemo
+    refuses --gpu=opengl as not built before the conflict, and ofxhost gives the conflict (it checks its build after
+    the command line: a difference listed in the ofxhost README)."""
+    conflict = "Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe or --gpu=opengl"
     for args, msg in ((["-d", "short"], "Error: -d short: the --ofx11 host only supports byte and float depths"),
-                      (["--ofx14"], "Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe "
-                                    "or --gpu=opengl")):
+                      (["--ofx14"], conflict),
+                      (["--multiplane"], conflict if facts.nuke else
+                       "Error: --multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE"),
+                      (["--gpu=opencl"], "Error: --gpu=opencl can't be used with --ofx14 or --ofx11 (OpenCL render is "
+                                         "OFX 1.5)")):
         (s, _), (i, _) = both(tmp_path / args[0].lstrip("-"), hosts, [*Q, "--ofx11", *args])
         assert s.returncode == i.returncode == 1
-        assert [x for x in s.stderr.splitlines() if x.startswith("Error")][:1] == [msg]
-        assert [x for x in i.stderr.splitlines() if x.startswith("Error")][:1] == \
-            ["Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo"]
+        assert errors(s)[:1] == errors(i)[:1] == [msg]
+    (s, _), (i, _) = both(tmp_path / "gpu-opengl", hosts, [*Q, "--ofx11", "--gpu=opengl"])
+    assert s.returncode == i.returncode == 1
+    assert errors(i)[:1] == [conflict]
+    assert errors(s)[:1] == [conflict if "opengl" in facts.gpu else
+                             "Error: --gpu=opengl: hostDemo was built without OFX_HOSTSUPPORT_OPENGL"]
 
 
 def test_help(tmp_path, hosts):
@@ -592,15 +602,13 @@ def test_gpu_devices(tmp_path, hosts, facts):
 
 
 @pytest.mark.parametrize("args", [["-i", "Source@BackMotionVector=ramp"], ["--ofx14", "--gpu=opencl"],
-                                  ["--ofx14", "--gpu=metal"], ["--ofx14", "--gpu=cuda"], ["--ofx11"],
-                                  ["--ofx11", "--ofx14"]],
-                         ids=["plane-without-multiplane", "ofx14-opencl", "ofx14-metal", "ofx14-cuda", "ofx11",
-                              "ofx11-ofx14"])
+                                  ["--ofx14", "--gpu=metal"], ["--ofx14", "--gpu=cuda"], ["--ofx11", "--ofx14"]],
+                         ids=["plane-without-multiplane", "ofx14-opencl", "ofx14-metal", "ofx14-cuda", "ofx11-ofx14"])
 def test_gpu_devices_before_conflicts(tmp_path, hosts, args):
     """--gpu-devices lists and exits 0 in both before the conflicts of the other options and the builds of the
     APIs but OpenGL's are checked, as hostDemo does (a plane without --multiplane, an OFX 1.5 GPU API with
-    --ofx14, an API the build doesn't have, --ofx11, which the Python host refuses otherwise); the Python host
-    refused them first (week review #395)."""
+    --ofx14, an API the build doesn't have, --ofx11 with --ofx14); the Python host refused them first (week review
+    #395)."""
     s, _, _, _ = compare(tmp_path, hosts, ["--gpu-devices", *args], report=False)
     assert s.returncode == 0, s.stderr
 

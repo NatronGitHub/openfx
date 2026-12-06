@@ -96,18 +96,14 @@ def test_views_usage_errors(tmp_path, hosts, facts, value):
 
 
 def test_views_profiles(tmp_path, hosts, facts):
-    """--views with --ofx14 (or hostDemo's --ofx11), whose hosts have one view: refused (the Python host refuses
-    --ofx11 itself)."""
+    """--views with --ofx14 or --ofx11, whose hosts have one view: both hosts refuse it, with the same error."""
     if not facts.nuke:
         pytest.skip("--views needs OFX_EXTENSIONS_NUKE")
     message = "Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)"
-    (s, _), (i, _) = both(tmp_path / "ofx14", hosts, _invert("--views=a,b", "--ofx14"))
-    assert s.returncode == i.returncode == 1
-    assert errors(s)[:1] == errors(i)[:1] == [message]
-    (s, _), (i, _) = both(tmp_path / "ofx11", hosts, _invert("--views=a,b", "--ofx11"))
-    assert s.returncode == i.returncode == 1
-    assert errors(s)[:1] == [message]
-    assert errors(i)[:1] == ["Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo"]
+    for profile in ("--ofx14", "--ofx11"):
+        (s, _), (i, _) = both(tmp_path / profile[2:], hosts, _invert("--views=a,b", profile))
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [message]
 
 
 def test_views_help(tmp_path, hosts):

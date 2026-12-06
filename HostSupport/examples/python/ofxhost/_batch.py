@@ -213,7 +213,8 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
     """
     from .inprocess import HostOptions  # (lazy: inprocess imports ofxh)
     gpu, gpu_renderer = host_gpu(args)
-    return (host_dirs(), "ofx14" if "--ofx14" in flags else "default",
+    profile = "ofx11" if "--ofx11" in flags else "ofx14" if "--ofx14" in flags else "default"
+    return (host_dirs(), profile,
             HostOptions(keep_loaded=os.environ.get("OFX_HOSTDEMO_KEEP_LOADED") == "1",
                         use_std_paths="--no-std-paths" not in flags, opengl_render="--opengl-describe" in flags,
                         normalised_defaults="--no-normalised-defaults" not in flags,

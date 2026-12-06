@@ -60,7 +60,7 @@ static const char *kModuleDoc =
   "ofxh.init() raises RuntimeError while a host is initialized. shutdown() then init() again works\n"
   "(another host, other plug-in directories, another profile); the plug-ins are unloaded in between,\n"
   "but a binary the system doesn't unload keeps its static state. init(profile=\"ofx14\") is an OFX\n"
-  "1.4 host (hostDemo's --ofx14).\n\n"
+  "1.4 host (hostDemo's --ofx14), init(profile=\"ofx11\") an OFX 1.1 host (hostDemo's --ofx11).\n\n"
   "HostSupport's own messages go to stderr, or to the function of set_log_hook().\n\n"
   "The plug-ins' multi-thread suite runs on one thread, unless set_num_threads() says more.\n\n"
   "HostSupport/examples/python/ofxhost has hostDemo's test host on ofxh (ofxhost.render()), with\n"
@@ -135,7 +135,7 @@ def _raise_callback_error(where, exc, status=None):
 
 struct State {
   bool initialized = false;
-  std::string profile;  ///< ofxh.init()'s "default" or "ofx14", set before init_properties(); "" when not initialized
+  std::string profile;  ///< ofxh.init()'s "default", "ofx14" or "ofx11", set before init_properties(); "" when not initialized
   std::unique_ptr<PyHost> host;  ///< (HostSupport keeps a raw pointer to it: gImageEffectHost)
   std::unique_ptr<OHIE::PluginCache> pluginCache;  ///< (registered in HostSupport's plug-in cache)
   unsigned generation = 0;  ///< incremented by shutdown(): Plugin views become invalid
@@ -1003,8 +1003,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
                                    "and image effect host are process-wide); call ofxh.shutdown() first");
   }
   requireNoAction("ofxh.init()");
-  if (profile != "default" && profile != "ofx14") {
-    raiseError(PyExc_ValueError, "ofxh.init(): profile \"" + profile + "\": expected \"default\" or \"ofx14\"");
+  if (profile != "default" && profile != "ofx14" && profile != "ofx11") {
+    raiseError(PyExc_ValueError, "ofxh.init(): profile \"" + profile +
+                                 "\": expected \"default\", \"ofx14\" or \"ofx11\"");
   }
   if (!keepComponents.empty() && keepComponents != "output" && keepComponents != "inputs" && keepComponents != "all") {
     raiseError(PyExc_ValueError, "ofxh.init(): keep_components \"" + keepComponents +
@@ -1221,9 +1222,11 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
       st.host->getProperties().setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
     }
 #endif
+    // (after init_properties(): as hostDemo, only the OFX 1.4 or 1.1 properties remain)
     if (profile == "ofx14") {
-      // (after init_properties(): as hostDemo, only the OFX 1.4 properties remain)
       st.host->restrictToOFX14();
+    } else if (profile == "ofx11") {
+      st.host->restrictToOFX11();
     }
     st.pluginCache = std::make_unique<OHIE::PluginCache>(st.host.get());
     st.pluginCache->registerInCache(*pc);
@@ -2724,8 +2727,16 @@ static void bindFunctions(nb::module_ &m)
         "Host.init_properties(), only the OFX 1.4 host properties remain (a plug-in reading another one, e.g.\n"
         "kOfxParamHostPropSupportsStrChoice, gets kOfxStatErrUnknown), fetch_suite() gives only the OFX 1.4\n"
         "suites, OfxSetHost isn't called, and paramDefine of a StrChoice or Bytes parameter fails. One\n"
-        "view: ofxhost's in-process host renders one view in this profile, whatever the build. There is\n"
-        "no OFX 1.1 profile: hostDemo --ofx11 is a hostDemo test hook.\n"
+        "view: ofxhost's in-process host renders one view in this profile, whatever the build.\n"
+        "\"ofx11\" for an OFX 1.1 host modelled on VEGAS Pro 12, as hostDemo --ofx11: only the OFX 1.1 host\n"
+        "properties, kOfxPropAPIVersion 1.1, no tiles, multi-resolution or overlays, byte and float depths, one\n"
+        "clip PAR; the OFX 1.1 suites but the interact suite, plus the message suite V2; no OfxSetHost; no\n"
+        "normalised defaults (as normalised_defaults=False); no kOfxImageEffectInstancePropSequentialRender on\n"
+        "the plug-in descriptors and instances (as Resolve and Nuke); and the instances' persistent messages\n"
+        "fail (kOfxStatFailed, ImageEffectInstance.persistent_message() isn't called), as DaVinci Resolve and\n"
+        "Fusion. ofxhost's in-process host renders one view in this profile too. With the profiles \"ofx14\"\n"
+        "and \"ofx11\", the GPU host properties that the profile lacks are removed (e.g.\n"
+        "kOfxImageEffectPropOpenGLRenderSupported with \"ofx11\"): use \"default\" for GPU renders.\n"
         "keep_loaded: keep the scanned plug-ins loaded (Host::keepPluginsLoadedAfterScan(), as hostDemo with\n"
         "OFX_HOSTDEMO_KEEP_LOADED=1): one kOfxActionLoad and Describe per plug-in, and Unload at shutdown().\n"
         "By default the scan sends Load, Describe and Unload and unloads the binary, and the first use of a\n"
@@ -2743,7 +2754,7 @@ static void bindFunctions(nb::module_ &m)
         "(Host::supportsNukeViewParams()): paramDefine accepts kFnOfxParamTypeViewChooser, a \"1D int\n"
         "param\", and kFnOfxParamTypeViewPair, a \"2D int param\" (param types \"viewchooser\" and\n"
         "\"viewpair\"), whose values are integers, as an Integer and an Integer2D param; without it,\n"
-        "paramDefine returns kOfxStatErrUnknown for them. Also with profile \"ofx14\".\n"
+        "paramDefine returns kOfxStatErrUnknown for them. Also with the profiles \"ofx14\" and \"ofx11\".\n"
         "opengl: create an offscreen OpenGL context (openfx::HostSupportOpenGL, builds with\n"
         "OFX_HOSTSUPPORT_OPENGL) before the scan; if it is made, the host's\n"
         "kOfxImageEffectPropOpenGLRenderSupported is \"true\", and the actions may take opengl=True. See\n"
@@ -2932,7 +2943,7 @@ static void bindFunctions(nb::module_ &m)
   m.def("initialized", []() { return state().initialized; });
   m.def("profile", []() -> nb::object {
     return state().initialized ? nb::object(nb::str(state().profile.c_str())) : nb::none();
-  }, "The profile of the initialized host (\"default\" or \"ofx14\", see init()), or None.");
+  }, "The profile of the initialized host (\"default\", \"ofx14\" or \"ofx11\", see init()), or None.");
   m.def("keep_loaded", []() -> nb::object {
     const State &st = state();
     return st.host ? nb::object(nb::bool_(st.host->_keepLoaded)) : nb::none();

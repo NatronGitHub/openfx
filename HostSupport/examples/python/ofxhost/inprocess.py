@@ -154,7 +154,7 @@ class _Host(ofxh.Host):
         self.components = components
 
     def init_properties(self, props):
-        # hostDemo --opengl-describe (an OFX 1.4 host property: also kept by profile="ofx14")
+        # hostDemo --opengl-describe (an OFX 1.4 host property: kept by profile="ofx14", removed by "ofx11")
         if self.opengl_render:
             props[kOfxImageEffectPropOpenGLRenderSupported] = "true"
         # hostDemo --multiplane (Nuke extension builds): "Indicates that a host or plugin can fetch more
@@ -163,9 +163,10 @@ class _Host(ofxh.Host):
             props[kFnOfxImageEffectPropMultiPlanar] = 1
         # hostDemo's depths (BYTES, DEPTHS): byte, short and float. ofxh's PyHost also lists half
         # (its images make float16 arrays), which this host's image code doesn't make. (Before the
-        # OFX 1.4 restriction: it is an OFX 1.4 host property, kept by profile="ofx14".)
+        # OFX 1.4 restriction: it is an OFX 1.4 host property, kept by profile="ofx14"; profile="ofx11" sets
+        # byte and float.)
         props[kOfxImageEffectPropSupportedPixelDepths] = tuple(ofxh.ofx_name("depth", d) for d in DEPTHS)
-        # hostDemo --components (an OFX 1.4 host property: also kept by profile="ofx14"); the images
+        # hostDemo --components (an OFX 1.1 host property: also kept by profile="ofx14" and "ofx11"); the images
         # may have any of the three components, whatever this says
         props[kOfxImageEffectPropSupportedComponents] = tuple(self.components)
 
@@ -475,7 +476,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
 
     Args:
         dirs: the plug-in directories.
-        profile: "default" or "ofx14" (see ofxh.init()).
+        profile: "default", "ofx14" or "ofx11" (see ofxh.init()).
         keep_loaded: the scanned plug-ins stay loaded (hostDemo's OFX_HOSTDEMO_KEEP_LOADED=1).
         use_std_paths: also the standard plug-in locations (hostDemo without --no-std-paths).
         opengl_render: the host's kOfxImageEffectPropOpenGLRenderSupported is "true" (hostDemo
@@ -666,7 +667,7 @@ class Job:
     e.g. BackMotionVector). components: the host's supported components, OFX names (hostDemo's
     --components). views: hostDemo's --views (specs.View), or None. keep_components: hostDemo's
     --keep-components ("output", "inputs" or "all"; "": none, see ensure_host()). view_params: hostDemo's
-    --view-params (Nuke extension builds).
+    --view-params (Nuke extension builds). ofx11: hostDemo's --ofx11, the OFX 1.1 profile (not with ofx14).
     """
     plugin_id: str
     context: str
@@ -695,6 +696,7 @@ class Job:
     views: list[View] | None = None  # hostDemo's --views (Nuke extension builds; None: the default views)
     keep_components: str = ""  # hostDemo's --keep-components
     view_params: bool = False  # hostDemo's --view-params
+    ofx11: bool = False  # hostDemo's --ofx11
 
 
 class _Run:
@@ -705,7 +707,7 @@ class _Run:
         # the views rendered for each frame: (name, suffix of the output files), as hostDemo's Host::views()
         if job.views:
             self.views = [(v.name, v.name) for v in job.views]
-        elif job.ofx14 or not (_VEGAS or _NUKE):
+        elif job.ofx14 or job.ofx11 or not (_VEGAS or _NUKE):
             self.views = [("main", "")]
         else:
             self.views = [("left", "l"), ("right", "r")]
@@ -1193,7 +1195,7 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
         OpenGLRendererError: job.gpu_renderer gives no OpenGL context (see ensure_host()).
     """
     run = _Run(job)
-    profile = "ofx14" if job.ofx14 else "default"
+    profile = "ofx11" if job.ofx11 else "ofx14" if job.ofx14 else "default"
     ensure_host(dirs, profile, job.keep_loaded, job.use_std_paths, normalised_defaults=job.normalised_defaults,
                 multiplane=job.multiplane, components=job.components, gpu=job.gpu, gpu_renderer=job.gpu_renderer,
                 gpu_accept_software=job.gpu_accept_software, keep_components=job.keep_components,
