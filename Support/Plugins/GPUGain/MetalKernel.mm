@@ -105,7 +105,11 @@ static id<MTLComputePipelineState> GetPipelineState(id<MTLDevice> device, const 
     else
 #endif
     {
-        options.fastMathEnabled = p_FastMath ? YES : NO; // macOS 14 (and older SDKs): mathMode doesn't exist
+        // (macOS 14, or an older SDK: mathMode doesn't exist)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        options.fastMathEnabled = p_FastMath ? YES : NO;
+#pragma clang diagnostic pop
     }
     id<MTLLibrary> metalLibrary = [device newLibraryWithSource:@(p_Source) options:options error:&err];
     [options release];
