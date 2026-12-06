@@ -35,6 +35,16 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxHostIsNatron`.
 
+.. _prop_NatronOfxImageEffectHostPropSupportsTransformEdges:
+
+**NatronOfxImageEffectHostPropSupportsTransformEdges**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kNatronOfxImageEffectHostPropSupportsTransformEdges`
+- **Type**: bool
+- **Dimension**: 1
+- **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectHostPropSupportsTransformEdges`.
+
 .. _prop_NatronOfxImageEffectPluginUsesMultipleThread:
 
 **NatronOfxImageEffectPluginUsesMultipleThread**
@@ -1948,6 +1958,16 @@ Integer Properties
 - **Type**: int
 - **Dimension**: Variable (0 or more)
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropInViewerContextShortcutSymbol`.
+
+.. _prop_NatronOfxImageEffectPropTransformEdges:
+
+**NatronOfxImageEffectPropTransformEdges**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kNatronOfxImageEffectPropTransformEdges`
+- **Type**: int
+- **Dimension**: 1
+- **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropTransformEdges`.
 
 .. _prop_NatronOfxInteractPropKeyModifiers:
 

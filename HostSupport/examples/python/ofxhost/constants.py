@@ -1202,6 +1202,11 @@ kOfxPropInverseDistortionFunctionData = 'OfxPropInverseDistortionFunctionData'
 kOfxPropInverseDistortionFunctionDataSize = 'OfxPropInverseDistortionFunctionDataSize'
 kOfxPropInverseDistortionDataFreeFunction = 'OfxPropInverseDistortionDataFreeFunction'
 kOfxPropMatrix3x3 = 'OfxPropMatrix3x3'
+kNatronOfxImageEffectHostPropSupportsTransformEdges = 'NatronOfxImageEffectHostPropSupportsTransformEdges'
+kNatronOfxImageEffectPropTransformEdges = 'NatronOfxImageEffectPropTransformEdges'
+kNatronOfxImageEffectPropTransformEdgesNone = 0
+kNatronOfxImageEffectPropTransformEdgesBlackOutside = 1
+kNatronOfxImageEffectPropTransformEdgesExtend = 2
 kOfxInteractPropScreenPixelRatio = 'OfxInteractPropScreenPixelRatio'
 
 # ofxOld.h

@@ -46,7 +46,13 @@
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
     whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
   - with OFX_EXTENSIONS_NATRON, OFX::Private::decodeNativeOverlayHandle(), which decodes the host's
-    kNatronOfxPropNativeOverlays strings (ofxNatron.h) into ImageEffectHostDescription::nativeInteracts.
+    kNatronOfxPropNativeOverlays strings (ofxNatron.h) into ImageEffectHostDescription::nativeInteracts;
+  - with OFX_EXTENSIONS_NATRON, the edge handling of folded transforms
+    (kNatronOfxImageEffectPropTransformEdges): the TransformArguments::transformEdges that
+    getTransform() sets goes into the out args of kFnOfxImageEffectActionGetTransform only on a
+    host with kNatronOfxImageEffectHostPropSupportsTransformEdges, and
+    OFX::ImageBase::getTransformEdges() reads the image's value, none if absent, not valid or without
+    a kFnOfxPropMatrix2D; a TransformArguments starts with transformEdges none (#495).
 
   The regression tests: a null action passed to the interact entry point; AutoMutexT's and
   EditBlock's destructors don't throw; define*Param() of an existing name with another type
@@ -69,6 +75,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <new>
 #include <thread>
 #include <stdexcept>
 #include <string>
@@ -762,6 +769,259 @@ namespace {
     OFX::Private::gEffectSuite = savedEffect;
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  // A fake host whose property sets are maps, by name: the effect instance, the inArgs and outArgs
+  // of an action, a clip and an image. Getting a property it doesn't have gives
+  // kOfxStatErrUnknown; setting one adds it.
+  struct FakePropSet {
+    std::map<std::string, std::vector<std::string>> strings;
+    std::map<std::string, std::vector<int>> ints;
+    std::map<std::string, std::vector<double>> doubles;
+    std::map<std::string, void*> pointers;
+  };
+  FakePropSet& fakeProps(OfxPropertySetHandle h) { return *reinterpret_cast<FakePropSet*>(h); }
+  OfxPropertySetHandle fakeHandle(FakePropSet& p) { return reinterpret_cast<OfxPropertySetHandle>(&p); }
+  template <class T>
+  OfxStatus fakeGet(const std::map<std::string, std::vector<T>>& m, const char* name, int idx, T* v)
+  {
+    auto it = m.find(name);
+    if (it == m.end() || idx < 0 || idx >= static_cast<int>(it->second.size())) {
+      return kOfxStatErrUnknown;
+    }
+    *v = it->second[idx];
+    return kOfxStatOK;
+  }
+  template <class T>
+  OfxStatus fakeSet(std::map<std::string, std::vector<T>>& m, const char* name, int idx, const T& v)
+  {
+    std::vector<T>& values = m[name];
+    if (idx < 0) {
+      return kOfxStatErrBadIndex;
+    }
+    if (idx >= static_cast<int>(values.size())) {
+      values.resize(idx + 1);
+    }
+    values[idx] = v;
+    return kOfxStatOK;
+  }
+  OfxStatus fakeSetString(OfxPropertySetHandle h, const char* name, int idx, const char* v) { return fakeSet(fakeProps(h).strings, name, idx, std::string(v)); }
+  OfxStatus fakeSetInt(OfxPropertySetHandle h, const char* name, int idx, int v) { return fakeSet(fakeProps(h).ints, name, idx, v); }
+  OfxStatus fakeSetDoubleN(OfxPropertySetHandle h, const char* name, int count, const double* v)
+  {
+    fakeProps(h).doubles[name].assign(v, v + count);
+    return kOfxStatOK;
+  }
+  OfxStatus fakeSetPointer(OfxPropertySetHandle h, const char* name, int idx, void* v)
+  {
+    if (idx != 0) {
+      return kOfxStatErrBadIndex;
+    }
+    fakeProps(h).pointers[name] = v;
+    return kOfxStatOK;
+  }
+  OfxStatus fakeGetString(OfxPropertySetHandle h, const char* name, int idx, const char** v)
+  {
+    const auto& m = fakeProps(h).strings;
+    auto it = m.find(name);
+    if (it == m.end() || idx < 0 || idx >= static_cast<int>(it->second.size())) {
+      return kOfxStatErrUnknown;
+    }
+    *v = it->second[idx].c_str();
+    return kOfxStatOK;
+  }
+  OfxStatus fakeGetInt(OfxPropertySetHandle h, const char* name, int idx, int* v) { return fakeGet(fakeProps(h).ints, name, idx, v); }
+  OfxStatus fakeGetDouble(OfxPropertySetHandle h, const char* name, int idx, double* v) { return fakeGet(fakeProps(h).doubles, name, idx, v); }
+  OfxStatus fakeGetDoubleN(OfxPropertySetHandle h, const char* name, int count, double* v)
+  {
+    for (int i = 0; i < count; ++i) {
+      const OfxStatus st = fakeGetDouble(h, name, i, &v[i]);
+      if (st != kOfxStatOK) {
+        return st;
+      }
+    }
+    return kOfxStatOK;
+  }
+  OfxStatus fakeGetPointer(OfxPropertySetHandle h, const char* name, int idx, void** v)
+  {
+    const auto& m = fakeProps(h).pointers;
+    auto it = m.find(name);
+    if (it == m.end() || idx != 0) {
+      return kOfxStatErrUnknown;
+    }
+    *v = it->second;
+    return kOfxStatOK;
+  }
+  OfxStatus fakeGetDimension(OfxPropertySetHandle h, const char* name, int* count)
+  {
+    const FakePropSet& p = fakeProps(h);
+    if (p.strings.count(name)) { *count = static_cast<int>(p.strings.at(name).size()); }
+    else if (p.ints.count(name)) { *count = static_cast<int>(p.ints.at(name).size()); }
+    else if (p.doubles.count(name)) { *count = static_cast<int>(p.doubles.at(name).size()); }
+    else if (p.pointers.count(name)) { *count = 1; }
+    else { return kOfxStatErrUnknown; }
+    return kOfxStatOK;
+  }
+  FakePropSet gTransformEffectProps;
+  OfxStatus transformGetPropertySet(OfxImageEffectHandle, OfxPropertySetHandle* h)
+  {
+    *h = fakeHandle(gTransformEffectProps);
+    return kOfxStatOK;
+  }
+
+  // an effect instance whose getTransform() returns a translation of its "Source" clip, with the
+  // edge handling in `edges` (left unset if `setsEdges` is false)
+  class TransformEdgesEffect : public OFX::ImageEffect {
+  public:
+    TransformEdgesEffect(OfxImageEffectHandle h, OfxPropertySetHandle clipProps)
+      : OFX::ImageEffect(h), source(clipProps) {}
+    void render(const OFX::RenderArguments&) override {}
+    bool getTransform(const OFX::TransformArguments& args, OFX::Clip*& transformClip, double transformMatrix[9]) override
+    {
+      edgesOnCall = args.transformEdges;
+      if (setsEdges) {
+        args.transformEdges = edges;
+      }
+      const double m[9] = { 1., 0., 10., 0., 1., 20., 0., 0., 1. };
+      std::copy(m, m + 9, transformMatrix);
+      transformClip = &source;
+      return true;
+    }
+    struct SourceClip : public OFX::Clip {
+      explicit SourceClip(OfxPropertySetHandle h) : OFX::Clip(nullptr, "Source", nullptr, h) {}
+    } source;
+    bool setsEdges = false;
+    OFX::TransformEdgesEnum edges = OFX::eTransformEdgesNone;
+    OFX::TransformEdgesEnum edgesOnCall = OFX::eTransformEdgesExtend;
+  };
+
+  // #495: the edge handling of folded transforms (ofxNatron.h, kNatronOfxImageEffectPropTransformEdges
+  // "in the out args of kFnOfxImageEffectActionGetTransform, the plug-in sets the edge handling of
+  // its own transform", and on the image "the folded edge handling ... A missing property is 0").
+  // Through the entry point of testLazyRegistration's plug-in: getTransform() is called with
+  // transformEdges none, and what it sets is in the out args, with the matrix, only on a host
+  // that has kNatronOfxImageEffectHostPropSupportsTransformEdges (an OFX 1.4 host has no such
+  // property in its out args). ImageBase::getTransformEdges() gives the image's value, or none.
+  void testTransformEdges()
+  {
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetString = fakeSetString;
+    propSuite.propSetInt = fakeSetInt;
+    propSuite.propSetDoubleN = fakeSetDoubleN;
+    propSuite.propSetPointer = fakeSetPointer;
+    propSuite.propGetString = fakeGetString;
+    propSuite.propGetInt = fakeGetInt;
+    propSuite.propGetDouble = fakeGetDouble;
+    propSuite.propGetDoubleN = fakeGetDoubleN;
+    propSuite.propGetPointer = fakeGetPointer;
+    propSuite.propGetDimension = fakeGetDimension;
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = transformGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    const bool savedSupports = OFX::gHostDescription.supportsTransformEdges;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+    gTransformEffectProps = FakePropSet();
+    gTransformEffectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+    OfxPlugin* plugin = OfxGetPlugin(0);
+    CHECK(plugin != nullptr);
+    if (plugin) {
+      FakePropSet clipProps;
+      OfxImageEffectHandle handle = reinterpret_cast<OfxImageEffectHandle>(&gTransformEffectProps);
+      TransformEdgesEffect effect(handle, fakeHandle(clipProps));
+      const struct { const char* what; bool hostSupports, setsEdges; OFX::TransformEdgesEnum edges; int expected; } cases[] = {
+        { "a host with the extension, black outside", true, true, OFX::eTransformEdgesBlackOutside, kNatronOfxImageEffectPropTransformEdgesBlackOutside },
+        { "a host with the extension, extend edges", true, true, OFX::eTransformEdgesExtend, kNatronOfxImageEffectPropTransformEdgesExtend },
+        { "a host with the extension, getTransform() leaves it", true, false, OFX::eTransformEdgesNone, kNatronOfxImageEffectPropTransformEdgesNone },
+        // set unconditionally by the plug-in: not in the out args (an OFX 1.4 host)
+        { "a host without the extension", false, true, OFX::eTransformEdgesExtend, -1 },
+      };
+      for (const auto& c : cases) {
+        OFX::gHostDescription.supportsTransformEdges = c.hostSupports;
+        effect.setsEdges = c.setsEdges;
+        effect.edges = c.edges;
+        effect.edgesOnCall = OFX::eTransformEdgesExtend;
+        FakePropSet inArgs;
+        inArgs.doubles[kOfxPropTime] = { 1. };
+        inArgs.doubles[kOfxImageEffectPropRenderScale] = { 1., 1. };
+        inArgs.strings[kOfxImageEffectPropFieldToRender] = { kOfxImageFieldNone };
+        FakePropSet outArgs;
+        const OfxStatus st = plugin->mainEntry(kFnOfxImageEffectActionGetTransform, handle, fakeHandle(inArgs), fakeHandle(outArgs));
+        report(st == kOfxStatOK && effect.edgesOnCall == OFX::eTransformEdgesNone, __FILE__, __LINE__,
+               std::string(c.what) + ": getTransform() called, with transformEdges none");
+        report(outArgs.strings[kOfxPropName] == std::vector<std::string>{ "Source" } && outArgs.doubles[kFnOfxPropMatrix2D].size() == 9 &&
+               outArgs.doubles[kFnOfxPropMatrix2D][2] == 10., __FILE__, __LINE__, std::string(c.what) + ": the clip and the matrix");
+        const auto it = outArgs.ints.find(kNatronOfxImageEffectPropTransformEdges);
+        const int got = it == outArgs.ints.end() ? -1 : it->second.at(0);
+        report(got == c.expected, __FILE__, __LINE__,
+               std::string(c.what) + ": kNatronOfxImageEffectPropTransformEdges " + std::to_string(got) + ", expected " + std::to_string(c.expected));
+      }
+    }
+
+    // a TransformArguments that isn't brace-initialized (as the library's, or a plug-in's own) has
+    // transformEdges none: its default member initializer (built over bytes that aren't 0)
+    {
+      alignas(OFX::TransformArguments) unsigned char buffer[sizeof(OFX::TransformArguments)];
+      std::memset(buffer, 0xff, sizeof(buffer));
+      const OFX::TransformArguments* a = new (buffer) OFX::TransformArguments;
+      int edges = -1;
+      static_assert(sizeof(a->transformEdges) == sizeof(edges), "TransformEdgesEnum is an int");
+      std::memcpy(&edges, &a->transformEdges, sizeof(edges));
+      CHECK(edges == OFX::eTransformEdgesNone);
+      a->~TransformArguments();
+    }
+
+    // ImageBase::getTransformEdges(): the image's value, none if absent or not a valid value, or
+    // if the image has no kFnOfxPropMatrix2D (ofxNatron.h: "On an image that has a kFnOfxPropMatrix2D")
+    const struct { int value; bool hasMatrix; OFX::TransformEdgesEnum expected; } images[] = {
+      { -1, true, OFX::eTransformEdgesNone }, // absent
+      { kNatronOfxImageEffectPropTransformEdgesNone, true, OFX::eTransformEdgesNone },
+      { kNatronOfxImageEffectPropTransformEdgesBlackOutside, true, OFX::eTransformEdgesBlackOutside },
+      { kNatronOfxImageEffectPropTransformEdgesExtend, true, OFX::eTransformEdgesExtend },
+      { 3, true, OFX::eTransformEdgesNone },
+      { kNatronOfxImageEffectPropTransformEdgesExtend, false, OFX::eTransformEdgesNone },
+    };
+    for (const auto& c : images) {
+      FakePropSet image;
+      image.ints[kOfxImagePropRowBytes] = { 16 };
+      image.doubles[kOfxImagePropPixelAspectRatio] = { 1. };
+      image.strings[kOfxImageEffectPropComponents] = { kOfxImageComponentRGBA };
+      image.strings[kOfxImageEffectPropPixelDepth] = { kOfxBitDepthFloat };
+      image.strings[kOfxImageEffectPropPreMultiplication] = { kOfxImagePreMultiplied };
+      image.ints[kOfxImagePropRegionOfDefinition] = { 0, 0, 1, 1 };
+      image.ints[kOfxImagePropBounds] = { 0, 0, 1, 1 };
+      image.strings[kOfxImagePropField] = { kOfxImageFieldNone };
+      image.strings[kOfxImagePropUniqueIdentifier] = { "image" };
+      if (c.hasMatrix) {
+        image.doubles[kFnOfxPropMatrix2D] = { 1., 0., 10., 0., 1., 20., 0., 0., 1. };
+      }
+      if (c.value >= 0) {
+        image.ints[kNatronOfxImageEffectPropTransformEdges] = { c.value };
+      }
+      bool caught = false;
+      OFX::TransformEdgesEnum got = OFX::eTransformEdgesExtend;
+      try {
+        OFX::ImageBase img(fakeHandle(image));
+        got = img.getTransformEdges();
+        CHECK(img.getTransformIsIdentity() != c.hasMatrix);
+      } catch (...) {
+        caught = true;
+      }
+      report(!caught && got == c.expected, __FILE__, __LINE__,
+             "ImageBase::getTransformEdges() of an image with value " + std::to_string(c.value) + " (-1: absent)" +
+             (c.hasMatrix ? "" : ", without a kFnOfxPropMatrix2D"));
+    }
+
+    OFX::gHostDescription.supportsTransformEdges = savedSupports;
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+#endif
+
   OfxStatus numCPUs4(unsigned int* n) { *n = 4; return kOfxStatOK; }
 
   struct CountingProcessor : public OFX::MultiThread::Processor {
@@ -1339,8 +1599,9 @@ int main()
 #ifdef OFX_EXTENSIONS_NATRON
   testClipSetLabels();
   testDecodeNativeOverlayHandle();
+  testTransformEdges(); // (after testLazyRegistration: its plug-in)
 #else
-  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels() and decodeNativeOverlayHandle() not tested\n");
+  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels(), decodeNativeOverlayHandle() and the transform edges not tested\n");
 #endif
   runRegressions();
   const char* kinds[2] = { "functional", "regression" };

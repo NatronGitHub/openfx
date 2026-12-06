@@ -1074,13 +1074,23 @@ namespace OFX {
                                           );
 
 #ifdef OFX_EXTENSIONS_NUKE
+        /// call the transform action (kFnOfxImageEffectActionGetTransform). With the Natron
+        /// extension, if transformEdges is not null and the action succeeds, it gets the
+        /// plug-in's kNatronOfxImageEffectPropTransformEdges (0 if it didn't set it, or set a
+        /// value that isn't valid)
         virtual OfxStatus getTransformAction(OfxTime time,
                                              const std::string& field,
                                              OfxPointD renderScale,
                                              bool draftRender,
                                              int view,
                                              std::string& clip,
-                                             double transform[9]);
+                                             double transform[9]
+#                                         ifdef OFX_EXTENSIONS_NATRON
+                                             ,
+                                             // overriders keep this default (C.140)
+                                             int* transformEdges = nullptr
+#                                         endif
+                                             );
 #endif
 
 #ifdef OFX_EXTENSIONS_NATRON

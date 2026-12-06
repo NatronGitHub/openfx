@@ -2027,6 +2027,8 @@ namespace OFX {
     _transformIsIdentity = true;
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
+    // no folded edge handling unless the image has a kFnOfxPropMatrix2D below
+    _transformEdges = eTransformEdgesNone;
 
     // Check for distortion function
     _inverseDistortionFunction = (OfxInverseDistortionFunctionV1)_imageProps.propGetPointer(kOfxPropInverseDistortionFunction, false);
@@ -2062,6 +2064,14 @@ namespace OFX {
                                 _transform[3] == 0. && _transform[5] == 0. &&
                                 _transform[6] == 0. && _transform[7] == 0. &&
                                 _transform[0] == _transform[4] && _transform[0] == _transform[8]);
+#     ifdef OFX_EXTENSIONS_NATRON
+        // its folded edge handling (none if absent, or another value)
+        switch (_imageProps.propGetInt(kNatronOfxImageEffectPropTransformEdges, false)) {
+          case kNatronOfxImageEffectPropTransformEdgesBlackOutside: _transformEdges = eTransformEdgesBlackOutside; break;
+          case kNatronOfxImageEffectPropTransformEdgesExtend: _transformEdges = eTransformEdgesExtend; break;
+          default: _transformEdges = eTransformEdgesNone; break;
+        }
+#     endif
       }
     }
 #endif
@@ -4661,6 +4671,7 @@ namespace OFX {
         gHostDescription.supportsChannelSelector    = hostProps.propGetString(kNatronOfxImageEffectPropChannelSelector, false) == kOfxImageComponentRGBA;
         gHostDescription.canDistort                 = hostProps.propGetInt(kOfxImageEffectPropCanDistort, false) != 0;
         gHostDescription.supportsInteractKeyModifiers = hostProps.propGetInt(kNatronOfxInteractHostPropSupportsKeyModifiers, false) != 0;
+        gHostDescription.supportsTransformEdges     = hostProps.propGetInt(kNatronOfxImageEffectHostPropSupportsTransformEdges, false) != 0;
 #  ifdef kOfxInteractHostPropSupportsKeyModifiers
         gHostDescription.supportsInteractKeyModifiers = gHostDescription.supportsInteractKeyModifiers ||
                                                         hostProps.propGetInt(kOfxInteractHostPropSupportsKeyModifiers, false) != 0;
@@ -5754,6 +5765,12 @@ namespace OFX {
       if(v && transformClip) {
         outArgs.propSetString(kOfxPropName, transformClip->name());
         outArgs.propSetDoubleN(kFnOfxPropMatrix2D, transformMatrix, 9);
+#ifdef OFX_EXTENSIONS_NATRON
+        // only a host that reads it has the property in the out args
+        if (gHostDescription.supportsTransformEdges) {
+          outArgs.propSetInt(kNatronOfxImageEffectPropTransformEdges, static_cast<int>(args.transformEdges), false);
+        }
+#endif
         return true; // the transfrom and clip name were set and can be used to modify the named image appropriately
       }
       return false; // don't attempt to use the transform matrix, but render the image as per normal

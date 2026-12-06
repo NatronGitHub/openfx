@@ -1464,6 +1464,73 @@ typedef void (*OfxInverseDistortionDataFreeFunctionV1)(void* customData);
 
 #define kOfxPropMatrix3x3 "OfxPropMatrix3x3"
 
+////////////////////////////////////////////////////////////////////////////////
+// Edge handling of folded transforms.
+//
+// A host that folds a chain of transform effects (kFnOfxImageEffectActionGetTransform,
+// nuke/fnOfxExtensions.h) into one matrix, attached to the image of the effect that receives it
+// (kFnOfxPropMatrix2D), loses the edge handling of the folded effects: what fills the area
+// outside the transformed source. With this extension, each folded effect reports its edge
+// handling in the out args of the transform action, and the host folds these values and sets the
+// result on the image, next to kFnOfxPropMatrix2D. The folding is not exact: the first value
+// other than kNatronOfxImageEffectPropTransformEdgesNone met when starting from the source wins,
+// and applies to the whole folded transform. kNatronOfxImageEffectPropTransformEdgesNone is
+// transparent: the effect that receives the image counts as the last of the chain, and applies
+// its own edge settings when the folded value is kNatronOfxImageEffectPropTransformEdgesNone.
+//
+// The value on the image is advisory: it changes nothing in the image itself. A plug-in that
+// ignores it gets the same pixels and region of definition as without this extension, with
+// kFnOfxPropMatrix2D alone. A host without the extension (an OFX 1.4 host, for example) has no
+// kNatronOfxImageEffectHostPropSupportsTransformEdges and sets no value: nothing changes there.
+
+/** @brief Indicates whether the host folds the edge handling of transform effects, see kNatronOfxImageEffectPropTransformEdges.
+
+ - Type - int X 1
+ - Property Set - host descriptor (read only)
+ - Default - 0
+ - Valid Values - This must be one of
+     - 0 the host doesn't read kNatronOfxImageEffectPropTransformEdges
+     - 1 the host reads kNatronOfxImageEffectPropTransformEdges in the out args of kFnOfxImageEffectActionGetTransform, folds the values of a chain of transforms, and sets the folded value on the images it attaches a kFnOfxPropMatrix2D to
+
+ Hosts that predate it don't set it: a plug-in must treat a missing property as 0. On such a host, a plug-in that receives a folded transform applies its own edge settings.
+
+    @propdef
+    type: bool
+    dimension: 1
+    extension: natron
+ */
+#define kNatronOfxImageEffectHostPropSupportsTransformEdges "NatronOfxImageEffectHostPropSupportsTransformEdges"
+
+/** @brief The edge handling of a transform: what fills the area outside the transformed source.
+
+ - Type - int X 1
+ - Property Set - out args of kFnOfxImageEffectActionGetTransform (read/write), image instance (read only)
+ - Default - 0 (kNatronOfxImageEffectPropTransformEdgesNone)
+ - Valid Values - This must be one of
+     - kNatronOfxImageEffectPropTransformEdgesNone (0): no edge handling (see below)
+     - kNatronOfxImageEffectPropTransformEdgesBlackOutside (1): black outside the transformed source
+     - kNatronOfxImageEffectPropTransformEdgesExtend (2): the edge pixels repeat, and the region of the source is covered too (extend edges)
+
+ In the out args of kFnOfxImageEffectActionGetTransform, the plug-in sets the edge handling of its own transform: 0 if it has neither Black Outside nor Extend Edges on (its edge pixels repeat over the region of the transform), and the host's fold skips it. A host that has kNatronOfxImageEffectHostPropSupportsTransformEdges set to 1 reads it (missing or another value: 0).
+
+ On an image that has a kFnOfxPropMatrix2D, the host sets the folded edge handling of the chain of transforms: the value of the effect closest to the source whose value is not 0, or 0 if none. A missing property is 0. The value is advisory: the image is the same with or without it, and a plug-in may ignore it. A plug-in that applies the transform attached to the image uses this value if it is not 0, and its own edge settings if it is 0 (nothing was folded).
+
+    @propdef
+    type: int
+    dimension: 1
+    extension: natron
+ */
+#define kNatronOfxImageEffectPropTransformEdges "NatronOfxImageEffectPropTransformEdges"
+
+/** @brief kNatronOfxImageEffectPropTransformEdges: no edge handling (in the out args: Black Outside and Extend Edges off; on an image: nothing folded, the plug-in applies its own edge settings) */
+#define kNatronOfxImageEffectPropTransformEdgesNone 0
+
+/** @brief kNatronOfxImageEffectPropTransformEdges: black outside the transformed source */
+#define kNatronOfxImageEffectPropTransformEdgesBlackOutside 1
+
+/** @brief kNatronOfxImageEffectPropTransformEdges: the edge pixels repeat, and the region of the source is covered */
+#define kNatronOfxImageEffectPropTransformEdgesExtend 2
+
 /** @brief The pixel ratio of the screen. On Retina screens, this would typically return 2.
  This is needed because typically when displayed on a Retina screen, the OpenGL framebuffer drawn to
  would be bigger, hence all functions taking pixels need to be scaled accordingly. Namely:

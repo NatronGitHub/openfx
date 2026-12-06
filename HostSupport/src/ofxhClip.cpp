@@ -755,6 +755,7 @@ namespace OFX {
         { kOfxPropMatrix3x3, OFX::Host::Property::eDouble, 9, true, "0" }, // If the clip descriptor has kOfxImageEffectPropCanDistort set to 1, this property contains a 3x3 matrix corresponding to a transform in canonical coordinate space, going from the source image to the destination, defaults to the identity matrix. A matrix filled with zeroes is considered as the identity matrix (i.e. no transform)
         { kOfxPropInverseDistortionFunction, Property::ePointer, 1, true, NULL }, // If the clip descriptor has kOfxImageEffectPropCanDistort set to 1, this property contains a pointer to a distortion function going from a position in the output distorted image in canonical coordinates to a position in the source image.
         { kOfxPropInverseDistortionFunctionData, Property::ePointer, 1, true, NULL }, // if kOfxPropDistortionFunction is set, this a pointer to the data that must be passed to the distortion function
+        { kNatronOfxImageEffectPropTransformEdges, Property::eInt, 1, true, "0" }, // next to kFnOfxPropMatrix2D, if the host sets kNatronOfxImageEffectHostPropSupportsTransformEdges to 1: the folded edge handling of the transform (advisory)
 #endif
           */
 #endif

@@ -44,6 +44,14 @@ of the direct OFX objects and any library side only functions.
 #include "ofxNatron.h"
 #endif
 
+#if defined(OFX_EXTENSIONS_NATRON) && defined(OFX_EXTENSIONS_NUKE)
+/** @brief Feature macro: defined when the edge handling of folded transforms
+    (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h) is supported: OFX::TransformEdgesEnum,
+    TransformArguments::transformEdges, ImageBase::getTransformEdges() and
+    ImageEffectHostDescription::supportsTransformEdges. */
+#define OFXS_SUPPORT_HAS_TRANSFORM_EDGES 1
+#endif
+
 /** @brief Declares the copy constructor and the copy assignment of CLASS without defining them
     (C.81; not "= delete", which would make the derived classes not copy-constructible as a type
     trait, a change for the plug-ins that derive from them). Used in a protected section: a copy
@@ -277,6 +285,14 @@ namespace OFX {
     eShortcutModifierCtrl = 0x2,
     eShortcutModifierAlt = 0x4,
     eShortcutModifierMeta = 0x8,
+  };
+
+  /** @brief Enumerates the values of kNatronOfxImageEffectPropTransformEdges (ofxNatron.h): the
+      edge handling of a transform, what fills the area outside the transformed source */
+  enum TransformEdgesEnum {
+    eTransformEdgesNone = kNatronOfxImageEffectPropTransformEdgesNone,                 /**< @brief no edge handling: in getTransform(), Black Outside and Extend Edges are off (the fold skips the effect); on an image, nothing folded (the plug-in applies its own edge settings) */
+    eTransformEdgesBlackOutside = kNatronOfxImageEffectPropTransformEdgesBlackOutside, /**< @brief black outside the transformed source */
+    eTransformEdgesExtend = kNatronOfxImageEffectPropTransformEdgesExtend              /**< @brief the edge pixels repeat, and the region of the source is covered */
   };
 
 #endif
@@ -606,6 +622,10 @@ namespace OFX {
     /// does the host pass the keyboard modifiers (kNatronOfxInteractHostPropSupportsKeyModifiers, extension 13
     /// of ofxNatron.h)? Informative only: ImageEffect::getKeyModifiers() works on all hosts.
     bool supportsInteractKeyModifiers;
+
+    /// does the host read the edge handling that getTransform() reports, and fold it onto the
+    /// images (kNatronOfxImageEffectHostPropSupportsTransformEdges)? See TransformArguments::transformEdges.
+    bool supportsTransformEdges;
 #endif
 
   public:
@@ -1137,6 +1157,7 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_NATRON
     OfxInverseDistortionFunctionV1 _inverseDistortionFunction;
     const void* _inverseDistortionFunctionData;
+    TransformEdgesEnum _transformEdges;      /**< @brief the folded edge handling of the transform */
 #endif
 
   private :
@@ -1210,6 +1231,13 @@ namespace OFX {
 #endif
 
 #ifdef OFX_EXTENSIONS_NATRON
+    /** @brief the folded edge handling of the transform attached to this image
+        (kNatronOfxImageEffectPropTransformEdges), set by the host on images that have a
+        transform: eTransformEdgesNone if there is none, or the host didn't set it. Advisory: the
+        image is the same without it. A plug-in that applies getTransform() uses this value if it
+        isn't eTransformEdgesNone, and its own edge settings otherwise. */
+    TransformEdgesEnum getTransformEdges() const { return _transformEdges; }
+
     /** @brief the 2D distortion function attached to this image. */
     OfxInverseDistortionFunctionV1 getInverseDistortionFunction(const void** distortionFunctionData) const {
       *distortionFunctionData = _inverseDistortionFunctionData;
@@ -1822,13 +1850,22 @@ namespace OFX {
 #endif
 
 #ifdef OFX_EXTENSIONS_NUKE
-  /** @brief POD struct to pass arguments into @ref OFX::ImageEffect::getTransform */
+  /** @brief Aggregate to pass arguments into @ref OFX::ImageEffect::getTransform, and (with
+      OFX_EXTENSIONS_NATRON) its out field transformEdges, which has a default member initializer */
   struct TransformArguments {
     double    time;
     OfxPointD renderScale;
     FieldEnum fieldToRender;
     bool      renderQualityDraft;
     int       renderView;
+#ifdef OFX_EXTENSIONS_NATRON
+    /** @brief out: the edge handling of the returned transform, eTransformEdgesNone when
+        getTransform() is called. getTransform() may set it (args is const, so it is mutable);
+        it is passed to the host only if getImageEffectHostDescription()->supportsTransformEdges
+        (kNatronOfxImageEffectPropTransformEdges in the out args of the transform action). On
+        another host, setting it does nothing, so a plug-in may set it unconditionally. */
+    mutable TransformEdgesEnum transformEdges = eTransformEdgesNone;
+#endif
   };
 #endif
 

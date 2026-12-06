@@ -28,6 +28,25 @@ Natron-specific extensions, among them:
   (``kNatronOfxImageEffectPropChannelSelector``, ``kOfxImageEffectPropRenderPlanes``);
 - distortion and transform concatenation (``kOfxImageEffectPropCanDistort``,
   ``kOfxPropInverseDistortionFunction``, ``kOfxPropMatrix3x3``);
+- the edge handling of folded transforms
+  (``kNatronOfxImageEffectPropTransformEdges``,
+  ``kNatronOfxImageEffectHostPropSupportsTransformEdges``): each effect of a
+  chain folded with the Nuke transform action reports what fills the area
+  outside its transformed source, in the out args of
+  ``kFnOfxImageEffectActionGetTransform``: 1 for black outside, 2 for extend
+  edges (the edge pixels repeat and the region of the source is covered), 0
+  for neither. The host sets the folded value on the image, next to
+  ``kFnOfxPropMatrix2D``: the value of the effect closest to the source whose
+  value is not 0, which applies to the whole folded transform (folding is not
+  exact). The effect that applies the transform uses that value if it is not
+  0, and its own edge settings if it is 0. The value is advisory: a plug-in
+  that ignores it gets the same image (pixels and region) as with
+  ``kFnOfxPropMatrix2D`` alone, and hosts without the extension are
+  unchanged. With the Support library (``OFXS_SUPPORT_HAS_TRANSFORM_EDGES``),
+  ``getTransform()`` sets ``TransformArguments::transformEdges``, which the
+  library passes only to a host with the flag (setting it elsewhere does
+  nothing), and the receiving effect reads
+  ``OFX::ImageBase::getTransformEdges()``;
 - host masking and mixing (``kNatronOfxImageEffectPropHostMasking``,
   ``kNatronOfxImageEffectPropHostMixing``);
 - in-viewer interface: in-viewport parameters and toolbars, shortcuts, the
