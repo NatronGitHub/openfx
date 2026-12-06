@@ -5,7 +5,8 @@
 # NatronGitHub fork: the fork's extension headers and defines, the system
 # expat, and the fork's examples. It is also the reference for the CMake build of the plug-in
 # repositories (openfx-misc, openfx-io, ...: cmake/OpenFX.cmake and
-# Documentation/proposals/cmake-plugins.md); the Makefiles are kept until Natron's build switches.
+# Documentation/proposals/cmake-plugins.md). The Makefiles are upstream's, kept for the hosts and
+# plug-ins that build with them; Natron and its plug-in repositories build with CMake.
 # The policies up to CMake 3.31 are NEW when this CMake knows them (later policies stay OLD: raise the upper bound after testing a newer CMake), e.g. CMP0177 (install(DESTINATION)
 # paths are normalized; e.g. PLUGIN_INSTALLDIR=.). cmake/OpenFX.cmake sets the same policies for its
 # functions.
