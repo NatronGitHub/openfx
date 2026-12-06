@@ -318,3 +318,14 @@ def test_worker_thread_miss_is_an_error():
     t.start()
     t.join()
     assert len(errors) == 2 and all("inv: a plug-in's worker thread asked for" in e for e in errors), errors
+
+
+def test_threads_beyond_long_long(sample_plugins):
+    """graphhost.run(threads=2**63) fails the run with the range's error, and restores the count: ofxh.set_num_threads()
+    raised nanobind's TypeError from 2**63 on, which run() let out, although a failed run doesn't raise (#470,
+    4eb036c8)."""
+    saved = ofxh.num_threads()
+    g = Graph.of(Node(INVERT, inputs={"Source": gradient_rgba(16, 16)}), frames=[0])
+    r = graphhost.run(g, sample_plugins, threads=2**63)
+    assert not r.ok and "between 1 and 4294967295" in r.report["error"], r.report["error"]
+    assert ofxh.num_threads() == saved

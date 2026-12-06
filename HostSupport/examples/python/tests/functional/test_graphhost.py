@@ -420,7 +420,8 @@ def test_sequence_renders(sample_plugins, tmp_path):
 def test_threads(sample_plugins):
     """graphhost.run(threads=4) gives the plug-ins' multi-thread suite 4 threads during the run, then restores the
     count: Invert(Invert(src)), which renders through the Support library's Processor, renders the same as with 1
-    thread (#454)."""
+    thread (#454). An out-of-range or non-integer count fails the run (from 2**63 on:
+    regression/test_graphhost_regressions.py::test_threads_beyond_long_long)."""
     saved = ofxh.num_threads()
     src = gradient_rgba(48, 64)
     g = Graph.of(Node(INVERT, inputs={"Source": Node(INVERT, inputs={"Source": src})}), frames=[0, 1])
@@ -433,8 +434,8 @@ def test_threads(sample_plugins):
         assert one[t].bounds == four[t].bounds and np.array_equal(one[t].pixels, four[t].pixels), t
         assert np.array_equal(four[t].pixels, numpy_four[t].pixels), t
     for bad, why in ((0, "between 1 and 4294967295"), (-1, "between 1 and 4294967295"),
-                     (2**32, "between 1 and 4294967295"), (2**63, "between 1 and 4294967295"),  # (#470)
-                     ("4", "must be an int"), (2.5, "must be an int"), (True, "must be an int")):
+                     (2**32, "between 1 and 4294967295"), ("4", "must be an int"), (2.5, "must be an int"),
+                     (True, "must be an int")):
         r = graphhost.run(g, sample_plugins, threads=bad)
         assert not r.ok and why in r.report["error"], (bad, r.report["error"])
         assert ofxh.num_threads() == saved

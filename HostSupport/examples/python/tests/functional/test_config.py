@@ -3,7 +3,8 @@
 The file is --config FILE, else $OFXHOST_CONFIG (none or empty: no file), else the user's file; its keys are the
 defaults of the command-line options, which override them one by one; -b directories come before its plugin_path,
 whose relative entries are relative to the file's directory (a symlink's own); a bad file is a usage error (status 2),
-which names the file: test_lookup_order uses that to see which file was read.
+which names the file: test_lookup_order uses that to see which file was read. (The bugs fixed in the file's
+handling: regression/test_config_regressions.py.)
 """
 
 import importlib
@@ -149,12 +150,6 @@ def test_missing_file(home, tmp_path, monkeypatch, run, how):
     assert status == 2 and str(missing) in err, err
 
 
-def test_empty_option(home, run):
-    """--config '' is a usage error (status 2) that says so, not the current directory read as the file (#466)."""
-    status, _, err = run("--config", "", "list")
-    assert status == 2 and "--config: an empty file name" in err, err
-
-
 def test_bundles_before_plugin_path(home, tmp_path):
     """The plug-in directories of a run are the -b ones, then the file's plugin_path, whose relative entries are
     relative to the file's directory (#453)."""
@@ -164,19 +159,6 @@ def test_bundles_before_plugin_path(home, tmp_path):
     args = ap.parse_args(["--config", str(f), "-b", "b1", "-b", "b2", "list"])
     cli._configure(ap, args)
     assert args.bundles == ["b1", "b2", str(tmp_path / "conf" / "rel")]
-
-
-def test_symlinked_file(home, tmp_path):
-    """A symlinked file (as dotfile managers make) has its relative plugin_path entries relative to the link's
-    directory, the path given, not the target's (#466)."""
-    target = write(tmp_path / "dotfiles" / "c.toml", 'plugin_path = ["rel"]\n')
-    (tmp_path / "conf" / "rel").mkdir(parents=True)
-    link = tmp_path / "conf" / "c.toml"
-    try:
-        link.symlink_to(target)
-    except OSError as e:  # (Windows without the privilege to make symlinks)
-        pytest.skip(f"no symlink: {e}")
-    assert config.load(link).plugin_path == (str(tmp_path / "conf" / "rel"),)
 
 
 def test_env_path_key(home, tmp_path, monkeypatch, run, sample_plugins):
