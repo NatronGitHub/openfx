@@ -117,6 +117,7 @@ The `OFX_EXTENSIONS_*` and `OFX_SUPPORTS_*` definitions change class layouts, vi
 `OFX_LINUX_CHECK_BUNDLE` (set by `cmake/OpenFX.cmake`) is the path of `linuxCheckBundle.sh`, which checks installed Linux
 bundles against the EL9 baseline (no bundled system library, `$ORIGIN` rpaths only unless listed in `OFX_ABI_RPATH_ALLOW`,
 symbol versions at most EL9's): see `Documentation/proposals/cmake-plugins.md`.
+A plug-in project that links `OpenGL::GL` sets `OpenGL_GL_PREFERENCE` to `LEGACY` before `find_package(OpenGL)`, so that its Linux bundles link `libGL.so.1`, as the Makefiles do, and not GLVND's `libOpenGL.so.0`, which the check warns about; openfx's own build does.
 
 Plug-in projects use `add_ofx_plugin()` and the other helpers of `cmake/OpenFX.cmake`, with openfx as a subdirectory or as an installed package: see [Documentation/proposals/cmake-plugins.md](Documentation/proposals/cmake-plugins.md).
 Each plug-in's install rules are in a component named after its target: `cmake --install <build> --component <target>` installs one bundle.

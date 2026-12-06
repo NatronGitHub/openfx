@@ -189,6 +189,11 @@ endif()
 
 # Optional dependencies of the example plug-ins only
 if(BUILD_EXAMPLE_PLUGINS)
+  # Linux: link libGL.so.1, as the Makefiles (-lGL), not GLVND's libOpenGL.so.0, which EL9 doesn't
+  # always install (linuxCheckBundle.sh warns about it)
+  if(NOT DEFINED OpenGL_GL_PREFERENCE)
+    set(OpenGL_GL_PREFERENCE LEGACY)
+  endif()
   find_package(OpenGL REQUIRED)
 endif()
 
