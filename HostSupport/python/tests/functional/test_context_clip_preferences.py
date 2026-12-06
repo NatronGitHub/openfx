@@ -3,7 +3,8 @@
 and SourceFrom, SourceTo and the Output have the same components in the transition context; the clips of these
 contexts have the same pixel depth. In these three contexts, HostSupport ignores the components and depths that the
 plug-in requests on the mandated clips ("a plugin cannot change any of the pixel preferences of any of the clips"),
-with a warning. The general context keeps its union of the inputs (Alpha and colour give RGBA).
+with a warning. The general context keeps its union of the inputs (Alpha and colour give RGBA), except the masks'
+(#496).
 The filter context's rule is checked in both hosts by HostSupport/examples/tests: test_hostdemo_cli.py::
 test_filter_output_components. Instances of Support/Plugins samples (Tester, Basic, Cross Fade, Retimer), on clips
 that only say their components and depths: no render. (#488)"""
@@ -14,8 +15,10 @@ ofxh = pytest.importorskip("ofxh")
 from ofxh_helpers import OK  # noqa: E402
 from ofxhost import constants as k  # noqa: E402
 
-# Source, an Alpha Brush (paint), an optional Extra (RGBA or Alpha); clipPreferencesRequest: it requests Alpha float on
-# Source, Extra and Output, and an Output PAR of 2
+# Source, an Alpha Brush (paint), optional Alpha masks Mask and Weight (general, before and after the Source, with an
+# RGB Source and Output), an optional Extra (RGBA or Alpha); clipPreferencesRequest: it requests Alpha float on Source,
+# Extra and Output, and an Output PAR of 2; defaultOutputComponents: it sets the Output components to the Support
+# library's getDefaultOutputClipComponents()
 TESTER = "net.sf.openfx.GenericTestPlugin"
 BASIC = "net.sf.openfx.basicPlugin"  # Source and an Alpha Brush (paint), or an optional Alpha Mask (general)
 # SourceFrom, SourceTo (RGBA or Alpha); clipPreferencesRequest (transition): it requests Alpha float on all the clips
@@ -39,13 +42,14 @@ class Host(ofxh.Host):
         props[k.kOfxImageEffectPropSupportsMultipleClipPARs] = int(self.multiple)
 
 
-def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, logs=None, pars=None):
+def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, logs=None, pars=None, params=None):
     """The clip preferences of an instance of plugin_id in context, whose inputs are {clip name: (components,
     depth)} (the other inputs are disconnected): {clip name: (components, depth)} of every clip.
 
     request: the plug-in's clipPreferencesRequest is on, and the host and the plug-in support multiple clip depths
     and PARs (so that the plug-in may set them where the context allows it). logs: a list that gets HostSupport's
-    messages of the clip preferences action. pars: a list that gets the Output PAR before and after the action."""
+    messages of the clip preferences action. pars: a list that gets the Output PAR before and after the action.
+    params: {param name: value} set before the action."""
 
     class Clip(ofxh.ClipInstance):
         def __init__(self, spec):
@@ -77,6 +81,8 @@ def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, log
             assert inst.set_param("clipPreferencesRequest", True) in OK
             inst.props.set_as_plugin(k.kOfxImageEffectPropSupportsMultipleClipDepths, [1])
             inst.props.set_as_plugin(k.kOfxImageEffectPropSupportsMultipleClipPARs, [1])
+        for name, value in (params or {}).items():
+            assert inst.set_param(name, value) in OK
         if pars is not None:
             pars.append(inst.output_pixel_aspect_ratio)
         if logs is not None:
@@ -142,11 +148,34 @@ def test_retimer_output_has_the_source_components(plugin_dir, source):
                                                   ("alpha", None, "alpha")])
 def test_general_output_is_the_union(plugin_dir, source, mask, output):
     """General ("no constraints on its input clips, nor on the pixel preferences actions"): the union of the
-    connected inputs, unchanged by #488; Basic's Alpha Mask with an Alpha Source gives Alpha."""
+    connected inputs except the masks; Basic's Mask is a mask, so it stays out of the union (#496), and Basic's Source
+    keeps its components: Alpha gives Alpha, RGBA gives RGBA."""
     inputs = {"Source": (source, "byte")}
     if mask:
         inputs["Mask"] = (mask, "byte")
     assert _clip_preferences(plugin_dir, BASIC, "general", inputs)["Output"] == (output, "byte")
+
+
+@pytest.mark.parametrize("support", [False, True], ids=["hostsupport", "support"])
+@pytest.mark.parametrize("mask", ["Mask", "Weight"])
+def test_general_masks_stay_out_of_the_union(plugin_dir, mask, support):
+    """General: a connected Alpha mask doesn't count in the union of the inputs' components, whatever its order
+    (Tester's Mask is described and named before the Source, Weight after it): an RGB Source keeps an RGB Output,
+    in HostSupport's default and in the Support library's getDefaultOutputClipComponents() (Tester's
+    defaultOutputComponents); before #496, both gave RGBA. The mask still counts for the depth (float here)."""
+    clips = _clip_preferences(plugin_dir, TESTER, "general", {"Source": ("rgb", "byte"), mask: ("alpha", "float")},
+                              params={"defaultOutputComponents": support})
+    assert clips["Output"] == ("rgb", "float")
+    assert clips["Source"] == ("rgb", "float") and clips[mask] == ("alpha", "float")
+
+
+@pytest.mark.parametrize("support", [False, True], ids=["hostsupport", "support"])
+def test_general_masks_alone_give_alpha(plugin_dir, support):
+    """General, only masks connected: an Alpha Output ("otherwise A if the effect has any inputs",
+    ofxClipPreferences.rst), in both libraries (#496)."""
+    clips = _clip_preferences(plugin_dir, TESTER, "general", {"Mask": ("alpha", "byte"), "Weight": ("alpha", "byte")},
+                              params={"defaultOutputComponents": support})
+    assert clips["Output"] == ("alpha", "byte")
 
 
 def test_general_alpha_and_colour_give_rgba(plugin_dir):

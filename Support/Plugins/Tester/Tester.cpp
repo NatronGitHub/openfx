@@ -255,6 +255,12 @@ public :
   {
     dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
     srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
+    // the general context's masks, fetched as masked plug-ins do: getDefaultOutputClipComponents()
+    // reads only the fetched clips (defaultOutputComponents)
+    if (getContext() == OFX::eContextGeneral) {
+      fetchClip("Mask");
+      fetchClip("Weight");
+    }
     // a test of the Support library in hosts that lack kOfxImageEffectInstancePropSequentialRender
     // (on the effect descriptor in Resolve and Nuke; hostDemo --ofx11 has it nowhere): writing its
     // default ("Default - 0") must not fail the instance creation
@@ -287,6 +293,11 @@ public :
       }
       clipPreferences.setPixelAspectRatio(*dstClip_, 2.);
     }
+    // a test hook of the Support library: the Output gets getDefaultOutputClipComponents()
+    // (test_context_clip_preferences.py, the general context's masks)
+    if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
+      clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
+    }
     // kOfxParamPropDefaultCoordinateSystem (OFX 1.2) is canonical in a host without it
     // (hostDemo --ofx11 or --no-normalised-defaults)
     OFX::DefaultCoordinateSystemEnum coords;
@@ -296,6 +307,7 @@ public :
 
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
+  template <int nComponents> void renderComponents(const OFX::RenderArguments &args);
 
   // A test of the host's keyframe functions (paramSetValueAtTime, paramGetNumKeys, paramGetKeyTime,
   // paramGetKeyIndex, paramDeleteKey, paramDeleteAllKeys, paramGetValueAtTime, paramGetDerivative,
@@ -581,69 +593,57 @@ void GenericTestPlugin::render(const OFX::RenderArguments &args)
   progressUpdate(1.);
   progressEnd();
 
-  OFX::BitDepthEnum       dstBitDepth    = dstClip_->getPixelDepth();
-  OFX::PixelComponentEnum dstComponents  = dstClip_->getPixelComponents();
-
-  if(dstComponents == OFX::ePixelComponentRGBA) 
-  {
-    switch(dstBitDepth) 
-    {
-    case OFX::eBitDepthUByte : 
-      {      
-        ImageGenericTester<unsigned char, 4, 255> fred(*this);
-        setupAndProcess(fred, args);
-      }
-      break;
-
-    case OFX::eBitDepthUShort : 
-      {
-        ImageGenericTester<unsigned short, 4, 65535> fred(*this);
-        setupAndProcess(fred, args);
-      }                          
-      break;
-
-    case OFX::eBitDepthFloat : 
-      {
-        ImageGenericTester<float, 4, 1> fred(*this);
-        setupAndProcess(fred, args);
-      }
-      break;
-    default :
-      OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
-    }
+  // (RGB in the general context only)
+  switch (dstClip_->getPixelComponents()) {
+  case OFX::ePixelComponentRGBA:
+    renderComponents<4>(args);
+    break;
+  case OFX::ePixelComponentRGB:
+    renderComponents<3>(args);
+    break;
+  default:
+    renderComponents<1>(args);
+    break;
   }
-  else {
-    switch(dstBitDepth) 
-    {
-    case OFX::eBitDepthUByte : 
-      {
-        ImageGenericTester<unsigned char, 1, 255> fred(*this);
-        setupAndProcess(fred, args);
-      }
-      break;
+}
 
-    case OFX::eBitDepthUShort : 
-      {
-        ImageGenericTester<unsigned short, 1, 65535> fred(*this);
-        setupAndProcess(fred, args);
-      }                          
-      break;
-
-    case OFX::eBitDepthFloat : 
-      {
-        ImageGenericTester<float, 1, 1> fred(*this);
-        setupAndProcess(fred, args);
-      }                          
-      break;
-    default :
-      OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
-    }
-  } 
+template <int nComponents>
+void GenericTestPlugin::renderComponents(const OFX::RenderArguments &args)
+{
+  switch (dstClip_->getPixelDepth()) {
+  case OFX::eBitDepthUByte: {
+    ImageGenericTester<unsigned char, nComponents, 255> fred(*this);
+    setupAndProcess(fred, args);
+    break;
+  }
+  case OFX::eBitDepthUShort: {
+    ImageGenericTester<unsigned short, nComponents, 65535> fred(*this);
+    setupAndProcess(fred, args);
+    break;
+  }
+  case OFX::eBitDepthFloat: {
+    ImageGenericTester<float, nComponents, 1> fred(*this);
+    setupAndProcess(fred, args);
+    break;
+  }
+  default:
+    OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+  }
 }
 
 class PositionOverlayDescriptor : public OFX::DefaultEffectOverlayDescriptor<PositionOverlayDescriptor, PositionInteract> {};
 
 mDeclarePluginFactory(GenericTestExamplePluginFactory, {}, {});
+
+// an optional Alpha mask input, which the plug-in doesn't read
+static void defineMask(OFX::ImageEffectDescriptor &desc, const char *name)
+{
+  OFX::ClipDescriptor *maskClip = desc.defineClip(name);
+  maskClip->addSupportedComponent(OFX::ePixelComponentAlpha);
+  maskClip->setOptional(true);
+  maskClip->setSupportsTiles(true);
+  maskClip->setIsMask(true);
+}
 
 using namespace OFX;
 void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
@@ -653,6 +653,8 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
   desc.addSupportedContext(eContextFilter);
   // (a host's default clip preferences in the paint context: HostSupport/python/tests)
   desc.addSupportedContext(eContextPaint);
+  // (the general context's default Output components with masks: the same tests)
+  desc.addSupportedContext(eContextGeneral);
   desc.addSupportedBitDepth(eBitDepthUByte);
   desc.addSupportedBitDepth(eBitDepthUShort);
   desc.addSupportedBitDepth(eBitDepthFloat);
@@ -670,8 +672,20 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
 
 void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &desc, OFX::ContextEnum context)
 {
+  // the general context's masks, which the plug-in doesn't read: Mask is described and named
+  // before the Source, Weight after it (the hosts' default Output components leave the masks out
+  // whatever their order, test_context_clip_preferences.py); the Source and the Output take RGB
+  // there too
+  const bool general = context == eContextGeneral;
+  if (general) {
+    defineMask(desc, "Mask");
+  }
+
   ClipDescriptor *srcClip = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
   srcClip->addSupportedComponent(ePixelComponentRGBA);
+  if (general) {
+    srcClip->addSupportedComponent(ePixelComponentRGB);
+  }
   srcClip->addSupportedComponent(ePixelComponentAlpha);
   srcClip->setTemporalClipAccess(false);
   srcClip->setSupportsTiles(true);
@@ -684,6 +698,9 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
     brushClip->addSupportedComponent(ePixelComponentAlpha);
     brushClip->setSupportsTiles(true);
     brushClip->setIsMask(true);
+  }
+  if (general) {
+    defineMask(desc, "Weight");
   }
 
   // an optional input that the plug-in doesn't read: the host's default Output components are the
@@ -700,6 +717,9 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
 
   ClipDescriptor *dstClip = desc.defineClip(kOfxImageEffectOutputClipName);
   dstClip->addSupportedComponent(ePixelComponentRGBA);
+  if (general) {
+    dstClip->addSupportedComponent(ePixelComponentRGB);
+  }
   dstClip->addSupportedComponent(ePixelComponentAlpha);
   dstClip->setSupportsTiles(true);
 
@@ -734,6 +754,16 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
                             "the clip preferences.");
   clipPrefsRequest->setAnimates(false);
   clipPrefsRequest->setIsSecret(true);
+
+  // test_context_clip_preferences.py: getClipPreferences sets the Output components to the
+  // Support library's getDefaultOutputClipComponents()
+  BooleanParamDescriptor* defaultOutputComps = desc.defineBooleanParam("defaultOutputComponents");
+  defaultOutputComps->setLabels("Default Output Components", "Default Output Components",
+                                "Default Output Components");
+  defaultOutputComps->setHint("Set the Output components to the Support library's default, in the clip "
+                              "preferences.");
+  defaultOutputComps->setAnimates(false);
+  defaultOutputComps->setIsSecret(true);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

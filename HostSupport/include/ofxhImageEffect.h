@@ -1235,7 +1235,8 @@ namespace OFX {
         /// Setup the default clip preferences on the clips (ofxImageEffectContexts.rst: in the
         /// filter, paint and retimer contexts, the Output gets the Source's components; in the
         /// transition context, SourceFrom, SourceTo and the Output get the union of the two
-        /// sources' components; each as its clip supports them)
+        /// sources' components; in the general context, the union of the connected inputs'
+        /// components except the masks'; each as its clip supports them)
         virtual void setDefaultClipPreferences();
 
         /// Initialise the clip preferences arguments, override this to do
