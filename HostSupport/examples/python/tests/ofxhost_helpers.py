@@ -2,9 +2,10 @@
 are in conftest.py).
 
 conftest.py puts this directory on sys.path, so the test modules import it as ofxhost_helpers. It has the
-JSON comparisons, the test images, the comparison of a render in this process with the same render isolated, the
-batch helpers of python -m ofxhost.hostdemo --batch, and the ctypes prototypes of the suite functions that the tests
-call as a plug-in does.
+JSON comparisons and the lists of hostDemo's host descriptor (from HostSupport/examples/tests/common_helpers.py,
+which the three host suites share), the test images, the comparison of a render in this process with the same render
+isolated, the batch helpers of python -m ofxhost.hostdemo --batch, and the ctypes prototypes of the suite functions
+that the tests call as a plug-in does.
 """
 
 import ctypes
@@ -12,6 +13,7 @@ import json
 import math
 import os
 import shlex
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +22,9 @@ import ofxhost
 from ofxhost.testing import views
 
 PYDIR = Path(__file__).resolve().parents[1]  # HostSupport/examples/python: the ofxhost package
+# the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
+sys.path.append(str(PYDIR.parent / "tests"))
+from common_helpers import host_descriptor, random_rgba, same_json  # noqa: E402,F401
 
 INVERT = "net.sf.openfx.invertPlugin"
 # hostDemo's options of the plug-in repositories' scripts: no standard plug-in paths, no plug-in cache, no
@@ -27,46 +32,7 @@ INVERT = "net.sf.openfx.invertPlugin"
 Q = ["--no-std-paths", "--no-cache", "--quiet"]
 
 
-# --- JSON -----------------------------------------------------------------------------------------
-
-def same_json(a, b):
-    """Equal JSON values: the same keys, ints and floats compared as numbers (1 == 1.0), None for NaN."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        assert a.keys() == b.keys(), (sorted(a), sorted(b))
-        for key in a:
-            same_json(a[key], b[key])
-    elif isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        assert len(a) == len(b), (a, b)
-        for x, y in zip(a, b):
-            same_json(x, y)
-    elif isinstance(a, bool) or isinstance(b, bool):
-        assert a is b, (a, b)
-    else:
-        assert a == b, (a, b)
-
-
-def strict_json(text):
-    """JSON text without NaN or Infinity (hostDemo writes them as null): ValueError if there is one."""
-    def refuse(c):
-        raise ValueError(f"non-finite JSON number {c}")
-    return json.loads(text, parse_constant=refuse)
-
-
-def host_descriptor() -> dict:
-    """The lists of hostDemo's host descriptor that ofxhost's host must give too, from the one file that the hostDemo
-    suite checks hostDemo's source against (HostSupport/examples/tests/host_descriptor.json): {property: the
-    values} (#449)."""
-    from ofxhost import constants as k
-    doc = json.loads((PYDIR.parent / "tests" / "host_descriptor.json").read_text())
-    return {getattr(k, p): tuple(getattr(k, v) for v in values) for p, values in doc.items() if p != "comment"}
-
-
 # --- images -----------------------------------------------------------------------------------------
-
-def random_rgba(h=24, w=32, seed=0):
-    """A float RGBA array of uniform random values (top row first)."""
-    return np.random.default_rng(seed).random((h, w, 4), dtype=np.float32)
-
 
 def gradient_rgba(h=24, w=32):
     """A float RGBA gradient: r along x, g along y (top row 0), b 0.25, alpha 1 - x / w."""
