@@ -373,6 +373,9 @@ static const NameEntry kNames[] = {
   {"param_type", "group", kOfxParamTypeGroup},
   {"param_type", "page", kOfxParamTypePage},
   {"param_type", "parametric", kOfxParamTypeParametric},
+  // (the Nuke extension's view params, ofxh.init(view_params=True))
+  {"param_type", "viewchooser", "uk.co.thefoundry.OfxParamTypeViewChooser"},
+  {"param_type", "viewpair", "uk.co.thefoundry.OfxParamTypeViewPair"},
   // (the Nuke extension's planes: their names without "uk.co.thefoundry.OfxImagePlane", as
   // hostDemo's -i Clip@Plane=spec; the other planes keep their names)
   {"plane", "Colour", "uk.co.thefoundry.OfxImagePlaneColour"},
@@ -441,6 +444,19 @@ int componentCount(const std::string &components)
   if (components == kFnOfxImageComponentStereoDisparity) return 2;
 #endif
   return 0;
+}
+
+std::string valueParamType(const std::string &type)
+{
+#ifdef OFX_EXTENSIONS_NUKE
+  if (type == kFnOfxParamTypeViewChooser) {
+    return kOfxParamTypeInteger;
+  }
+  if (type == kFnOfxParamTypeViewPair) {
+    return kOfxParamTypeInteger2D;
+  }
+#endif
+  return type;
 }
 
 std::string planeComponents([[maybe_unused]] const std::string &plane)

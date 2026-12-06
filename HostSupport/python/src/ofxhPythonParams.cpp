@@ -537,7 +537,7 @@ OFXH_STORED_N(StoredInteger3D, P::Integer3DInstance, int, 3, Curve::eLinearRound
 
 P::Instance *newStoredParam(PyEffectInstance *e, P::Descriptor &d)
 {
-  const std::string &t = d.getType();
+  const std::string t = valueParamType(d.getType());  // (a view chooser or pair: an Integer or Integer2D)
   if (t == kOfxParamTypeString) return new StoredString(e, d);
   if (t == kOfxParamTypeBytes) return new StoredBytes(e, d);
   if (t == kOfxParamTypeInteger) return new StoredInteger(e, d);
@@ -906,7 +906,7 @@ using PyPage = PyParam<P::PageInstance>;
 
 P::Instance *newPyParam(PyEffectInstance *e, P::Descriptor &d, nb::object py, RefPtr ref)
 {
-  const std::string &t = d.getType();
+  const std::string t = valueParamType(d.getType());
   if (t == kOfxParamTypeInteger) return new PyInteger(e, d, std::move(py), std::move(ref));
   if (t == kOfxParamTypeDouble) return new PyDouble(e, d, std::move(py), std::move(ref));
   if (t == kOfxParamTypeBoolean) return new PyBoolean(e, d, std::move(py), std::move(ref));
@@ -954,7 +954,7 @@ template <class Inst, class... V> static void getValues(Inst *i, P::Instance *p,
 
 nb::object getParamValue(P::Instance *p, const double *time)
 {
-  const std::string &t = p->getType();
+  const std::string t = valueParamType(p->getType());
   if (t == kOfxParamTypeInteger) {
     P::IntegerInstance *i = as<P::IntegerInstance>(p);
     int v = 0;
@@ -1081,7 +1081,7 @@ template <class Inst, class... V> static OfxStatus setValues(Inst *i, const doub
 
 OfxStatus setParamValue(P::Instance *p, nb::handle value, const double *time)
 {
-  const std::string &t = p->getType();
+  const std::string t = valueParamType(p->getType());
   if (t == kOfxParamTypeInteger) {
     P::IntegerInstance *i = as<P::IntegerInstance>(p);
     return setValues(i, time, nb::cast<int>(value));
@@ -1179,7 +1179,7 @@ std::vector<double> paramKeyTimes(P::Instance *p)
 /// status, which the plug-in gets (they are errors: HostSupport has no approximation)
 static OfxStatus hostSupportDeriveStatus(const std::string &type)
 {
-  if (type == kOfxParamTypeInteger) {
+  if (valueParamType(type) == kOfxParamTypeInteger) {
     return kOfxStatErrUnsupported;  // (IntegerInstance::derive, integrate)
   }
   // RGBA, RGB, 2D, 3D: kOfxStatErrMissingHostFeature; DoubleInstance has no default: the same

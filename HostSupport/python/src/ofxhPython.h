@@ -300,6 +300,11 @@ inline std::string depthName(const std::string &s) { return ofxName("depth", s);
 inline std::string componentsName(const std::string &s) { return ofxName("components", s); }
 inline std::string premultName(const std::string &s) { return ofxName("premult", s); }
 inline std::string fieldName(const std::string &s) { return ofxName("field", s.empty() ? std::string("none") : s); }
+/// the parameter type whose values a parameter of this (OFX) type has: the type itself, but
+/// kOfxParamTypeInteger for the Nuke extension's kFnOfxParamTypeViewChooser, a "1D int param", and
+/// kOfxParamTypeInteger2D for kFnOfxParamTypeViewPair, a "2D int param" (nuke/fnOfxExtensions.h;
+/// ofxh.init(view_params=True)), as hostDemo's valueType()
+std::string valueParamType(const std::string &type);
 int componentCount(const std::string &components); ///< 4, 3, 2 (Nuke planes), 1, or 0 if unsupported
 /// the components of the images of a plane other than the colour plane (an OFX name): those of the
 /// Nuke extension's motion vector and disparity planes, "" for the others (ofxh makes no image of them)
@@ -329,6 +334,10 @@ public:
   /// clips whose requested components are ignored (keepClipComponents())
   bool _keepOutputComponents = false;
   bool _keepInputComponents = false;
+#ifdef OFX_EXTENSIONS_NUKE
+  /// ofxh.init(view_params=True), as hostDemo --view-params: supportsNukeViewParams()
+  bool _nukeViewParams = false;
+#endif
 #ifdef OFXH_OPENGL
   /// ofxh.init(opengl=True): the OpenGL context (one render at a time), or the reason there is none
   std::unique_ptr<OFX::Host::OpenGL::Context> _glContext;
@@ -375,6 +384,12 @@ public:
   {
     return clip.isOutput() ? _keepOutputComponents : _keepInputComponents;
   }
+#ifdef OFX_EXTENSIONS_NUKE
+  /// ofxh.init(view_params=True), as hostDemo --view-params: paramDefine accepts the view params of
+  /// the Nuke extension, which newStoredParam() and newPyParam() make as Integer and Integer2D
+  /// params (valueParamType())
+  bool supportsNukeViewParams() const override { return _nukeViewParams; }
+#endif
 
   OHIE::Instance *newInstance(void *clientData, OHIE::ImageEffectPlugin *plugin,
                               OHIE::Descriptor &desc, const std::string &context) override;

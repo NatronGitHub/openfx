@@ -285,8 +285,8 @@ has them: integer parameters (one and two dimensions) whose type is the
 view type, which ``--describe`` and the report give, and which ``-s``
 sets as integers. This also works with ``--ofx14`` and ``--ofx11`` (the
 view parameters are parameter types of the extension, not host
-properties or suites). The plug-in cache file is the same. The Python
-host (``ofxhost``) has no such option.
+properties or suites). The plug-in cache file is the same. ``python -m
+ofxhost.hostdemo`` takes the same option (``ofxh.init(view_params=True)``).
 
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
