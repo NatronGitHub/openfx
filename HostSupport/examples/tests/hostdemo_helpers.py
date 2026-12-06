@@ -3,11 +3,11 @@
 The suite runs hostDemo and its drop-in, python -m ofxhost.hostdemo, as subprocesses, and imports neither ofxhost
 nor ofxh: what both hosts can do is learned from their own output (learn_facts()). conftest.py puts this directory
 on sys.path, so the test modules import it as hostdemo_helpers. It has the two hosts and their runs, the comparison
-of two runs, the JSON comparisons, PFM files, and the lists of hostDemo's host descriptor.
+of two runs, and PFM files; and it re-exports the helpers of common_helpers.py (the JSON comparisons, the
+random image, the lists of hostDemo's host descriptor).
 """
 
 import dataclasses
-import json
 import os
 import re
 import subprocess
@@ -16,6 +16,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
+# (conftest.py puts this directory on sys.path) the helpers of the three host suites, re-exported
+from common_helpers import HOST_DESCRIPTOR, random_rgba, same_json, strict_json  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]  # the openfx checkout (this file is HostSupport/examples/tests/...)
 PYDIR = ROOT / "HostSupport" / "examples" / "python"  # the ofxhost package (python -m ofxhost.hostdemo)
@@ -34,8 +37,6 @@ DOT = "net.sf.openfx.dotexample"
 # progress output
 Q = ["--no-std-paths", "--no-cache", "--quiet"]
 GPU_API_NAMES = ("opengl", "opencl", "metal", "cuda")
-# the lists of hostDemo's host descriptor, which the Python hosts' tests read too (host_descriptor.json)
-HOST_DESCRIPTOR = json.loads((Path(__file__).resolve().parent / "host_descriptor.json").read_text())
 
 
 def skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
@@ -195,37 +196,7 @@ def learn_facts(cmd, env, directory: Path) -> Facts:
     return Facts(views, gpu, nuke)
 
 
-# --- JSON -----------------------------------------------------------------------------------------
-
-def same_json(a, b):
-    """Equal JSON values: the same keys, ints and floats compared as numbers (1 == 1.0), None for NaN."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        assert a.keys() == b.keys(), (sorted(a), sorted(b))
-        for key in a:
-            same_json(a[key], b[key])
-    elif isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        assert len(a) == len(b), (a, b)
-        for x, y in zip(a, b):
-            same_json(x, y)
-    elif isinstance(a, bool) or isinstance(b, bool):
-        assert a is b, (a, b)
-    else:
-        assert a == b, (a, b)
-
-
-def strict_json(text):
-    """JSON text without NaN or Infinity (the hosts write them as null): ValueError if there is one."""
-    def refuse(c):
-        raise ValueError(f"non-finite JSON number {c}")
-    return json.loads(text, parse_constant=refuse)
-
-
 # --- PFM files ----------------------------------------------------------------------------------------
-
-def random_rgba(h=24, w=32, seed=0):
-    """A float RGBA array of uniform random values (top row first)."""
-    return np.random.default_rng(seed).random((h, w, 4), dtype=np.float32)
-
 
 def encode_pfm(a) -> bytes:
     """A PFM file of a top-down float array: PF for H x W x 3, Pf for H x W (little-endian, bottom row first)."""

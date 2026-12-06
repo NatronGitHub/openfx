@@ -20,6 +20,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # the ofxhost package (and its minimal host, ofxhost.minimal)
 sys.path.insert(0, str(REPO_ROOT / "HostSupport" / "examples" / "python"))
 
+# the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
+sys.path.append(str(REPO_ROOT / "HostSupport" / "examples" / "tests"))
+from common_helpers import host_descriptor  # noqa: E402,F401
+
 # (internal to openfx's suites: the OFXH_REQUIRE rule, and $OFX_TEST_CHILD_WRAPPER, which the test modules use too)
 from ofxhost.testing import _child_cmd, _skip_or_fail  # noqa: E402
 
@@ -161,11 +165,3 @@ def hostdemo_output(hostdemo, plugin_dir, plugin_id, source, cwd: Path, *extra) 
     first = str(colours[0])
     alpha = alpha_path(first)
     return merge_alpha(read_pfm(first), read_pfm(alpha) if os.path.exists(alpha) else None)
-
-
-def host_descriptor() -> dict:
-    """The lists of hostDemo's host descriptor (HostSupport/examples/tests/host_descriptor.json, the one file that the
-    hostDemo suite checks hostDemo's source against): {property: the values} (#449)."""
-    from ofxhost import constants as k
-    doc = json.loads((REPO_ROOT / "HostSupport" / "examples" / "tests" / "host_descriptor.json").read_text())
-    return {getattr(k, p): tuple(getattr(k, v) for v in values) for p, values in doc.items() if p != "comment"}
