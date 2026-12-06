@@ -1618,9 +1618,12 @@ namespace {
   /// padding (longer than a short-string buffer, so that a shared buffer would be reallocated)
   std::string valueAt(OfxTime t) { return std::to_string((int)t) + std::string(64, '.'); }
 
-  template <class Base> class TestStringValue : public Base {
+  // (not "Base": MSVC without /permissive-, its C++17 default, looks the name up when the template is
+  // instantiated and finds the injected-class-name of Param::Base, a base of every Param::Instance,
+  // instead of this template parameter)
+  template <class StringParam> class TestStringValue : public StringParam {
   public:
-    TestStringValue(Param::Descriptor &d, Param::SetInstance *s) : Base(d, s) {}
+    TestStringValue(Param::Descriptor &d, Param::SetInstance *s) : StringParam(d, s) {}
     virtual OfxStatus get(std::string &v) { v = valueAt(0.); return kOfxStatOK; }
     virtual OfxStatus get(OfxTime t, std::string &v) { v = valueAt(t); return kOfxStatOK; }
     virtual OfxStatus set(const char *) { return kOfxStatOK; }
