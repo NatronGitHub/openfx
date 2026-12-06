@@ -34,8 +34,9 @@ defaults:
 
 env:
   # for every step: pytest reads PYTEST_ADDOPTS, and only the tests read OFXH_REQUIRE (1: a missing
-  # ofxh module, plug-in or hostDemo fails the tests instead of skipping them)
-  PYTEST_ADDOPTS: -q -rs -p no:cacheprovider -o faulthandler_timeout=300
+  # ofxh module, plug-in or hostDemo fails the tests instead of skipping them; --durations=15: the
+  # slowest tests of each suite, for the weekly review of the runtimes)
+  PYTEST_ADDOPTS: -q -rs -p no:cacheprovider -o faulthandler_timeout=300 --durations=15
   PYTHONFAULTHANDLER: '1'
   OFXH_REQUIRE: '1'
 
