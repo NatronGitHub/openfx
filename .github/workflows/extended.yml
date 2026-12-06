@@ -83,6 +83,7 @@ jobs:
             extensions: 'ON'
             opencl: true   # the opencl label on PoCL, in this job only
             ubsan: true    # UndefinedBehaviorSanitizer (#433), in this job only (see the env below)
+            debug_print: true   # HostSupport's OFX_DEBUG_* code, compiled only, in this job only
           # newer C++ standards (the libraries need C++17)
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '20'}
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '23'}
@@ -220,6 +221,16 @@ jobs:
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
             openclRenderChecks hostDemo ofxh
           ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl -O build-ci-opencl/Testing/ctest-opencl.log
+      - name: HostSupport's debug prints (OFX_DEBUG_ACTIONS, OFX_DEBUG_PARAMETERS, OFX_DEBUG_PROPERTIES; compiled only)
+        id: debug-print
+        if: matrix.debug_print && (success() || failure())
+        run: |
+          # the code under these macros (HostSupport/src) is in no other build: libOfxHost alone, in a
+          # tree of its own, with this job's flags; nothing runs
+          cmake -S . -B build-ci-debug-print -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=OFF \
+            -DBUILD_EXAMPLE_HOSTS=OFF -DCMAKE_CXX_FLAGS="$CXXFLAGS -DOFX_DEBUG_ACTIONS -DOFX_DEBUG_PARAMETERS -DOFX_DEBUG_PROPERTIES" \
+            $OFX_CXX_ARGS > /dev/null
+          cmake --build build-ci-debug-print --parallel 4 --target OfxHost
       - name: UBSan reports (fails if a program of this job reported undefined behaviour)
         id: ubsan-reports
         if: matrix.ubsan && always()
