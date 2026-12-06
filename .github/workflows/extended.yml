@@ -62,6 +62,10 @@ jobs:
   #     built that way. The opencl label (PoCL, a tree of its own) runs in the Linux Debug job only.
   #     The Linux Debug job is built with UndefinedBehaviorSanitizer (see the env below).
   #   - macOS on macos-15, the image of build.yml's macOS job (macos-latest may be a newer macOS).
+  #   - cuda: no job has a CUDA device, so the checks on one run only by hand, on a machine that
+  #     has one (cmake/OpenFXTests.cmake). No CI tree builds GPUGain with CUDA, so no py-*-cuda
+  #     suite is registered (-LE cuda only keeps them out if one were), the pytest marker deselects
+  #     the CUDA tests of the other suites, and cpp-cudaRenderChecks runs on its fake driver only.
   #   - MSVC: the cpp label only. The example hosts are not built here (not known to build with
   #     MSVC), so there are no HostSupport checks and no script tests.
   # The MSYS2 build runs on every pull request (build.yml).

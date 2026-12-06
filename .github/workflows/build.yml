@@ -16,6 +16,7 @@ name: Build
 #     driver, and suiteHandleChecks
 # The tests run through ctest (cmake/OpenFXTests.cmake), each step selecting its labels; only
 # Windows' openglRenderChecks on Mesa runs outside ctest (its step says why).
+# No runner has a CUDA device: the checks on one run only by hand (cmake/OpenFXTests.cmake).
 # The other variants (the Makefiles, C++20/23, MSVC, debug builds) are in extended.yml, which runs
 # weekly and on demand.
 #
