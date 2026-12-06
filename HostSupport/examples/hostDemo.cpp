@@ -5,7 +5,7 @@
 #include <algorithm> // std::reverse (no std::min/std::max: windows.h may define min/max macros)
 #include <cerrno>
 #include <climits>
-#include <cstdio> // fopen (binary files)
+#include <cstdio> // FILE, fwrite, fclose (binary files)
 #include <iomanip> // setw
 #include <iostream>
 #include <limits>
@@ -187,7 +187,7 @@ static bool closeBinary(FILE* f, const std::string& fname)
 // byte and short values are divided by 255 and 65535, float values are unchanged (NaN included).
 static bool writePFM(const std::string& fname, const MyHost::MyImage& im, int nOut, int c0)
 {
-  FILE* f = MyHost::openFile(fname, "wb");
+  FILE* f = OFX::fopenUtf8(fname, "wb");
   if (!f) {
     std::cerr << "Error: cannot open " << fname << " for writing" << std::endl;
     return false;

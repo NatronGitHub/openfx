@@ -9,7 +9,7 @@
 #include <climits>
 #include <cmath>
 #include <ctime>
-#include <cstdio> // fopen (binary files)
+#include <cstdio> // FILE, fread, fclose (binary files)
 #include <cstdlib>
 #include <cstring> // memcpy
 #include <limits>
@@ -172,7 +172,7 @@ namespace MyHost {
   bool readPFM(const std::string& path, PFMImage& image, std::string& error)
   {
     image = PFMImage();
-    FILE* f = openFile(path, "rb");
+    FILE* f = OFX::fopenUtf8(path, "rb");
     if (!f) {
       error = "cannot open " + path;
       return false;

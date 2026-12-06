@@ -13,8 +13,11 @@
 #include <cfloat>
 #include <climits>
 #include <cstdlib>
+#include <filesystem> // seekPluginFileUtf8
+#include <fstream>
 #include <iterator> // std::next
 #include <new>
+#include <random> // random_device (seekPluginFileUtf8)
 
 #include "suiteHandleChecks.h"
 
@@ -23,7 +26,7 @@
 #include "ofxhMemory.h"
 #include "ofxhPluginAPICache.h"
 #include "ofxhPluginCache.h"
-#include "ofxhUtilities.h" // utf16_to_utf8 (Windows)
+#include "ofxhUtilities.h" // utf8_to_utf16, utf16_to_utf8 (Windows)
 #ifdef OFX_EXTENSIONS_VEGAS
 #include "ofxSonyVegas.h"
 #endif
@@ -615,6 +618,49 @@ namespace Regression {
       }
     }
     check("setPluginHostPath(hostId) adds only .../OFX/hostId directories", allHost);
+  }
+
+  /// Week review 2026-12-06, openfx#395 (after 53012cd8, which made OFX_PLUGIN_PATH UTF-8 on
+  /// Windows): seekPluginFile() opens its candidates with OFX::fopenUtf8(). With the narrow fopen(),
+  /// a file in a plug-in directory named outside the ANSI code page (here "entree-" with an e-acute,
+  /// then two CJK characters) was not found on Windows. The check guards that bug only on Windows
+  /// with an ANSI code page other than UTF-8 (the GitHub runners use 1252); elsewhere UTF-8 is the
+  /// native encoding, and it passes either way. The scan also loads (and unloads) the plug-ins of
+  /// OFX_PLUGIN_PATH, which the PluginCache constructor reads, as a host's scan would.
+  void seekPluginFileUtf8()
+  {
+    RegressionSection section;
+    namespace fs = std::filesystem;
+    // (unique: two builds may run their checks at the same time)
+    const std::string name = "suiteHandleChecks-entr\xC3\xA9" "e-\xE6\x97\xA5\xE6\x9C\xAC-" + std::to_string(std::random_device()());
+    std::error_code ec; // (a failure fails the checks below, without an exception)
+#if defined(WINDOWS)
+    const fs::path dir = fs::temp_directory_path(ec) / fs::path(OFX::utf8_to_utf16(name));
+    const std::string dirUtf8 = OFX::utf16_to_utf8(dir.wstring());
+    const std::string expected = dirUtf8 + "\\seek.txt";
+#else
+    const fs::path dir = fs::temp_directory_path(ec) / name;
+    const std::string dirUtf8 = dir.string();
+    const std::string expected = dirUtf8 + "/seek.txt";
+#endif
+    fs::create_directories(dir, ec);
+    { std::ofstream(dir / "seek.txt") << "seek\n"; }
+    {
+      PluginCache pc; // (not the singleton)
+      pc.addFileToPath(dirUtf8, false);
+      pc.scanPluginFiles(); // (seekPluginFile() looks in the directories of the last scan)
+      const std::string found = pc.seekPluginFile("seek.txt");
+      if (found != expected) {
+        std::printf("suiteHandleChecks: seekPluginFile(\"seek.txt\") found \"%s\", not %s\n", found.c_str(), expected.c_str());
+      }
+      check("seekPluginFile() finds the file in a directory with a non-ASCII UTF-8 name", found == expected);
+      FILE *f = found.empty() ? NULL : OFX::fopenUtf8(found, "r");
+      check("OFX::fopenUtf8() opens the file seekPluginFile() found", f != NULL);
+      if (f) {
+        std::fclose(f);
+      }
+    }
+    fs::remove_all(dir, ec);
   }
 
   /// the number of image effect plug-ins of a plug-in cache with this identifier
