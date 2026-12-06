@@ -2,17 +2,19 @@ name: Extended builds
 
 # Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
 # Linux/macOS, MSVC, debug builds (Linux: with UndefinedBehaviorSanitizer), extension flags OFF,
-# C++20 and C++23, the Makefile builds, and the ofxh module installed with pip on macOS (MacPorts
+# C++20 and C++23, the Makefile builds, and the ofxhost wheel installed with pip on macOS (MacPorts
 # Python; with the ofxhost tests, and hostDemo against ofxhost). The CMake jobs run the ctest labels of
 # build.yml's job of their platform (see the cmake job for the exceptions). Runs weekly (Saturday
 # 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs rolling
 # toolchains (MacPorts, apt and MSVC on the runner images), so a week without commits still tests
 # toolchain drift.
-# Weekly rules (Natron#2156): no job is pinned (each says so): each installs a rolling toolchain
-# at run time, so each rebuilds every Saturday; nothing is skipped (no build key here until the
-# shared Natron script lands). A failed job names its failed steps and ctest tests in its job
-# summary, and uploads its failure logs as an artifact (ci-failure-summary.sh). No automatic
-# re-runs; macOS is never re-run; a Windows job with no runner counts as green when Linux passed.
+# Weekly rules (Natron#2156): the key job records the build key of every run as the weekly-key
+# artifact, with Natron's reusable weekly_key.yml (openfx publishes nothing, so it only records the
+# key). No job is pinned (each says so): each installs a rolling toolchain at run time, so each
+# rebuilds every Saturday, and the key's "unchanged" output is not used. A failed job names its
+# failed steps and ctest tests in its job summary, and uploads its failure logs as an artifact
+# (ci-failure-summary.sh). No automatic re-runs; macOS is never re-run; a Windows job with no runner
+# counts as green when Linux passed.
 
 on:
   schedule:
@@ -38,6 +40,18 @@ env:
   OFXH_REQUIRE: '1'
 
 jobs:
+  # The build key, recorded on every run (the weekly-key artifact): Natron's weekly_key.yml, pinned
+  # (the same Natron commit in "uses:" and script_ref, updated together). Its only input is this
+  # commit: self covers every file, this workflow included, and openfx has no submodules. No
+  # pattern: openfx publishes nothing, so nothing is compared and no job skips.
+  # not pinned: no build
+  key:
+    name: Build key
+    uses: NatronGitHub/Natron/.github/workflows/weekly_key.yml@e9e396d0ae98ff004a79a24b670f8969895f37fd
+    with:
+      script_ref: e9e396d0ae98ff004a79a24b670f8969895f37fd
+      key_inputs: self=${{ github.sha }}
+
   # CMake, with each platform's default compiler (MSVC on Windows), and the ctest labels
   # (cmake/OpenFXTests.cmake) of build.yml's job of that platform:
   #   - Linux and macOS: cmake-build-test.sh (the cpp and script labels, the install, the plug-in and
