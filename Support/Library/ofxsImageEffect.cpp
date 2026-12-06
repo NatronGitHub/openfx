@@ -3776,6 +3776,7 @@ namespace OFX {
   {
     bool hasSetComps = false;
     std::string mostComponents  = kOfxImageComponentNone;
+    std::string maskComponents  = kOfxImageComponentNone; // the masks' most chromatic (see below)
 
     Clip* outputClip = 0;
     for (std::map<std::string, Clip *>::const_iterator it = _fetchedClips.begin(); it != _fetchedClips.end(); ++it) {
@@ -3795,17 +3796,28 @@ namespace OFX {
           if(isChromaticComponent(rawComp)) {
             //Update deepest bitdepth and most components only if the infos are relevant, i.e: only if the clip is connected
             hasSetComps = true;
-            bool mostIsAlpha = (mostComponents == kOfxImageComponentAlpha);
-            bool rawIsAlpha = (rawComp == kOfxImageComponentAlpha);
-            if (mostIsAlpha != rawIsAlpha && mostComponents != kOfxImageComponentNone) {
-              // one is alpha, the other is anything else than just alpha: the union is RGBA
-              mostComponents = kOfxImageComponentRGBA;
+            // a mask ("will only ever have single channel alpha images fetched from it",
+            // kOfxImageClipPropIsMask) stays out of the union, whatever the clips' order: an RGB
+            // Source with a mask keeps an RGB default (Alpha and RGB would make RGBA), as
+            // HostSupport and https://github.com/NatronGitHub/Natron/pull/2529 do
+            if (clip->getPropertySet().propGetInt(kOfxImageClipPropIsMask, false) != 0) {
+              maskComponents = findMostChromaticComponents(maskComponents, rawComp);
+            } else {
+              bool mostIsAlpha = (mostComponents == kOfxImageComponentAlpha);
+              bool rawIsAlpha = (rawComp == kOfxImageComponentAlpha);
+              if (mostIsAlpha != rawIsAlpha && mostComponents != kOfxImageComponentNone) {
+                // one is alpha, the other is anything else than just alpha: the union is RGBA
+                mostComponents = kOfxImageComponentRGBA;
+              }
+              mostComponents  = findMostChromaticComponents(mostComponents, rawComp);
             }
-            mostComponents  = findMostChromaticComponents(mostComponents, rawComp);
           }
         }
       }
     }
+    // the masks only count as the most chromatic, after the union: with only masks connected,
+    // Alpha ("otherwise A if the effect has any inputs", ofxClipPreferences.rst)
+    mostComponents = findMostChromaticComponents(mostComponents, maskComponents);
     if (!outputClip) {
       return mapStrToPixelComponentEnum(mostComponents);
     }

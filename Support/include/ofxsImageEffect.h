@@ -2507,6 +2507,10 @@ namespace OFX {
      behavior in the spec. 
      To ensure that a plug-in may get the default properties before getClipPreferences is called, you may use the functions below
      */
+    /** @brief The default components of the output clip: the union of the components of the connected input clips that
+     the plug-in has fetched (fetchClip()), except the masks (kOfxImageClipPropIsMask), which count only as the most
+     chromatic, after the union (they still count for getDefaultBitdepth())
+     */
     PixelComponentEnum getDefaultOutputClipComponents();
     BitDepthEnum getDefaultBitdepth();
 

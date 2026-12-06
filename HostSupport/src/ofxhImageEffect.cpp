@@ -3097,6 +3097,7 @@ namespace OFX {
         bool hasSetCompsAndDepth = false;
         std::string deepestBitDepth = kOfxBitDepthNone;
         std::string mostComponents  = kOfxImageComponentNone;       
+        std::string maskComponents  = kOfxImageComponentNone; // the masks' most chromatic (see below)
         // the union of two chromatic components (or kOfxImageComponentNone, none yet): if one is
         // Alpha and the other anything else than just Alpha, RGBA; else the most chromatic. Alpha
         // alone gives Alpha, as the spec and Support's ImageEffect::getDefaultOutputClipComponents() say
@@ -3159,11 +3160,22 @@ namespace OFX {
                 //Update deepest bitdepth and most components only if the infos are relevant, i.e: only if the clip is connected
                 hasSetCompsAndDepth = true;
                 deepestBitDepth = FindDeepestBitDepth(deepestBitDepth, rawDepth);
-                mostComponents = joinComponents(mostComponents, rawComp);
+                // a mask ("will only ever have single channel alpha images fetched from it",
+                // kOfxImageClipPropIsMask) stays out of the union, whatever the clips' order: an RGB
+                // Source with a mask keeps an RGB default (Alpha and RGB would make RGBA), as
+                // https://github.com/NatronGitHub/Natron/pull/2529 does; it still counts for the depth
+                if (clip->isMask()) {
+                  maskComponents = findMostChromaticComponents(maskComponents, rawComp);
+                } else {
+                  mostComponents = joinComponents(mostComponents, rawComp);
+                }
               }
             }
           }
         }
+        // the masks only count as the most chromatic, after the union: with only masks connected,
+        // Alpha ("otherwise A if the effect has any inputs", ofxClipPreferences.rst)
+        mostComponents = findMostChromaticComponents(mostComponents, maskComponents);
         if (!hasSetCompsAndDepth) {
           mostComponents = kOfxImageComponentRGBA;
           deepestBitDepth = kOfxBitDepthFloat;
@@ -3176,7 +3188,8 @@ namespace OFX {
         //   same" (the paint context's Brush stays Alpha);
         // - transition: "the component types of the "SourceFrom", "SourceTo" and *Output* clips
         //   will always be the same": all three get the union of the two sources' components.
-        // The general context has "no constraints": the union of all the connected inputs.
+        // The general context has "no constraints": the union of all the connected inputs but the
+        // masks (see above).
         // The clips get the same default pixel depth in all these contexts, as
         // canCurrentlyHandleMultipleClipDepths() is false there. In the paint, retimer and
         // transition contexts ("the pixel depths of [these] clips will always be the same", "a
