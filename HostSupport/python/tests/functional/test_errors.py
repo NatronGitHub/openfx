@@ -213,6 +213,16 @@ def test_init_keep_components_value(plugin_dir):
     assert not ofxh.initialized()
 
 
+def test_init_view_params_without_nuke(plugin_dir):
+    """Without the Nuke extension, init() refuses view_params=True (ValueError, no host left), as hostDemo refuses
+    --view-params in such a build."""
+    if ofxh.build_config["OFX_EXTENSIONS_NUKE"]:
+        pytest.skip("ofxh was built with OFX_EXTENSIONS_NUKE: view_params=True is valid")
+    with pytest.raises(ValueError, match="view_params=True: ofxh was built without OFX_EXTENSIONS_NUKE"):
+        ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, view_params=True)
+    assert not ofxh.initialized()
+
+
 def test_render_without_clip_preferences(plugin_dir):
     """render_action() before any clip preferences (createInstance sets the default ones): the
     output clip has no depth yet, ofxh couldn't make an output image, so it refuses to render

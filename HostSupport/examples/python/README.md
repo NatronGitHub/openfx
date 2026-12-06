@@ -381,8 +381,8 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   Also with `--ofx14` and `--ofx11` (the view params are param types of the extension, not host properties or
   suites). Without the option, paramDefine returns kOfxStatErrUnknown for them, and a plug-in defines its fallback
   (Tester: an Integer and an Integer2D param of the same names). The plug-in cache file is the same (the params are
-  described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). ofxhost has no such option:
-  `python -m ofxhost.hostdemo --view-params` is an error, and `ofxhost.render()` doesn't take it in `extra_args`.
+  described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). `python -m ofxhost.hostdemo`
+  takes it too (`ofxh.init(view_params=True)`; `ofxhost.render()` doesn't take it in `extra_args`).
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -768,9 +768,6 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   is shorter than hostDemo's dump;
 - `--ofx11` is an error (ofxh has no OFX 1.1 host profile), but with `--gpu-devices` and `--gpu-renderers`,
   which list and exit first, as in hostDemo;
-- `--view-params` is an error (ofxh has no view params of the Nuke extension), but with `--gpu-devices` and
-  `--gpu-renderers`, as `--ofx11`; in a build without the Nuke extension, hostDemo refuses it at the option, also
-  with the listings, as `--multiplane`;
 - a GPU API the build lacks: "ofxh was built without OFX_HOSTSUPPORT_...", where hostDemo says "hostDemo was
   built without ..."; and in a build without OpenGL, `--gpu=opengl --gpu-renderer=X` with a malformed X
   gives the malformed-renderer error, where hostDemo gives the built-without one (both exit with status 1);
@@ -783,8 +780,8 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   2023.2 can crash at exit when OpenImageIO loaded it.
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
-behave the same where `ofxh` isn't built. Only `--multiplane` and `--views` import it at the option, to refuse
-them there, as hostDemo does, when `ofxh` has no Nuke extension.
+behave the same where `ofxh` isn't built. Only `--multiplane`, `--views` and `--view-params` import it at the
+option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:
@@ -956,7 +953,7 @@ HostSupport/examples/tests compares hostDemo with `python -m ofxhost.hostdemo`, 
 neither ofxhost nor ofxh): `functional/test_hostdemo_cli.py` runs them on the same command lines (those of the
 plug-in repositories) and compares their files, reports and errors; `test_hostdemo_renders.py` on the cases of
 `test_isolate.py`; `test_hostdemo_views.py` `--views`; `test_ofx11.py` hostDemo's `--ofx11` alone, and
-`test_view_params.py` its `--view-params`. What hostDemo was built with (its views, GPU APIs and Nuke extension) comes
+`test_view_params.py` `--view-params`. What hostDemo was built with (its views, GPU APIs and Nuke extension) comes
 from its own output, and `test_build_facts.py` fails if the Python host says otherwise.
 
 ## Developer notes

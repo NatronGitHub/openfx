@@ -10,9 +10,9 @@ A drop-in for the hostDemo binary in test scripts.
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
 files, the same --report and --describe JSON, prints the plug-ins' messages as hostDemo does, and
 exits with the same status. As hostDemo, it reads the whole command line before it imports ofxh
-(but at --multiplane and --views, which need the Nuke extension), runs one command line per process, and
-unloads the plug-ins at the end. README.md lists the few differences; the batch mode
-(ofxhost._batch) runs many command lines in one Python.
+(but at --multiplane, --views and --view-params, which need the Nuke extension), runs one command
+line per process, and unloads the plug-ins at the end. README.md lists the few differences; the
+batch mode (ofxhost._batch) runs many command lines in one Python.
 """
 
 from __future__ import annotations
@@ -105,7 +105,9 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      blue, yellow and white
   --multiplane       be a multi-plane host (kFnOfxImageEffectPropMultiPlanar, the plane suites,
                      the GetClipComponents action; Nuke-extension builds only)
-  --view-params      (hostDemo only: the view params of the Nuke extension; refused here)
+  --view-params      have the view params of the Nuke extension (kFnOfxParamTypeViewChooser and
+                     kFnOfxParamTypeViewPair, integer params whose values are views); without it
+                     paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
   --keep-components=WHICH  be a host that ignores the components the plug-in requests in
@@ -131,8 +133,7 @@ _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
           "--opengl-describe": ("opengl_describe", True), "--no-normalised-defaults": ("normalised_defaults", False),
           "--multiplane": ("multiplane", True), "--no-cache": (None, None),
-          "--gpu-no-software": ("gpu_accept_software", False),
-          "--view-params": ("view_params", True)}  # (refused after the listings, as --ofx11)
+          "--gpu-no-software": ("gpu_accept_software", False), "--view-params": ("view_params", True)}
 # -i Clip@Plane=spec: the short plane names (the kPlanes table of hostDemo's parseInputPlaneArg())
 _PLANES = ("ForwardMotionVector", "BackMotionVector", "StereoDisparityLeft", "StereoDisparityRight")
 _DEPTHS = {"byte": "byte", "short": "short", "float": "float", kOfxBitDepthByte: "byte", kOfxBitDepthShort: "short",
@@ -437,7 +438,7 @@ def _parse(argv: list[str], prog: str) -> dict:
         if arg in ("-h", "--help"):
             sys.stdout.write(USAGE.format(prog=prog))
             raise _Exit(0)
-        if arg == "--multiplane":
+        if arg in ("--multiplane", "--view-params"):
             _check_nuke(arg)
         if arg == "--ofx11":
             o["ofx11"] = True  # (refused after the listings, see below)
@@ -493,10 +494,6 @@ def _parse(argv: list[str], prog: str) -> dict:
         # hostDemo's OFX 1.1 profile changes the plug-in descriptors and instances too (no
         # kOfxImageEffectInstancePropSequentialRender): ofxh.init() has no such profile
         _fail("Error: --ofx11: the Python host has no OFX 1.1 host profile: use hostDemo")
-    if o["view_params"]:
-        # hostDemo's view params (Host::supportsNukeViewParams() and their instances): ofxh.init() has no such
-        # option
-        _fail("Error: --view-params: the Python host has no view params of the Nuke extension: use hostDemo")
     if o["planes"] and not o["multiplane"]:
         _fail("Error: -i Clip@Plane=spec needs --multiplane")
     if o["multiplane"] and o["ofx14"]:
@@ -510,7 +507,7 @@ def _parse(argv: list[str], prog: str) -> dict:
 
 
 def _check_nuke(option: str) -> None:
-    """Refuses option (--multiplane or --views) without the Nuke extension.
+    """Refuses option (--multiplane, --views or --view-params) without the Nuke extension.
 
     Checked at the option, as hostDemo checks it (this imports ofxh).
     """
@@ -585,7 +582,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu="opengl",
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                           keep_components=o["keep_components"])
+                           keep_components=o["keep_components"], view_params=o["view_params"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -596,7 +593,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu=o["gpu"],
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                           keep_components=o["keep_components"])
+                           keep_components=o["keep_components"], view_params=o["view_params"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], allow_unwritten=o["allow_unwritten"],
@@ -604,7 +601,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                     views=o["views"], keep_components=o["keep_components"])
+                     views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1
@@ -624,7 +621,8 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
     ip.ensure_host(dirs, profile, keep, o["std_paths"], opengl_render=o["opengl_describe"],
                    normalised_defaults=o["normalised_defaults"], multiplane=o["multiplane"],
                    components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"],
-                   gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"])
+                   gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"],
+                   view_params=o["view_params"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])
