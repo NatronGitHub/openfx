@@ -325,6 +325,10 @@ public:
   /// ofxh.init(normalised_defaults=False), as hostDemo --no-normalised-defaults: the double param
   /// descriptors have no kOfxParamPropDefaultCoordinateSystem (makeDescriptor())
   bool _normalisedDefaults = true;
+  /// ofxh.init(keep_components="output", "inputs" or "all"), as hostDemo --keep-components: the
+  /// clips whose requested components are ignored (keepClipComponents())
+  bool _keepOutputComponents = false;
+  bool _keepInputComponents = false;
 #ifdef OFXH_OPENGL
   /// ofxh.init(opengl=True): the OpenGL context (one render at a time), or the reason there is none
   std::unique_ptr<OFX::Host::OpenGL::Context> _glContext;
@@ -365,6 +369,12 @@ public:
   /// plug-ins stay loaded (one Load and Describe), instead of being unloaded after the scan and
   /// loaded again at their first use
   bool keepPluginsLoadedAfterScan() const override { return _keepLoaded; }
+  /// ofxh.init(keep_components=...), as hostDemo --keep-components: true for the clips whose
+  /// components requested in kOfxImageEffectActionGetClipPreferences are ignored
+  bool keepClipComponents(const OHIE::ClipInstance &clip) const override
+  {
+    return clip.isOutput() ? _keepOutputComponents : _keepInputComponents;
+  }
 
   OHIE::Instance *newInstance(void *clientData, OHIE::ImageEffectPlugin *plugin,
                               OHIE::Descriptor &desc, const std::string &context) override;

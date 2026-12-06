@@ -205,6 +205,14 @@ def test_init_device_without_its_api(plugin_dir, kw, flag):
     assert not ofxh.initialized()
 
 
+def test_init_keep_components_value(plugin_dir):
+    """init() refuses a keep_components other than "", "output", "inputs" or "all" (ValueError, no host left), as
+    hostDemo refuses --keep-components=VALUE (ofxhost.hostdemo checks it first, so only the bindings run this)."""
+    with pytest.raises(ValueError, match="keep_components \"bogus\""):
+        ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, keep_components="bogus")
+    assert not ofxh.initialized()
+
+
 def test_render_without_clip_preferences(plugin_dir):
     """render_action() before any clip preferences (createInstance sets the default ones): the
     output clip has no depth yet, ofxh couldn't make an output image, so it refuses to render
