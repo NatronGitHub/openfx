@@ -51,7 +51,8 @@ from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTE
                     INPUT_FORMS, SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, View, check_extra_args,
                     frame_named_twice,
                     from_components,
-                    gpu_build_error, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error, input_spec,
+                    gpu_build_error, gpu_init_options, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error,
+                    input_spec,
                     not_found, parse_bool,
                     parse_double, parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n,
                     pattern, resolve_spec, valid_scale, valid_window)
@@ -505,15 +506,10 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                           opengl_render=bool(opengl_render), normalised_defaults=bool(normalised_defaults),
                           multiplane=bool(multiplane), components=tuple(components), gpu=str(gpu),
                           gpu_renderer=str(gpu_renderer), gpu_accept_software=bool(gpu_accept_software))
-    gl_choice = {}
-    if gpu == "opengl" and gpu_renderer:
-        choice = parse_gpu_renderer(gpu_renderer)
-        if choice is None:
-            raise ValueError(gpu_renderer_error(gpu_renderer))
-        backend, renderer_id = choice
-        gl_choice = {"opengl_backends": [backend], "opengl_renderer": renderer_id}
-    # (only with that API: ofxh.init() refuses it otherwise)
-    software = {f"{gpu}_accept_software": False} if gpu in ("opengl", "opencl") and not gpu_accept_software else {}
+    gl_choice = gpu == "opengl" and bool(gpu_renderer)  # (gpu_renderer is ignored with another gpu)
+    if gl_choice and parse_gpu_renderer(gpu_renderer) is None:
+        raise ValueError(gpu_renderer_error(gpu_renderer))
+    gpu_options = gpu_init_options(gpu, gpu_renderer if gl_choice else "", accept_software=gpu_accept_software)
     if _session is not None and ofxh.host() is not _session.host:
         _session = None  # (shut down by someone else)
     if _session is not None and (_session.dirs, _session.profile, _session.options) == (dirs, profile, options):
@@ -528,9 +524,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
     host = _Host(opengl_render, multiplane, options.components)
     try:
         ofxh.init(host, list(dirs), use_std_paths=use_std_paths, use_env_path=False, profile=profile,
-                  keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, opengl=gpu == "opengl",
-                  opencl=gpu == "opencl", metal=gpu == "metal", cuda=gpu == "cuda", **gl_choice,
-                  **software)
+                  keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, **gpu_options)
     except ValueError as e:
         if gl_choice and hasattr(e, "opengl_error"):
             raise OpenGLRendererError(gpu_renderer, e.opengl_error) from e

@@ -603,13 +603,14 @@ def gpu_build_error(gpu: str, build_config: dict) -> str:
 
 
 def gpu_init_options(gpu: str, gpu_renderer: str = "", gpu_device: str = "", accept_software: bool = True) -> dict:
-    """The ofxh.init() arguments of GPU options that gpu_option_error() accepts ({} without gpu).
+    """The ofxh.init() arguments of GPU options that gpu_option_error() accepts ({} without gpu, or for a gpu that
+    isn't one of the APIs, e.g. hostDemo's "cpu", as gpu_made() and gpu_option()).
 
     For example {"opengl": True, "opengl_backends": ["egl-device"], "opengl_renderer": 0} for --gpu=opengl
     --gpu-renderer=egl-device:0, {"opencl": True, "opencl_device": (0, 1), "opencl_accept_software": False} for
     --gpu=opencl --gpu-device=0:1 --gpu-no-software.
     """
-    if not gpu:
+    if gpu != "opengl" and gpu not in GPU_NAMES:
         return {}
     options: dict = {gpu: True}
     if gpu_renderer:
