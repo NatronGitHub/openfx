@@ -10,8 +10,9 @@ A drop-in for the hostDemo binary in test scripts.
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
 files, the same --report and --describe JSON, prints the plug-ins' messages as hostDemo does, and
 exits with the same status. As hostDemo, it reads the whole command line before it imports ofxh
-(but at --multiplane, --views and --view-params, which need the Nuke extension), runs one command
-line per process, and unloads the plug-ins at the end. README.md lists the few differences; the
+(but at --multiplane, --views and --view-params, which need the Nuke extension, and at --parametric,
+which needs the example parametric suite), runs one command line per process, and unloads the
+plug-ins at the end. README.md lists the few differences; the
 batch mode (ofxhost._batch) runs many command lines in one Python.
 """
 
@@ -112,6 +113,12 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --view-params      have the view params of the Nuke extension (kFnOfxParamTypeViewChooser and
                      kFnOfxParamTypeViewPair, integer params whose values are views); without it
                      paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only
+  --parametric       offer the parametric parameter suite (HostSupport's example suite, version 1:
+                     curves linear between their control points, that don't animate), with the
+                     curves the plug-in set on the descriptor; without it paramDefine refuses
+                     parametric params (kOfxStatErrUnsupported, kOfxStatErrUnknown with --ofx11).
+                     Also with --ofx14, not with --ofx11 (OFX 1.1 has no parametric parameters);
+                     CMake builds only
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
   --keep-components=WHICH  be a host that ignores the components the plug-in requests in
@@ -137,7 +144,8 @@ _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
           "--opengl-describe": ("opengl_describe", True), "--no-normalised-defaults": ("normalised_defaults", False),
           "--multiplane": ("multiplane", True), "--no-cache": (None, None),
-          "--gpu-no-software": ("gpu_accept_software", False), "--view-params": ("view_params", True)}
+          "--gpu-no-software": ("gpu_accept_software", False), "--view-params": ("view_params", True),
+          "--parametric": ("parametric", True)}
 # -i Clip@Plane=spec: the short plane names (the kPlanes table of hostDemo's parseInputPlaneArg())
 _PLANES = ("ForwardMotionVector", "BackMotionVector", "StereoDisparityLeft", "StereoDisparityRight")
 _DEPTHS = {"byte": "byte", "short": "short", "float": "float", kOfxBitDepthByte: "byte", kOfxBitDepthShort: "short",
@@ -433,7 +441,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "planes": [], "multiplane": False, "quiet": False, "ofx14": False, "opengl_describe": False, "gpu": "",
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
-         "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False,
+         "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
          "gpu_accept_software": True, "views": None, "keep_components": ""}
     seen: set = set()
     a = 0
@@ -444,6 +452,8 @@ def _parse(argv: list[str], prog: str) -> dict:
             raise _Exit(0)
         if arg in ("--multiplane", "--view-params"):
             _check_nuke(arg)
+        if arg == "--parametric":
+            _check_parametric()
         if arg == "--ofx11":
             o["ofx11"] = True
         elif arg.startswith("--keep-components="):
@@ -500,6 +510,8 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --multiplane and --ofx14 can't be used together (OFX 1.4 has no plane suite)")
     if o["ofx11"] and (o["ofx14"] or o["multiplane"] or o["opengl_describe"] or o["gpu"] == "opengl"):
         _fail("Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe or --gpu=opengl")
+    if o["parametric"] and o["ofx11"]:
+        _fail("Error: --parametric and --ofx11 can't be used together (OFX 1.1 has no parametric parameter suite)")
     if o["views"] and (o["ofx14"] or o["ofx11"]):
         _fail("Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)")
     error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"] or o["ofx11"])
@@ -521,6 +533,16 @@ def _check_nuke(option: str) -> None:
         _fail(f"Error: {_ofxh_missing(e)}")
     if not ofxh.build_config.get("OFX_EXTENSIONS_NUKE"):
         _fail(f"Error: {option} needs a hostDemo built with OFX_EXTENSIONS_NUKE")
+
+
+def _check_parametric() -> None:
+    """Refuses --parametric without HostSupport's example parametric suite, at the option, as hostDemo does."""
+    try:
+        import ofxh
+    except ImportError as e:
+        _fail(f"Error: {_ofxh_missing(e)}")
+    if not ofxh.build_config.get("OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE"):
+        _fail("Error: --parametric needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE (its CMake build)")
 
 
 def _dump(ofxh) -> None:
@@ -586,7 +608,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu="opengl",
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                           keep_components=o["keep_components"], view_params=o["view_params"])
+                           keep_components=o["keep_components"], view_params=o["view_params"],
+                           parametric=o["parametric"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -597,7 +620,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
             ip.ensure_host(dirs, profile, keep, o["std_paths"], normalised_defaults=o["normalised_defaults"],
                            multiplane=o["multiplane"], components=o["components"], gpu=o["gpu"],
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                           keep_components=o["keep_components"], view_params=o["view_params"])
+                           keep_components=o["keep_components"], view_params=o["view_params"],
+                           parametric=o["parametric"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], ofx11=o["ofx11"],
@@ -606,7 +630,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      use_std_paths=o["std_paths"], normalised_defaults=o["normalised_defaults"],
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
-                     views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"])
+                     views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
+                     parametric=o["parametric"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1
@@ -627,7 +652,7 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
                    normalised_defaults=o["normalised_defaults"], multiplane=o["multiplane"],
                    components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"],
                    gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"],
-                   view_params=o["view_params"])
+                   view_params=o["view_params"], parametric=o["parametric"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

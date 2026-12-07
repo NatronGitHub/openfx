@@ -33,6 +33,7 @@ OPENGL = "com.genarts:OpenGLSamplePlugin"
 NOISE = "net.sf.openfx.noisePlugin"
 GPUGAIN = "com.OpenFXSample.GPUGain"
 DOT = "net.sf.openfx.dotexample"
+LOOKUP = "org.openeffects.support.lookupPlugin"  # a parametric param (the example suite)
 # hostDemo's options of the plug-in repositories' scripts: no standard plug-in paths, no plug-in cache, no
 # progress output
 Q = ["--no-std-paths", "--no-cache", "--quiet"]

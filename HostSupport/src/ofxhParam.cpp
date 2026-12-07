@@ -2552,8 +2552,8 @@ namespace OFX {
         // "kOfxStatErrUnknown - if the type is unknown": none of the kOfxParamType* types.
         // SetDescriptor::paramDefine() returns NULL for it, and host overrides that call it
         // (e.g. Natron's) don't expect NULL. A parametric param is known even when HostSupport is
-        // built without OFX_SUPPORTS_PARAMETRIC (not in isStandardType()): it stays
-        // kOfxStatErrUnsupported, below.
+        // built without OFX_SUPPORTS_PARAMETRIC (not in isStandardType()): its status is decided
+        // below, as for a host without the parametric parameter suite.
         if (!isStandardType(paramType) && std::string(paramType) != kOfxParamTypeParametric) {
 #         ifdef OFX_DEBUG_PARAMETERS
           std::cout << ' ' << StatStr(kOfxStatErrUnknown) << std::endl;
@@ -2631,19 +2631,28 @@ namespace OFX {
           return st;
         }
 
-#ifdef OFX_SUPPORTS_PARAMETRIC
         // Same for parametric params, on a host that offers no parametric parameter suite
-        // (its fetchSuite(), e.g. without the host's ParametricParam::GetSuite(1), or under a
-        // host profile that hides it): it can't make their instances.
+        // (HostSupport built without OFX_SUPPORTS_PARAMETRIC, or its fetchSuite(), e.g. without
+        // the host's ParametricParam::GetSuite(1), or under a host profile that hides it): it
+        // can't make their instances. A host without
+        // kOfxParamHostPropSupportsParametricAnimation (OFX 1.2, as the type) is a host from
+        // before the type (an OFX 1.1 host, e.g. hostDemo --ofx11): kOfxStatErrUnknown.
         if (std::string(paramType) == kOfxParamTypeParametric &&
+#ifdef OFX_SUPPORTS_PARAMETRIC
             !(ImageEffect::gImageEffectHost &&
-              ImageEffect::gImageEffectHost->fetchSuite(kOfxParametricParameterSuite, 1))) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrUnsupported) << std::endl;
-#         endif
-          return kOfxStatErrUnsupported;
-        }
+              ImageEffect::gImageEffectHost->fetchSuite(kOfxParametricParameterSuite, 1))
+#else
+            true
 #endif
+            ) {
+          const OfxStatus st = (ImageEffect::gImageEffectHost &&
+                                !ImageEffect::gImageEffectHost->getProperties().fetchProperty(kOfxParamHostPropSupportsParametricAnimation, true)) ?
+                               kOfxStatErrUnknown : kOfxStatErrUnsupported;
+#         ifdef OFX_DEBUG_PARAMETERS
+          std::cout << ' ' << StatStr(st) << std::endl;
+#         endif
+          return st;
+        }
 
         Descriptor *desc = paramSetDescriptor->paramDefine(paramType, name);
 

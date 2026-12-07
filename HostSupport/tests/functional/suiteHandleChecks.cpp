@@ -53,8 +53,8 @@
 #include <stdexcept>
 
 #include "suiteHandleChecks.h"
-#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
 #include "ofxParametricParam.h"
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
 #include "ofxhParametricParam.h"
 #include "ofxhParametricParamExample.h"
 #endif
@@ -1769,8 +1769,31 @@ namespace {
     }
   }
 
+  /// the paramDefine status of a parametric param on a host that offers no parametric parameter suite
+  /// (in every build: HostSupport without OFX_SUPPORTS_PARAMETRIC too, e.g. the example OFF)
+  void checkParametricStatuses(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc)
+  {
+    OfxPropertySetHandle props = NULL;
+    // "kOfxStatErrUnsupported - if the type is known but unsupported" (ofxParam.h)
+    check("parametric: paramDefine = kOfxStatErrUnsupported without the suite",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "unsupported", &props) ==
+              kOfxStatErrUnsupported && setDesc.getParams().count("unsupported") == 0);
+    // hostDemo --ofx11: an OFX 1.1 host, without the suite and without
+    // kOfxParamHostPropSupportsParametricAnimation (both OFX 1.2), doesn't know the type:
+    // "kOfxStatErrUnknown - if the type is unknown" (ofxParam.h)
+    ImageEffect::Host *host = ImageEffect::gImageEffectHost;
+    TestHost ofx11;
+    ofx11.restrictToOFX11();
+    ImageEffect::gImageEffectHost = &ofx11;
+    check("parametric: paramDefine = kOfxStatErrUnknown on an OFX 1.1 host (hostDemo --ofx11)",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "ofx11", &props) ==
+              kOfxStatErrUnknown && setDesc.getParams().count("ofx11") == 0);
+    ImageEffect::gImageEffectHost = host;
+  }
+
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
-  /// a host whose fetchSuite() hides the parametric suite (as ofxh's OFX 1.1 profile)
+  /// a host that knows the parametric type (it has kOfxParamHostPropSupportsParametricAnimation) but
+  /// whose fetchSuite() hides the suite
   class NoParametricSuiteHost : public TestHost {
   public:
     const void *fetchSuite(const char *suiteName, int suiteVersion) override
@@ -1791,10 +1814,6 @@ namespace {
   {
     check("parametric: no suite until a host enables it", ParametricParam::GetSuite(1) == NULL);
     OfxPropertySetHandle props = NULL;
-    // "kOfxStatErrUnsupported - if the type is known but unsupported" (ofxParam.h)
-    check("parametric: paramDefine = kOfxStatErrUnsupported without the suite",
-          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "curves", &props) ==
-              kOfxStatErrUnsupported && setDesc.getParams().count("curves") == 0);
     ParametricParamExample::enableSuite();
     const OfxParametricParameterSuiteV1 *pp = (const OfxParametricParameterSuiteV1 *)ParametricParam::GetSuite(1);
     check("parametric: the suite V1", pp != NULL);
@@ -2033,6 +2052,7 @@ int main()
   ImageEffect::Descriptor effectDesc("/nonexistent", NULL);
   checkEffectInstance(host, effectDesc.getHandle());
 
+  checkParametricStatuses(ps, setDesc);
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
   // (last: it enables the suite, which the host then offers)
   checkParametricExample(ps, setDesc, descParam);

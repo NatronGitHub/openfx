@@ -6,7 +6,8 @@
 
 /// An example implementation of the parametric parameter suite (OfxParametricParameterSuiteV1,
 /// ofxParametricParam.h) for the hosts built on HostSupport: the smallest one that follows the
-/// specification. The Python host (ofxh) uses it; a real host would rather plug in its own curves.
+/// specification. hostDemo (its CMake build, with --parametric) and the Python host (ofxh) use
+/// it; a real host would rather plug in its own curves.
 ///
 /// What it does:
 /// - each curve of a parametric param (kOfxParamPropParametricDimension of them) is a list of
@@ -37,9 +38,11 @@
 /// `new Param::Instance(descriptor, this)`), and read or set the curves with getControlPoints()
 /// and setControlPoints().
 ///
-/// Replacing it: a host with its own implementation leaves the option off (the default), and adds
-/// its own ofxhParametricParam.h, with ParametricParam::GetSuite(), and its sources to OfxHost (see
-/// OFX_SUPPORTS_PARAMETRIC in the top-level CMakeLists.txt). Nothing else in HostSupport's library
+/// Replacing it: a host with its own implementation leaves the option off (its default when the host
+/// sets OFX_SUPPORTS_PARAMETRIC or OFX_SUPPORTS_PARAMETRIC_V2; without the example hosts and the
+/// Python bindings, the option is off), and adds its own ofxhParametricParam.h, with
+/// ParametricParam::GetSuite(), and its sources to OfxHost (see OFX_SUPPORTS_PARAMETRIC in the
+/// top-level CMakeLists.txt). Nothing else in HostSupport's library
 /// uses this directory (HostSupport/src/curves).
 
 #include <utility>
@@ -57,9 +60,11 @@ namespace OFX {
 
       /// offer the suite: ParametricParam::GetSuite(1) is NULL until a host calls this, before it
       /// loads plug-ins (until then, paramDefine() of a parametric param is
-      /// kOfxStatErrUnsupported). A host calls it if its newParam() makes the parametric
-      /// instances: hosts that share one HostSupport build, such as hostDemo and the Python host
-      /// in openfx's tree, don't all do.
+      /// kOfxStatErrUnsupported, or kOfxStatErrUnknown on a host without
+      /// kOfxParamHostPropSupportsParametricAnimation). A host calls it if its newParam() makes the
+      /// parametric instances: hosts that share one HostSupport build don't all do (hostDemo with
+      /// --parametric and the Python host do; openfx-io's and openfx-arena's test hosts, which reuse
+      /// hostDemo's host classes, don't).
       void enableSuite();
 
       /// the control points of curve `curve` of a parametric param (descriptor or instance); none

@@ -288,6 +288,28 @@ view parameters are parameter types of the extension, not host
 properties or suites). The plug-in cache file is the same. ``python -m
 ofxhost.hostdemo`` takes the same option (``ofxh.init(view_params=True)``).
 
+Parametric Parameters: ``--parametric``
+---------------------------------------
+
+By default hostDemo has no parametric parameter suite: ``paramDefine``
+of a parametric parameter returns ``kOfxStatErrUnsupported`` (with
+``--ofx11``, a host from before the type, ``kOfxStatErrUnknown``), and a
+plug-in that tests ``kOfxParametricParameterSuite`` first defines its
+fallback, or none. With ``--parametric`` (the CMake build, with
+``OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE``; the Makefile build refuses the
+option), hostDemo offers HostSupport's example suite (version 1, curves
+linear between their control points, that don't animate). An instance
+starts with the curves the plug-in set on the descriptor, and the renders
+use them; ``--describe`` lists the parameter, and the report gives it with
+a null value (hostDemo can't set or report curves). The option works with
+``--ofx14`` (OFX 1.4 has the suite), not with ``--ofx11`` (OFX 1.1 has no
+parametric parameters: a usage error). It is not the default, because the
+renders of plug-ins with an optional parametric parameter change with it
+(e.g. openfx-misc's tests expect their fallback curves). The plug-in cache
+file is the same. ``python -m ofxhost.hostdemo`` takes the same option
+(``ofxh.init(parametric=False)`` without it); ofxh's own default is to
+offer the suite.
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

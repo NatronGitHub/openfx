@@ -4,7 +4,8 @@ Status:
 - **Implemented:** steps 1 to 5 and 8, and the multi-plane and multi-view items of step 9 (`--multiplane`, `--views`, `--view-params`, in Nuke-extension builds). hostDemo also has the generator context (`-c generator`).
 - **Step 6** became fixed host profiles instead of `--host`: `--ofx14` (an OFX 1.4-only host, the CI check that every plug-in works in OFX 1.4 hosts) and `--ofx11` (an OFX 1.1 host modelled on VEGAS Pro), plus single-capability options such as `--components` and `--keep-components`.
 - **Not in hostDemo:** readers and writers (step 7); the Python hosts' `ofxhost.graphhost` runs the reader and writer contexts.
-- **In neither hostDemo nor the Python hosts:** concurrent host-side renders, host-side parametric parameters and headless overlays (step 9).
+- **Host-side parametric parameters (step 9)** are in the Python hosts, and in hostDemo's CMake build (not its Makefile build) with `--parametric`: HostSupport's example suite (`HostSupport/src/curves`, version 1, curves that don't animate, `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`). hostDemo renders with the curves the plug-in set on the descriptor, and can't set or report them.
+- **In neither hostDemo nor the Python hosts:** concurrent host-side renders and headless overlays (step 9).
 - **hostDemo is frozen:** it gets bug fixes and test hooks only, no new features. New host features go to the Python hosts, on the HostSupport bindings.
 
 Apart from "Implementation status", this document is the design as it was proposed; the code, `hostDemo --help` and `HostSupport/examples/python/README.md` are the reference. It doesn't change the OFX API.
