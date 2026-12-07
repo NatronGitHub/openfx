@@ -8,6 +8,7 @@ set(PLUGINS
 	Generator
 	GPUGain
 	Invert
+	Lookup # a test plug-in of the host's parametric parameter suite
 	MultiBundle
 	MultiThread # a test plug-in of the host's multi-thread suite (#451)
 	Retimer

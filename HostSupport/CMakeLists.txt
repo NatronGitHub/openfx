@@ -33,6 +33,18 @@ target_include_directories(OfxHost PUBLIC
 
 add_library(openfx::HostSupport ALIAS OfxHost)
 
+# the example parametric parameter suite (OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE), with the
+# ofxhParametricParam.h that OFX_SUPPORTS_PARAMETRIC includes: added as a host adds its own. Its
+# directory, src/curves, also has the header-only curve math of the examples (ofxhCurveExample.h),
+# which hostDemo and the Python bindings use for their animated parameters with or without this
+# option (hostDemo includes it by its relative path)
+if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
+	target_sources(OfxHost PRIVATE "${OFX_HOSTSUPPORT_LIBRARY_DIR}/curves/ofxhParametricParamExample.cpp")
+	target_include_directories(OfxHost PUBLIC $<BUILD_INTERFACE:${OFX_HOSTSUPPORT_LIBRARY_DIR}/curves>)
+	# (for the code that uses it: ofxh, suiteHandleChecks)
+	target_compile_definitions(OfxHost PUBLIC OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
+endif()
+
 # ofx_hostsupport_component(<target> <export name> <glob>...): the static library of a GPU
 # component of HostSupport, openfx::<export name>, from the sources the globs find, on OfxHost (which
 # links CMAKE_DL_LIBS for the drivers loaded at run time)

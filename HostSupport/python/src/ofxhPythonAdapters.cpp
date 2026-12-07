@@ -1736,11 +1736,15 @@ OH::Param::Instance *PyEffectInstance::newParam(const std::string &name, OH::Par
         raiseError(PyExc_ValueError, "parameter " + name + ": new_param() returned a parameter that is already bound");
       }
       p = newPyParam(this, descriptor, py, pb.ref);
+      if (!p) {
+        raiseError(PyExc_NotImplementedError, "parameter " + name + ": type " + shortName("param_type", descriptor.getType()) +
+                                              " has no ofxh.Param (new_param() returns None for a parametric parameter)");
+      }
     }
     if (!p) {
       raiseError(PyExc_NotImplementedError, "parameter " + name + ": type " + shortName("param_type", descriptor.getType()) +
-                                            " is not supported (parametric parameters need OFX_SUPPORTS_PARAMETRIC "
-                                            "and a host implementation)");
+                                            " is not supported (parametric parameters need "
+                                            "OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)");
     }
     return p;
   });

@@ -364,6 +364,32 @@ The parametric parameter suite is the exception: with
 implementation, from ``ofxhParametricParam.h`` and its source file, which
 the host provides (Natron has them in ``libs/OpenFX_extensions``).
 
+HostSupport has an example of it, for hosts that have no curves of
+their own: ``HostSupport/src/curves`` (``ofxhParametricParamExample.h``),
+with the CMake option ``OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE``, which adds it
+to the library and turns ``OFX_SUPPORTS_PARAMETRIC`` on. The Python host
+uses it. It implements version 1 of the suite on descriptors and instances:
+each curve is a list of control points, linear between them, constant
+outside them, and the identity without any (the default the
+specification gives); an instance starts with its descriptor's curves.
+It leaves out animation (``kOfxParamHostPropSupportsParametricAnimation``
+stays 0), version 2 of the suite (interpolation modes), undo and change
+notifications. A host that uses it calls
+``ParametricParamExample::enableSuite()`` before loading plug-ins (until
+then, the host offers no suite, and defining a parametric parameter fails
+with ``kOfxStatErrUnsupported``), makes a
+``Param::Instance`` for the parametric parameters in ``newParam()``, and
+reads and sets the curves with ``getControlPoints()`` and
+``setControlPoints()``.
+
+The curve math of the example, in the header-only ``ofxhCurveExample.h``
+of the same directory, is also the sample implementation of animated
+parameters: hostDemo's and the Python host's parameters use it for their
+keys (linear, rounded for integers, held for booleans and choices),
+derivatives and integrals, also when the option is off. A host with its
+own implementation leaves the option off and the directory out: no other
+file of the HostSupport library uses it.
+
 Most suite functions are implemented in HostSupport; those that need the
 host's data call the virtual functions of the previous section. Without
 ``OFX_SUPPORTS_MULTITHREAD``, the multi-thread suite is HostSupport's own:

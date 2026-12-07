@@ -32,6 +32,7 @@
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
 #include "ofxParam.h"
+#include "ofxParametricParam.h" // kOfxParamTypeParametric (OFX_SUPPORTS_PARAMETRIC)
 #include "ofxInteract.h"
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"

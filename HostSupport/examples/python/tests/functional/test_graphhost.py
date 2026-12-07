@@ -13,8 +13,8 @@ import pytest
 
 import ofxhost
 from ofxhost import sequences
-from ofxhost.graph import FilePath, Files, Graph, Keys, Node, Project, load
-from ofxhost.testing import assert_close, require_ofxh
+from ofxhost.graph import FilePath, Files, Graph, Keys, Node, Project, load, loads
+from ofxhost.testing import _skip_or_fail, assert_close, require_ofxh
 from ofxhost_helpers import gradient_rgba, graph_output, run_graph, write_sequence
 
 require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
@@ -29,6 +29,7 @@ TESTER = "net.sf.openfx.GenericTestPlugin"
 RETIMER = "net.sf.openfx.retimer"
 NOISE = "net.sf.openfx.noisePlugin"
 CHOICES = "org.openeffects.support.choiceParamsPlugin"
+LOOKUP = "org.openeffects.support.lookupPlugin"  # a parametric param: red, green and blue curves
 
 
 def test_chain(sample_plugins):
@@ -45,6 +46,20 @@ def test_chain(sample_plugins):
             assert img.bounds == (x1, y1, x2, y2), (t, img.bounds)
             # top-down arrays: the window's rows, from the top of the 48-pixel source
             assert_close(img.pixels, src[48 - y2:48 - y1, x1:x2], atol=1e-6, msg=f"t={t}")
+
+
+def test_parametric_curves(sample_plugins):
+    """A parametric parameter's value in a JSON graph is its curves, one list of [key, value] control points per curve
+    (ofxh's example suite, build_config OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE): Lookup maps red through 2x, green to
+    0.5 and blue through the identity (no control points), and the report's params give the curves back."""
+    if not ofxh.build_config["OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE"]:
+        _skip_or_fail("ofxh is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+    curves = [[[0., 0.], [1., 2.]], [[0., 0.5]], []]
+    node = Node(LOOKUP, params={"lookup": curves}, inputs={"Source": "solid:0.25,0.5,0.75,1"}, name="lut")
+    g = loads(Graph.of(node, frames=[0]).dumps())
+    r = run_graph(g, sample_plugins)
+    assert r.report["nodes"]["lut"]["params"]["lookup"] == curves
+    assert_close(graph_output(r, g)[0.].pixels, np.array([0.5, 0.5, 0.75, 1.], np.float32), atol=1e-6)
 
 
 def test_dag(sample_plugins):

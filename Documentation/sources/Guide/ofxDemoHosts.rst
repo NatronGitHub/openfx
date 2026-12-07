@@ -435,7 +435,10 @@ each:
 - ``MyHost::MyDoubleInstance``, ``MyHost::MyChoiceInstance`` and the other
   ``My*Instance`` classes (``hostDemoParamInstance.h``) derive from the
   ``OFX::Host::Param::*Instance`` classes, and store each parameter's
-  value and keys.
+  value and keys. ``MyHost::MyCurve`` interpolates the keys with the
+  curve math of HostSupport's examples, ``HostSupport/src/curves/ofxhCurveExample.h``,
+  which ``hostDemoParamInstance.h`` includes by its path relative to it:
+  a program that compiles these files needs no other include directory.
 
 The test programs ``propsetDump`` and ``suiteHandleChecks`` reuse these
 classes, compiled from the same files (see

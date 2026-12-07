@@ -3,7 +3,8 @@
 // Each parameter is either
 // - a C++ instance that stores its value (new_param() returned None, the default). The numeric
 //   ones (integer, double, boolean, choice, colours, 2D and 3D) have keys, interpolated as
-//   hostDemo's MyCurve (HostSupport/examples/hostDemoParamInstance.cpp): linearly (rounded for
+//   hostDemo's MyCurve (HostSupport/examples/hostDemoParamInstance.cpp), with the curve math of
+//   HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h): linearly (rounded for
 //   integers), held for booleans and choices; strings, custom, string choice and bytes parameters
 //   don't animate. The value starts at the descriptor's default (kOfxParamPropDefault, with
 //   normalised spatial defaults converted to canonical coordinates, as hostDemo does);
@@ -19,13 +20,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <iterator>
-#include <map>
 #include <type_traits>
 #include <vector>
 
 #include "ofxParametricParam.h"  // kOfxParamTypeParametric
+#include "ofxhCurveExample.h"  // the curve math of HostSupport's examples
 #include "ofxhUtilities.h"  // OFX::IsNaN, OFX::IsInfinite
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+#include "ofxhParametricParamExample.h"  // HostSupport's example parametric parameter suite
+#endif
 
 using namespace nanobind::literals;
 
@@ -84,15 +89,19 @@ static std::vector<double> numericDefault(const P::Descriptor &d, const PyEffect
 }
 
 // ---------------------------------------------------------------------------------------------
-// Curve: the value of an animatable C++ parameter (hostDemo's MyCurve)
+// Curve: the value of an animatable C++ parameter (as hostDemo's MyCurve)
 //
 // A constant value, or keys, set with paramSetValueAtTime (or set_param(name, value, time)).
 // Between keys, the values are interpolated linearly (eLinear), linearly then rounded (integers,
 // eLinearRounded), or held until the next key (booleans and choices, eConstant); before the first
-// key and after the last one, they are those of the first and last keys. paramSetValue on a
-// parameter with keys sets the key at the current time (the instance's timeLineGetTime(), which by
-// default is the time of the current action). A parameter that doesn't animate
-// (kOfxParamPropAnimates=0) has no keys: paramSetValueAtTime sets its value.
+// key and after the last one, they are those of the first and last keys: the curve math of
+// HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h), the sample implementation of
+// animated parameters, which hostDemo's MyCurve uses too. paramSetValue on a parameter with keys
+// sets the key at the current time (the instance's timeLineGetTime(), which by default is the
+// time of the current action). A parameter that doesn't animate (kOfxParamPropAnimates=0) has no
+// keys: paramSetValueAtTime sets its value.
+
+namespace CE = OFX::Host::CurveExample;
 
 // two key times closer than this are the same key ("some small delta", paramGetKeyIndex)
 static const double kKeyTimeEpsilon = 1e-4;
@@ -102,13 +111,12 @@ static bool isFinite(double v) { return !OFX::IsNaN(v) && !OFX::IsInfinite(v); }
 
 class Curve {
 public:
-  enum Interpolation { eLinear, eLinearRounded, eConstant };
-  using Keys = std::map<OfxTime, std::vector<double> >;
+  using Keys = CE::Keys<std::vector<double> >;
 
-  Curve(PyEffectInstance *effect, const P::Descriptor &descriptor, Interpolation interpolation,
+  Curve(PyEffectInstance *effect, const P::Descriptor &descriptor, CE::Interpolation interpolation,
         const std::vector<double> &defaultValue)
     : _effect(effect)
-    , _dimension(static_cast<int>(defaultValue.size()))
+    , _dimension(defaultValue.size())
     , _interpolation(interpolation)
     , _animates(descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
     , _value(defaultValue)
@@ -126,34 +134,15 @@ public:
 
   void get(OfxTime time, double *v) const
   {
-    if (_keys.empty()) {
-      std::copy(_value.begin(), _value.end(), v);
-      return;
-    }
-    Keys::const_iterator hi = _keys.upper_bound(time);  // the first key after time
-    if (hi == _keys.begin()) {
-      std::copy(hi->second.begin(), hi->second.end(), v);  // before the first key
-      return;
-    }
-    Keys::const_iterator lo = hi;
-    --lo;
-    if (hi == _keys.end() || _interpolation == eConstant) {
-      std::copy(lo->second.begin(), lo->second.end(), v);  // after the last key, or held
-      return;
-    }
-    const double a = (time - lo->first) / (hi->first - lo->first);
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] = lo->second[k] + a * (hi->second[k] - lo->second[k]);
-      if (_interpolation == eLinearRounded) {
-        v[k] = std::floor(v[k] + 0.5);
-      }
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = _keys.empty() ? _value[k] : CE::value(_keys, time, _interpolation, k);
     }
   }
 
   // non-finite values are refused (kOfxStatErrValue), as hostDemo
   OfxStatus set(const double *v)
   {
-    for (int k = 0; k < _dimension; ++k) {
+    for (std::size_t k = 0; k < _dimension; ++k) {
       if (!isFinite(v[k])) {
         return kOfxStatErrValue;
       }
@@ -170,7 +159,7 @@ public:
     if (!isFinite(time)) {
       return kOfxStatErrValue;
     }
-    for (int k = 0; k < _dimension; ++k) {
+    for (std::size_t k = 0; k < _dimension; ++k) {
       if (!isFinite(v[k])) {
         return kOfxStatErrValue;
       }
@@ -179,64 +168,30 @@ public:
       _value.assign(v, v + _dimension);
       return kOfxStatOK;
     }
-    Keys::const_iterator it = findKey(time);
-    if (it != _keys.end()) {
-      time = it->first;  // the same key
+    auto key = _keys.begin() + (findKey(time) - _keys.cbegin());  // (findKey() is const)
+    if (key == _keys.end()) {
+      key = _keys.insert(CE::keyAfter(_keys, time), std::make_pair(time, std::vector<double>()));  // a new key
     }
-    _keys[time].assign(v, v + _dimension);
+    key->second.assign(v, v + _dimension);
     return kOfxStatOK;
   }
 
   void derive(OfxTime time, double *v) const
   {
-    std::fill(v, v + _dimension, 0.);
-    if (_keys.size() < 2 || _interpolation == eConstant) {
-      return;
-    }
-    Keys::const_iterator hi = _keys.upper_bound(time);
-    if (hi == _keys.begin() || hi == _keys.end()) {
-      return;  // constant before the first key and after the last one
-    }
-    Keys::const_iterator lo = hi;
-    --lo;
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] = (hi->second[k] - lo->second[k]) / (hi->first - lo->first);
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = CE::derivative(_keys, time, _interpolation, k);
     }
   }
 
   // the integral of the (piecewise linear or piecewise constant) curve from time1 to time2
   OfxStatus integrate(OfxTime time1, OfxTime time2, double *v) const
   {
-    std::fill(v, v + _dimension, 0.);
     if (!isFinite(time1) || !isFinite(time2)) {
+      std::fill(v, v + _dimension, 0.);
       return kOfxStatErrValue;
     }
-    const double sign = time2 < time1 ? -1. : 1.;
-    if (time2 < time1) {
-      std::swap(time1, time2);
-    }
-    // the breakpoints: the key times between time1 and time2
-    std::vector<OfxTime> t;
-    t.push_back(time1);
-    for (Keys::const_iterator it = _keys.upper_bound(time1); it != _keys.end() && it->first < time2; ++it) {
-      t.push_back(it->first);
-    }
-    t.push_back(time2);
-    std::vector<double> a(_dimension), b(_dimension);
-    for (size_t i = 0; i + 1 < t.size(); ++i) {
-      get(t[i], &a[0]);
-      // the curve is linear (or constant, with the value at its start) on [t[i], t[i+1]]
-      if (_interpolation == eConstant) {
-        b = a;
-      } else {
-        get(t[i + 1], &b[0]);
-      }
-      for (int k = 0; k < _dimension; ++k) {
-        v[k] += 0.5 * (a[k] + b[k]) * (t[i + 1] - t[i]);
-      }
-    }
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] *= sign;
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = _keys.empty() ? _value[k] * (time2 - time1) : CE::integral(_keys, time1, time2, _interpolation, k);
     }
     return kOfxStatOK;
   }
@@ -252,9 +207,7 @@ public:
     if (nth < 0 || nth >= static_cast<int>(_keys.size())) {
       return kOfxStatErrBadIndex;  // "the nthKey does not exist"
     }
-    Keys::const_iterator it = _keys.begin();
-    std::advance(it, nth);
-    time = it->first;
+    time = _keys[nth].first;
     return kOfxStatOK;
   }
 
@@ -267,9 +220,9 @@ public:
     if (direction == 0) {
       it = findKey(time);
     } else if (direction > 0) {
-      it = _keys.upper_bound(time + kKeyTimeEpsilon);
+      it = CE::keyAfter(_keys, time + kKeyTimeEpsilon);
     } else {
-      it = _keys.lower_bound(time - kKeyTimeEpsilon);
+      it = keyAtOrAfter(time - kKeyTimeEpsilon);
       it = it == _keys.begin() ? _keys.end() : --it;
     }
     if (it == _keys.end()) {
@@ -288,7 +241,7 @@ public:
     if (_keys.size() == 1) {
       _value = it->second;  // the last key: its value stays
     }
-    _keys.erase(it->first);
+    _keys.erase(it);
     return kOfxStatOK;
   }
 
@@ -302,11 +255,17 @@ public:
   }
 
 private:
+  // the first key at or after time (std::lower_bound)
+  Keys::const_iterator keyAtOrAfter(OfxTime time) const
+  {
+    return std::lower_bound(_keys.begin(), _keys.end(), time,
+                            [](const Keys::value_type &key, OfxTime t) { return key.first < t; });
+  }
   // the key nearest to time, if within kKeyTimeEpsilon
   Keys::const_iterator findKey(OfxTime time) const
   {
     Keys::const_iterator best = _keys.end();
-    for (Keys::const_iterator it = _keys.lower_bound(time - kKeyTimeEpsilon);
+    for (Keys::const_iterator it = keyAtOrAfter(time - kKeyTimeEpsilon);
          it != _keys.end() && it->first <= time + kKeyTimeEpsilon; ++it) {
       if (best == _keys.end() || std::fabs(it->first - time) < std::fabs(best->first - time)) {
         best = it;
@@ -317,11 +276,11 @@ private:
   OfxTime currentTime() const { return _effect ? _effect->timeLineGetTime() : 0.; }
 
   PyEffectInstance *_effect;
-  int _dimension;
-  Interpolation _interpolation;
+  std::size_t _dimension;
+  CE::Interpolation _interpolation;
   bool _animates;
   std::vector<double> _value;  // without keys
-  Keys _keys;
+  Keys _keys;  // by increasing time
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -334,7 +293,7 @@ private:
 /// an animatable stored parameter: its value is a Curve, which gives the KeyframeParam functions
 template <class HostParam> class CurveParam : public HostParam {
 public:
-  CurveParam(PyEffectInstance *e, P::Descriptor &d, Curve::Interpolation interpolation, int n, bool isDouble)
+  CurveParam(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation, int n, bool isDouble)
     : HostParam(d, e), _curve(e, d, interpolation, numericDefault(d, e, n, isDouble)) {}
   OfxStatus getNumKeys(unsigned int &n) const override { return _curve.getNumKeys(n); }
   OfxStatus getKeyTime(int nth, OfxTime &t) const override { return _curve.getKeyTime(nth, t); }
@@ -348,7 +307,7 @@ protected:
 
 class StoredInteger : public CurveParam<P::IntegerInstance> {
 public:
-  StoredInteger(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, Curve::eLinearRounded, 1, false) {}
+  StoredInteger(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eLinearRounded, 1, false) {}
   OfxStatus get(int &v) override { double d; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus get(OfxTime t, int &v) override { double d; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus set(int v) override { const double d = v; return _curve.set(&d); }
@@ -357,7 +316,7 @@ public:
 
 class StoredDouble : public CurveParam<P::DoubleInstance> {
 public:
-  StoredDouble(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, Curve::eLinear, 1, true) {}
+  StoredDouble(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eLinear, 1, true) {}
   OfxStatus get(double &v) override { _curve.getCurrent(&v); return kOfxStatOK; }
   OfxStatus get(OfxTime t, double &v) override { _curve.get(t, &v); return kOfxStatOK; }
   OfxStatus set(double v) override { return _curve.set(&v); }
@@ -368,7 +327,7 @@ public:
 
 class StoredBoolean : public CurveParam<P::BooleanInstance> {
 public:
-  StoredBoolean(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, Curve::eConstant, 1, false) {}
+  StoredBoolean(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eConstant, 1, false) {}
   OfxStatus get(bool &v) override { double d; _curve.getCurrent(&d); v = d != 0.; return kOfxStatOK; }
   OfxStatus get(OfxTime t, bool &v) override { double d; _curve.get(t, &d); v = d != 0.; return kOfxStatOK; }
   OfxStatus set(bool v) override { const double d = v ? 1. : 0.; return _curve.set(&d); }
@@ -378,7 +337,7 @@ public:
 class StoredChoice : public CurveParam<P::ChoiceInstance> {
   bool valid(int v) { return v >= 0 && v < getProperties().getDimension(kOfxParamPropChoiceOption); }
 public:
-  StoredChoice(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, Curve::eConstant, 1, false) {}
+  StoredChoice(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eConstant, 1, false) {}
   OfxStatus get(int &v) override { double d; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus get(OfxTime t, int &v) override { double d; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus set(int v) override
@@ -458,7 +417,7 @@ public:
 /// a multi-dimensional stored parameter: getAt() and setAt() for the overrides of its arity
 template <class HostParam, class T, int N> class StoredN : public CurveParam<HostParam> {
 public:
-  StoredN(PyEffectInstance *e, P::Descriptor &d, Curve::Interpolation interpolation)
+  StoredN(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation)
     : CurveParam<HostParam>(e, d, interpolation, N, std::is_same<T, double>::value) {}
 
 protected:
@@ -523,12 +482,12 @@ protected:
   OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y, double &z, double &w) override { double v[4]; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; z = v[2]; w = v[3]; return s; }
 #define OFXH_NO_DERIVE
 
-OFXH_STORED_N(StoredRGBA, P::RGBAInstance, double, 4, Curve::eLinear, OFXH_DERIVE_4)
-OFXH_STORED_N(StoredRGB, P::RGBInstance, double, 3, Curve::eLinear, OFXH_DERIVE_3)
-OFXH_STORED_N(StoredDouble2D, P::Double2DInstance, double, 2, Curve::eLinear, OFXH_DERIVE_2)
-OFXH_STORED_N(StoredDouble3D, P::Double3DInstance, double, 3, Curve::eLinear, OFXH_DERIVE_3)
-OFXH_STORED_N(StoredInteger2D, P::Integer2DInstance, int, 2, Curve::eLinearRounded, OFXH_NO_DERIVE)
-OFXH_STORED_N(StoredInteger3D, P::Integer3DInstance, int, 3, Curve::eLinearRounded, OFXH_NO_DERIVE)
+OFXH_STORED_N(StoredRGBA, P::RGBAInstance, double, 4, CE::eLinear, OFXH_DERIVE_4)
+OFXH_STORED_N(StoredRGB, P::RGBInstance, double, 3, CE::eLinear, OFXH_DERIVE_3)
+OFXH_STORED_N(StoredDouble2D, P::Double2DInstance, double, 2, CE::eLinear, OFXH_DERIVE_2)
+OFXH_STORED_N(StoredDouble3D, P::Double3DInstance, double, 3, CE::eLinear, OFXH_DERIVE_3)
+OFXH_STORED_N(StoredInteger2D, P::Integer2DInstance, int, 2, CE::eLinearRounded, OFXH_NO_DERIVE)
+OFXH_STORED_N(StoredInteger3D, P::Integer3DInstance, int, 3, CE::eLinearRounded, OFXH_NO_DERIVE)
 #undef OFXH_STORED_N
 #undef OFXH_DERIVE_2
 #undef OFXH_DERIVE_3
@@ -555,7 +514,11 @@ P::Instance *newStoredParam(PyEffectInstance *e, P::Descriptor &d)
   if (t == kOfxParamTypePushButton) return new P::PushbuttonInstance(d, e);
   if (t == kOfxParamTypeGroup) return new P::GroupInstance(d, e);
   if (t == kOfxParamTypePage) return new P::PageInstance(d, e);
-  return nullptr;  // e.g. parametric parameters: newParam() saves the error
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  // its curves are a property, which the instance copies from the descriptor (ofxhParametricParamExample.h)
+  if (t == kOfxParamTypeParametric) return new P::Instance(d, e);
+#endif
+  return nullptr;  // e.g. parametric parameters without the example suite: newParam() saves the error
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -952,9 +915,31 @@ template <class Inst, class... V> static void getValues(Inst *i, P::Instance *p,
   check(time ? i->get(*time, v...) : i->get(v...), p, "get");
 }
 
+nb::object parametricCurves(const P::Base &p)
+{
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  nb::list curves;
+  const int n = p.getProperties().getIntProperty(kOfxParamPropParametricDimension);
+  for (int c = 0; c < n; ++c) {
+    nb::list points;
+    for (const std::pair<double, double> &kv : OFX::Host::ParametricParamExample::getControlPoints(p, c)) {
+      points.append(nb::make_tuple(kv.first, kv.second));
+    }
+    curves.append(points);
+  }
+  return curves;
+#else
+  (void)p;
+  return nb::none();
+#endif
+}
+
 nb::object getParamValue(P::Instance *p, const double *time)
 {
   const std::string t = valueParamType(p->getType());
+  if (t == kOfxParamTypeParametric) {
+    return parametricCurves(*p);  // (at any time: the curves don't animate)
+  }
   if (t == kOfxParamTypeInteger) {
     P::IntegerInstance *i = as<P::IntegerInstance>(p);
     int v = 0;
@@ -1079,9 +1064,47 @@ template <class Inst, class... V> static OfxStatus setValues(Inst *i, const doub
   return time ? i->set(*time, v...) : i->set(v...);
 }
 
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+/// set the curves of a parametric parameter: one list of control points (key, value) per curve
+static OfxStatus setParametricCurves(P::Instance *p, nb::handle value)
+{
+  const int n = p->getProperties().getIntProperty(kOfxParamPropParametricDimension);
+  std::vector<OFX::Host::ParametricParamExample::ControlPoints> curves;
+  for (nb::handle c : value) {
+    curves.emplace_back();
+    for (nb::handle kv : c) {
+      const std::vector<double> v = values<double>(kv, 2, p);
+      curves.back().push_back(std::make_pair(v[0], v[1]));
+    }
+  }
+  if (static_cast<int>(curves.size()) != n) {
+    raiseValue("parameter " + p->getName() + " has " + std::to_string(n) + " curves");
+  }
+  // all or nothing: check every curve before setting any
+  for (const OFX::Host::ParametricParamExample::ControlPoints &points : curves) {
+    const OfxStatus st = OFX::Host::ParametricParamExample::checkControlPoints(points);
+    if (st != kOfxStatOK) {
+      return st;
+    }
+  }
+  for (int c = 0; c < n; ++c) {
+    const OfxStatus st = OFX::Host::ParametricParamExample::setControlPoints(*p, c, curves[c]);
+    if (st != kOfxStatOK) {
+      return st;
+    }
+  }
+  return kOfxStatOK;
+}
+#endif
+
 OfxStatus setParamValue(P::Instance *p, nb::handle value, const double *time)
 {
   const std::string t = valueParamType(p->getType());
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  if (t == kOfxParamTypeParametric) {
+    return setParametricCurves(p, value);  // (at any time: the curves don't animate)
+  }
+#endif
   if (t == kOfxParamTypeInteger) {
     P::IntegerInstance *i = as<P::IntegerInstance>(p);
     return setValues(i, time, nb::cast<int>(value));
@@ -1188,7 +1211,7 @@ static OfxStatus hostSupportDeriveStatus(const std::string &type)
 
 nb::object initialValue(P::Instance *p, const PyEffectInstance *effect)
 {
-  nb::object v = defaultValue(p->getProperties(), p->getType());
+  nb::object v = defaultValue(*p);
   const std::string &t = p->getType();
   if (effect && (t == kOfxParamTypeDouble || t == kOfxParamTypeDouble2D)) {
     const int n = t == kOfxParamTypeDouble ? 1 : 2;
@@ -1262,7 +1285,7 @@ void bindParams(nb::module_ &m)
     .def_prop_ro("secret", [](ParamBase &s) { return s.get()->getSecret(); })
     .def_prop_ro("default", [](ParamBase &s) {
       P::Instance *p = s.get();
-      return defaultValue(p->getProperties(), p->getType());
+      return defaultValue(*p);
     }, "The default (kOfxParamPropDefault, as the plug-in set it: normalised spatial defaults stay\n"
        "normalised), in the form of get(); None for the parameters without a value. See initial.")
     .def_prop_ro("initial", [](ParamBase &s) {

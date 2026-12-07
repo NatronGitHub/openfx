@@ -27,6 +27,9 @@
 #include "ofxGPURender.h"  // kOfxStatGLRenderFailed, kOfxImageEffectPropOpenGLRenderSupported
 #include "ofxMessage.h"
 #include "ofxParametricParam.h"  // kOfxParamTypeParametric
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+#include "ofxhParametricParamExample.h"  // ParametricParamExample::enableSuite()
+#endif
 #include "ofxhHost.h"  // kOfxHostSupportHostPointer
 #include "ofxhUtilities.h"  // OFX::Host::setLogHook
 #ifdef OFX_EXTENSIONS_NUKE
@@ -1341,6 +1344,11 @@ static void bindBuildConfig(nb::module_ &m)
 #else
   OFXH_DEF(OFX_HOSTSUPPORT_CUDA, false)
 #endif
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  OFXH_DEF(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE, true)
+#else
+  OFXH_DEF(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE, false)
+#endif
 #undef OFXH_DEF
   m.attr("build_config") = d;
 }
@@ -1631,7 +1639,10 @@ static void bindImageEffectInstance(nb::module_ &m)
     }, "name"_a, "time"_a.none() = nb::none(),
        "The value of a parameter at a time (None: the current time, timeline_get_time()), as the plug-in\n"
        "gets it: int, float, bool, str, bytes, or a tuple for several dimensions (None for push buttons,\n"
-       "groups and pages). A Python parameter (ofxh.Param) gives what its get() returns.")
+       "groups and pages). A parametric parameter's (build_config OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE) is\n"
+       "its curves, which don't animate: a list of one list of control points (key, value) per curve,\n"
+       "by increasing key (linear between them, constant outside them, the identity without any). A\n"
+       "Python parameter (ofxh.Param) gives what its get() returns.")
     .def("set_param", [](InstanceBase &s, const std::string &name, nb::handle value, std::optional<double> time) {
       checkThread("set_param()", true);
       OH::Param::Instance *p = s.get()->getParam(name);
@@ -1647,7 +1658,8 @@ static void bindImageEffectInstance(nb::module_ &m)
        "setup, that load should have taken place before the create instance action is called\").\n"
        "A choice takes its index or the label of one of its options (kOfxParamPropChoiceOption; another\n"
        "string is a ValueError that lists them), for C++ and Python parameters alike.\n"
-       "Bytes take bytes (or a list of ints, as param_template() gives them). A string choice takes one\n"
+       "Bytes take bytes (or a list of ints, as param_template() gives them). A parametric parameter\n"
+       "takes its curves, in the form of get_param() (the time is ignored). A string choice takes one\n"
        "of its enums (kOfxParamPropChoiceEnum); another value sets its default with a UserWarning (its\n"
        "first enum if the default isn't one, which the warning says), as a host loading a project\n"
        "(OFX 1.5, String-Valued Choice Parameters), for C++ and Python parameters alike (a plug-in's\n"
@@ -1722,8 +1734,7 @@ static void bindImageEffectInstance(nb::module_ &m)
       const std::list<OH::Param::Instance *> &l = p->getParamList();
       for (std::list<OH::Param::Instance *>::const_iterator it = l.begin(); it != l.end(); ++it) {
         const std::string &t = (*it)->getType();
-        if (t == kOfxParamTypeGroup || t == kOfxParamTypePage || t == kOfxParamTypePushButton ||
-            t == kOfxParamTypeParametric) {
+        if (t == kOfxParamTypeGroup || t == kOfxParamTypePage || t == kOfxParamTypePushButton) {
           continue;
         }
         d[(*it)->getName().c_str()] =
@@ -3024,6 +3035,10 @@ void bindModule(nb::module_ &m)
   g.ofxError = m.attr("OfxError");
   g.raiseCallbackError = m.attr("_raise_callback_error");
 
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  // newParam() makes the parametric instances (newStoredParam())
+  OFX::Host::ParametricParamExample::enableSuite();
+#endif
   bindBuildConfig(m);
   bindPropertySet(m);
   bindDescriptors(m);  // ParamDescriptor, EffectDescriptor

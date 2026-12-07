@@ -852,7 +852,7 @@ def json_safe(v):
 
 def _param_value(inst, name: str, type_: str, time=None):
     """paramValueJson"""
-    if type_ in ("bytes", "group", "page", "pushbutton", "parametric"):
+    if type_ in ("bytes", "group", "page", "pushbutton"):
         return None
     try:
         return json_safe(inst.get_param(name, time))

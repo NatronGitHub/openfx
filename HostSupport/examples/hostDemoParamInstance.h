@@ -3,9 +3,14 @@
 #ifndef HOST_DEMO_PARAM_INSTANCE_H
 #define HOST_DEMO_PARAM_INSTANCE_H
 
-#include <map>
+#include <cstddef>
 #include <string>
 #include <vector>
+
+// the curve math of HostSupport's examples, by its path from here (SF.12), so that every build of
+// these sources finds it without an include directory: hostDemo's, the check programs', and the
+// plug-in repositories' test hosts
+#include "../src/curves/ofxhCurveExample.h"
 
 namespace MyHost {
 
@@ -71,16 +76,16 @@ namespace MyHost {
   /// a constant value, or keys, set with paramSetValueAtTime (or hostDemo's -s name@t=value).
   /// Between keys, values are interpolated linearly (eLinear), linearly then rounded (integers,
   /// eLinearRounded), or held until the next key (booleans and choices, eConstant); before the
-  /// first key and after the last one, they are those of the first and last keys.
+  /// first key and after the last one, they are those of the first and last keys: the curve math
+  /// of HostSupport's examples (ofxhCurveExample.h), which the Python host's parameters share.
   /// paramSetValue on a parameter with keys sets the key at the current time (the time of the
   /// action, see MyEffectInstance::timeLineGetTime()). A parameter that doesn't animate
   /// (kOfxParamPropAnimates=0) has no keys: paramSetValueAtTime sets its value.
   class MyCurve {
   public:
-    enum InterpolationEnum { eLinear, eLinearRounded, eConstant };
-    typedef std::map<OfxTime, std::vector<double> > Keys;
+    typedef OFX::Host::CurveExample::Keys<std::vector<double> > Keys; ///< by increasing time
     MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
-            InterpolationEnum interpolation, const double* defaultValue);
+            OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue);
     void getCurrent(double* v) const;
     void get(OfxTime time, double* v) const;
     OfxStatus set(const double* v); ///< kOfxStatErrValue if a value is not finite
@@ -93,14 +98,15 @@ namespace MyHost {
     OfxStatus deleteKey(OfxTime time);
     OfxStatus deleteAllKeys();
     const Keys& getKeys() const { return _keys; }
-    int getDimension() const { return _dimension; }
+    int getDimension() const { return static_cast<int>(_dimension); }
     bool getAnimates() const { return _animates; }
   private:
+    Keys::const_iterator keyAtOrAfter(OfxTime time) const;
     Keys::const_iterator findKey(OfxTime time) const;
     OfxTime currentTime() const;
     MyEffectInstance* _effect;
-    int _dimension;
-    InterpolationEnum _interpolation;
+    std::size_t _dimension;
+    OFX::Host::CurveExample::Interpolation _interpolation;
     bool _animates;
     std::vector<double> _value; // without keys
     Keys _keys;

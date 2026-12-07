@@ -109,6 +109,19 @@ option(OFX_HOSTSUPPORT_METAL "HostSupport: Metal rendering, macOS only (openfx::
 # device memory) for hosts. Needs no CUDA toolkit: the CUDA driver is loaded at run time (Linux and
 # Windows; macOS has none, but the library builds there and its checks use a fake driver).
 option(OFX_HOSTSUPPORT_CUDA "HostSupport: CUDA rendering (openfx::HostSupportCUDA)" OFF)
+# HostSupport's example parametric parameter suite (HostSupport/src/curves/ofxhParametricParamExample.h):
+# version 1, piecewise-linear curves that don't animate, with the curve math that is also hostDemo's
+# and the Python host's sample implementation of animated parameters (ofxhCurveExample.h). ON adds it to OfxHost, as
+# a host adds its own (above), and turns OFX_SUPPORTS_PARAMETRIC on; ON by default with the Python
+# bindings, which use it. A host with its own implementation (e.g. Natron) leaves it OFF.
+option(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE "HostSupport: the example parametric parameter suite (sets OFX_SUPPORTS_PARAMETRIC)" ${OFX_PYTHON_BINDINGS})
+if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE AND (OFX_SUPPORTS_PARAMETRIC OR OFX_SUPPORTS_PARAMETRIC_V2))
+  message(FATAL_ERROR "OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE is version 1 and replaces a host's own implementation: "
+                      "with OFX_SUPPORTS_PARAMETRIC or OFX_SUPPORTS_PARAMETRIC_V2, set it OFF")
+endif()
+if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
+  set(OFX_SUPPORTS_PARAMETRIC ON) # (shadows the cache entry, which stays OFF)
+endif()
 # the example hosts and the Python bindings need HostSupport, also when openfx is used with
 # add_subdirectory()
 if((BUILD_EXAMPLE_HOSTS OR OFX_PYTHON_BINDINGS OR OFX_HOSTSUPPORT_OPENGL OR OFX_HOSTSUPPORT_OPENCL OR OFX_HOSTSUPPORT_METAL
@@ -268,6 +281,9 @@ foreach(_c IN LISTS _ofx_hs_components)
   endif()
 endforeach()
 install(DIRECTORY HostSupport/include/ DESTINATION include/HostSupport FILES_MATCHING PATTERN "*.h" ${_ofx_hs_exclude})
+if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
+  install(DIRECTORY HostSupport/src/curves/ DESTINATION include/HostSupport FILES_MATCHING PATTERN "*.h")
+endif()
 install(DIRECTORY Support/include/ DESTINATION include/Support FILES_MATCHING PATTERN "*.h")
 install(DIRECTORY Support/Plugins/include/ DESTINATION include/Support/Plugins
         FILES_MATCHING PATTERN "*.h" PATTERN "*.H")
