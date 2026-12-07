@@ -41,6 +41,13 @@ each represent the actions that can be carried out on those particular OFX objec
     draw a native overlay handle (false if the host doesn't have the property). */
 #define OFXS_SUPPORT_HAS_PARAM_USE_HOST_OVERLAY_HANDLE 1
 
+#ifdef OFX_EXTENSIONS_NUKE
+/** @brief Feature macro: defined when ParamSetDescriptor has defineViewChooserParam() and
+    defineViewPairParam(), the view chooser and view pair params of the Nuke extension (NULL on a
+    host that doesn't know their types), with OFX_EXTENSIONS_NUKE. */
+#define OFXS_SUPPORT_HAS_VIEW_PARAMS 1
+#endif
+
 /** @brief Nasty macro used to define empty protected copy ctors and assign ops */
 // Declared but not defined: these must never be called. (Defining them inline would make
 // the compiler instantiate member destructors, e.g. std::unique_ptr<ParamInteractDescriptor>
