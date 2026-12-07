@@ -42,7 +42,12 @@ Natron-specific extensions, among them:
   0, and its own edge settings if it is 0. The value is advisory: a plug-in
   that ignores it gets the same image (pixels and region) as with
   ``kFnOfxPropMatrix2D`` alone, and hosts without the extension are
-  unchanged. With the Support library (``OFXS_SUPPORT_HAS_TRANSFORM_EDGES``),
+  unchanged. A host with the flag that also sets
+  ``kFnOfxImageEffectCanTransform`` clamps the regions of interest of
+  transform effects to the edges of their input where the edges repeat, so
+  such an effect can return its region of interest where its transform maps
+  it (the rule is in ``ofxNatron.h``). With the Support library
+  (``OFXS_SUPPORT_HAS_TRANSFORM_EDGES``),
   ``getTransform()`` sets ``TransformArguments::transformEdges``, which the
   library passes only to a host with the flag (setting it elsewhere does
   nothing), and the receiving effect reads
