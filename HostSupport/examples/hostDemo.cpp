@@ -57,6 +57,9 @@
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
 #include "ofxhUtilities.h" // StatStr
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+#include "ofxhParametricParamExample.h" // ParametricParamExample::enableSuite()
+#endif
 
 // my host
 #include "hostDemoJson.h"
@@ -621,7 +624,8 @@ static bool describePlugin(OFX::Host::ImageEffect::ImageEffectPlugin* plugin, bo
 }
 
 // the current value of a parameter instance, for --report: a number, a boolean, a string, an array
-// (multi-dimensional parameters), or null (groups, pages, push buttons, bytes, or on failure)
+// (multi-dimensional parameters), or null (groups, pages, push buttons, bytes, parametric
+// parameters, or on failure)
 static Json paramValueJson(OFX::Host::Param::Instance* param)
 {
   using namespace OFX::Host::Param;
@@ -833,6 +837,12 @@ static void usage(const char* prog)
     "  --view-params      have the view params of the Nuke extension (kFnOfxParamTypeViewChooser and\n"
     "                     kFnOfxParamTypeViewPair, integer params whose values are views); without it\n"
     "                     paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only\n"
+    "  --parametric       offer the parametric parameter suite (HostSupport's example suite, version 1:\n"
+    "                     curves linear between their control points, that don't animate), with the\n"
+    "                     curves the plug-in set on the descriptor; without it paramDefine refuses\n"
+    "                     parametric params (kOfxStatErrUnsupported, kOfxStatErrUnknown with --ofx11).\n"
+    "                     Also with --ofx14, not with --ofx11 (OFX 1.1 has no parametric parameters);\n"
+    "                     CMake builds only\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
     "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
@@ -1783,6 +1793,7 @@ static int run(int argc, char **argv)
 #ifdef OFX_EXTENSIONS_NUKE
   bool viewParams = false;     ///< --view-params
 #endif
+  bool parametric = false;     ///< --parametric
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -1858,6 +1869,14 @@ static int run(int argc, char **argv)
       viewParams = true;
 #else
       std::cerr << "Error: --view-params needs a hostDemo built with OFX_EXTENSIONS_NUKE" << std::endl;
+      return 1;
+#endif
+    } else if (arg == "--parametric") {
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+      parametric = true;
+#else
+      std::cerr << "Error: --parametric needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE (its CMake build)"
+                << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2184,6 +2203,11 @@ static int run(int argc, char **argv)
     std::cerr << "Error: --ofx11 can't be used with --ofx14, --multiplane, --opengl-describe or --gpu=opengl" << std::endl;
     return 1;
   }
+  if (parametric && profile == MyHost::Profile::eOFX11) {
+    std::cerr << "Error: --parametric and --ofx11 can't be used together (OFX 1.1 has no parametric parameter suite)"
+              << std::endl;
+    return 1;
+  }
   if (!views.empty() && profile != MyHost::Profile::eDefault) {
     std::cerr << "Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)"
               << std::endl;
@@ -2397,6 +2421,15 @@ static int run(int argc, char **argv)
     myHost.disableNormalisedDefaults();
   }
   myHost.keepComponents(keepOutputComponents, keepInputComponents);
+
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  if (parametric) {
+    // --parametric: the parametric parameter suite, before the plug-ins load (the parametric params
+    // are described in kOfxImageEffectActionDescribeInContext, which the plug-in cache doesn't keep:
+    // the same cache file); MyEffectInstance::newParam() makes their instances
+    OFX::Host::ParametricParamExample::enableSuite();
+  }
+#endif
 
   // make an image effect plugin cache. This is what knows about
   // all the plugins.

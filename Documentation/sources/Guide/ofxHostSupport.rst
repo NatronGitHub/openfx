@@ -367,17 +367,23 @@ the host provides (Natron has them in ``libs/OpenFX_extensions``).
 HostSupport has an example of it, for hosts that have no curves of
 their own: ``HostSupport/src/curves`` (``ofxhParametricParamExample.h``),
 with the CMake option ``OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE``, which adds it
-to the library and turns ``OFX_SUPPORTS_PARAMETRIC`` on. The Python host
-uses it. It implements version 1 of the suite on descriptors and instances:
+to the library and turns ``OFX_SUPPORTS_PARAMETRIC`` on. The option exists
+when the example hosts or the Python bindings are built, and is then on by
+default, unless the host sets ``OFX_SUPPORTS_PARAMETRIC`` or
+``OFX_SUPPORTS_PARAMETRIC_V2`` itself. hostDemo (its CMake build, with
+``--parametric``; the Makefile build has no suite) and the Python host use
+it. It implements version 1 of the suite on descriptors and instances:
 each curve is a list of control points, linear between them, constant
-outside them, and the identity without any (the default the
-specification gives); an instance starts with its descriptor's curves.
+outside them, and the identity without any (the default the specification
+gives); an instance starts with its descriptor's curves.
 It leaves out animation (``kOfxParamHostPropSupportsParametricAnimation``
 stays 0), version 2 of the suite (interpolation modes), undo and change
 notifications. A host that uses it calls
 ``ParametricParamExample::enableSuite()`` before loading plug-ins (until
 then, the host offers no suite, and defining a parametric parameter fails
-with ``kOfxStatErrUnsupported``), makes a
+with ``kOfxStatErrUnsupported``, or ``kOfxStatErrUnknown`` on a host from
+before the type, without ``kOfxParamHostPropSupportsParametricAnimation``),
+makes a
 ``Param::Instance`` for the parametric parameters in ``newParam()``, and
 reads and sets the curves with ``getControlPoints()`` and
 ``setControlPoints()``.
@@ -904,4 +910,6 @@ lists the options and their defaults.
 parametric parameter options are off by default: turn them on only if
 the host implements the functions they make pure virtual (and, for the
 parametric options, provides ``ofxhParametricParam.h`` and its
-implementation).
+implementation). With the example hosts or the Python bindings,
+``OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`` (on by default there) turns
+``OFX_SUPPORTS_PARAMETRIC`` on with HostSupport's example suite.

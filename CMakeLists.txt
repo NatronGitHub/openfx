@@ -109,24 +109,42 @@ option(OFX_HOSTSUPPORT_METAL "HostSupport: Metal rendering, macOS only (openfx::
 # device memory) for hosts. Needs no CUDA toolkit: the CUDA driver is loaded at run time (Linux and
 # Windows; macOS has none, but the library builds there and its checks use a fake driver).
 option(OFX_HOSTSUPPORT_CUDA "HostSupport: CUDA rendering (openfx::HostSupportCUDA)" OFF)
+# the example hosts and the Python bindings need HostSupport, also when openfx is used with
+# add_subdirectory()
+if((BUILD_EXAMPLE_HOSTS OR OFX_PYTHON_BINDINGS OR OFX_HOSTSUPPORT_OPENGL OR OFX_HOSTSUPPORT_OPENCL OR OFX_HOSTSUPPORT_METAL
+    OR OFX_HOSTSUPPORT_CUDA) AND NOT OFX_BUILD_HOSTSUPPORT)
+  set(OFX_BUILD_HOSTSUPPORT ON CACHE BOOL "Build the HostSupport library (needs expat)" FORCE)
+endif()
 # HostSupport's example parametric parameter suite (HostSupport/src/curves/ofxhParametricParamExample.h):
 # version 1, piecewise-linear curves that don't animate, with the curve math that is also hostDemo's
-# and the Python host's sample implementation of animated parameters (ofxhCurveExample.h). ON adds it to OfxHost, as
-# a host adds its own (above), and turns OFX_SUPPORTS_PARAMETRIC on; ON by default with the Python
-# bindings, which use it. A host with its own implementation (e.g. Natron) leaves it OFF.
-option(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE "HostSupport: the example parametric parameter suite (sets OFX_SUPPORTS_PARAMETRIC)" ${OFX_PYTHON_BINDINGS})
+# and the Python host's sample implementation of animated parameters (ofxhCurveExample.h). ON adds
+# it to OfxHost, as a host adds its own (above), and turns OFX_SUPPORTS_PARAMETRIC on; the Python
+# bindings then offer the suite, and hostDemo offers it with --parametric. The option exists only
+# where they are built (BUILD_EXAMPLE_HOSTS, OFX_PYTHON_BINDINGS, or the ofxh module's own
+# project, HostSupport/python), else it is OFF and
+# HostSupport is as without it. There it is ON by default, unless the host sets OFX_SUPPORTS_PARAMETRIC
+# or OFX_SUPPORTS_PARAMETRIC_V2 for its own implementation (e.g. Natron), which leaves it OFF.
+# (A build directory keeps the value of its first configure: e.g. one configured before this default.)
+include(CMakeDependentOption)
+if(BUILD_EXAMPLE_HOSTS OR OFX_PYTHON_BINDINGS OR _ofxh_standalone)
+  set(_ofx_parametric_example_users ON)
+else()
+  set(_ofx_parametric_example_users OFF)
+endif()
+if(OFX_SUPPORTS_PARAMETRIC OR OFX_SUPPORTS_PARAMETRIC_V2)
+  set(_ofx_parametric_example_default OFF)
+else()
+  set(_ofx_parametric_example_default ON)
+endif()
+cmake_dependent_option(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  "HostSupport: the example parametric parameter suite (sets OFX_SUPPORTS_PARAMETRIC)" ${_ofx_parametric_example_default}
+  "OFX_BUILD_HOSTSUPPORT;_ofx_parametric_example_users" OFF)
 if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE AND (OFX_SUPPORTS_PARAMETRIC OR OFX_SUPPORTS_PARAMETRIC_V2))
   message(FATAL_ERROR "OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE is version 1 and replaces a host's own implementation: "
                       "with OFX_SUPPORTS_PARAMETRIC or OFX_SUPPORTS_PARAMETRIC_V2, set it OFF")
 endif()
 if(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
   set(OFX_SUPPORTS_PARAMETRIC ON) # (shadows the cache entry, which stays OFF)
-endif()
-# the example hosts and the Python bindings need HostSupport, also when openfx is used with
-# add_subdirectory()
-if((BUILD_EXAMPLE_HOSTS OR OFX_PYTHON_BINDINGS OR OFX_HOSTSUPPORT_OPENGL OR OFX_HOSTSUPPORT_OPENCL OR OFX_HOSTSUPPORT_METAL
-    OR OFX_HOSTSUPPORT_CUDA) AND NOT OFX_BUILD_HOSTSUPPORT)
-  set(OFX_BUILD_HOSTSUPPORT ON CACHE BOOL "Build the HostSupport library (needs expat)" FORCE)
 endif()
 set(PLUGIN_INSTALLDIR "" CACHE STRING "Where the OFX bundles are installed (relative: to CMAKE_INSTALL_PREFIX; default depends on OS)")
 

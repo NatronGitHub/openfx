@@ -341,6 +341,9 @@ public:
   /// ofxh.init(view_params=True), as hostDemo --view-params: supportsNukeViewParams()
   bool _nukeViewParams = false;
 #endif
+  /// ofxh.init(parametric=False), as hostDemo without --parametric: fetchSuite() hides the
+  /// parametric parameter suite
+  bool _parametric = true;
 #ifdef OFXH_OPENGL
   /// ofxh.init(opengl=True): the OpenGL context (one render at a time), or the reason there is none
   std::unique_ptr<OFX::Host::OpenGL::Context> _glContext;

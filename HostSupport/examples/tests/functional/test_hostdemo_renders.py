@@ -10,8 +10,8 @@ import os
 import numpy as np
 import pytest
 
-from hostdemo_helpers import (BASIC, CHOICES, DOT, GPUGAIN, INVERT, NOISE, Q, RETIMER, TESTER, both, compare, errors,
-                              pfm_input, random_rgba, same_json, strict_json)
+from hostdemo_helpers import (BASIC, CHOICES, DOT, GPUGAIN, INVERT, LOOKUP, NOISE, Q, RETIMER, TESTER, both, compare,
+                              compared_render, errors, pfm_input, random_rgba, same_json, skip_or_fail, strict_json)
 
 _Y, _X = np.mgrid[0:16, 0:24]
 MASK = ((_X // 4 + _Y // 4) % 2).astype(np.float32)  # a checker, grey (a Pf file)
@@ -224,3 +224,54 @@ def test_usage_errors(tmp_path, hosts, more, context):
     assert s.returncode == i.returncode == 1, (s.stderr, i.stderr)
     assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
     assert not (sd / "r.json").exists() and not (idir / "r.json").exists()
+
+
+_PARAMETRIC_MODES = [[], ["--parametric"], ["--ofx14"], ["--ofx14", "--parametric"], ["--ofx11"]]
+
+
+@pytest.mark.parametrize("args", _PARAMETRIC_MODES, ids=["-".join(a).replace("--", "") or "default"
+                                                         for a in _PARAMETRIC_MODES])
+def test_parametric_lookup(tmp_path, hosts, facts, args):
+    """--parametric: both hosts offer HostSupport's example parametric suite (#490), also with --ofx14 (OFX 1.4 has
+    the suite): Lookup's describe lists its parametric param, the same in both hosts, and the default curves it set
+    on the descriptor invert the colours ("When a new instance is made, it will have these curve values as a
+    default", ofxParametricParam.h), alpha copied. The report lists the param, with a null value (hostDemo reports
+    no curves). Without --parametric (as before #490), and with --ofx11 (OFX 1.1 has no parametric suite), Lookup
+    has no param and copies its input."""
+    parametric = "--parametric" in args
+    descs = []
+    for d_p, d in both(tmp_path / "describe", hosts, [*Q, *args, "-p", LOOKUP, "--describe", "d.json"]):
+        if parametric and "needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE" in d_p.stderr:
+            skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+        assert d_p.returncode == 0, d_p.stderr
+        descs.append(strict_json((d / "d.json").read_text()))
+    same_json(*[dict(x, plugin=dict(x["plugin"], filePath=os.path.realpath(x["plugin"]["filePath"]))) for x in descs])
+    params = {x["name"]: x for x in descs[0]["contexts"]["OfxImageEffectContextFilter"]["params"]}
+    p, report, outputs = compared_render(tmp_path / "render", hosts,
+                                         ["-p", LOOKUP, "-d", "float", "--frames", "0", *args], {"Source": RGBA})
+    assert p.returncode == 0, p.stderr
+    one_view = "--ofx14" in args or "--ofx11" in args  # (one view: the views are an extension)
+    out = outputs["out.0" if one_view else facts.stems("out")[0]]
+    if not parametric:
+        assert "lookup" not in params and "lookup" not in report["params"]
+        if "--ofx11" in args:
+            # (the input padded to the frame: no multi-resolution, test_ofx11.py)
+            out = out[::-1][:RGBA.shape[0], :RGBA.shape[1]][::-1]  # bottom-up: the input is at the origin
+        np.testing.assert_array_equal(out, RGBA)
+        return
+    assert params["lookup"]["type"] == "OfxParamTypeParametric"
+    assert report["params"]["lookup"]["type"] == "OfxParamTypeParametric"
+    assert report["params"]["lookup"]["value"] is None
+    np.testing.assert_allclose(out[..., :3], 1. - RGBA[..., :3], atol=1e-6)
+    np.testing.assert_array_equal(out[..., 3], RGBA[..., 3])
+
+
+def test_parametric_ofx11_usage(tmp_path, hosts):
+    """--parametric with --ofx11 (OFX 1.1 has no parametric parameters) is a usage error in both hosts, with the same
+    message (#490)."""
+    (s, _), (i, _) = both(tmp_path, hosts, [*Q, "--parametric", "--ofx11", "-p", LOOKUP])
+    assert s.returncode == i.returncode == 1
+    if "needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE" in s.stderr:
+        skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+    assert errors(s)[:1] == errors(i)[:1] == [
+        "Error: --parametric and --ofx11 can't be used together (OFX 1.1 has no parametric parameter suite)"]

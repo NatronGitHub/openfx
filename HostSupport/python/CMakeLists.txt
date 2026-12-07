@@ -29,8 +29,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(OFX_INSTALL OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_PLUGINS OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_HOSTS OFF CACHE BOOL "" FORCE)
-  # the example parametric parameter suite, which the module uses (the openfx tree's default with
-  # OFX_PYTHON_BINDINGS, which is off here)
+  # the example parametric parameter suite, which the module uses (the openfx tree's default for
+  # this project too: _ofxh_standalone)
   option(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE "HostSupport: the example parametric parameter suite" ON)
   # OFX_PYTHON_EXPAT_STATIC (on in pyproject.toml, so in every wheel): a pinned expat release, built
   # here and linked statically into the module, its symbols hidden (expat's CMake compiles its

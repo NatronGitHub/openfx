@@ -382,6 +382,15 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   (Tester: an Integer and an Integer2D param of the same names). The plug-in cache file is the same (the params are
   described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). `python -m ofxhost.hostdemo`
   takes it too (`ofxh.init(view_params=True)`; `ofxhost.render()` doesn't take it in `extra_args`).
+- `--parametric` (hostDemo's CMake build, with `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`; else an error) gives hostDemo
+  HostSupport's example parametric parameter suite (version 1, curves linear between their control points, that
+  don't animate): its instances start with the curves the plug-in set on the descriptor, `--describe` lists the
+  param, and the report gives it with a null value. Also with `--ofx14`; with `--ofx11` (OFX 1.1 has no parametric
+  parameters) it is an error. Without it, paramDefine of a parametric param returns kOfxStatErrUnsupported
+  (kOfxStatErrUnknown with `--ofx11`), as before the option, so that the renders of plug-ins with an optional
+  parametric param (openfx-misc's ColorCorrect, Retime, TimeDissolve) don't change. The plug-in cache file is the
+  same. `python -m ofxhost.hostdemo` takes it too (without it, `ofxh.init(parametric=False)`); ofxhost's own hosts
+  offer the suite.
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -423,8 +432,9 @@ begin/end/instanceChanged, begin/endSequenceRender), `clipPreferences` {clips {C
 components, pixelAspectRatio, unmappedDepth, unmappedComponents, connected}},
 outputPremultiplication, outputFielding, outputFrameRate, continuousSamples, frameVarying},
 `timeDomain` {ok, status, range} (null outside the general context), `renders`, `params`
-{name: {type, value, enabled, secret[, keys]}} (after the run; value at time 0, keys
-[[time, value]...] for the numeric parameters), `messages` [{kind, type, id, text}],
+{name: {type, value, enabled, secret[, keys]}} (after the run; value at time 0, null for groups,
+pages, push buttons, bytes and parametric parameters; keys [[time, value]...] for the numeric
+parameters), `messages` [{kind, type, id, text}],
 `progress` [{message, id, started, ended, ends (the number of progressEnd calls), updates, lastValue}].
 With `--multiplane`, also: `inputs` {Clip: {planes {Plane: spec}}}, `clipPreferences` {clips
 {Clip: {planesPresent}}}, and in each `renders` item `isIdentity` {identityPlane} and
@@ -778,10 +788,6 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   `--gpu-renderer=X`; without OFX_SUPPORTS_OPENGLRENDER, `--ofx11 --describe FILE --opengl-describe`;
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
-- beyond hostDemo: with `ofxh` built with `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`, ofxhost offers the
-  parametric parameter suite, and hostDemo doesn't: a parametric plug-in gets its parametric
-  parameters in one and not in the other (e.g. Support/Plugins' Lookup inverts its input in
-  ofxhost, and copies it in hostDemo);
 - beyond hostDemo: `--gpu-no-software` refuses the software OpenGL renderers and the OpenCL devices that aren't
   GPUs (see above; hostDemo has no such option, and stays frozen);
 - beyond hostDemo: `$OFXHOST_PRELOAD` lists libraries (`os.pathsep`-separated) to load with
@@ -790,7 +796,8 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
 behave the same where `ofxh` isn't built. Only `--multiplane`, `--views` and `--view-params` import it at the
-option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension.
+option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, and `--parametric`, when it has no
+example parametric suite.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:

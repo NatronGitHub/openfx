@@ -14,6 +14,7 @@
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
 #include "ofxPixels.h"
+#include "ofxParametricParam.h" // kOfxParamTypeParametric
 
 // ofx host
 #include "ofxhBinary.h"
@@ -270,6 +271,12 @@ namespace MyHost {
       return new OFX::Host::Param::GroupInstance(descriptor,this);
     else if(descriptor.getType()==kOfxParamTypePage)
       return new OFX::Host::Param::PageInstance(descriptor,this);
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+    // HostSupport's example suite (ofxhParametricParamExample.h): the curves are a property of
+    // the param, which the instance copies from its descriptor
+    else if(descriptor.getType()==kOfxParamTypeParametric)
+      return new OFX::Host::Param::Instance(descriptor,this);
+#endif
     else
       return 0;
   }

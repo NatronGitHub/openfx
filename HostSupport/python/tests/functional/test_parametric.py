@@ -90,12 +90,29 @@ def test_new_param_returns_none_for_parametric():
 
 def test_ofx11_profile_has_no_parametric_params(plugin_dir):
     """Under the OFX 1.1 profile (as hostDemo --ofx11), the host offers no parametric suite: Lookup defines no
-    parametric param and copies its input. (The paramDefine() gate itself, kOfxStatErrUnsupported on a host whose
-    fetchSuite() hides the suite, is checked by suiteHandleChecks' NoParametricSuiteHost.)"""
+    parametric param and copies its input. (The paramDefine() gate itself is checked by suiteHandleChecks:
+    kOfxStatErrUnknown on an OFX 1.1 host, kOfxStatErrUnsupported on a host that knows the type but hides the suite.)"""
     from ofxhost import minimal as minimal_host
 
     ofxh.shutdown()  # (the fixture's default profile; conftest.py shuts this one down)
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, profile="ofx11")
+    plugin = ofxh.get_plugin(LOOKUP)
+    assert plugin is not None
+    assert [p.name for p in plugin.descriptor("filter").params if p.type == "parametric"] == []
+    with instance(LOOKUP, {"Source": SOURCE}) as inst:
+        stat, out = render(inst)
+        assert stat in OK
+        np.testing.assert_array_equal(out, SOURCE)
+
+
+@pytest.mark.parametrize("profile", ["default", "ofx14"])
+def test_init_without_parametric(plugin_dir, profile):
+    """ofxh.init(parametric=False), as hostDemo without --parametric: the host offers no parametric suite (in any
+    profile), so Lookup defines no parametric param and copies its input."""
+    from ofxhost import minimal as minimal_host
+
+    ofxh.shutdown()  # (the fixture's host; conftest.py shuts this one down)
+    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, profile=profile, parametric=False)
     plugin = ofxh.get_plugin(LOOKUP)
     assert plugin is not None
     assert [p.name for p in plugin.descriptor("filter").params if p.type == "parametric"] == []

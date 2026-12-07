@@ -998,7 +998,7 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
                  bool keepLoaded, bool normalisedDefaults, bool opengl, nb::object openglBackends, int openglRenderer,
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
                  const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware,
-                 const std::string &keepComponents, bool viewParams)
+                 const std::string &keepComponents, bool viewParams, bool parametric)
 {
   State &st = state();
   if (st.initialized) {
@@ -1133,6 +1133,7 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
 #ifdef OFX_EXTENSIONS_NUKE
   st.host->_nukeViewParams = viewParams;
 #endif
+  st.host->_parametric = parametric;
 #ifdef OFXH_OPENGL
   st.host->_glContext = std::move(glContext);
   st.host->_glError = glError;
@@ -2730,6 +2731,7 @@ static void bindFunctions(nb::module_ &m)
         "opencl"_a = false, "opencl_device"_a.none() = nb::none(), "metal"_a = false, "metal_device"_a = -1,
         "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "", "opengl_accept_software"_a = true,
         "opencl_accept_software"_a = true, "keep_components"_a = "", "view_params"_a = false,
+        "parametric"_a = true,
         "Initialize HostSupport with this host (an ofxh.Host), and scan the plug-ins of plugin_dirs, of\n"
         "OFX_PLUGIN_PATH if use_env_path, and of the standard locations if use_std_paths. One host per\n"
         "process: RuntimeError if one is initialized; call shutdown() before another init(). If it raises,\n"
@@ -2766,6 +2768,11 @@ static void bindFunctions(nb::module_ &m)
         "param\", and kFnOfxParamTypeViewPair, a \"2D int param\" (param types \"viewchooser\" and\n"
         "\"viewpair\"), whose values are integers, as an Integer and an Integer2D param; without it,\n"
         "paramDefine returns kOfxStatErrUnknown for them. Also with the profiles \"ofx14\" and \"ofx11\".\n"
+        "parametric: False for a host without the parametric parameter suite, as hostDemo without\n"
+        "--parametric: fetch_suite() doesn't give it, and paramDefine of a parametric parameter fails\n"
+        "(kOfxStatErrUnsupported; kOfxStatErrUnknown in the \"ofx11\" profile). True (the default) gives\n"
+        "HostSupport's example suite in builds with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE (build_config),\n"
+        "except in the \"ofx11\" profile (OFX 1.1 has none).\n"
         "opengl: create an offscreen OpenGL context (openfx::HostSupportOpenGL, builds with\n"
         "OFX_HOSTSUPPORT_OPENGL) before the scan; if it is made, the host's\n"
         "kOfxImageEffectPropOpenGLRenderSupported is \"true\", and the actions may take opengl=True. See\n"

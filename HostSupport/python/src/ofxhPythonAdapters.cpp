@@ -754,6 +754,9 @@ void PyHost::removeSequentialRender(OH::Property::Set &props) const
 
 const void *PyHost::fetchSuite(const char *suiteName, int suiteVersion)
 {
+  if (!_parametric && suiteName && std::strcmp(suiteName, kOfxParametricParameterSuite) == 0) {
+    return nullptr;
+  }
   if (_profile != Profile::eDefault && suiteName) {
     const SuiteVersion *suites = _profile == Profile::eOFX14 ? kOFX14Suites : kOFX11Suites;
     int i = 0;
