@@ -170,9 +170,9 @@ namespace MyHost {
   static const double kKeyTimeEpsilon = 1e-4;
 
   MyCurve::MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
-                   InterpolationEnum interpolation, const double* defaultValue)
+                   OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue)
     : _effect(effect)
-    , _dimension(dimension)
+    , _dimension(static_cast<std::size_t>(dimension))
     , _interpolation(interpolation)
     , _animates(descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
     , _value(defaultValue, defaultValue + dimension)
@@ -184,11 +184,18 @@ namespace MyHost {
     return _effect ? _effect->timeLineGetTime() : 0.;
   }
 
+  // the first key at or after time (std::lower_bound)
+  MyCurve::Keys::const_iterator MyCurve::keyAtOrAfter(OfxTime time) const
+  {
+    return std::lower_bound(_keys.begin(), _keys.end(), time,
+                            [](const Keys::value_type& key, OfxTime t) { return key.first < t; });
+  }
+
   // the key nearest to time, if within kKeyTimeEpsilon
   MyCurve::Keys::const_iterator MyCurve::findKey(OfxTime time) const
   {
     Keys::const_iterator best = _keys.end();
-    for (Keys::const_iterator it = _keys.lower_bound(time - kKeyTimeEpsilon);
+    for (Keys::const_iterator it = keyAtOrAfter(time - kKeyTimeEpsilon);
          it != _keys.end() && it->first <= time + kKeyTimeEpsilon; ++it) {
       if (best == _keys.end() || std::fabs(it->first - time) < std::fabs(best->first - time)) {
         best = it;
@@ -204,27 +211,8 @@ namespace MyHost {
 
   void MyCurve::get(OfxTime time, double* v) const
   {
-    if (_keys.empty()) {
-      std::copy(_value.begin(), _value.end(), v);
-      return;
-    }
-    Keys::const_iterator hi = _keys.upper_bound(time); // the first key after time
-    if (hi == _keys.begin()) {
-      std::copy(hi->second.begin(), hi->second.end(), v); // before the first key
-      return;
-    }
-    Keys::const_iterator lo = hi;
-    --lo;
-    if (hi == _keys.end() || _interpolation == eConstant) {
-      std::copy(lo->second.begin(), lo->second.end(), v); // after the last key, or held
-      return;
-    }
-    const double a = (time - lo->first) / (hi->first - lo->first);
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] = lo->second[k] + a * (hi->second[k] - lo->second[k]);
-      if (_interpolation == eLinearRounded) {
-        v[k] = std::floor(v[k] + 0.5);
-      }
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = _keys.empty() ? _value[k] : OFX::Host::CurveExample::value(_keys, time, _interpolation, k);
     }
   }
 
@@ -238,7 +226,7 @@ namespace MyHost {
   // inf/inf, inf-inf or 0*inf (NaN) in the interpolation, the derivative and the integral
   OfxStatus MyCurve::set(const double* v)
   {
-    for (int k = 0; k < _dimension; ++k) {
+    for (std::size_t k = 0; k < _dimension; ++k) {
       if (!isFinite(v[k])) {
         return kOfxStatErrValue;
       }
@@ -255,7 +243,7 @@ namespace MyHost {
     if (!isFinite(time)) {
       return kOfxStatErrValue;
     }
-    for (int k = 0; k < _dimension; ++k) {
+    for (std::size_t k = 0; k < _dimension; ++k) {
       if (!isFinite(v[k])) {
         return kOfxStatErrValue;
       }
@@ -264,28 +252,18 @@ namespace MyHost {
       _value.assign(v, v + _dimension);
       return kOfxStatOK;
     }
-    Keys::const_iterator it = findKey(time);
-    if (it != _keys.end()) {
-      time = it->first; // the same key
+    auto key = _keys.begin() + (findKey(time) - _keys.cbegin()); // (findKey() is const)
+    if (key == _keys.end()) {
+      key = _keys.insert(OFX::Host::CurveExample::keyAfter(_keys, time), std::make_pair(time, std::vector<double>())); // a new key
     }
-    _keys[time].assign(v, v + _dimension);
+    key->second.assign(v, v + _dimension);
     return kOfxStatOK;
   }
 
   void MyCurve::derive(OfxTime time, double* v) const
   {
-    std::fill(v, v + _dimension, 0.);
-    if (_keys.size() < 2 || _interpolation == eConstant) {
-      return;
-    }
-    Keys::const_iterator hi = _keys.upper_bound(time);
-    if (hi == _keys.begin() || hi == _keys.end()) {
-      return; // constant before the first key and after the last one
-    }
-    Keys::const_iterator lo = hi;
-    --lo;
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] = (hi->second[k] - lo->second[k]) / (hi->first - lo->first);
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = OFX::Host::CurveExample::derivative(_keys, time, _interpolation, k);
     }
   }
 
@@ -293,36 +271,13 @@ namespace MyHost {
   // (non-finite bounds are refused: an infinite interval gives inf-inf or 0*inf)
   OfxStatus MyCurve::integrate(OfxTime time1, OfxTime time2, double* v) const
   {
-    std::fill(v, v + _dimension, 0.);
     if (!isFinite(time1) || !isFinite(time2)) {
+      std::fill(v, v + _dimension, 0.);
       return kOfxStatErrValue;
     }
-    const double sign = time2 < time1 ? -1. : 1.;
-    if (time2 < time1) {
-      std::swap(time1, time2);
-    }
-    // the breakpoints: the key times between time1 and time2
-    std::vector<OfxTime> t;
-    t.push_back(time1);
-    for (Keys::const_iterator it = _keys.upper_bound(time1); it != _keys.end() && it->first < time2; ++it) {
-      t.push_back(it->first);
-    }
-    t.push_back(time2);
-    std::vector<double> a(_dimension), b(_dimension);
-    for (size_t i = 0; i + 1 < t.size(); ++i) {
-      get(t[i], &a[0]);
-      // the curve is linear (or constant, with the value at its start) on [t[i], t[i+1]]
-      if (_interpolation == eConstant) {
-        b = a;
-      } else {
-        get(t[i + 1], &b[0]);
-      }
-      for (int k = 0; k < _dimension; ++k) {
-        v[k] += 0.5 * (a[k] + b[k]) * (t[i + 1] - t[i]);
-      }
-    }
-    for (int k = 0; k < _dimension; ++k) {
-      v[k] *= sign;
+    for (std::size_t k = 0; k < _dimension; ++k) {
+      v[k] = _keys.empty() ? _value[k] * (time2 - time1)
+                           : OFX::Host::CurveExample::integral(_keys, time1, time2, _interpolation, k);
     }
     return kOfxStatOK;
   }
@@ -338,9 +293,7 @@ namespace MyHost {
     if (nth < 0 || nth >= (int)_keys.size()) {
       return kOfxStatErrBadIndex; // "the nthKey does not exist"
     }
-    Keys::const_iterator it = _keys.begin();
-    std::advance(it, nth);
-    time = it->first;
+    time = _keys[nth].first;
     return kOfxStatOK;
   }
 
@@ -353,9 +306,9 @@ namespace MyHost {
     if (direction == 0) {
       it = findKey(time);
     } else if (direction > 0) {
-      it = _keys.upper_bound(time + kKeyTimeEpsilon);
+      it = OFX::Host::CurveExample::keyAfter(_keys, time + kKeyTimeEpsilon);
     } else {
-      it = _keys.lower_bound(time - kKeyTimeEpsilon);
+      it = keyAtOrAfter(time - kKeyTimeEpsilon);
       it = it == _keys.begin() ? _keys.end() : --it;
     }
     if (it == _keys.end()) {
@@ -374,7 +327,7 @@ namespace MyHost {
     if (_keys.size() == 1) {
       _value = it->second; // the last key: its value stays
     }
-    _keys.erase(it->first);
+    _keys.erase(it);
     return kOfxStatOK;
   }
 
@@ -446,7 +399,7 @@ namespace MyHost {
   MyIntegerInstance::MyIntegerInstance(MyEffectInstance* effect,
                                        const std::string& /*name*/,
                                        OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::IntegerInstance(descriptor, effect), _curve(effect, descriptor, 1, MyCurve::eLinearRounded, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::IntegerInstance(descriptor, effect), _curve(effect, descriptor, 1, OFX::Host::CurveExample::eLinearRounded, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -485,7 +438,7 @@ namespace MyHost {
   MyDoubleInstance::MyDoubleInstance(MyEffectInstance* effect,
                                      const std::string& /*name*/,
                                      OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::DoubleInstance(descriptor, effect), _curve(effect, descriptor, 1, MyCurve::eLinear, defaultValue(descriptor, effect, 1, true)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::DoubleInstance(descriptor, effect), _curve(effect, descriptor, 1, OFX::Host::CurveExample::eLinear, defaultValue(descriptor, effect, 1, true)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -535,7 +488,7 @@ namespace MyHost {
   MyBooleanInstance::MyBooleanInstance(MyEffectInstance* effect,
                                        const std::string& /*name*/,
                                        OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::BooleanInstance(descriptor, effect), _curve(effect, descriptor, 1, MyCurve::eConstant, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::BooleanInstance(descriptor, effect), _curve(effect, descriptor, 1, OFX::Host::CurveExample::eConstant, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -615,7 +568,7 @@ namespace MyHost {
   MyChoiceInstance::MyChoiceInstance(MyEffectInstance* effect,
                                      const std::string& /*name*/,
                                      OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::ChoiceInstance(descriptor, effect), _curve(effect, descriptor, 1, MyCurve::eConstant, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::ChoiceInstance(descriptor, effect), _curve(effect, descriptor, 1, OFX::Host::CurveExample::eConstant, defaultValue(descriptor, effect, 1, false)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -660,7 +613,7 @@ namespace MyHost {
   MyRGBAInstance::MyRGBAInstance(MyEffectInstance* effect,
                                  const std::string& /*name*/,
                                  OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::RGBAInstance(descriptor, effect), _curve(effect, descriptor, 4, MyCurve::eLinear, defaultValue(descriptor, effect, 4, true)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::RGBAInstance(descriptor, effect), _curve(effect, descriptor, 4, OFX::Host::CurveExample::eLinear, defaultValue(descriptor, effect, 4, true)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -731,7 +684,7 @@ namespace MyHost {
   MyRGBInstance::MyRGBInstance(MyEffectInstance* effect,
                                const std::string& /*name*/,
                                OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::RGBInstance(descriptor, effect), _curve(effect, descriptor, 3, MyCurve::eLinear, defaultValue(descriptor, effect, 3, true)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::RGBInstance(descriptor, effect), _curve(effect, descriptor, 3, OFX::Host::CurveExample::eLinear, defaultValue(descriptor, effect, 3, true)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -798,7 +751,7 @@ namespace MyHost {
   MyDouble2DInstance::MyDouble2DInstance(MyEffectInstance* effect,
                                          const std::string& /*name*/,
                                          OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::Double2DInstance(descriptor, effect), _curve(effect, descriptor, 2, MyCurve::eLinear, defaultValue(descriptor, effect, 2, true)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::Double2DInstance(descriptor, effect), _curve(effect, descriptor, 2, OFX::Host::CurveExample::eLinear, defaultValue(descriptor, effect, 2, true)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -861,7 +814,7 @@ namespace MyHost {
   MyInteger2DInstance::MyInteger2DInstance(MyEffectInstance* effect,
                                            const std::string& /*name*/,
                                            OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::Integer2DInstance(descriptor, effect), _curve(effect, descriptor, 2, MyCurve::eLinearRounded, defaultValue(descriptor, effect, 2, false)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::Integer2DInstance(descriptor, effect), _curve(effect, descriptor, 2, OFX::Host::CurveExample::eLinearRounded, defaultValue(descriptor, effect, 2, false)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -902,7 +855,7 @@ namespace MyHost {
   MyDouble3DInstance::MyDouble3DInstance(MyEffectInstance* effect,
                                          const std::string& /*name*/,
                                          OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::Double3DInstance(descriptor, effect), _curve(effect, descriptor, 3, MyCurve::eLinear, defaultValue(descriptor, effect, 3, true)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::Double3DInstance(descriptor, effect), _curve(effect, descriptor, 3, OFX::Host::CurveExample::eLinear, defaultValue(descriptor, effect, 3, true)), _effect(effect), _descriptor(descriptor)
   {
   }
 
@@ -969,7 +922,7 @@ namespace MyHost {
   MyInteger3DInstance::MyInteger3DInstance(MyEffectInstance* effect,
                                            const std::string& /*name*/,
                                            OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::Integer3DInstance(descriptor, effect), _curve(effect, descriptor, 3, MyCurve::eLinearRounded, defaultValue(descriptor, effect, 3, false)), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::Integer3DInstance(descriptor, effect), _curve(effect, descriptor, 3, OFX::Host::CurveExample::eLinearRounded, defaultValue(descriptor, effect, 3, false)), _effect(effect), _descriptor(descriptor)
   {
   }
 

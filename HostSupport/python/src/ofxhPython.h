@@ -750,9 +750,9 @@ nb::object makeParamDescriptor(const OH::Param::Descriptor &desc, const OHIE::De
 nb::object makeEffectDescriptor(OHIE::ImageEffectPlugin *plugin, const std::string &context);
 /// the properties of a set, as a dict {name: tuple of values} (a copy)
 nb::dict propsDict(const OH::Property::Set &props);
-/// the default (kOfxParamPropDefault) of a parameter (descriptor or instance) of this type, in the
-/// form of getParamValue() (a tuple for several dimensions, bytes...), or None
-nb::object defaultValue(const OH::Property::Set &props, const std::string &type);
+/// the default (kOfxParamPropDefault) of a parameter (descriptor or instance), in the form of
+/// getParamValue() (a tuple for several dimensions, bytes, the curves of a parametric one...), or None
+nb::object defaultValue(const OH::Param::Base &param);
 /// the page parameter that lists name as a child, or ""
 std::string pageOf(const OHIE::Descriptor &effect, const std::string &name);
 /// ofxh.describe(): hostDemo's --describe JSON, as Python objects
@@ -776,6 +776,9 @@ void defaultToCanonical(const OH::Param::Base &descriptor, double w, double h, d
 /// a C++ parameter instance of the descriptor's type, with the default value
 /// (kOfxParamPropDefault), or nullptr if the type is not supported
 OH::Param::Instance *newStoredParam(PyEffectInstance *effect, OH::Param::Descriptor &descriptor);
+/// the curves of a parametric parameter (descriptor or instance): a list of one list of control
+/// points (key, value) per curve; None without the example suite (OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE)
+nb::object parametricCurves(const OH::Param::Base &param);
 /// the value of a parameter, as a Python object (a tuple for multi-dimensional parameters)
 nb::object getParamValue(OH::Param::Instance *param, const double *time);
 /// set the value of a parameter from a Python object (at a time: a key if it animates)

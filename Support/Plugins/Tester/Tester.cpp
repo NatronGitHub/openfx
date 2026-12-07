@@ -359,6 +359,7 @@ public :
       KEYS_NEAR(d->integrate(0., 4.), 6.);
       KEYS_NEAR(d->integrate(-2., 0.), 2.);
       KEYS_NEAR(d->integrate(4., 0.), -6.);
+      KEYS_NEAR(d->integrate(2., 7.), 1.75 * 2. + 2.25 * 3.); // across the key at 4
       d->setValueAtTime(4. + 5e-5, 2.5); // the same key
       KEYS_CHECK(d->getNumKeys() == 3);
       KEYS_NEAR(d->getValueAtTime(4.), 2.5);

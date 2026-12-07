@@ -2631,6 +2631,20 @@ namespace OFX {
           return st;
         }
 
+#ifdef OFX_SUPPORTS_PARAMETRIC
+        // Same for parametric params, on a host that offers no parametric parameter suite
+        // (its fetchSuite(), e.g. without the host's ParametricParam::GetSuite(1), or under a
+        // host profile that hides it): it can't make their instances.
+        if (std::string(paramType) == kOfxParamTypeParametric &&
+            !(ImageEffect::gImageEffectHost &&
+              ImageEffect::gImageEffectHost->fetchSuite(kOfxParametricParameterSuite, 1))) {
+#         ifdef OFX_DEBUG_PARAMETERS
+          std::cout << ' ' << StatStr(kOfxStatErrUnsupported) << std::endl;
+#         endif
+          return kOfxStatErrUnsupported;
+        }
+#endif
+
         Descriptor *desc = paramSetDescriptor->paramDefine(paramType, name);
 
         if(desc) {

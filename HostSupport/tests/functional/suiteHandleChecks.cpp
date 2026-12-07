@@ -53,6 +53,11 @@
 #include <stdexcept>
 
 #include "suiteHandleChecks.h"
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+#include "ofxParametricParam.h"
+#include "ofxhParametricParam.h"
+#include "ofxhParametricParamExample.h"
+#endif
 
 using namespace OFX::Host;
 using namespace SuiteHandleChecks;
@@ -1763,6 +1768,140 @@ namespace {
             bad == 0 && readsValueAt(ps, h, c.bytes, 0.));
     }
   }
+
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  /// a host whose fetchSuite() hides the parametric suite (as ofxh's OFX 1.1 profile)
+  class NoParametricSuiteHost : public TestHost {
+  public:
+    const void *fetchSuite(const char *suiteName, int suiteVersion) override
+    {
+      return suiteName && std::strcmp(suiteName, kOfxParametricParameterSuite) == 0 ?
+             nullptr : TestHost::fetchSuite(suiteName, suiteVersion);
+    }
+  };
+
+  /// HostSupport's example parametric parameter suite (ofxhParametricParamExample.h): offered once a
+  /// host enables it, version 1 only; the same curves on a descriptor and on an instance, which starts
+  /// with its descriptor's ("When a new instance is made, it will have these curve values as a
+  /// default", ofxParametricParam.h) and changes on its own; the identity without control points ("The
+  /// default default value of a parametric curve is to be an identity lookup"), linear between them,
+  /// constant outside them; addControlPoint() on a key "sufficiently close" moves that point; the
+  /// statuses of bad handles, curves and indexes.
+  void checkParametricExample(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc, OfxParamHandle notParametric)
+  {
+    check("parametric: no suite until a host enables it", ParametricParam::GetSuite(1) == NULL);
+    OfxPropertySetHandle props = NULL;
+    // "kOfxStatErrUnsupported - if the type is known but unsupported" (ofxParam.h)
+    check("parametric: paramDefine = kOfxStatErrUnsupported without the suite",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "curves", &props) ==
+              kOfxStatErrUnsupported && setDesc.getParams().count("curves") == 0);
+    ParametricParamExample::enableSuite();
+    const OfxParametricParameterSuiteV1 *pp = (const OfxParametricParameterSuiteV1 *)ParametricParam::GetSuite(1);
+    check("parametric: the suite V1", pp != NULL);
+    check("parametric: no suite V2", ParametricParam::GetSuite(2) == NULL);
+    check("parametric: paramDefine = kOfxStatOK",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "curves", &props) == kOfxStatOK);
+    {
+      ImageEffect::Host *host = ImageEffect::gImageEffectHost;
+      NoParametricSuiteHost hiding;
+      ImageEffect::gImageEffectHost = &hiding;
+      OfxPropertySetHandle hidden = NULL;
+      check("parametric: paramDefine = kOfxStatErrUnsupported on a host whose fetchSuite() hides the suite",
+            ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeParametric, "hidden", &hidden) ==
+                kOfxStatErrUnsupported && setDesc.getParams().count("hidden") == 0);
+      ImageEffect::gImageEffectHost = host;
+    }
+    if (!pp || !props) {
+      return;
+    }
+    Param::Descriptor &d = *setDesc.getParams().find("curves")->second;
+    d.getProperties().setIntProperty(kOfxParamPropParametricDimension, 2);
+    const OfxParamHandle h = d.getHandle();
+    double v = -1., key = -1.;
+    int n = -1;
+    check("parametric: a curve without control points is the identity",
+          pp->parametricParamGetNControlPoints(h, 0, 0., &n) == kOfxStatOK && n == 0 &&
+          pp->parametricParamGetValue(h, 0, 0., 0.25, &v) == kOfxStatOK && v == 0.25);
+    // the spec's example, an invert, added in the reverse order
+    check("parametric: addControlPoint on the descriptor = kOfxStatOK",
+          pp->parametricParamAddControlPoint(h, 1, 0., 1., 0., false) == kOfxStatOK &&
+          pp->parametricParamAddControlPoint(h, 1, 0., 0., 1., false) == kOfxStatOK);
+    check("parametric: the control points, by key",
+          pp->parametricParamGetNControlPoints(h, 1, 0., &n) == kOfxStatOK && n == 2 &&
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 0, &key, &v) == kOfxStatOK && key == 0. && v == 1.);
+    double in = -1., below = -1., above = -1.;
+    check("parametric: linear between the control points, constant outside them",
+          pp->parametricParamGetValue(h, 1, 0., 0.25, &in) == kOfxStatOK && in == 0.75 &&
+          pp->parametricParamGetValue(h, 1, 0., -1., &below) == kOfxStatOK && below == 1. &&
+          pp->parametricParamGetValue(h, 1, 0., 2., &above) == kOfxStatOK && above == 0.);
+    check("parametric: addControlPoint on a key sufficiently close moves that control point",
+          pp->parametricParamAddControlPoint(h, 1, 0., 1. + 1e-9, 0.5, false) == kOfxStatOK &&
+          pp->parametricParamGetNControlPoints(h, 1, 0., &n) == kOfxStatOK && n == 2 &&
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 1, &key, &v) == kOfxStatOK && v == 0.5);
+    check("parametric: setNthControlPoint keeps the control points by key",
+          pp->parametricParamSetNthControlPoint(h, 1, 0., 1, -1., 0.5, false) == kOfxStatOK &&
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 0, &key, &v) == kOfxStatOK && key == -1. && v == 0.5);
+    check("parametric: setNthControlPoint back",
+          pp->parametricParamSetNthControlPoint(h, 1, 0., 0, 1., 0., false) == kOfxStatOK);
+
+    // an instance starts with the descriptor's curves, and changes on its own
+    Param::Instance instance(d);
+    const OfxParamHandle ih = instance.getHandle();
+    check("parametric: an instance has its descriptor's curves",
+          pp->parametricParamGetNControlPoints(ih, 1, 0., &n) == kOfxStatOK && n == 2 &&
+          pp->parametricParamGetValue(ih, 1, 0., 0.25, &v) == kOfxStatOK && v == 0.75);
+    check("parametric: deleteControlPoint, deleteAllControlPoints on the instance",
+          pp->parametricParamDeleteControlPoint(ih, 1, 0) == kOfxStatOK &&
+          pp->parametricParamGetNControlPoints(ih, 1, 0., &n) == kOfxStatOK && n == 1 &&
+          pp->parametricParamGetValue(ih, 1, 0., 0.25, &v) == kOfxStatOK && v == 0. &&
+          pp->parametricParamDeleteAllControlPoints(ih, 1) == kOfxStatOK &&
+          pp->parametricParamGetValue(ih, 1, 0., 0.25, &v) == kOfxStatOK && v == 0.25);
+    check("parametric: the descriptor keeps its curves",
+          pp->parametricParamGetNControlPoints(h, 1, 0., &n) == kOfxStatOK && n == 2);
+    double v0 = -1., v1 = -1.;
+    check("parametric: a step (two control points at a key): its first value at the key, linear after it",
+          ParametricParamExample::setControlPoints(instance, 0, {{0., 1.}, {0., 2.}, {1., 3.}}) == kOfxStatOK &&
+          pp->parametricParamGetValue(ih, 0, 0., 0., &v0) == kOfxStatOK && v0 == 1. &&
+          pp->parametricParamGetValue(ih, 0, 0., 0.5, &v) == kOfxStatOK && v == 2.5 &&
+          pp->parametricParamGetValue(ih, 0, 0., 1., &v1) == kOfxStatOK && v1 == 3.);
+    check("parametric: at a NaN position, the first control point's value",
+          pp->parametricParamGetValue(ih, 0, 0., std::numeric_limits<double>::quiet_NaN(), &v) == kOfxStatOK &&
+          v == 1.);
+    check("parametric: linear between the interior control points of a longer curve",
+          ParametricParamExample::setControlPoints(instance, 0, {{0., 0.}, {0.25, 1.}, {0.5, 0.5}, {1., 0.}}) ==
+              kOfxStatOK &&
+          pp->parametricParamGetValue(ih, 0, 0., 0.375, &v0) == kOfxStatOK && v0 == 0.75 &&
+          pp->parametricParamGetValue(ih, 0, 0., 0.75, &v1) == kOfxStatOK && v1 == 0.25);
+
+    // statuses
+    check("parametric: a NULL handle = kOfxStatErrBadHandle",
+          pp->parametricParamGetValue(NULL, 0, 0., 0., &v) == kOfxStatErrBadHandle);
+    check("parametric: another param's handle = kOfxStatErrBadHandle",
+          pp->parametricParamGetNControlPoints(notParametric, 0, 0., &n) == kOfxStatErrBadHandle);
+    check("parametric: a curve that isn't one of the param's = kOfxStatErrBadIndex",
+          pp->parametricParamGetValue(h, 2, 0., 0., &v) == kOfxStatErrBadIndex &&
+          pp->parametricParamAddControlPoint(h, -1, 0., 0., 0., false) == kOfxStatErrBadIndex);
+    check("parametric: a control point that isn't one of the curve's = kOfxStatErrBadIndex",
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 2, &key, &v) == kOfxStatErrBadIndex &&
+          pp->parametricParamSetNthControlPoint(h, 1, 0., -1, 0., 0., false) == kOfxStatErrBadIndex &&
+          pp->parametricParamDeleteControlPoint(h, 1, 2) == kOfxStatErrBadIndex);
+    check("parametric: a NULL output = kOfxStatErrBadHandle",
+          pp->parametricParamGetValue(h, 0, 0., 0., NULL) == kOfxStatErrBadHandle &&
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 0, NULL, &v) == kOfxStatErrBadHandle);
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    check("parametric: a key or a value that isn't finite = kOfxStatErrValue, the curve unchanged",
+          pp->parametricParamAddControlPoint(h, 0, 0., nan, 0., false) == kOfxStatErrValue &&
+          pp->parametricParamAddControlPoint(h, 0, 0., -inf, 0., false) == kOfxStatErrValue &&
+          pp->parametricParamAddControlPoint(h, 0, 0., 0., nan, false) == kOfxStatErrValue &&
+          pp->parametricParamSetNthControlPoint(h, 1, 0., 0, 0., inf, false) == kOfxStatErrValue &&
+          pp->parametricParamGetNControlPoints(h, 0, 0., &n) == kOfxStatOK && n == 0 &&
+          pp->parametricParamGetNthControlPoint(h, 1, 0., 0, &key, &v) == kOfxStatOK && key == 0. && v == 1.);
+    check("parametric: setControlPoints() returns kOfxStatErrValue for a NaN value, and throws nothing",
+          ParametricParamExample::setControlPoints(d, 0, ParametricParamExample::ControlPoints{{0., nan}}) ==
+              kOfxStatErrValue &&
+          ParametricParamExample::getControlPoints(d, 0).empty());
+  }
+#endif
 }
 
 int main()
@@ -1893,6 +2032,11 @@ int main()
   // and on an effect descriptor, which needs no plug-in)
   ImageEffect::Descriptor effectDesc("/nonexistent", NULL);
   checkEffectInstance(host, effectDesc.getHandle());
+
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  // (last: it enables the suite, which the host then offers)
+  checkParametricExample(ps, setDesc, descParam);
+#endif
 
   ImageEffect::gImageEffectHost = NULL;
   const char *kinds[2] = { "functional", "regression" };

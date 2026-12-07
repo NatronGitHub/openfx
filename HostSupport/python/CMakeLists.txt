@@ -29,6 +29,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(OFX_INSTALL OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_PLUGINS OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLE_HOSTS OFF CACHE BOOL "" FORCE)
+  # the example parametric parameter suite, which the module uses (the openfx tree's default with
+  # OFX_PYTHON_BINDINGS, which is off here)
+  option(OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE "HostSupport: the example parametric parameter suite" ON)
   # OFX_PYTHON_EXPAT_STATIC (on in pyproject.toml, so in every wheel): a pinned expat release, built
   # here and linked statically into the module, its symbols hidden (expat's CMake compiles its
   # static library with -fvisibility=hidden, and the module exports only PyInit_ofxh, below): the
@@ -99,6 +102,9 @@ nanobind_add_module(ofxh NB_STATIC
   src/ofxhPythonModule.cpp
   src/ofxhPythonParams.cpp)
 target_link_libraries(ofxh PRIVATE OfxHost)
+# the curve math of HostSupport's examples (ofxhCurveExample.h, header-only: the animated parameters),
+# also without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+target_include_directories(ofxh PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/curves")
 if(TARGET OfxHostOpenGL)
   # OpenGL renders (ofxh.init(opengl=True)): openfx::HostSupportOpenGL (OFX_HOSTSUPPORT_OPENGL)
   target_link_libraries(ofxh PRIVATE OfxHostOpenGL)

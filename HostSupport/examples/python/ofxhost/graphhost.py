@@ -50,7 +50,7 @@ REPORT_SCHEMA_VERSION = 1
 
 _VEGAS = bool(ofxh.build_config.get("OFX_EXTENSIONS_VEGAS"))  # (the default pattern's colours)
 _OUTPUT = constants.kOfxImageEffectOutputClipName
-_NO_VALUE = {"group", "page", "pushbutton", "parametric"}
+_NO_VALUE = {"group", "page", "pushbutton"}
 _TIME_DOMAIN_CONTEXTS = {"general", "reader", "writer", "generator"}
 _MAX_FRAME = 1e7
 

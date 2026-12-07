@@ -86,11 +86,32 @@ static nb::object propBoolJson(const Prop::Set &props, const char *name)
   return nb::bool_(props.getIntProperty(name) != 0);
 }
 
-nb::object defaultValue(const Prop::Set &props, const std::string &type)
+/// the descriptor of a parametric param instance, whose curves are its defaults (the instance's are
+/// its value); the param itself for a descriptor
+static const P::Base &parametricDefaults(const P::Base &param)
 {
+  const P::Instance *i = dynamic_cast<const P::Instance *>(&param);
+  const OH::ImageEffect::Instance *e =
+      i ? dynamic_cast<const OH::ImageEffect::Instance *>(const_cast<P::Instance *>(i)->getParamSetInstance()) : nullptr;
+  if (e) {
+    const std::map<std::string, P::Descriptor *> &d = e->getDescriptor().getParams();
+    std::map<std::string, P::Descriptor *>::const_iterator it = d.find(param.getName());
+    if (it != d.end()) {
+      return *it->second;
+    }
+  }
+  return param;
+}
+
+nb::object defaultValue(const P::Base &param)
+{
+  const Prop::Set &props = param.getProperties();
+  const std::string &type = param.getType();
+  if (type == kOfxParamTypeParametric) {
+    return parametricCurves(parametricDefaults(param));  // (the curves, which don't animate)
+  }
   Prop::Property *p = props.fetchProperty(kOfxParamPropDefault);
-  if (!p || type == kOfxParamTypeParametric || type == kOfxParamTypeGroup || type == kOfxParamTypePage ||
-      type == kOfxParamTypePushButton) {
+  if (!p || type == kOfxParamTypeGroup || type == kOfxParamTypePage || type == kOfxParamTypePushButton) {
     return nb::none();
   }
   if (type == kOfxParamTypeBytes) {
@@ -171,7 +192,7 @@ nb::object makeParamDescriptor(const P::Descriptor &d, const OHIE::Descriptor *e
   i.animates = p.fetchProperty(kOfxParamPropAnimates) ? d.getCanAnimate() : false;
   i.evaluateOnChange = p.fetchProperty(kOfxParamPropEvaluateOnChange) ? d.getEvaluateOnChange() : false;
   i.persistent = p.fetchProperty(kOfxParamPropPersistant) ? d.getIsPersistent() : false;
-  i.defaultValue = defaultValue(p, d.getType());
+  i.defaultValue = defaultValue(d);
   i.min = propJson(p, kOfxParamPropMin);
   i.max = propJson(p, kOfxParamPropMax);
   i.displayMin = propJson(p, kOfxParamPropDisplayMin);
@@ -401,9 +422,9 @@ nb::object jsonValue(nb::handle v)
   return nb::borrow(v);
 }
 
-/// the defaults of the parameters that have a value (not groups, pages, push buttons or
-/// parametric parameters), with the normalised spatial defaults in canonical coordinates for this
-/// project, as the parameters of a new instance start
+/// the defaults of the parameters that have a value (not groups, pages or push buttons), with the
+/// normalised spatial defaults in canonical coordinates for this project, as the parameters of a
+/// new instance start
 nb::dict paramTemplate(OHIE::ImageEffectPlugin *plugin, const std::string &context, double w, double h,
                               double ox, double oy)
 {
@@ -424,7 +445,7 @@ nb::dict paramTemplate(OHIE::ImageEffectPlugin *plugin, const std::string &conte
   const std::list<P::Descriptor *> &pl = d->getParamList();
   for (std::list<P::Descriptor *>::const_iterator it = pl.begin(); it != pl.end(); ++it) {
     const P::Descriptor &p = **it;
-    nb::object v = defaultValue(p.getProperties(), p.getType());
+    nb::object v = defaultValue(p);
     if (v.is_none()) {
       continue;
     }

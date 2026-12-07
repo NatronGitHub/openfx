@@ -521,8 +521,10 @@ order, `Graph.dumps()` gives the text; everything but `nodes` and `outputs` is o
 - `outputs`: each output node, and the file name pattern it is written to by the sample host
   (null: rendered only; e.g. a writer plug-in, which writes its own files).
 - `params`: values as `ofxh.param_template()` gives them (numbers, booleans, strings, lists; a
-  choice's index, or the label of one of its options), keys, `{"file": path}` (a file parameter's
-  value, which `save()` rewrites as it does the file inputs), or null (press a push button).
+  choice's index, or the label of one of its options; a parametric parameter's curves, one list of
+  `[key, value]` control points per curve, with `ofxh` built with
+  `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`), keys, `{"file": path}` (a file parameter's value, which
+  `save()` rewrites as it does the file inputs), or null (press a push button).
   Keys are interpolated as hostDemo and ofxh do: linearly, rounded for integers, held for booleans
   and choices.
 - `inputs`: `{"node": name}`, `{"file": pattern}` (an image sequence, or a still image; a
@@ -776,6 +778,10 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
   `--gpu-renderer=X`; without OFX_SUPPORTS_OPENGLRENDER, `--ofx11 --describe FILE --opengl-describe`;
 - an error in the Python host itself (a bug: an uncaught Python exception) exits with status 1 and a
   traceback on stderr, and writes no report;
+- beyond hostDemo: with `ofxh` built with `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`, ofxhost offers the
+  parametric parameter suite, and hostDemo doesn't: a parametric plug-in gets its parametric
+  parameters in one and not in the other (e.g. Support/Plugins' Lookup inverts its input in
+  ofxhost, and copies it in hostDemo);
 - beyond hostDemo: `--gpu-no-software` refuses the software OpenGL renderers and the OpenCL devices that aren't
   GPUs (see above; hostDemo has no such option, and stays frozen);
 - beyond hostDemo: `$OFXHOST_PRELOAD` lists libraries (`os.pathsep`-separated) to load with
