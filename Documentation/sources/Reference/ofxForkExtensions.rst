@@ -209,6 +209,13 @@ upstream's. Each one has a feature macro in ``ofxsInteract.h`` or
   doesn't define it (Natron defines it there; HostSupport copies descriptor
   properties to instances, so HostSupport-based hosts that define it have it
   there).
+- ``OFXS_SUPPORT_HAS_VIEW_PARAMS`` (``ofxsParam.h``, with
+  ``OFX_EXTENSIONS_NUKE``): ``ParamSetDescriptor::defineViewChooserParam()``
+  and ``defineViewPairParam()``, the view chooser and view pair params of the
+  Nuke extension (``kFnOfxParamTypeViewChooser`` and
+  ``kFnOfxParamTypeViewPair``, ``nuke/fnOfxExtensions.h``). On a host that
+  doesn't know their types, they return NULL instead of throwing, and the
+  plug-in falls back to an Int or an Int2D param of the same name.
 
 The OpenGL backend loads the OpenGL functions it uses at run time, so neither
 the Support library nor the plug-ins need OpenGL at link time (the

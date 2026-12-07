@@ -36,7 +36,8 @@
     omits them (#443);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
-  - with OFX_EXTENSIONS_NUKE, the view params (kFnOfxParamTypeViewChooser and
+  - with OFXS_SUPPORT_HAS_VIEW_PARAMS (defined exactly with OFX_EXTENSIONS_NUKE: checked at compile
+    time, #504), the view params (kFnOfxParamTypeViewChooser and
     kFnOfxParamTypeViewPair): define*Param() returns NULL when the host doesn't know the type
     (kOfxStatErrUnknown or kOfxStatErrUnsupported) and throws for other failures; their
     descriptors and instances are Int and Int2D ones of their own types; a plug-in tells them from
@@ -1315,7 +1316,13 @@ namespace {
   }
 #endif
 
-#ifdef OFX_EXTENSIONS_NUKE
+// the feature macro of the view params (#504): defined exactly with OFX_EXTENSIONS_NUKE, and the
+// view-param tests use the API under it, as a plug-in would
+#if defined(OFX_EXTENSIONS_NUKE) != defined(OFXS_SUPPORT_HAS_VIEW_PARAMS)
+#error "OFXS_SUPPORT_HAS_VIEW_PARAMS must be defined exactly when the view params are (OFX_EXTENSIONS_NUKE)"
+#endif
+
+#ifdef OFXS_SUPPORT_HAS_VIEW_PARAMS
   // the view params (Nuke extension, nuke/fnOfxExtensions.h): a host whose paramDefine answers
   // gViewDefineStatus and records the type, and whose params have the type gViewType and the
   // values gViewValues
@@ -1591,7 +1598,7 @@ int main()
   testMutexWithoutMutexFunctions();
   testThreadScope();
   testParamDefineOfUnknownTypeMayCrash();
-#ifdef OFX_EXTENSIONS_NUKE
+#ifdef OFXS_SUPPORT_HAS_VIEW_PARAMS
   testViewParams();
 #else
   std::printf("support-library-test: OFX_EXTENSIONS_NUKE is off, the view params not tested\n");
