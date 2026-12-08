@@ -391,6 +391,19 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   parametric param (openfx-misc's ColorCorrect, Retime, TimeDissolve) don't change. The plug-in cache file is the
   same. `python -m ofxhost.hostdemo` takes it too (without it, `ofxh.init(parametric=False)`); ofxhost's own hosts
   offer the suite.
+- `--transform-edges=N` (hostDemo built with the Natron extension, `OFX_EXTENSIONS_NATRON`; not with `--ofx14` or
+  `--ofx11`, which have no extension) is a test hook for the plug-ins that read the folded edge handling of transforms
+  (ofxNatron.h): the host descriptor's kNatronOfxImageEffectHostPropSupportsTransformEdges is 1, and every input image
+  that accepts a transform (its clip sets kFnOfxImageEffectCanTransform) gets an identity kFnOfxPropMatrix2D and
+  kNatronOfxImageEffectPropTransformEdges N: 0 (none), 1 (black outside) or 2 (extend edges); any other N is an error.
+  A real host folds transforms and their edge handling; hostDemo folds nothing: it calls no
+  kFnOfxImageEffectActionGetTransform, and its own kFnOfxImageEffectCanTransform stays 0. The pixels don't change, so a
+  plug-in that ignores the two properties renders the same. With N = 2, render full frames: the plug-ins' regions of
+  interest may not include the edge strip, so a render of a `--window` can differ from a host that folds transforms.
+  The images of a GPU render (`--gpu=...`) don't get them. The plug-in cache file is
+  hostDemoPluginCache-transform-edges.xml (the plug-ins read the host property when they describe themselves).
+  `python -m ofxhost.hostdemo` takes it too (the images' `ofxh.ImageData(transform=..., transform_edges=N)`;
+  `ofxhost.render()` doesn't take it in `extra_args`).
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -796,8 +809,8 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
 behave the same where `ofxh` isn't built. Only `--multiplane`, `--views` and `--view-params` import it at the
-option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, and `--parametric`, when it has no
-example parametric suite.
+option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, `--transform-edges`, when it has no
+Natron extension, and `--parametric`, when it has no example parametric suite.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:

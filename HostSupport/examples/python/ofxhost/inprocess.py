@@ -35,8 +35,10 @@ import ofxh
 from . import (DEPTHS, OUTPUT_PREFIX, Image, RenderError, RenderResult, _format_value, _given_inputs,
                _hostdemo_options, _key_order, _output_key, _param_args, _render_components, _time_name, write_json)
 from . import plugin_dirs, split_components, status, stdio
-from .constants import (kFnOfxImageEffectPropComponentsPresent, kFnOfxImageEffectPropMultiPlanar, kOfxBitDepthByte,
-                        kOfxBitDepthFloat, kOfxBitDepthNone, kOfxBitDepthShort,
+from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComponentsPresent,
+                        kFnOfxImageEffectPropMultiPlanar,
+                        kNatronOfxImageEffectHostPropSupportsTransformEdges, kOfxBitDepthByte, kOfxBitDepthFloat,
+                        kOfxBitDepthNone, kOfxBitDepthShort,
                         kOfxImageComponentAlpha, kOfxImageComponentNone, kOfxImageComponentRGB,
                         kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
                         kOfxImageEffectOutputClipName, kOfxImageEffectPropOpenGLRenderSupported,
@@ -147,11 +149,12 @@ class _Host(ofxh.Host):
     """hostDemo's Host (hostDemoHostDescriptor.cpp): its messages go to stdout, questions are answered yes."""
 
     def __init__(self, opengl_render: bool = False, multiplane: bool = False,
-                 components: tuple = HOST_COMPONENTS):
+                 components: tuple = HOST_COMPONENTS, transform_edges: bool = False):
         super().__init__()
         self.opengl_render = opengl_render
         self.multiplane = multiplane
         self.components = components
+        self.transform_edges = transform_edges
 
     def init_properties(self, props):
         # hostDemo --opengl-describe (an OFX 1.4 host property: kept by profile="ofx14", removed by "ofx11")
@@ -161,6 +164,12 @@ class _Host(ofxh.Host):
         # than a type of image from a clip"
         if self.multiplane:
             props[kFnOfxImageEffectPropMultiPlanar] = 1
+        # hostDemo --transform-edges (Natron extension builds): "1 the host reads
+        # kNatronOfxImageEffectPropTransformEdges [...] and sets the folded value on the images it attaches a
+        # kFnOfxPropMatrix2D to" (ofxNatron.h); this host only does the last part, and folds nothing
+        # (_Clip.get_image())
+        if self.transform_edges:
+            props[kNatronOfxImageEffectHostPropSupportsTransformEdges] = 1
         # hostDemo's depths (BYTES, DEPTHS): byte, short and float. ofxh's PyHost also lists half
         # (its images make float16 arrays), which this host's image code doesn't make. (Before the
         # OFX 1.4 restriction: it is an OFX 1.4 host property, kept by profile="ofx14"; profile="ofx11" sets
@@ -230,6 +239,9 @@ class _Instance(ofxh.ImageEffectInstance):
             self.progress[-1]["updates"] += 1
             self.progress[-1]["lastValue"] = t
         return True
+
+
+_IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)  # (a 3x3 matrix, row by row: kFnOfxPropMatrix2D)
 
 
 class _Clip(ofxh.ClipInstance):
@@ -332,11 +344,22 @@ class _Clip(ofxh.ClipInstance):
             b = self._checked(b, time, depth, "rgba", 2)
             rgba = pattern(self.planes[plane], time, view, b, rod, rs, vegas=_VEGAS,
                            view_count=len(run.job.views or ()))
-            return ofxh.ImageData(np.ascontiguousarray(to_depth(rgba, depth, "rgba")[..., :2]), b, rod=rod)
+            return ofxh.ImageData(np.ascontiguousarray(to_depth(rgba, depth, "rgba")[..., :2]), b, rod=rod,
+                                  **self._transform())
         b = self._checked(b, time, depth, comps)
         rgba = pattern(self.spec, time, view, b, rod, rs, vegas=_VEGAS, view_count=len(run.job.views or ()))
         pixels = to_depth(from_components(rgba, self.spec.components), depth, comps)
-        return ofxh.ImageData(pixels, b, rod=rod)
+        return ofxh.ImageData(pixels, b, rod=rod, **self._transform())
+
+    def _transform(self) -> dict:
+        """hostDemo's --transform-edges=N: an input image's identity transform (kFnOfxPropMatrix2D) and N
+        (kNatronOfxImageEffectPropTransformEdges), as ofxh.ImageData arguments, if its clip accepts a transform
+        (kFnOfxImageEffectCanTransform, "the clip can return images with a transform attached", fnOfxExtensions.h);
+        else none."""
+        n = self.run.job.transform_edges
+        if n is None or not self.props[kFnOfxImageEffectCanTransform][0]:
+            return {}
+        return {"transform": _IDENTITY, "transform_edges": n}
 
     def _output_bounds(self, rod, rs) -> tuple:
         """The output image.
@@ -424,6 +447,7 @@ class HostOptions(NamedTuple):
     keep_components: str = ""  # "", "output", "inputs" or "all"
     view_params: bool = False
     parametric: bool = True
+    transform_edges: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -471,7 +495,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                 opengl_render: bool = False, normalised_defaults: bool = True, multiplane: bool = False,
                 components: Sequence[str] = HOST_COMPONENTS, gpu: str = "", gpu_renderer: str = "",
                 gpu_accept_software: bool = True, keep_components: str = "", view_params: bool = False,
-                parametric: bool = True) -> None:
+                parametric: bool = True, transform_edges: bool = False) -> None:
     """Make sure this module's ofxh host is initialized with these settings.
 
     ofxh has one host per process: a new one replaces this module's own, but not another one.
@@ -506,6 +530,9 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
             Nuke extension builds).
         parametric: the parametric parameter suite (ofxh.init(parametric=True), the default; builds with
             OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE); False: none, as hostDemo without --parametric.
+        transform_edges: the host's kNatronOfxImageEffectHostPropSupportsTransformEdges is 1 (hostDemo's
+            --transform-edges; Natron extension builds, the default profile). Job.transform_edges gives the
+            input images' value.
 
     Raises:
         RuntimeError: another ofxh host is initialized.
@@ -518,7 +545,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                           multiplane=bool(multiplane), components=tuple(components), gpu=str(gpu),
                           gpu_renderer=str(gpu_renderer), gpu_accept_software=bool(gpu_accept_software),
                           keep_components=str(keep_components), view_params=bool(view_params),
-                          parametric=bool(parametric))
+                          parametric=bool(parametric), transform_edges=bool(transform_edges))
     gl_choice = gpu == "opengl" and bool(gpu_renderer)  # (gpu_renderer is ignored with another gpu)
     if gl_choice and parse_gpu_renderer(gpu_renderer) is None:
         raise ValueError(gpu_renderer_error(gpu_renderer))
@@ -534,7 +561,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                                "isolate=True")
         ofxh.shutdown()
         _session = None
-    host = _Host(opengl_render, multiplane, options.components)
+    host = _Host(opengl_render, multiplane, options.components, options.transform_edges)
     try:
         ofxh.init(host, list(dirs), use_std_paths=use_std_paths, use_env_path=False, profile=profile,
                   keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, **gpu_options,
@@ -674,6 +701,9 @@ class Job:
     --keep-components ("output", "inputs" or "all"; "": none, see ensure_host()). view_params: hostDemo's
     --view-params (Nuke extension builds). ofx11: hostDemo's --ofx11, the OFX 1.1 profile (not with ofx14).
     parametric: the parametric parameter suite (see ensure_host(); False: as hostDemo without --parametric).
+    transform_edges: hostDemo's --transform-edges=N, N (0, 1 or 2): the host says it folds the edge handling of
+    transforms (see ensure_host()), and every input image whose clip accepts a transform gets an identity
+    transform with N; None: neither.
     """
     plugin_id: str
     context: str
@@ -704,6 +734,7 @@ class Job:
     view_params: bool = False  # hostDemo's --view-params
     ofx11: bool = False  # hostDemo's --ofx11
     parametric: bool = True  # False: hostDemo without --parametric
+    transform_edges: int | None = None  # hostDemo's --transform-edges=N
 
 
 class _Run:
@@ -1206,7 +1237,8 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
     ensure_host(dirs, profile, job.keep_loaded, job.use_std_paths, normalised_defaults=job.normalised_defaults,
                 multiplane=job.multiplane, components=job.components, gpu=job.gpu, gpu_renderer=job.gpu_renderer,
                 gpu_accept_software=job.gpu_accept_software, keep_components=job.keep_components,
-                view_params=job.view_params, parametric=job.parametric)
+                view_params=job.view_params, parametric=job.parametric,
+                transform_edges=job.transform_edges is not None)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
     if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
         made = gpu_made(ofxh, job.gpu)

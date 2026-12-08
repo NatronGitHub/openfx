@@ -729,6 +729,25 @@ namespace MyHost {
     std::ostringstream uid;
     uid << clip.getName() << ":" << time << ":" << view << (isOutput ? ":output" : "") << (plane ? ":" + plane->plane : "");
     setStringProperty(kOfxImagePropUniqueIdentifier, uid.str());
+#ifdef OFX_EXTENSIONS_NATRON
+    // (only on an input clip that accepts a transform: kFnOfxImageEffectCanTransform "1 if [...] the
+    // clip can return images with a transform attached (@see kFnOfxPropMatrix2D)", fnOfxExtensions.h)
+    const int transformEdges = (isOutput || !clip.canTransform()) ? -1 : clip.getTransformEdges();
+    if (transformEdges >= 0) {
+      // --transform-edges=N: what a host that folds transforms attaches to an image, here an
+      // identity matrix (the pixels are unchanged) with the folded edge handling N (ofxNatron.h);
+      // HostSupport's images don't have these properties (ofxhClip.cpp)
+      static const OFX::Host::Property::PropSpec transformSpecs[] = {
+        { kFnOfxPropMatrix2D, OFX::Host::Property::eDouble, 9, true, "0" },
+        { kNatronOfxImageEffectPropTransformEdges, OFX::Host::Property::eInt, 1, true, "0" },
+        OFX::Host::Property::propSpecEnd
+      };
+      static const double identity[9] = { 1., 0., 0., 0., 1., 0., 0., 0., 1. };
+      addProperties(transformSpecs);
+      setDoublePropertyN(kFnOfxPropMatrix2D, identity, 9);
+      setIntProperty(kNatronOfxImageEffectPropTransformEdges, transformEdges);
+    }
+#endif
   }
 
   bool MyImage::getPixelRGB8(int x, int y, int rgb[3], bool& notWritten) const
@@ -993,6 +1012,13 @@ namespace MyHost {
     }
     return getRoD(time, view);
   }
+
+#ifdef OFX_EXTENSIONS_NATRON
+  int MyClipInstance::getTransformEdges() const
+  {
+    return _effect->getTransformEdges();
+  }
+#endif
 
   const double* MyClipInstance::getViewColour(int view) const
   {

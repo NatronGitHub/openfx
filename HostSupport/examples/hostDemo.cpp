@@ -843,6 +843,16 @@ static void usage(const char* prog)
     "                     parametric params (kOfxStatErrUnsupported, kOfxStatErrUnknown with --ofx11).\n"
     "                     Also with --ofx14, not with --ofx11 (OFX 1.1 has no parametric parameters);\n"
     "                     CMake builds only\n"
+    "  --transform-edges=N  a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the\n"
+    "                     host folds the edge handling of transforms\n"
+    "                     (kNatronOfxImageEffectHostPropSupportsTransformEdges 1), and give every input\n"
+    "                     image that accepts a transform (kFnOfxImageEffectCanTransform on its clip) an\n"
+    "                     identity kFnOfxPropMatrix2D and kNatronOfxImageEffectPropTransformEdges N: 0\n"
+    "                     (none), 1 (black outside) or 2 (extend edges). A real host folds transforms\n"
+    "                     and their edge handling; hostDemo folds nothing. With 2, render full frames:\n"
+    "                     the plug-ins' regions of interest may not include the edge strip, so a\n"
+    "                     render of a --window can differ from a host that folds transforms. The\n"
+    "                     images of a GPU render don't get the two properties\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
     "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
@@ -1794,6 +1804,7 @@ static int run(int argc, char **argv)
   bool viewParams = false;     ///< --view-params
 #endif
   bool parametric = false;     ///< --parametric
+  int transformEdges = -1;     ///< --transform-edges=N (-1: none)
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -1877,6 +1888,18 @@ static int run(int argc, char **argv)
 #else
       std::cerr << "Error: --parametric needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE (its CMake build)"
                 << std::endl;
+      return 1;
+#endif
+    } else if (arg.compare(0, 18, "--transform-edges=") == 0) {
+#ifdef OFX_EXTENSIONS_NATRON
+      const std::string edges = arg.substr(18);
+      if (edges != "0" && edges != "1" && edges != "2") {
+        std::cerr << "Error: invalid " << arg << ", expected --transform-edges=0, 1 or 2" << std::endl;
+        return 1;
+      }
+      transformEdges = edges[0] - '0';
+#else
+      std::cerr << "Error: --transform-edges needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2213,6 +2236,13 @@ static int run(int argc, char **argv)
               << std::endl;
     return 1;
   }
+  // "A host without the extension (an OFX 1.4 host, for example) has no
+  // kNatronOfxImageEffectHostPropSupportsTransformEdges and sets no value" (ofxNatron.h)
+  if (transformEdges >= 0 && profile != MyHost::Profile::eDefault) {
+    std::cerr << "Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are an "
+              << "extension)" << std::endl;
+    return 1;
+  }
   // (the OpenCL properties are OFX 1.5: an OFX 1.4 or 1.1 host has none)
   if (profile != MyHost::Profile::eDefault && gpuOpenCL) {
     std::cerr << "Error: --gpu=opencl can't be used with --ofx14 or --ofx11 (OpenCL render is OFX 1.5)" << std::endl;
@@ -2327,7 +2357,8 @@ static int run(int argc, char **argv)
 #endif
   // set the version label in the global cache
   // (the plug-ins may describe themselves differently to an OFX 1.4 host, to a host with
-  // OpenGL render, to a multi-plane host, or to a host with other components: another cache)
+  // OpenGL render, to a multi-plane host, to a host with other components, or to one that folds
+  // the edge handling of transforms: another cache)
   std::string componentsSuffix;
   if (!hostComponentNames.empty() &&
       hostComponentNames != std::vector<std::string>{"rgba", "alpha"}) {
@@ -2340,7 +2371,7 @@ static int run(int argc, char **argv)
     (profile == MyHost::Profile::eDefault ? std::string() : std::string("-") + MyHost::profileName(profile)) +
     (openglDescribe || hostOpenGL ? "-opengl" : "") + (hostOpenCL ? (hostOpenCLImages ? "-opencl-images" : "-opencl") : "") +
     (hostMetal ? "-metal" : "") + (hostCUDA ? "-cuda" : "") +
-    (multiPlane ? "-multiplane" : "") + componentsSuffix;
+    (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "");
   OFX::Host::PluginCache::getPluginCache()->setCacheVersion("hostDemoV1" + cacheSuffix);
   const std::string cachePath = "hostDemoPluginCache" + cacheSuffix + ".xml";
 
@@ -2415,6 +2446,11 @@ static int run(int argc, char **argv)
     // (the params are described in kOfxImageEffectActionDescribeInContext, which the plug-in
     // cache doesn't keep: the same cache file)
     myHost.enableNukeViewParams();
+  }
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+  if (transformEdges >= 0) {
+    myHost.setTransformEdges(transformEdges);
   }
 #endif
   if (!normalisedDefaults) {

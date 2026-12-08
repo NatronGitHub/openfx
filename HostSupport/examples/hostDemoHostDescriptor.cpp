@@ -281,8 +281,23 @@ namespace MyHost
     if (_profile == Profile::eOFX11) {
       instance->setRefusePersistentMessages();
     }
+#ifdef OFX_EXTENSIONS_NATRON
+    instance->setTransformEdges(_transformEdges);
+#endif
     return instance;
   }
+
+#ifdef OFX_EXTENSIONS_NATRON
+  void Host::setTransformEdges(int edges)
+  {
+    _transformEdges = edges;
+    // "1 the host reads kNatronOfxImageEffectPropTransformEdges in the out args of
+    // kFnOfxImageEffectActionGetTransform, folds the values of a chain of transforms, and sets the
+    // folded value on the images it attaches a kFnOfxPropMatrix2D to" (ofxNatron.h): hostDemo only
+    // does the last part, with an identity matrix
+    _properties.setIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges, 1);
+  }
+#endif
   
   /// Override this to create a descriptor, this makes the 'root' descriptor
   OFX::Host::ImageEffect::Descriptor *Host::makeDescriptor(OFX::Host::ImageEffect::ImageEffectPlugin* plugin)

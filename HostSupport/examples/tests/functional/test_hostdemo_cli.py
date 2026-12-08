@@ -285,8 +285,54 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params"):
+                "--view-params", "--transform-edges=N"):
         assert opt in s.stdout and opt in i.stdout
+
+
+TRANSFORM_EDGES_CONFLICT = ("Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are "
+                            "an extension)")
+
+
+def test_transform_edges(tmp_path, hosts):
+    """--transform-edges=N, the test hook of the plug-ins that read the folded edge handling of transforms
+    (https://github.com/NatronGitHub/openfx-misc/issues/539), in both hosts: with 0, 1 and 2, the same exit status 0,
+    files, report and stdout as each other and as without the option (the two image properties are advisory, and go
+    only on the clips that set kFnOfxImageEffectCanTransform, which Invert's Source doesn't), and hostDemo's own
+    plug-in cache file. Another value, and the option with --ofx14 or --ofx11, are the same usage errors in both. A
+    build without the Natron extension refuses the option, in both. That the properties reach a plug-in:
+    HostSupport/python/tests/functional/test_image_transform.py (ofxh and ofxhost)."""
+    args = [*Q, "-p", INVERT, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0",
+            "-i", "Source=checker:8"]
+    (s, _), (i, _) = both(tmp_path / "probe", hosts, [*Q, "--transform-edges=1", "-p", INVERT, "--query"])
+    if s.returncode:
+        assert errors(s)[:1] == errors(i)[:1] == [
+            "Error: --transform-edges needs a hostDemo built with OFX_EXTENSIONS_NATRON"]
+        return
+    assert i.returncode == 0, i.stderr
+    _, _, sd, _ = compare(tmp_path / "none", hosts, args)
+    for n in ("0", "1", "2"):
+        s, _, d, _ = compare(tmp_path / n, hosts, [f"--transform-edges={n}", *args])
+        assert s.returncode == 0, s.stderr
+        assert output_files(d) == output_files(sd)
+        same_json(normalized(strict_json((d / "r.json").read_text())),
+                  normalized(strict_json((sd / "r.json").read_text())))
+    d = tmp_path / "cache"
+    d.mkdir()
+    p = run([str(hosts.hostdemo), "--no-std-paths", "--quiet", "--transform-edges=2", "-p", INVERT, "--describe",
+             "d.json"], d, hosts.env())
+    assert p.returncode == 0, p.stderr
+    assert sorted(x.name for x in d.glob("hostDemoPluginCache*.xml")) == ["hostDemoPluginCache-transform-edges.xml"]
+    for args, msg in ((["--transform-edges=3"], "Error: invalid --transform-edges=3, expected --transform-edges=0, "
+                                                "1 or 2"),
+                      (["--transform-edges="], "Error: invalid --transform-edges=, expected --transform-edges=0, "
+                                               "1 or 2"),
+                      (["--transform-edges=01"], "Error: invalid --transform-edges=01, expected --transform-edges=0, "
+                                                 "1 or 2"),
+                      (["--ofx14", "--transform-edges=0"], TRANSFORM_EDGES_CONFLICT),
+                      (["--transform-edges=1", "--ofx11"], TRANSFORM_EDGES_CONFLICT)):
+        (s, _), (i, _) = both(tmp_path / "usage" / "_".join(args).strip("-"), hosts, [*Q, *args])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [msg]
 
 
 @pytest.mark.parametrize("keep", ["0", "1"])

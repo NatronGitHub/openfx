@@ -310,6 +310,34 @@ file is the same. ``python -m ofxhost.hostdemo`` takes the same option
 (``ofxh.init(parametric=False)`` without it); ofxh's own default is to
 offer the suite.
 
+Folded Transform Edges: ``--transform-edges``
+---------------------------------------------
+
+A host that folds a chain of transforms into one matrix attached to an
+image (``kFnOfxPropMatrix2D``, ``nuke/fnOfxExtensions.h``) can also fold
+their edge handling, and set it on the image
+(``kNatronOfxImageEffectPropTransformEdges``, ``ofxNatron.h``); it says
+so with ``kNatronOfxImageEffectHostPropSupportsTransformEdges``. hostDemo
+folds no transforms. ``--transform-edges=N`` (builds with
+``OFX_EXTENSIONS_NATRON``) is a test hook for the plug-ins that read
+these properties: the host property is 1, and every input image that
+accepts a transform (its clip sets ``kFnOfxImageEffectCanTransform``)
+gets an identity ``kFnOfxPropMatrix2D`` and the edge value N, 0 (none),
+1 (black outside) or 2 (extend edges); any other value is a usage error.
+A real host folds transforms and their edge handling; hostDemo folds
+nothing: it never calls ``kFnOfxImageEffectActionGetTransform``, and its
+own ``kFnOfxImageEffectCanTransform`` stays 0. The pixels don't change:
+a plug-in that ignores the two properties renders the same. With N = 2,
+render full frames: the plug-ins' regions of interest may not include
+the edge strip, so a render of a ``--window`` can differ from a host
+that folds transforms. The images of a GPU render don't get the two
+properties. The option is refused with ``--ofx14`` and ``--ofx11``
+(hosts without the extension), and has its own plug-in cache file
+(``hostDemoPluginCache-transform-edges.xml``: the plug-ins can read the
+host property when they describe themselves). ``python -m
+ofxhost.hostdemo`` takes the same option (``ofxh.ImageData``'s
+``transform`` and ``transform_edges``).
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

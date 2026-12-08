@@ -212,6 +212,12 @@ namespace MyHost {
     /// with --views, the colour of the default pattern in this view (black for an index that isn't
     /// one of the views), else nullptr
     const double* getViewColour(int view) const;
+#ifdef OFX_EXTENSIONS_NATRON
+    /// with --transform-edges=N, N: an input image of a clip that sets kFnOfxImageEffectCanTransform
+    /// gets an identity kFnOfxPropMatrix2D and this kNatronOfxImageEffectPropTransformEdges (MyImage);
+    /// else -1
+    int getTransformEdges() const;
+#endif
 
     /// set the depth returned by getUnmappedBitDepth() (byte, short or float)
     void setUnmappedBitDepth(const std::string& depth) { _unmappedDepth = depth; }

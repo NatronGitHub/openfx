@@ -998,6 +998,35 @@ static void fillSentinel(unsigned char *data, long long rowBytes, int width, int
   }
 }
 
+/// ImageData's transform and transform_edges: the image's kFnOfxPropMatrix2D and
+/// kNatronOfxImageEffectPropTransformEdges, read only, which HostSupport's images don't have
+/// (ofxhClip.cpp); neither without them
+static void attachTransform(PyImage &img, const ImageData &d)
+{
+#ifdef OFX_EXTENSIONS_NUKE
+  if (d.transform) {
+    static const OH::Property::PropSpec spec[] = {
+      {kFnOfxPropMatrix2D, OH::Property::eDouble, 9, true, "0"},
+      OH::Property::propSpecEnd
+    };
+    img.addProperties(spec);
+    img.setDoublePropertyN(kFnOfxPropMatrix2D, d.transform->data(), 9);
+  }
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+  if (d.transformEdges) {
+    static const OH::Property::PropSpec spec[] = {
+      {kNatronOfxImageEffectPropTransformEdges, OH::Property::eInt, 1, true, "0"},
+      OH::Property::propSpecEnd
+    };
+    img.addProperties(spec);
+    img.setIntProperty(kNatronOfxImageEffectPropTransformEdges, *d.transformEdges);
+  }
+#endif
+  (void)img;
+  (void)d;
+}
+
 PyImage *PyClipInstance::makeImage(nb::object r, OfxTime time, int view, const std::string &plane,
                                    const OfxRectI *frame, const OfxRectI *frameBounds)
 {
@@ -1061,6 +1090,20 @@ PyImage *PyClipInstance::makeImage(nb::object r, OfxTime time, int view, const s
   if (!nb::cast<bool>(d.pixels.attr("flags").attr("writeable"))) {
     raiseError(PyExc_ValueError, where + "the pixels must be writable (the plug-in gets a non-const pointer): "
                                  "pass a copy of a read-only array");
+  }
+  if ((d.transform || d.transformEdges) && isOutput()) {
+    raiseError(PyExc_ValueError, where + "transform and transform_edges are for input images, not the output");
+  }
+#ifdef OFX_EXTENSIONS_NUKE
+  if (d.transform && !canTransform()) {
+    // kFnOfxImageEffectCanTransform on a clip: "the clip can return images with a transform attached
+    // (@see kFnOfxPropMatrix2D)" (fnOfxExtensions.h)
+    raiseError(PyExc_ValueError, where + "transform: the clip doesn't set kFnOfxImageEffectCanTransform");
+  }
+#endif
+  if (d.transformEdges && !d.transform) {
+    // "On an image that has a kFnOfxPropMatrix2D, the host sets the folded edge handling" (ofxNatron.h)
+    raiseError(PyExc_ValueError, where + "transform_edges needs a transform");
   }
   if (isOutput() && effect->rendering()) {
     const OfxRectI &w = effect->renderWindow();
@@ -1126,6 +1169,7 @@ PyImage *PyClipInstance::makeImage(nb::object r, OfxTime time, int view, const s
     img->setStringProperty(kOfxImageEffectPropComponents, comps);
     img->setStringProperty(kOfxImageEffectPropPreMultiplication, kOfxImageOpaque);
   }
+  attachTransform(*img, d);
   if (isOutput()) {
     // the clip keeps a reference until the end of the render (releaseOutputImage)
     _outputImage = img;
