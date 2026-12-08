@@ -507,8 +507,17 @@ platform's default for new threads if it is larger (on Linux, ``ulimit
 Thread 0, and every action, runs on the calling thread's stack. A host's
 main thread needs as much: on Windows, link the host with an 8 MB stack
 reserve, as Natron.exe is (``/STACK:8388608`` with MSVC,
-``-Wl,--stack,8388608`` with MinGW); hostDemo and the HostSupport check
-programs are. macOS gives the main thread 8 MB, and Linux ``ulimit -s``.
+``-Wl,--stack,8388608`` with MinGW); hostDemo and the check programs of
+HostSupport and Support are. macOS gives the main thread 8 MB, and Linux
+``ulimit -s``. A link flag can't change the stack of ``python.exe``: with
+the ``ofxh`` Python module, the actions run on the stack of the Python
+thread that calls it, about 2 MB on the main thread of the python.org
+builds. The ``ofxhost`` command lines and worker processes run their work
+on a thread with 8 MB (on macOS, where Python's threads have 16 MB, on the
+caller's thread); a script that calls ``ofxh`` itself does the same by
+calling it from one thread started after
+``threading.stack_size(8 << 20)``
+(``HostSupport/examples/python/README.md``).
 The thread functions call the suites as the render's thread does: the host's
 virtual functions they reach (``ClipInstance::getImage()``, the parameter
 values, the messages) must then be thread-safe. A host with its own thread

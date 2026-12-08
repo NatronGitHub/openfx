@@ -93,8 +93,8 @@ if(TARGET drawcontext-opengl-test)
   _ofx_test(cpp-drawcontext-opengl-test LABELS cpp functional opengl COMMAND drawcontext-opengl-test)
 endif()
 
-# regression test of #469, Windows: the example hosts and the HostSupport check programs
-# (ofx_host_stack(), HostSupport/CMakeLists.txt) are linked with an 8 MB stack reserve, as Natron.exe
+# regression test of #469, Windows: the example hosts, the HostSupport check programs and
+# support-library-test (ofx_host_stack(), CMakeLists.txt) are linked with an 8 MB stack reserve, as Natron.exe
 # (HostSupport/tests/regression/stackReserve.cmake reads it in each program's PE header)
 get_property(_ofx_stack_targets GLOBAL PROPERTY OFX_HOST_STACK_TARGETS)
 if(WIN32 AND _ofx_stack_targets)

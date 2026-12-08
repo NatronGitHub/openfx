@@ -393,8 +393,15 @@ def _watch_parent() -> None:
 def worker_main() -> int:
     """A worker: requests on stdin; "ready", "started" and the replies on stdout, one JSON line each.
 
-    Between the commands, fds 1 and 2 go to the worker's stderr, and fd 0 is null.
+    Between the commands, fds 1 and 2 go to the worker's stderr, and fd 0 is null. The commands run on a thread
+    with at least 8 MB of stack, as hostDemo's main thread (ofxhost._stack).
     """
+    from ._stack import call_with_host_stack
+    return call_with_host_stack(_worker_loop)
+
+
+def _worker_loop() -> int:
+    """worker_main()'s work, on its thread."""
     rd = os.fdopen(os.dup(0), "r", encoding="utf-8")
     wr = os.fdopen(os.dup(1), "w", encoding="utf-8")
     null = os.open(os.devnull, os.O_RDONLY)

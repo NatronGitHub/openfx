@@ -709,11 +709,19 @@ def run_batch(commands, jobs: int = 1, timeout: float | None = None, host: str =
 
 
 def main(argv: list[str] | None = None) -> int:
-    """python -m ofxhost.hostdemo: run(argv, default sys.argv[1:]); the exit status."""
+    """python -m ofxhost.hostdemo: run(argv, default sys.argv[1:]); the exit status.
+
+    A command runs on a thread with at least 8 MB of stack, as hostDemo's main thread (ofxhost._stack); the batch mode's
+    parent stays on this thread (its signal handlers), and its workers do the same.
+    """
     prog = os.path.basename(sys.argv[0]) if argv is None and sys.argv and sys.argv[0] else "hostdemo"
     if prog == "hostdemo.py":
         prog = "python -m ofxhost.hostdemo"
-    return run(sys.argv[1:] if argv is None else list(argv), prog)
+    args = sys.argv[1:] if argv is None else list(argv)
+    if is_batch(args):
+        return run(args, prog)
+    from ._stack import call_with_host_stack
+    return call_with_host_stack(run, args, prog)
 
 
 if __name__ == "__main__":

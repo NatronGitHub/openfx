@@ -391,7 +391,16 @@ def _configure(ap: argparse.ArgumentParser, args) -> None:
 
 
 def main(argv=None) -> int:
-    """python -m ofxhost: run the command line argv (default: sys.argv[1:]); the exit status."""
+    """python -m ofxhost: run the command line argv (default: sys.argv[1:]); the exit status.
+
+    It runs on a thread with at least 8 MB of stack, as hostDemo's main thread (ofxhost._stack).
+    """
+    from ._stack import call_with_host_stack
+    return call_with_host_stack(_main, argv)
+
+
+def _main(argv) -> int:
+    """main()'s work, on its thread."""
     prog = os.path.basename(sys.argv[0]) if argv is None and sys.argv and sys.argv[0] else ""
     ap = _parser(prog if prog and prog not in ("__main__.py", "cli.py") else "python -m ofxhost")
     argv = sys.argv[1:] if argv is None else list(argv)

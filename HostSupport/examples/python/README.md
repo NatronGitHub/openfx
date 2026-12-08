@@ -13,13 +13,15 @@ A render runs in this process, or with `isolate=True` in a worker process of ofx
 `python -m ofxhost.hostdemo`, below), so that a plug-in that crashes can't take down the interpreter, nor one that
 hangs, given a `timeout`.
 Needs Python 3.10 or later and NumPy (3.10: and tomli, for the configuration file; pytest for the tests).
-On Windows, the plug-ins' actions (and thread 0 of their multi-thread suite) run on the stack of the thread that
-calls ofxh, and the main thread of `python.exe` reserves about 2 MB in the python.org release builds, where Natron
-gives its threads 8 MB: a plug-in that keeps large buffers on the stack may overflow it there. Call ofxh,
-`ofxh.init()` and every render, from one thread started after `threading.stack_size(8 << 20)` (ofxh must be called
-from a single thread, which can be any thread). The threads that ofxh starts for the multi-thread suite already have
-8 MB. The worker processes of `isolate=True` and of the batch mode run the actions on their main thread, so they
-keep python.exe's stack.
+The plug-ins' actions (and thread 0 of their multi-thread suite) run on the stack of the thread that calls ofxh.
+On Windows, the main thread of `python.exe` reserves about 2 MB in the python.org release builds, where Natron gives
+its threads 8 MB: a plug-in that keeps large buffers on the stack may overflow it there. ofxhost's command lines
+(`ofxhost`, `ofxhost-minimal`, `python -m ofxhost.hostdemo`) and the worker processes of `isolate=True` and of the
+batch mode run their work on a new thread with an 8 MB stack, but on macOS, where they stay on the caller's thread
+(Python's threads and the main thread have 16 MB there). A script that calls ofxh (or
+`ofxhost.render()` without `isolate`) runs on its own thread: call ofxh, `ofxh.init()` and every render, from one
+thread started after `threading.stack_size(8 << 20)` (ofxh must be called from a single thread, which can be any
+thread), as `minimal.py`'s `main()` does. The threads that ofxh starts for the multi-thread suite already have 8 MB.
 
 ofxhost is a pure-Python package. The `ofxhost` wheel (`HostSupport/python/pyproject.toml`, scikit-build-core)
 holds it and the `ofxh` module, with three console scripts: `ofxhost` (the sample host's command line,
@@ -970,7 +972,8 @@ and reports of renders in this process, and that a crash or a timeout is a `Rend
 host's planning; `test_graph.py` and `test_graphhost.py` the graphs and the sample host; `test_graphhost_gpu.py`
 its GPU renders (against the CPU's) and settings (marked `opencl`, `metal` and `cuda` but for OpenGL);
 `test_hostdemo_batch.py` the batch mode (its parser, the same files, reports and output as separate
-runs, the host's lifetime, and workers that crash or hang). `tests/regression/` has the tests of past
+runs, the host's lifetime, and workers that crash or hang); `test_host_stack.py` the thread, with at least 8 MB of
+stack, of the command lines and workers. `tests/regression/` has the tests of past
 bugs, each naming its issue or PR (a worker thread that fetches the output image first, non-finite
 bounds, frames and statistics, huge images, the batch's workers). `tests/conftest.py` and
 `tests/ofxhost_helpers.py` are their shared fixtures and helpers: `conftest.py` runs the tests on this directory's

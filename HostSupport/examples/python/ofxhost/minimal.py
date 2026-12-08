@@ -17,6 +17,7 @@ float32 (the clip depth). The input is at pixels (0, 0); the output covers the r
 """
 
 import sys
+import threading
 
 import numpy as np
 
@@ -24,6 +25,8 @@ import ofxh
 
 DEPTHS = {"uint8": "byte", "uint16": "short", "float16": "half", "float32": "float"}
 COMPONENTS = {4: "rgba", 3: "rgb", 1: "alpha"}
+# the stack of the thread that runs main(): 8 MB, Natron's render threads (0 on macOS: the caller's thread, with 16 MB)
+STACK_SIZE = 0 if sys.platform == "darwin" else 8 << 20
 OK = (ofxh.Stat.OK, ofxh.Stat.ReplyDefault)  # an action that the plug-in doesn't trap replies default
 
 
@@ -151,6 +154,12 @@ def render(plugin_dirs, plugin_id, inputs, time=0., use_env_path=True):
 def main(argv=None):
     """The ofxhost-minimal command line: <plugin dir> <plugin id> in.npy out.npy, or -h/--help.
 
+    It runs on a new thread with an 8 MB stack (STACK_SIZE), but on macOS. HostSupport runs the actions on the thread
+    that calls ofxh, and Natron gives its render threads 8 MB; python.exe's main thread has less on Windows (about
+    2 MB), and a thread of Python's default size may have less on Linux, which a plug-in with large stack buffers
+    can overflow. On macOS, Python's threads and the main thread have 16 MB, so it runs on the caller's thread. A
+    host of your own can do the same: call ofxh from one thread that it starts after threading.stack_size(8 << 20).
+
     Args:
         argv: the arguments (default: sys.argv[1:]).
 
@@ -158,6 +167,33 @@ def main(argv=None):
         The exit status: 0 (also for -h/--help, the usage on stdout), or 2 and the usage on stderr for other
         arguments.
     """
+    if not STACK_SIZE:
+        return _main(argv)
+    result = {}
+
+    def target():
+        try:
+            result["value"] = _main(argv)
+        except BaseException as e:  # (re-raised by the caller's thread, SystemExit with its code)
+            result["error"] = e
+
+    old = threading.stack_size(STACK_SIZE)  # (process-wide, until it's restored)
+    try:
+        thread = threading.Thread(target=target, name="ofxhost-minimal", daemon=True)
+        thread.start()
+    finally:
+        threading.stack_size(old)
+    # (a join with a timeout, so that Ctrl-C reaches this thread on Windows too: then the work thread is abandoned,
+    # its finally blocks don't run, and the process usually exits with the usual status)
+    while thread.is_alive():
+        thread.join(0.2)
+    if "error" in result:
+        raise result["error"]
+    return result["value"]
+
+
+def _main(argv):
+    """main()'s work, on its thread."""
     argv = sys.argv[1:] if argv is None else argv
     if argv in (["-h"], ["--help"]):
         print(__doc__)
