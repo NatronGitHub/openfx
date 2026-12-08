@@ -6,7 +6,8 @@ os.pathsep-separated), as subprocesses, and compare them: the same command lines
 messages and exit statuses. The suite imports neither ofxhost nor ofxh: what the hosts were built with is learned
 from hostDemo's own output (the facts fixture), and test_build_facts.py checks that the Python host says the same.
 Without hostDemo or the plug-ins the tests are skipped, or fail with OFXH_REQUIRE=1 (CI). ctest runs them
-(py-hostdemo-functional, py-hostdemo-regression; cmake/OpenFXTests.cmake sets the variables).
+(py-hostdemo-cli for functional/test_hostdemo_cli.py, py-hostdemo-functional for the other functional tests,
+py-hostdemo-regression; cmake/OpenFXTests.cmake sets the variables).
 
 functional/ has the tests of hostDemo's command-line contract, which both hosts follow; regression/ the tests of past
 bugs, each naming its issue or pull request. Fixtures: hosts (the two hosts and the plug-ins) and facts (what
