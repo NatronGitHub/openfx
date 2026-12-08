@@ -672,7 +672,9 @@ and per GPU selection: ``py-ofxh-*`` for the ``ofxh`` bindings
 (``HostSupport/examples/python/tests``), ``py-hostdemo-*`` for hostDemo
 against ``python -m ofxhost.hostdemo`` (``HostSupport/examples/tests``, which
 runs both as subprocesses and learns what hostDemo was built with from its
-own output), ``py-plugins-*`` for the sample plug-ins
+own output; its functional directory is two tests, ``py-hostdemo-cli`` for
+``test_hostdemo_cli.py`` and ``py-hostdemo-functional`` for the others),
+``py-plugins-*`` for the sample plug-ins
 (``Support/Plugins/tests``). pytest runs with the Python of the
 build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
 ``OFX_PYTHON_BINDINGS`` can test an installed ``ofxh`` module (``pip install

@@ -52,7 +52,8 @@ function(_ofx_test name)
   endif()
   add_test(NAME ${name} COMMAND ${T_COMMAND} WORKING_DIRECTORY "${T_WORKING_DIRECTORY}")
   # TIMEOUT: a hung test fails after 15 minutes instead of holding its CI job until the job's
-  # timeout (the slowest test takes about 90 s; pytest's faulthandler_timeout only dumps the stacks)
+  # timeout (the slowest test takes about 90 s in CI; with OFX_TEST_CHILD_WRAPPER,
+  # py-hostdemo-functional took 469 s on a Mac; pytest's faulthandler_timeout only dumps the stacks)
   set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}" TIMEOUT 900)
   # (OFXHOST_CONFIG=none first: a test's own ENVIRONMENT may set it)
   list(PREPEND T_ENVIRONMENT "OFXHOST_CONFIG=none")
@@ -226,11 +227,20 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
       ARGS -m "${_ofx_cpu_marker}" Support/Plugins/tests/${dir})
     _ofx_pytest(py-ofxh-${dir} LABELS ${dir} ENVIRONMENT ${_ofxh_env}
       ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
-    if(TARGET hostDemo)
-      _ofx_pytest(py-hostdemo-${dir} LABELS ${dir} ENVIRONMENT ${_hostdemo_env}
-        ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/${dir})
-    endif()
   endforeach()
+  if(TARGET hostDemo)
+    # hostDemo's functional tests are two ctest tests, test_hostdemo_cli.py (py-hostdemo-cli) and the
+    # others: with OFX_TEST_CHILD_WRAPPER (a debugger wrapper, local runs) the whole directory took
+    # about 890 s, at the 900 s TIMEOUT; on a Mac, py-hostdemo-cli takes 396 s and
+    # py-hostdemo-functional 469 s with it. (The TIMEOUT can't depend on the wrapper: it is set at
+    # configure time, and the wrapper comes from ctest's environment.)
+    _ofx_pytest(py-hostdemo-cli LABELS functional ENVIRONMENT ${_hostdemo_env}
+      ARGS -m "${_ofx_cpu_marker}" ${_cli})
+    _ofx_pytest(py-hostdemo-functional LABELS functional ENVIRONMENT ${_hostdemo_env}
+      ARGS -m "${_ofx_cpu_marker}" --ignore=${_cli} HostSupport/examples/tests/functional)
+    _ofx_pytest(py-hostdemo-regression LABELS regression ENVIRONMENT ${_hostdemo_env}
+      ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/regression)
+  endif()
   # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
   # ofxhost's (the sample host's GPU renders, test_graphhost_gpu.py, and --gpu-no-software,
   # test_beyond_hostdemo.py), and hostDemo --gpu=<api> against python -m ofxhost.hostdemo
