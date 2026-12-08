@@ -617,163 +617,10 @@ namespace {
     OFX::Private::gEffectSuite = savedEffect;
   }
 
-  // A fake host for kOfxImageEffectActionEndSequenceRender: one effect instance, whose property
-  // set has kOfxPropInstanceData and the context, and the action's inArgs, whose int and double
-  // properties are in gEndSeqInArgs
-  int gEndSeqEffectProps = 0;
-  int gEndSeqInArgsProps = 0;
-  OfxPropertySetHandle endSeqEffect() { return reinterpret_cast<OfxPropertySetHandle>(&gEndSeqEffectProps); }
-  OfxPropertySetHandle endSeqInArgs() { return reinterpret_cast<OfxPropertySetHandle>(&gEndSeqInArgsProps); }
-  void* gEndSeqInstanceData = nullptr;
-  std::map<std::string, std::vector<double>> gEndSeqInArgs;
-  bool isEndSeqEffectProp(OfxPropertySetHandle h, const char* name, int idx = 0)
-  {
-    return h == endSeqEffect() && idx == 0 &&
-           (std::strcmp(name, kOfxPropInstanceData) == 0 || std::strcmp(name, kOfxImageEffectPropContext) == 0);
-  }
-  // the value of an inArgs property, nullptr if absent
-  const std::vector<double>* endSeqInArg(OfxPropertySetHandle h, const char* name)
-  {
-    auto it = gEndSeqInArgs.find(name);
-    return h == endSeqInArgs() && it != gEndSeqInArgs.end() ? &it->second : nullptr;
-  }
-  OfxStatus endSeqGetPropertySet(OfxImageEffectHandle, OfxPropertySetHandle* h)
-  {
-    *h = endSeqEffect();
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqGetDimension(OfxPropertySetHandle h, const char* name, int* count)
-  {
-    const std::vector<double>* v = endSeqInArg(h, name);
-    if (!v && !isEndSeqEffectProp(h, name)) {
-      return kOfxStatErrUnknown;
-    }
-    *count = v ? static_cast<int>(v->size()) : 1;
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqSetPointer(OfxPropertySetHandle h, const char* name, int idx, void* v)
-  {
-    if (!isEndSeqEffectProp(h, name, idx) || std::strcmp(name, kOfxPropInstanceData) != 0) {
-      return kOfxStatErrUnknown;
-    }
-    gEndSeqInstanceData = v;
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqGetPointer(OfxPropertySetHandle h, const char* name, int idx, void** v)
-  {
-    if (!isEndSeqEffectProp(h, name, idx) || std::strcmp(name, kOfxPropInstanceData) != 0) {
-      return kOfxStatErrUnknown;
-    }
-    *v = gEndSeqInstanceData;
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqGetString(OfxPropertySetHandle h, const char* name, int idx, const char** v)
-  {
-    if (!isEndSeqEffectProp(h, name, idx) || std::strcmp(name, kOfxImageEffectPropContext) != 0) {
-      return kOfxStatErrUnknown;
-    }
-    *v = kOfxImageEffectContextFilter;
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqGetDouble(OfxPropertySetHandle h, const char* name, int idx, double* v)
-  {
-    const std::vector<double>* p = endSeqInArg(h, name);
-    if (!p || idx < 0 || idx >= static_cast<int>(p->size())) {
-      return kOfxStatErrUnknown;
-    }
-    *v = (*p)[idx];
-    return kOfxStatOK;
-  }
-  OfxStatus endSeqGetInt(OfxPropertySetHandle h, const char* name, int idx, int* v)
-  {
-    double d = 0.;
-    const OfxStatus st = endSeqGetDouble(h, name, idx, &d);
-    *v = static_cast<int>(d);
-    return st;
-  }
-  OfxStatus endSeqGetDoubleN(OfxPropertySetHandle h, const char* name, int count, double* v)
-  {
-    const std::vector<double>* p = endSeqInArg(h, name);
-    if (!p || count < 0 || count > static_cast<int>(p->size())) {
-      return kOfxStatErrUnknown;
-    }
-    std::copy(p->begin(), p->begin() + count, v);
-    return kOfxStatOK;
-  }
-
-  // an effect instance that keeps the arguments of its last endSequenceRender
-  class EndSequenceEffect : public OFX::ImageEffect {
-  public:
-    explicit EndSequenceEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {}
-    void render(const OFX::RenderArguments&) override {}
-    void endSequenceRender(const OFX::EndSequenceRenderArguments& args) override
-    {
-      ended = true;
-      last = args;
-    }
-    bool ended = false;
-    OFX::EndSequenceRenderArguments last = {};
-  };
-
-  // #443: OFX::EndSequenceRenderArguments has the frameRange and frameStep of the inArgs, which
-  // kOfxImageEffectActionEndSequenceRender has as BeginSequenceRender has them (ofxImageEffect.h:
-  // "kOfxImageEffectPropFrameRange the range of frames (inclusive) that will be rendered",
-  // "kOfxImageEffectPropFrameStep what is the step between frames"), so that a plug-in can match an
-  // end to its begin. A host that omits them gives 0 to 0 and 0, without an exception: Support
-  // didn't read them before. Through the entry point of testLazyRegistration's plug-in.
-  void testEndSequenceRenderArguments()
-  {
-    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
-    propSuite.propGetDimension = endSeqGetDimension;
-    propSuite.propSetPointer = endSeqSetPointer;
-    propSuite.propGetPointer = endSeqGetPointer;
-    propSuite.propGetString = endSeqGetString;
-    propSuite.propGetInt = endSeqGetInt;
-    propSuite.propGetDouble = endSeqGetDouble;
-    propSuite.propGetDoubleN = endSeqGetDoubleN;
-    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
-    effectSuite.getPropertySet = endSeqGetPropertySet;
-    effectSuite.getParamSet = seqGetParamSet;
-    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
-    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
-    const bool savedHostInit = OFX::gHostDescriptionHasInit;
-    OFX::Private::gPropSuite = &propSuite;
-    OFX::Private::gEffectSuite = &effectSuite;
-    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
-    OfxPlugin* plugin = OfxGetPlugin(0);
-    CHECK(plugin != nullptr);
-    if (plugin) {
-      OfxImageEffectHandle handle = reinterpret_cast<OfxImageEffectHandle>(&gEndSeqEffectProps);
-      EndSequenceEffect effect(handle);
-      const struct { const char* what; bool hasRange; double min, max, step; } cases[] = {
-        { "the host's range and step", true, 3., 7., 0.5 },
-        { "a host without them", false, 0., 0., 0. },
-      };
-      for (const auto& c : cases) {
-        gEndSeqInArgs = { { kOfxImageEffectPropRenderScale, { 1., 1. } }, { kOfxPropIsInteractive, { 0. } } };
-        if (c.hasRange) {
-          gEndSeqInArgs[kOfxImageEffectPropFrameRange] = { c.min, c.max };
-          gEndSeqInArgs[kOfxImageEffectPropFrameStep] = { c.step };
-        }
-        effect.ended = false;
-        effect.last.frameRange.min = effect.last.frameRange.max = effect.last.frameStep = -1.;
-        const OfxStatus st = plugin->mainEntry(kOfxImageEffectActionEndSequenceRender, handle, endSeqInArgs(), nullptr);
-        const OFX::EndSequenceRenderArguments& got = effect.last;
-        report((st == kOfxStatOK || st == kOfxStatReplyDefault) && effect.ended, __FILE__, __LINE__,
-               std::string(c.what) + ": endSequenceRender called");
-        report(got.frameRange.min == c.min && got.frameRange.max == c.max && got.frameStep == c.step, __FILE__,
-               __LINE__, std::string(c.what) + ": frameRange and frameStep");
-      }
-    }
-    OFX::gHostDescriptionHasInit = savedHostInit;
-    OFX::Private::gPropSuite = savedProp;
-    OFX::Private::gEffectSuite = savedEffect;
-  }
-
-#ifdef OFX_EXTENSIONS_NATRON
-  // A fake host whose property sets are maps, by name: the effect instance, the inArgs and outArgs
-  // of an action, a clip and an image. Getting a property it doesn't have gives
-  // kOfxStatErrUnknown; setting one adds it.
+  // A fake host whose property sets are maps, by name: the effect instance (fakeEffect(): its
+  // handle is its property set, which fakeGetPropertySet() gives), the inArgs and outArgs of an
+  // action, a clip and an image. Getting a property it doesn't have gives kOfxStatErrUnknown;
+  // setting one adds it. fakePropertySuite() is its property suite.
   struct FakePropSet {
     std::map<std::string, std::vector<std::string>> strings;
     std::map<std::string, std::vector<int>> ints;
@@ -862,13 +709,95 @@ namespace {
     else { return kOfxStatErrUnknown; }
     return kOfxStatOK;
   }
-  FakePropSet gTransformEffectProps;
-  OfxStatus transformGetPropertySet(OfxImageEffectHandle, OfxPropertySetHandle* h)
+  OfxPropertySuiteV1 fakePropertySuite()
   {
-    *h = fakeHandle(gTransformEffectProps);
+    OfxPropertySuiteV1 suite = OfxPropertySuiteV1();
+    suite.propSetString = fakeSetString;
+    suite.propSetInt = fakeSetInt;
+    suite.propSetDoubleN = fakeSetDoubleN;
+    suite.propSetPointer = fakeSetPointer;
+    suite.propGetString = fakeGetString;
+    suite.propGetInt = fakeGetInt;
+    suite.propGetDouble = fakeGetDouble;
+    suite.propGetDoubleN = fakeGetDoubleN;
+    suite.propGetPointer = fakeGetPointer;
+    suite.propGetDimension = fakeGetDimension;
+    return suite;
+  }
+  OfxImageEffectHandle fakeEffect(FakePropSet& p) { return reinterpret_cast<OfxImageEffectHandle>(&p); }
+  OfxStatus fakeGetPropertySet(OfxImageEffectHandle effect, OfxPropertySetHandle* h)
+  {
+    *h = reinterpret_cast<OfxPropertySetHandle>(effect);
     return kOfxStatOK;
   }
 
+  // an effect instance that keeps the arguments of its last endSequenceRender
+  class EndSequenceEffect : public OFX::ImageEffect {
+  public:
+    explicit EndSequenceEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {}
+    void render(const OFX::RenderArguments&) override {}
+    void endSequenceRender(const OFX::EndSequenceRenderArguments& args) override
+    {
+      ended = true;
+      last = args;
+    }
+    bool ended = false;
+    OFX::EndSequenceRenderArguments last = {};
+  };
+
+  // #443: OFX::EndSequenceRenderArguments has the frameRange and frameStep of the inArgs, which
+  // kOfxImageEffectActionEndSequenceRender has as BeginSequenceRender has them (ofxImageEffect.h:
+  // "kOfxImageEffectPropFrameRange the range of frames (inclusive) that will be rendered",
+  // "kOfxImageEffectPropFrameStep what is the step between frames"), so that a plug-in can match an
+  // end to its begin. A host that omits them gives 0 to 0 and 0, without an exception: Support
+  // didn't read them before. Through the entry point of testLazyRegistration's plug-in.
+  void testEndSequenceRenderArguments()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+    FakePropSet effectProps;
+    effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+    OfxPlugin* plugin = OfxGetPlugin(0);
+    CHECK(plugin != nullptr);
+    if (plugin) {
+      OfxImageEffectHandle handle = fakeEffect(effectProps);
+      EndSequenceEffect effect(handle);
+      const struct { const char* what; bool hasRange; double min, max, step; } cases[] = {
+        { "the host's range and step", true, 3., 7., 0.5 },
+        { "a host without them", false, 0., 0., 0. },
+      };
+      for (const auto& c : cases) {
+        FakePropSet inArgs;
+        inArgs.doubles[kOfxImageEffectPropRenderScale] = { 1., 1. };
+        inArgs.ints[kOfxPropIsInteractive] = { 0 };
+        if (c.hasRange) {
+          inArgs.doubles[kOfxImageEffectPropFrameRange] = { c.min, c.max };
+          inArgs.doubles[kOfxImageEffectPropFrameStep] = { c.step };
+        }
+        effect.ended = false;
+        effect.last.frameRange.min = effect.last.frameRange.max = effect.last.frameStep = -1.;
+        const OfxStatus st = plugin->mainEntry(kOfxImageEffectActionEndSequenceRender, handle, fakeHandle(inArgs), nullptr);
+        const OFX::EndSequenceRenderArguments& got = effect.last;
+        report((st == kOfxStatOK || st == kOfxStatReplyDefault) && effect.ended, __FILE__, __LINE__,
+               std::string(c.what) + ": endSequenceRender called");
+        report(got.frameRange.min == c.min && got.frameRange.max == c.max && got.frameStep == c.step, __FILE__,
+               __LINE__, std::string(c.what) + ": frameRange and frameStep");
+      }
+    }
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+
+#ifdef OFX_EXTENSIONS_NATRON
   // an effect instance whose getTransform() returns a translation of its "Source" clip, with the
   // edge handling in `edges` (left unset if `setsEdges` is false)
   class TransformEdgesEffect : public OFX::ImageEffect {
@@ -904,19 +833,9 @@ namespace {
   // property in its out args). ImageBase::getTransformEdges() gives the image's value, or none.
   void testTransformEdges()
   {
-    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
-    propSuite.propSetString = fakeSetString;
-    propSuite.propSetInt = fakeSetInt;
-    propSuite.propSetDoubleN = fakeSetDoubleN;
-    propSuite.propSetPointer = fakeSetPointer;
-    propSuite.propGetString = fakeGetString;
-    propSuite.propGetInt = fakeGetInt;
-    propSuite.propGetDouble = fakeGetDouble;
-    propSuite.propGetDoubleN = fakeGetDoubleN;
-    propSuite.propGetPointer = fakeGetPointer;
-    propSuite.propGetDimension = fakeGetDimension;
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
     OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
-    effectSuite.getPropertySet = transformGetPropertySet;
+    effectSuite.getPropertySet = fakeGetPropertySet;
     effectSuite.getParamSet = seqGetParamSet;
     OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
     OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
@@ -925,13 +844,13 @@ namespace {
     OFX::Private::gPropSuite = &propSuite;
     OFX::Private::gEffectSuite = &effectSuite;
     OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
-    gTransformEffectProps = FakePropSet();
-    gTransformEffectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+    FakePropSet effectProps;
+    effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
     OfxPlugin* plugin = OfxGetPlugin(0);
     CHECK(plugin != nullptr);
     if (plugin) {
       FakePropSet clipProps;
-      OfxImageEffectHandle handle = reinterpret_cast<OfxImageEffectHandle>(&gTransformEffectProps);
+      OfxImageEffectHandle handle = fakeEffect(effectProps);
       TransformEdgesEffect effect(handle, fakeHandle(clipProps));
       const struct { const char* what; bool hostSupports, setsEdges; OFX::TransformEdgesEnum edges; int expected; } cases[] = {
         { "a host with the extension, black outside", true, true, OFX::eTransformEdgesBlackOutside, kNatronOfxImageEffectPropTransformEdgesBlackOutside },
