@@ -35,10 +35,12 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -139,6 +141,11 @@ struct ImageData {
   nb::object rod;        ///< (x1, y1, x2, y2) or None: the clip's RoD in pixels
   std::string field;     ///< "none", "both", "lower", "upper" or the kOfxImageField* value
   std::string uniqueId;  ///< "": made from the clip name, time and view
+  /// an input's kFnOfxPropMatrix2D (Nuke extension builds), or none (the image has no such property)
+  std::optional<std::array<double, 9>> transform;
+  /// with a transform, its kNatronOfxImageEffectPropTransformEdges (0, 1 or 2; Natron extension
+  /// builds), or none
+  std::optional<int> transformEdges;
 };
 
 // ---------------------------------------------------------------------------------------------

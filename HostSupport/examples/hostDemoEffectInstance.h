@@ -60,6 +60,9 @@ namespace MyHost {
     std::vector<View> _views{View{"main", ""}}; ///< setViews()
     bool _viewColours = false; ///< setViews()
 #endif
+#ifdef OFX_EXTENSIONS_NATRON
+    int _transformEdges = -1; ///< setTransformEdges() (-1: none)
+#endif
 #ifdef HOSTDEMO_OPENGL
     OFX::Host::OpenGL::RenderSession *_glSession = nullptr; ///< setOpenGLSession()
 #endif
@@ -280,6 +283,14 @@ namespace MyHost {
     /// the view of index view, or nullptr for another index
     const View* getView(int view) const { return view >= 0 && view < (int)_views.size() ? &_views[view] : nullptr; }
     bool hasViewColours() const { return _viewColours; }
+#endif
+
+#ifdef OFX_EXTENSIONS_NATRON
+    /// --transform-edges=N: the kNatronOfxImageEffectPropTransformEdges value of the input images
+    /// that accept a transform, which also get an identity kFnOfxPropMatrix2D
+    /// (Host::setTransformEdges()); -1 (the default): neither
+    void setTransformEdges(int edges) { _transformEdges = edges; }
+    int getTransformEdges() const { return _transformEdges; }
 #endif
 
 #ifdef OFX_EXTENSIONS_NUKE

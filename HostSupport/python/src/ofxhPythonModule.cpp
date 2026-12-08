@@ -1452,6 +1452,32 @@ static void bindPlugin(nb::module_ &m)
     });
 }
 
+/// ImageData's transform_edges: refused in a build without the Natron extension, or if not 0, 1 or 2
+static std::optional<int> checkedTransformEdges(std::optional<int> edges)
+{
+#ifndef OFX_EXTENSIONS_NATRON
+  if (edges) {
+    raiseError(PyExc_ValueError, "ofxh.ImageData: transform_edges: ofxh was built without OFX_EXTENSIONS_NATRON");
+  }
+#endif
+  if (edges && (*edges < 0 || *edges > 2)) {
+    raiseError(PyExc_ValueError, "ofxh.ImageData: transform_edges must be None, 0, 1 or 2, not " +
+                                 std::to_string(*edges));
+  }
+  return edges;
+}
+
+/// ImageData's transform: refused in a build without the Nuke extension
+static std::optional<std::array<double, 9>> checkedTransform(std::optional<std::array<double, 9>> transform)
+{
+#ifndef OFX_EXTENSIONS_NUKE
+  if (transform) {
+    raiseError(PyExc_ValueError, "ofxh.ImageData: transform: ofxh was built without OFX_EXTENSIONS_NUKE");
+  }
+#endif
+  return transform;
+}
+
 static void bindImageData(nb::module_ &m)
 {
   nb::class_<ImageData>(m, "ImageData",
@@ -1467,16 +1493,27 @@ static void bindImageData(nb::module_ &m)
                         "lower or upper. unique_id: \"\" for clip:time:view (as hostDemo).\n"
                         "For a plug-in without multiple resolutions (or in a host that reports\n"
                         "kOfxImageEffectPropSupportsMultiResolution 0), ofxh crops and pads an input image to the\n"
-                        "project extent from the origin: the plug-in gets other bounds and RoD than these.")
+                        "project extent from the origin: the plug-in gets other bounds and RoD than these.\n"
+                        "transform: an input image's kFnOfxPropMatrix2D, 9 floats (nuke/fnOfxExtensions.h; Nuke\n"
+                        "extension builds), the transform a host that folds transforms attaches to it, on a clip\n"
+                        "that sets kFnOfxImageEffectCanTransform; None: the image has no such property.\n"
+                        "transform_edges: with a transform, its kNatronOfxImageEffectPropTransformEdges, 0, 1 or 2\n"
+                        "(ofxNatron.h; Natron extension builds), or None. ofxh attaches them as given: it folds no\n"
+                        "transform, and the pixels are those of the array (hostDemo --transform-edges gives the\n"
+                        "identity).")
     .def("__init__", [](ImageData *d, nb::object pixels, const RectI &bounds, std::optional<RectI> rod,
-                        const std::string &field, const std::string &uniqueId) {
+                        const std::string &field, const std::string &uniqueId,
+                        std::optional<std::array<double, 9>> transform, std::optional<int> transformEdges) {
       new (d) ImageData();
       d->pixels = std::move(pixels);
       d->bounds = tuple(toRectI(bounds));
       d->rod = rod ? nb::object(tuple(toRectI(*rod))) : nb::none();
       d->field = field;
       d->uniqueId = uniqueId;
-    }, "pixels"_a, "bounds"_a, "rod"_a.none() = nb::none(), "field"_a = "none", "unique_id"_a = "")
+      d->transform = checkedTransform(transform);
+      d->transformEdges = checkedTransformEdges(transformEdges);
+    }, "pixels"_a, "bounds"_a, "rod"_a.none() = nb::none(), "field"_a = "none", "unique_id"_a = "",
+       "transform"_a.none() = nb::none(), "transform_edges"_a.none() = nb::none())
     .def_rw("pixels", &ImageData::pixels)
     .def_prop_rw("bounds", [](const ImageData &d) { return d.bounds; },
                  [](ImageData &d, const RectI &b) { d.bounds = tuple(toRectI(b)); })
@@ -1485,6 +1522,12 @@ static void bindImageData(nb::module_ &m)
                  nb::arg("rod").none())
     .def_rw("field", &ImageData::field)
     .def_rw("unique_id", &ImageData::uniqueId)
+    .def_prop_rw("transform", [](const ImageData &d) { return d.transform; },
+                 [](ImageData &d, std::optional<std::array<double, 9>> t) { d.transform = checkedTransform(t); },
+                 nb::arg("transform").none())
+    .def_prop_rw("transform_edges", [](const ImageData &d) { return d.transformEdges; },
+                 [](ImageData &d, std::optional<int> e) { d.transformEdges = checkedTransformEdges(e); },
+                 nb::arg("transform_edges").none())
     .def("__repr__", [](const ImageData &d) {
       return "ofxh.ImageData(bounds=" + nb::cast<std::string>(nb::repr(d.bounds)) + ")";
     });

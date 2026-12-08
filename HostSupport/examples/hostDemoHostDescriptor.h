@@ -98,6 +98,17 @@ namespace MyHost {
     virtual bool supportsNukeViewParams() const { return _nukeViewParams; }
 #endif
 
+#ifdef OFX_EXTENSIONS_NATRON
+    /// --transform-edges=N, a test hook for the plug-ins that read the folded edge handling of
+    /// transforms (ofxNatron.h): kNatronOfxImageEffectHostPropSupportsTransformEdges is 1, and
+    /// every input image of an instance whose clip sets kFnOfxImageEffectCanTransform gets an
+    /// identity kFnOfxPropMatrix2D and kNatronOfxImageEffectPropTransformEdges edges (0, 1 or 2).
+    /// A real host folds transforms and their edge handling; hostDemo folds nothing: it never calls
+    /// kFnOfxImageEffectActionGetTransform, and its own kFnOfxImageEffectCanTransform stays 0.
+    /// Call it before the plug-in scan.
+    void setTransformEdges(int edges);
+#endif
+
     /// true if the environment variable OFX_HOSTDEMO_KEEP_LOADED is 1: the scanned plug-ins stay
     /// loaded (one kOfxActionLoad and kOfxActionDescribe), instead of being unloaded after the
     /// scan and loaded again at their first use (for the checks of both behaviours)
@@ -187,6 +198,9 @@ namespace MyHost {
     std::vector<View> _views; ///< setViews() (empty: the default views)
 #ifdef OFX_EXTENSIONS_NUKE
     bool _nukeViewParams = false; ///< enableNukeViewParams()
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+    int _transformEdges = -1; ///< setTransformEdges() (-1: none)
 #endif
   };
 
