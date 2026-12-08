@@ -2,9 +2,10 @@ name: Bindings sync
 
 # A pull request that changes a virtual function of HostSupport/include must update the Python
 # bindings (HostSupport/python/src) or say why not in a "Bindings:" line of its description
-# (.github/scripts/check-bindings-sync.sh). A few seconds, no build; it runs again when the
-# description is edited, without the build workflow. It also runs on drafts (unlike build.yml):
-# a few seconds, and the author can fix the description before review.
+# (.github/scripts/check-bindings-sync.sh, after its self-test, check-bindings-sync-test.sh). A few
+# seconds, no build; it runs again when the description is edited, without the build workflow. It
+# also runs on drafts (unlike build.yml): a few seconds, and the author can fix the description
+# before review.
 
 on:
   pull_request:
@@ -26,6 +27,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2  # the merge commit and its first parent, the base branch
+      - name: Self-test of the check
+        run: .github/scripts/check-bindings-sync-test.sh
       - name: Check
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
