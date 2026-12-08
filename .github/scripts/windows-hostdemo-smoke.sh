@@ -4,7 +4,8 @@
 # python -m ofxhost.hostdemo, and with the hostdemo-inprocess script (which converts its path for
 # the native python.exe), then the same runs in the batch mode, with a worker killed by the test
 # hook, then renders with non-ASCII UTF-8 paths (files, and a plug-in directory) with both. All must
-# give the same exit status, describe JSON, files and crc32.
+# give the same exit status, describe JSON, files and crc32. Last, the stack of the thread on which
+# ofxhost's command lines and workers run their work (ofxhost._stack): at least 8 MB.
 # usage: windows-hostdemo-smoke.sh <CMake build directory>; the outputs are written in the current
 # directory (ctest's script-windows-hostdemo-smoke: cmake/OpenFXTests.cmake).
 set -eo pipefail
@@ -107,4 +108,18 @@ recs = [json.loads(x) for x in open("smoke/bt/recs.jsonl")]
 assert [(r["ok"], r["crashed"]) for r in recs] == [(True, False)] * 2 + [(False, True), (True, False)], recs
 assert "batch test hook: kill" in recs[2]["stdout"], recs[2]
 print("ofxhost.hostdemo: same as hostDemo (also --batch)")
+PY
+# ofxhost's command lines and workers run their work on a thread with an 8 MB stack, where
+# python.exe's main thread has about 2 MB (ofxhost._stack): the thread's reserve, from
+# GetCurrentThreadStackLimits
+python - <<'PY'
+import ctypes, threading
+from ofxhost._stack import HOST_STACK_SIZE, call_with_host_stack
+def probe():
+    low, high = ctypes.c_size_t(), ctypes.c_size_t()
+    ctypes.windll.kernel32.GetCurrentThreadStackLimits(ctypes.byref(low), ctypes.byref(high))
+    return threading.current_thread() is threading.main_thread(), high.value - low.value
+on_main, size = call_with_host_stack(probe)
+assert HOST_STACK_SIZE == 8 << 20 and not on_main and size >= 8 << 20, (HOST_STACK_SIZE, on_main, size)
+print(f"ofxhost: the work thread has a stack of {size} bytes")
 PY

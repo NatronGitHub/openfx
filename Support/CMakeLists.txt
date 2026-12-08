@@ -41,6 +41,9 @@ if(BUILD_EXAMPLE_PLUGINS)
   target_include_directories(support-library-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Library")
   find_package(Threads REQUIRED) # (the Mutex test runs a second thread)
   target_link_libraries(support-library-test PRIVATE OfxSupport Threads::Threads)
+  # (it runs actions of its plug-in through the entry point: the 8 MB main-thread stack of the
+  # hosts on Windows, ofx_host_stack() in ../CMakeLists.txt)
+  ofx_host_stack(support-library-test)
   # the binaries that ctest gives to plugin-unload-test (defined above) besides the example plug-ins
   if(NOT WIN32)
     # thread-scope-test.ofx and thread-scope-test-default.ofx (tests/regression/ThreadScopeBundle.cpp):

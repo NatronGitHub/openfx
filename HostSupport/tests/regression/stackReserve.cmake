@@ -1,7 +1,7 @@
 # Regression test of #469 (https://github.com/NatronGitHub/openfx/issues/469): the example hosts and
-# the check programs of HostSupport run every action, and thread 0 of the multi-thread suite, on
-# their main thread; on Windows, each is linked with an 8 MB stack reserve, as Natron.exe is
-# (ofx_host_stack(), HostSupport/CMakeLists.txt). This reads the SizeOfStackReserve of each program's
+# the check programs of HostSupport and Support run every action, and thread 0 of the multi-thread
+# suite, on their main thread; on Windows, each is linked with an 8 MB stack reserve, as Natron.exe
+# is (ofx_host_stack(), CMakeLists.txt). This reads the SizeOfStackReserve of each program's
 # PE optional header (PE32 or PE32+): it fails if one has less than 8 MB, e.g. the default of the
 # linker (1 MB for MSVC, 2 MB for MinGW).
 #   cmake -P stackReserve.cmake <program.exe>...      (ctest: script-stack-reserve)
@@ -69,5 +69,5 @@ foreach(n RANGE 3 ${last_arg})
   endif()
 endforeach()
 if(failed)
-  message(FATAL_ERROR "the stack reserve of the HostSupport programs is too small")
+  message(FATAL_ERROR "the stack reserve of a program that runs plug-ins is too small")
 endif()
