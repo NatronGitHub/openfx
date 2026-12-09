@@ -49,8 +49,9 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
 from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
-from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, GPU_NAMES, HOST_COMPONENTS,
-                    INPUT_FORMS, SCALE_EXPECTED, WINDOW_EXPECTED, Spec, SpecError, View, check_extra_args,
+from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, FORMAT_CONFLICT,
+                    FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED, WINDOW_EXPECTED, Spec,
+                    SpecError, View, check_extra_args,
                     frame_named_twice,
                     from_components,
                     gpu_build_error, gpu_init_options, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error,
@@ -1630,6 +1631,12 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
             sc = _render_scale(scale)
             win = _render_window_arg(window)
             _input_specs(inputs, comps, sc, specs)
+            # a file input's "%x1,y1,x2,y2": refused as hostDemo refuses it (as an isolated run does)
+            if any(s.format is not None for _, s in specs):
+                if not ofxh.build_config.get("OFX_EXTENSIONS_NATRON"):
+                    raise _Usage(FORMAT_NEEDS_NATRON)
+                if x.ofx14:
+                    raise _Usage(FORMAT_CONFLICT)
             # (hostDemo's order: the -s of extra_args, then those of params; its default format: ppm)
             job = Job(plugin_id, ctx, specs, x.assignments + assignments, depth, fr, sc, win, query=query,
                       ofx14=x.ofx14, normalised_defaults=x.normalised_defaults, allow_unwritten=x.allow_unwritten,

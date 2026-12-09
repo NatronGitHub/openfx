@@ -175,7 +175,7 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   float in [0,1], float values (NaN included) are kept. RGB and RGBA images are written as
   PF (RGB): the alpha of an RGBA image goes to `<prefix>.<t>[l|r].alpha.pfm` (Pf;
   `<prefix>.<t><name>.alpha.pfm` with `--views`). Alpha images are Pf.
-- `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
+- `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
   scale is rejected), the same at all times. Each file pixel is a clip pixel at the render
   scale (`--scale`, default 1), the bottom-left one at pixel (x1,y1) (default 0,0): the clip's
   RoD is the file's pixel bounds divided by the render scale, at the project PAR (768/720),
@@ -187,7 +187,15 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   clip preferences, can be the input of the next one at the same scale:
   `file:Out.0.pfm+Out.0.alpha.pfm@x1,y1#premult`. PF gives (r,g,b,1), Pf gives r=g=b=a=value; the values are converted
   to the clip's depth (clamped to [0,1] for byte and short) and components. Malformed files
-  are rejected.
+  are rejected. The clip's format (`kOfxImageClipPropFormat`, a Natron extension) is the file's
+  pixel bounds at render scale 1; `%x1,y1,x2,y2` (a hostDemo test hook, with the Natron
+  extension, not with `--ofx14` or `--ofx11`) sets another one, in pixels at render scale 1
+  whatever `--scale` and `@x1,y1` are, integers with x1<x2 and y1<y2 in [-1000000,1000000]: the
+  format of a cropped or padded image. A `%...` that isn't four integers is part of the file
+  name, as is one before `@x1,y1`, and a plane (`-i Clip@Plane=spec`) refuses it: a plane has
+  its clip's format. `python -m ofxhost.hostdemo` and `ofxhost.render()` take it too, with the
+  same checks; so do the graph host's `file:` inputs, which have no OFX 1.4 profile (without
+  the Natron extension, their format is not read).
 - Any `-i` spec may end with `#rgb`, `#alpha` or `#rgba` (after `#premult`...): the input's
   components, i.e. the clip's unmapped components (what is connected to it; default RGBA). The
   clip preferences then give the clip's components: HostSupport's default is the closest one the

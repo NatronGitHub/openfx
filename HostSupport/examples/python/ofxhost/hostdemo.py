@@ -47,8 +47,11 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM
   -d byte|short|float  input depth before clip preferences (default: byte)
   -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or
-                     file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque], then
-                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA)
+                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then
+                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA).
+                     %x1,y1,x2,y2 is a test hook (Natron-extension builds, not with --ofx14 or
+                     --ofx11): the clip's format (kOfxImageClipPropFormat), in pixels at render
+                     scale 1 (default: the file's bounds)
   -i Clip@Plane=spec an extra plane of an input (with --multiplane): Plane is ForwardMotionVector,
                      BackMotionVector, StereoDisparityLeft or StereoDisparityRight, and its two
                      components are the first two of spec (any -i spec but none)
@@ -341,6 +344,8 @@ def _parse_input_plane(o: dict, v: str) -> None:
                 spec = specs.parse_spec(v[eq + 1:])
                 if spec.type == "none":
                     error = "a plane can't be none"
+                elif spec.format is not None:
+                    error = "a plane has no %x1,y1,x2,y2 format (it has the format of its clip)"
             except specs.SpecError as e:
                 error = str(e)
     if error:
@@ -531,6 +536,11 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)")
     if o["transform_edges"] is not None and (o["ofx14"] or o["ofx11"]):
         _fail("Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are an extension)")
+    # "%x1,y1,x2,y2" sets kOfxImageClipPropFormat, a Natron extension: an OFX 1.4 or 1.1 host has none
+    if any(spec.format is not None for _, spec in o["inputs"]):
+        _check_extension("a file input's %x1,y1,x2,y2 format", "OFX_EXTENSIONS_NATRON")
+        if o["ofx14"] or o["ofx11"]:
+            _fail(specs.FORMAT_CONFLICT)
     error = specs.gpu_option_error(o["gpu"], ofx14=o["ofx14"] or o["ofx11"])
     if error:
         _fail(error)
@@ -541,7 +551,7 @@ def _parse(argv: list[str], prog: str) -> dict:
 
 def _check_extension(option: str, macro: str) -> None:
     """Refuses option without the extension of macro (OFX_EXTENSIONS_NUKE: --multiplane, --views and --view-params;
-    OFX_EXTENSIONS_NATRON: --transform-edges).
+    OFX_EXTENSIONS_NATRON: --transform-edges, a file input's %x1,y1,x2,y2).
 
     Checked at the option, as hostDemo checks it (this imports ofxh).
     """

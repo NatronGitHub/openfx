@@ -201,15 +201,16 @@ def _format_value(v: Any) -> str:
 
 
 # as hostDemo parses it (hostDemoClipInstance.cpp): "#premult|#unpremult|#opaque" at the end,
-# then "@x1,y1", then the alpha file after the last ".pfm+"
-_FILE_SPEC = re.compile(r"(?P<rest>.*?)(?P<pos>@-?\d+,-?\d+)?(?P<premult>#(?:premult|unpremult|opaque))?$")
+# then "%x1,y1,x2,y2", then "@x1,y1", then the alpha file after the last ".pfm+"
+_FILE_SPEC = re.compile(r"(?P<rest>.*?)(?P<pos>@-?\d+,-?\d+)?(?P<format>%-?\d+(?:,-?\d+){3})?"
+                        r"(?P<premult>#(?:premult|unpremult|opaque))?$")
 
 
 def resolve_file_spec(spec: str, base: str | os.PathLike | None = None) -> str:
     """Make the paths of a hostDemo input spec absolute.
 
     Args:
-        spec: "file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque]".
+        spec: "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]".
         base: the directory the paths are relative to (None: the current directory).
 
     Returns:
@@ -224,7 +225,7 @@ def resolve_file_spec(spec: str, base: str | os.PathLike | None = None) -> str:
         out = "file:" + str((base / (rgb + ".pfm")).resolve()) + "+" + str((base / alpha).resolve())
     else:
         out = "file:" + str((base / rest).resolve())
-    return out + (m["pos"] or "") + (m["premult"] or "")
+    return out + (m["pos"] or "") + (m["format"] or "") + (m["premult"] or "")
 
 
 def _hostdemo_input(clip: str, value: Any, workdir: Path, index: int) -> str:

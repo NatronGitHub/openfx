@@ -404,6 +404,35 @@ assert x["inputs"]["Source"]["regionOfDefinition"] == [-100.5, 0, 2000, 300], x[
 assert x["regionOfDefinition"]["rod"] == [-100.5, 0, 2000, 300]
 '
 fails hostdemo-badrod.log "invalid RoD" -i Source=rod:1,0,0,1
+# %x1,y1,x2,y2: the format of a file input (kOfxImageClipPropFormat, a Natron extension), a test
+# hook for the plug-ins that read it (openfx-misc's; none here does). The input's RoD and pixels stay
+# the file's, and the report has the spec as given. A hostDemo without the extension refuses it, and
+# so do --ofx14 and --ofx11 (an OFX 1.4 or 1.1 host has no clip format).
+fmt="Source=file:$node1.pfm@10,20%-8,-4,300,200"
+rm -f format.json
+if hostdemo -d float --format pfm --frames 0.5 --scale 0.5 -i "$fmt" -o Format --report format.json > hostdemo-format.log 2>&1; then
+  jcheck "PFM input with a format" format.json '
+par = 768. / 720.
+assert r["inputs"]["Source"]["spec"].endswith(".pfm@10,20%-8,-4,300,200"), r["inputs"]
+assert len(r["renders"]) == nv
+for x in r["renders"]:
+    assert x["inputs"]["Source"]["regionOfDefinition"] == [10 / 0.5 * par, 40, 110 / 0.5 * par, 140]
+    assert x["renderWindow"] == x["output"]["bounds"] == [10, 20, 110, 70]
+    assert x["output"]["min"][:3] == x["output"]["max"][:3] == [0.5 * c for c in pat[0]], x["output"]
+'
+  for p in ofx14 ofx11; do
+    fails hostdemo-format-$p.log "format can't be used with --ofx14 or --ofx11" --$p -i "$fmt"
+  done
+else
+  grep -q "format needs a hostDemo built with OFX_EXTENSIONS_NATRON" hostdemo-format.log ||
+    { echo "hostDemo -i $fmt: failed"; cat hostdemo-format.log; exit 1; }
+  echo "a file input's format: refused without the Natron extension: OK"
+fi
+fails hostdemo-format-empty.log "invalid format, expected %x1,y1,x2,y2 with x1<x2 and y1<y2" -i "Source=file:$node1.pfm%0,0,0,10"
+fails hostdemo-format-range.log "invalid format" -i "Source=file:$node1.pfm%0,0,1000001,10"
+# the suffixes in their order only: after @x1,y1, "%..." is part of the file name
+fails hostdemo-format-order.log "cannot open $node1.pfm%0,0,10,10" -i "Source=file:$node1.pfm%0,0,10,10@10,20"
+fails hostdemo-format-plane.log "a plane has no %x1,y1,x2,y2 format" -i "Source@ForwardMotionVector=file:$node1.pfm%0,0,10,10"
 
 # kOfxImageEffectPropSupportsTiles: "If a clip or plugin does not support tiled images, then the
 # host should supply full RoD images to the effect whenever it fetches one". Invert's supportsTiles

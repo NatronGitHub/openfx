@@ -2,7 +2,7 @@
 kNatronOfxImageEffectPropTransformEdges (ofxNatron.h), as a plug-in reads them through the property suite (called
 through ctypes, as a plug-in does), and the values ofxh refuses. Also python -m ofxhost.hostdemo --transform-edges=N,
 hostDemo's test hook, which gives them to every input image whose clip sets kFnOfxImageEffectCanTransform
-(openfx-misc#539)."""
+(openfx-misc#539), and its other Natron-extension test hook, a file input's "%x1,y1,x2,y2" format."""
 
 import ctypes
 import sys
@@ -14,7 +14,7 @@ from ofxhost.testing import suite_function
 
 ofxh = pytest.importorskip("ofxh")
 pytestmark = pytest.mark.skipif(not ofxh.build_config["OFX_EXTENSIONS_NATRON"],
-                                reason="the transform edges need OFX_EXTENSIONS_NATRON")
+                                reason="the transform edges and the clip format need OFX_EXTENSIONS_NATRON")
 
 INVERT = "net.sf.openfx.invertPlugin"
 OK = (ofxh.Stat.OK, ofxh.Stat.ReplyDefault)
@@ -157,3 +157,34 @@ def test_hostdemo_transform_edges(plugin_dir, monkeypatch, tmp_path, edges, can)
     inputs = {x for x in seen if not x[0]}
     assert inputs == {(False, IDENTITY, int(edges)) if edges and can else (False, None, None)}
     assert {x for x in seen if x[0]} == {(True, None, None)}
+
+
+@pytest.mark.parametrize("spec, expected", [("file:in.pfm@3,4", (6, 8, 38, 32)),
+                                            ("file:in.pfm@3,4%-10,-20,300,200", (-10, -20, 300, 200))])
+def test_hostdemo_file_format(plugin_dir, monkeypatch, tmp_path, spec, expected):
+    """python -m ofxhost.hostdemo -i Source=file:in.pfm%x1,y1,x2,y2: the Source clip's kOfxImageClipPropFormat, as
+    HostSupport reads it for the clip preferences (the output's default format), is x1,y1,x2,y2 (pixels at scale 1,
+    whatever --scale and @x1,y1); without it, the file's bounds at scale 1. The output's stays the project's.
+    (Both hosts' command lines: HostSupport/examples/tests, test_hostdemo_cli.py's test_file_format.)"""
+    from ofxhost import hostdemo, inprocess
+    from ofxhost.pfm import encode_pfm
+
+    seen = set()
+    original = inprocess._Clip.format
+
+    def fmt(self):
+        v = original.fget(self)
+        seen.add((self.name, tuple(v)))
+        return v
+
+    monkeypatch.setattr(inprocess._Clip, "format", property(fmt))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OFX_PLUGIN_PATH", plugin_dir)
+    (tmp_path / "in.pfm").write_bytes(encode_pfm(np.zeros((12, 16, 3), np.float32)))
+    args = ["--no-std-paths", "--quiet", "-p", INVERT, "-d", "float", "--frames", "0", "--scale", "0.5", "--query",
+            "-i", f"Source={spec}"]
+    try:
+        assert hostdemo.run(args, shutdown=False) == 0
+    finally:
+        inprocess.shutdown()
+    assert ("Source", expected) in seen and {v for c, v in seen if c == "Source"} == {expected}
