@@ -723,9 +723,8 @@ namespace OFX {
       bool canRenderOnCPU(const Instance &effect)
       {
         // kOfxImageEffectPropOpenGLRenderSupported "needed": "this means that an plug-in has to have
-        // OpenGL support, without which it cannot work" (ofxGPURender.h); HostSupport reads the
-        // "needed" of the CUDA, Metal and OpenCL Buffers properties (upstream main's @propdefs)
-        // the same way (#418)
+        // OpenGL support, without which it cannot work" (ofxGPURender.h), and the same for the
+        // CUDA, Metal and OpenCL Buffers properties (#418)
         const Property::Set &props = effect.getProps();
         const std::string &cpu = props.getStringProperty(kOfxImageEffectPropCPURenderSupported);
         if (cpu == "false") {

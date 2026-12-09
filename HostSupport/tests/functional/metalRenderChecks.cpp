@@ -598,7 +598,7 @@ namespace {
 
     // the session's precondition, kOfxImageEffectPropMetalEnabled only "If a plug-in and host have
     // both set kOfxImageEffectPropMetalRenderSupported="true"": a session that one of them doesn't
-    // support isn't ok(), and the actions get 0 and no queue; "needed" (upstream main's @propdef of
+    // support isn't ok(), and the actions get 0 and no queue; "needed" (ofxGPURender.h, of
     // kOfxImageEffectPropMetalRenderSupported): Metal, and no CPU render or retry unless the
     // plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (#418); and
     // GPUGain without a source: kOfxStatGPURenderFailed with Metal ("the GPU kernels need a source

@@ -73,7 +73,7 @@ def test_cpu_retry(api, cpu):
 
 @pytest.mark.parametrize("api", _apis("opencl", "metal"), indirect=True)
 def test_needed(api):
-    """The buffers support property "needed" (a value of upstream main's @propdef of
+    """The buffers support property "needed" (ofxGPURender.h: the plug-in cannot work without it, for
     kOfxImageEffectPropOpenCLRenderSupported and kOfxImageEffectPropMetalRenderSupported) counts as support, also
     when the other path (OpenCL Images, Metal textures) is preferred but not supported, whatever
     kOfxImageEffectPropCPURenderSupported says; but it refuses the CPU (#418): a failed render isn't retried on the
@@ -99,9 +99,9 @@ def test_needed(api):
 
 
 def test_needed_cpu_rule(plugin_dir):
-    """HostSupport's reading of "needed" (#418): kOfxImageEffectPropOpenGLRenderSupported "needed" means that the
-    plug-in "has to have OpenGL support, without which it cannot work" (ofxGPURender.h), and upstream main's
-    @propdefs list "needed" for CUDA, Metal and OpenCL Buffers too (the prose defines it for OpenGL only):
+    """The CPU rule of "needed" (#418): kOfxImageEffectPropOpenGLRenderSupported "needed" means that the
+    plug-in "has to have OpenGL support, without which it cannot work" (ofxGPURender.h), and the same for CUDA,
+    Metal and OpenCL Buffers:
     can_render_on_cpu() is false, and render_mode() without a GPU "none", with the default or the host's
     kOfxImageEffectPropCPURenderSupported "true" and with the plug-in's "false"; with the plug-in's own "true"
     (PropertySet.set_as_plugin(), as its propSetString), the CPU. "true" keeps the CPU. No device: Invert, with the

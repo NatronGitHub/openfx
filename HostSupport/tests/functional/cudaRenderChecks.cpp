@@ -869,7 +869,7 @@ namespace {
 
     // the session's precondition: "If a plug-in and host have both set
     // kOfxImageEffectPropCudaRenderSupported="true"" (else 0 and no stream in the inArgs); "needed"
-    // (upstream main's @propdef of kOfxImageEffectPropCudaRenderSupported): CUDA, and no CPU render
+    // (ofxGPURender.h, of kOfxImageEffectPropCudaRenderSupported): CUDA, and no CPU render
     // or retry unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself
     // (#418); and the CPU retry: kOfxStatGPURenderFailed (GPUGain without a source), unless the
     // plug-in can't render on the CPU

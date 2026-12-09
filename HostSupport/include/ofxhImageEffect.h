@@ -648,8 +648,10 @@ namespace OFX {
       /// kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
       /// kOfxImageEffectPropMetalRenderSupported and kOfxImageEffectPropOpenCLRenderSupported is
       /// "needed" ("this means that an plug-in has to have OpenGL support, without which it cannot
-      /// work", ofxGPURender.h; upstream main's @propdefs list "needed" for the other three, and
-      /// HostSupport reads it the same way, #418). Except: a plug-in that said "needed" and set
+      /// work", ofxGPURender.h, and the same for the other three). "A host SHOULD render a plug-in
+      /// that sets [kOfxImageEffectPropCPURenderSupported] to "false" only with a GPU API that the
+      /// plug-in sets to "true" or "needed"" (ofxGPURender.h). Except, where HostSupport departs
+      /// from the spec: a plug-in that said "needed" and set
       /// kOfxImageEffectPropCPURenderSupported to "true" itself (Property::isSetByPlugin(), not
       /// the default "true") may render on the CPU, and a Warning goes to setLogHook()'s hook
       /// (ofxhUtilities.h; default std::cerr), once per plug-in (identifier and version), as the two

@@ -636,8 +636,8 @@ namespace {
   }
 
   /// kOfxImageEffectPropCudaStream (#384; ofxGPURender.h): "This property will only be set if the
-  /// host and plug-in both support CUDA streams", the plug-in's "needed" (upstream main's
-  /// @propdef) included; and a nested CUDA scope without a stream. (The scopes of the other APIs,
+  /// host and plug-in both support CUDA streams", the plug-in's "needed" ("the host treats
+  /// it as "true"", ofxGPURender.h) included; and a nested CUDA scope without a stream. (The scopes of the other APIs,
   /// nested or not, and no scope: checkGPURenderScope().)
   void checkCudaStreamArg(MyHost::Host &host, TestEffectInstance &instance)
   {
@@ -657,7 +657,7 @@ namespace {
       check("CUDA scope, the plug-in without CUDA streams: no kOfxImageEffectPropCudaStream",
             gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, false)));
       pluginProps.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "needed");
-      check("CUDA scope, the host supports CUDA streams, the plug-in says \"needed\" (upstream main's @propdef): "
+      check("CUDA scope, the host supports CUDA streams, the plug-in says \"needed\" (treated as \"true\"): "
             "kOfxImageEffectPropCudaStream is the scope's stream", gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, true)));
       pluginProps.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
       check("CUDA scope, both support CUDA streams: kOfxImageEffectPropCudaStream is the scope's stream",
@@ -1188,7 +1188,7 @@ namespace {
   /// chooseRenderMode() and cpuRetryAllowed(), on instances of plugin (Invert, which doesn't set
   /// kOfxImageEffectPropCPURenderSupported). "needed" (kOfxImageEffectPropOpenGLRenderSupported:
   /// "this means that an plug-in has to have OpenGL support, without which it cannot work";
-  /// upstream main's @propdefs list it for CUDA, Metal and OpenCL Buffers): no CPU render with the
+  /// and the same for CUDA, Metal and OpenCL Buffers): no CPU render with the
   /// default "true", the host's "true", the plug-in's "false" or after its propReset; the CPU with
   /// the plug-in's own "true" (Property::isSetByPlugin()), and one Warning (setLogHook()) for the
   /// plug-in, whatever the number of calls and properties. "true" keeps the CPU; CUDA streams,
