@@ -334,6 +334,7 @@ static nb::dict paramJson(const P::Descriptor &d, const std::string &page)
   j["displayMax"] = propJson(p, kOfxParamPropDisplayMax);
   j["doubleType"] = propJson(p, kOfxParamPropDoubleType);
   j["choiceOptions"] = propJson(p, kOfxParamPropChoiceOption, true);
+  j["choiceEnums"] = propJson(p, kOfxParamPropChoiceEnum, true); // the option ids (Choice: a Natron extension)
   j["animates"] = propBoolJson(p, kOfxParamPropAnimates);
   j["evaluateOnChange"] = propBoolJson(p, kOfxParamPropEvaluateOnChange);
   j["children"] = propJson(p, kOfxParamPropPageChild, true);
@@ -496,7 +497,7 @@ void bindDescriptors(nb::module_ &m)
     .def_ro("display_min", &ParamDescriptorInfo::displayMin)
     .def_ro("display_max", &ParamDescriptorInfo::displayMax)
     .def_ro("choices", &ParamDescriptorInfo::choices)
-    .def_ro("choice_enums", &ParamDescriptorInfo::choiceEnums, "The enums of a string choice (None otherwise).")
+    .def_ro("choice_enums", &ParamDescriptorInfo::choiceEnums, "The option ids (kOfxParamPropChoiceEnum) of a StrChoice, or of a Choice with the Natron extension; None otherwise.")
     .def_ro("props", &ParamDescriptorInfo::props)
     .def("__repr__", [](const ParamDescriptorInfo &i) { return "<ofxh.ParamDescriptor " + i.name + " (" + i.type + ")>"; });
 

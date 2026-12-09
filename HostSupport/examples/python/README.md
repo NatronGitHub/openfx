@@ -494,9 +494,13 @@ openCLRenderSupported, openCLSupported, openGLPixelDepths, cudaRenderSupported,
 cudaStreamSupported, metalRenderSupported, metalTextureSupported, cpuRenderSupported. clips: {name, label, hint, optional, isMask, supportedComponents,
 temporalClipAccess, supportsTiles, fieldExtraction, secret}. params, in definition order:
 {name, type, label, hint, scriptName, secret, enabled, parent, page, dimension, default, min,
-max, displayMin, displayMax, doubleType, choiceOptions, animates, evaluateOnChange,
-children}; a property that the type doesn't have is null, one-dimensional values are
-scalars.
+max, displayMin, displayMax, doubleType, choiceOptions, choiceEnums, animates,
+evaluateOnChange, children}; a property that the type doesn't have is null, one-dimensional
+values are scalars. choiceEnums is the kOfxParamPropChoiceEnum property as the plug-in
+described it, in definition order: a StrChoice's values, and for a Choice (a Natron extension,
+ofxNatron.h) the ids of its options, an option without an id being identified by its label.
+It is null for a Choice on a host without the Natron extension, and empty if the plug-in gives
+no ids.
 
 ## Graphs
 

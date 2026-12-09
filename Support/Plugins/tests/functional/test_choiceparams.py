@@ -28,13 +28,22 @@ BLUE = {"blue_0.0": 0.0, "blue_0.5": 0.5, "blue_1.0": 1.0}
 
 
 def test_describe(describe):
-    """describe(): the Choice options in definition order (green's appended out of UI order), and the StrChoice
-    parameter with its default enum. (#167)"""
+    """describe(): the Choice options in definition order (green's appended out of UI order), the StrChoice
+    parameter with its default enum, and the option ids (kOfxParamPropChoiceEnum), which a Choice param has only
+    with OFX_EXTENSIONS_NATRON. (#167)"""
+    ofxh = pytest.importorskip("ofxh")
     params = {p["name"]: p for p in describe(PLUGIN)["contexts"][FILTER]["params"]}
     assert params["red_choice"]["choiceOptions"] == ["red: none", "red: some", "red: lots"]
     assert params["green_choice"]["choiceOptions"] == ["green: none", "green: lots", "green: some"]
     blue = params["blue_choice"]
     assert blue["type"] == "OfxParamTypeStrChoice" and blue["default"] == "blue_0.0"
+    # the option ids: a StrChoice's enums; a Choice's ids in definition order (not UI order), the label for an
+    # option without one, and None on a host without the extension (the Choice param has no such property)
+    assert blue["choiceEnums"] == ["blue_0.0", "blue_0.5", "blue_1.0"]
+    natron = ofxh.build_config["OFX_EXTENSIONS_NATRON"]
+    assert params["red_choice"]["choiceEnums"] == (params["red_choice"]["choiceOptions"] if natron else None)
+    for name, enums in BYID_ENUMS.items():
+        assert params[name]["choiceEnums"] == (list(enums) if natron else None), name
 
 
 def test_defaults(render):
