@@ -50,8 +50,10 @@
     StrChoice params; else a Choice param; kOfxParamPropAnimates; the options, IDs, order, hints and
     default written in both types, and the errors (an ID appended twice, an unknown default ID,
     setAnimates(true) on a host without StrChoice animation); ChoiceParam's index API on a StrChoice
-    param (a value that is none of the enums gives the default, an index out of range is
-    kOfxStatErrValue, the options can't change), and the param set templates, which check the class
+    param (a value that is none of the enums gives the default and, in all builds, one
+    kOfxMessageLog message per param instance, without an exception if the host has no message
+    suite or refuses the message (#514); an index out of range is kOfxStatErrValue, the options
+    can't change), and the param set templates, which check the class
     of a param already defined or fetched (a StrChoice ChoiceParam isn't a StrChoiceParam);
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
     whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
@@ -1628,6 +1630,26 @@ namespace {
     return st;
   }
 
+  // a message suite that records the kOfxMessageLog messages, and returns gChoiceMessageReply
+  struct ChoiceLogMessage {
+    void* handle;
+    std::string text;
+  };
+  std::vector<ChoiceLogMessage> gChoiceLogMessages;
+  OfxStatus gChoiceMessageReply = kOfxStatOK;
+  OfxStatus choiceMessage(void* handle, const char* type, const char*, const char* format, ...)
+  {
+    if (std::strcmp(type, kOfxMessageLog) == 0) {
+      char buf[1024];
+      va_list ap;
+      va_start(ap, format);
+      std::vsnprintf(buf, sizeof buf, format, ap);
+      va_end(ap);
+      gChoiceLogMessages.push_back({ handle, buf });
+    }
+    return gChoiceMessageReply;
+  }
+
   // the constructors are protected
   struct ChoiceTestParamSetDescriptor : public OFX::ParamSetDescriptor {};
   struct ChoiceTestParamSet : public OFX::ParamSet {};
@@ -1683,6 +1705,7 @@ namespace {
     struct Restore {
       OfxParameterSuiteV1* params = OFX::Private::gParamSuite;
       OfxPropertySuiteV1* props = OFX::Private::gPropSuite;
+      OfxMessageSuiteV1* messages = OFX::Private::gMessageSuite;
       bool init = OFX::gHostDescriptionHasInit;
       OFX::ImageEffectHostDescription host = OFX::gHostDescription;
       Restore() = default;
@@ -1692,14 +1715,20 @@ namespace {
       {
         gChoiceParams.clear();
         gChoiceLabelOption = false;
+        gChoiceLogMessages.clear();
+        gChoiceMessageReply = kOfxStatOK;
         OFX::gHostDescription = host;
         OFX::gHostDescriptionHasInit = init;
         OFX::Private::gParamSuite = params;
         OFX::Private::gPropSuite = props;
+        OFX::Private::gMessageSuite = messages;
       }
     } restore;
+    OfxMessageSuiteV1 messageSuite = OfxMessageSuiteV1();
+    messageSuite.message = choiceMessage;
     OFX::Private::gParamSuite = &paramSuite;
     OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gMessageSuite = &messageSuite;
     OFX::gHostDescriptionHasInit = true;
     auto setHost = [](bool strChoice, bool strChoiceAnimation, bool restores) {
       OFX::gHostDescription.supportsStrChoice = strChoice;
@@ -1883,10 +1912,17 @@ namespace {
       int d = -1;
       s->getDefault(d);
       CHECK(d == 1);
-      gChoiceParams["s"].value = "removed"; // a project's value that is none of the enums: the default, and a warning
+      // a project's value that is none of the enums: the default, and one kOfxMessageLog message per
+      // param instance, in all builds (#514), on a NULL handle: this param set is no ImageEffect
+      CHECK(gChoiceLogMessages.empty());
+      gChoiceParams["s"].value = "removed";
       CHECK(s->getValue() == 1);
+      CHECK(gChoiceLogMessages.size() == 1 && gChoiceLogMessages[0].handle == nullptr &&
+            gChoiceLogMessages[0].text ==
+              "StrChoice param 's': its value \"removed\" is none of its enums, read as option 1 (the default)");
       gChoiceParams["s"].props[kOfxParamPropDefault] = { "neither" }; // (and a default that is none: the first)
       CHECK(s->getValue() == 0);
+      CHECK(gChoiceLogMessages.size() == 1); // (once)
       s->getDefault(d);
       CHECK(d == 0);
       s->setDefault(2);
@@ -1942,6 +1978,37 @@ namespace {
       CHECK(c->getNOptions() == 3);
       // another type
       CHECK(throws<OFX::Exception::TypeRequest>([&set] { set.fetchChoiceParam("i"); }));
+    }
+    {
+      // another instance of the param (another param set) reports once too; a host that returns
+      // kOfxStatReplyDefault or an error, whose message suite has no message function, or that has
+      // no message suite gives the default without an exception
+      gChoiceLogMessages.clear();
+      gChoiceParams["s"].props[kOfxParamPropDefault] = { "a" };
+      gChoiceParams["s"].value = "100%"; // (a '%' in the value is written as is)
+      const OfxStatus replies[] = { kOfxStatReplyDefault, kOfxStatFailed };
+      for (OfxStatus reply : replies) {
+        gChoiceMessageReply = reply;
+        ChoiceTestParamSet set;
+        OFX::ChoiceParam* s = set.fetchChoiceParam("s");
+        CHECK(s->getValue() == 0 && s->getValue() == 0);
+      }
+      CHECK(gChoiceLogMessages.size() == 2 &&
+            gChoiceLogMessages[1].text ==
+              "StrChoice param 's': its value \"100%\" is none of its enums, read as option 0 (the default)");
+      gChoiceMessageReply = kOfxStatOK;
+      messageSuite.message = nullptr;
+      {
+        ChoiceTestParamSet set;
+        CHECK(set.fetchChoiceParam("s")->getValue() == 0);
+      }
+      OFX::Private::gMessageSuite = nullptr;
+      {
+        ChoiceTestParamSet set;
+        CHECK(set.fetchChoiceParam("s")->getValue() == 0);
+      }
+      CHECK(gChoiceLogMessages.size() == 2);
+      OFX::Private::gMessageSuite = &messageSuite;
     }
     {
       // a StrChoice param fetched as a StrChoiceParam first isn't a ChoiceParam

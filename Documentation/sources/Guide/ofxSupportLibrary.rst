@@ -230,7 +230,10 @@ Invert keeps to the minimum. Real plug-ins also get these right:
   order or by a new parameter; and the animation is kept:
   ``eChoiceAnimationYes`` if the old parameter animated, else its keyframes
   are lost where the host restores it as a StrChoice parameter. Options that
-  change after describe need ``defineChoiceParam()``.
+  change after describe need ``defineChoiceParam()``. A saved ID that is
+  none of the options reads as the default, and is reported once per
+  parameter instance, in all builds, as a ``kOfxMessageLog`` message
+  ("written out to a log and not to the end user").
 - **Old hosts.** Some hosts implement an older OFX version (VEGAS Pro
   reports OFX 1.1), or lack properties of their own version (openfx-misc's
   ``README-hosts.txt`` lists them). The Support library's getters and
