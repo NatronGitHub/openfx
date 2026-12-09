@@ -5,7 +5,8 @@ has only the OFX 1.4 host properties (reading kOfxParamHostPropSupportsStrChoice
 gives kOfxStatErrUnknown) and suites, doesn't call OfxSetHost, and refuses StrChoice and Bytes
 params. Every plug-in must work in such hosts: describe and render it there, and check its
 fallbacks. ChoiceParams doesn't define its StrChoice param (blue_choice), and its blue scale is
-then 1; Invert has no OFX 1.5 feature, and renders the same in both hosts.
+then 1, and its params of defineChoiceParamByID() are Choice params; Invert has no OFX 1.5 feature,
+and renders the same in both hosts.
 """
 
 import numpy as np
@@ -19,14 +20,19 @@ SRC = np.random.default_rng(3).random((16, 24, 4), dtype=np.float32)
 
 def test_choiceparams_without_strchoice(describe, render):
     """In hostDemo --ofx14, ChoiceParams doesn't define its StrChoice parameter (the host has no
-    kOfxParamHostPropSupportsStrChoice), and its blue scale is then 1. (#170)"""
+    kOfxParamHostPropSupportsStrChoice), and its blue scale is then 1. Its params of defineChoiceParamByID() are
+    Choice params, read by index (byid_static 2: alpha half, byid_animated 1: red half). (#170)"""
     plugin = "org.openeffects.support.choiceParamsPlugin"
     params = {p["name"]: p for p in describe(plugin, extra_args=OFX14)["contexts"][FILTER]["params"]}
     assert "blue_choice" not in params and params["red_choice"]["type"] == "OfxParamTypeChoice"
+    assert params["byid_static"]["type"] == params["byid_animated"]["type"] == "OfxParamTypeChoice"
     r = render(plugin, inputs={"Source": SRC}, depth="float", params={"red_choice": 2, "green_choice": 2},
                extra_args=OFX14)
     assert r.report["host"]["profile"] == "ofx14"
     assert_close(r.output, SRC * np.array([1.0, 0.5, 1.0, 1.0], np.float32), atol=1e-6)
+    r = render(plugin, inputs={"Source": SRC}, depth="float",
+               params={"red_choice": 2, "green_choice": 2, "byid_static": 2, "byid_animated": 1}, extra_args=OFX14)
+    assert_close(r.output, SRC * np.array([0.5, 0.5, 1.0, 0.5], np.float32), atol=1e-6)
 
 
 def test_invert_same_in_both_hosts(render):

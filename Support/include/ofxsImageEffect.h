@@ -559,6 +559,10 @@ namespace OFX {
     bool supportsChoiceAnimation;
     bool supportsStrChoiceAnimation;
     bool supportsStrChoice; ///< kOfxParamHostPropSupportsStrChoice: check before defining a StrChoice param
+    /// kNatronOfxParamHostPropRestoresChoiceAsStrChoice (ofxNatron.h): the host loads a saved Choice param into a
+    /// StrChoice param of the same name, by option ID (ParamSetDescriptor::defineChoiceParamByID()); false on
+    /// hosts without it (and without OFX_EXTENSIONS_NATRON)
+    bool restoresChoiceAsStrChoice = false;
     bool supportsBooleanAnimation;
     bool supportsCustomAnimation;
     void* osHandle;

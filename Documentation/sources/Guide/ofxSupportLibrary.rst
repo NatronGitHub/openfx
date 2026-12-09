@@ -214,6 +214,23 @@ Invert keeps to the minimum. Real plug-ins also get these right:
   :c:macro:`kOfxParamPropDefaultCoordinateSystem`, so a normalised default
   arrives as is (``supportsDefaultCoordinateSystem()`` on the parameter
   descriptor tells).
+- **Choice parameters that outlive their options.** A Choice parameter's
+  value, saved in projects, is the option index, so options can only be
+  appended. ``defineChoiceParamByID(name, animation)`` describes it as a
+  StrChoice parameter, saved by option ID, on the hosts that load an old
+  Choice parameter into it
+  (``kNatronOfxParamHostPropRestoresChoiceAsStrChoice``, which needs
+  StrChoice parameters, and their animation for ``eChoiceAnimationYes``), and
+  as a Choice parameter elsewhere (OFX 1.4 hosts, Nuke). The plug-in keeps
+  ``ChoiceParamDescriptor`` and ``ChoiceParam`` and reads an index in both
+  cases. Each option's ID (``appendOption()``'s name, else its label) must be
+  the enum of the old Choice option, or its label where it had none; options
+  are only appended, never removed or moved in the list; the display order
+  is ``appendOption()``'s ``order``; an option is retired with a negative
+  order or by a new parameter; and the animation is kept:
+  ``eChoiceAnimationYes`` if the old parameter animated, else its keyframes
+  are lost where the host restores it as a StrChoice parameter. Options that
+  change after describe need ``defineChoiceParam()``.
 - **Old hosts.** Some hosts implement an older OFX version (VEGAS Pro
   reports OFX 1.1), or lack properties of their own version (openfx-misc's
   ``README-hosts.txt`` lists them). The Support library's getters and

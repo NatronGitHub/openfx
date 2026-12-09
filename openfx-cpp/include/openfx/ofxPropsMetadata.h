@@ -246,119 +246,120 @@ enum class PropId {
   NatronOfxInteractPropDrawSuiteShadows, // 197
   NatronOfxInteractPropKeyModifiers, // 198
   NatronOfxPageParamPropInViewerContextIsToolbar, // 199
-  NatronOfxParamHostPropSupportsDynamicChoices, // 200
-  NatronOfxParamPropChoiceCascading, // 201
-  NatronOfxParamPropChoiceHostCanAddOptions, // 202
-  NatronOfxParamPropInViewerContextCanHaveShortcut, // 203
-  NatronOfxParamPropInViewerContextLabel, // 204
-  NatronOfxParamPropInViewerContextLayoutHint, // 205
-  NatronOfxParamPropInViewerContextLayoutPadWidth, // 206
-  NatronOfxParamPropInViewerContextParamsOrder, // 207
-  NatronOfxParamPropInViewerContextSecret, // 208
-  NatronOfxParamPropIsInstanceSpecific, // 209
-  NatronOfxParamPropTypeRectangle, // 210
-  NatronOfxParamTypeMatrix3x3, // 211
-  NatronOfxPropDescriptionIsMarkdown, // 212
-  NatronOfxPropPickerColour, // 213
-  OfxImageClipPropFormat, // 214
-  OfxInteractHostPropSupportedCursors, // 215
-  OfxInteractPropCursor, // 216
-  OfxInteractPropCursorHotSpot, // 217
-  OfxInteractPropCursorImage, // 218
-  OfxInteractPropScreenPixelRatio, // 219
-  OfxParamPropParametricIsPeriodic, // 220
-  NatronOfxImageEffectPropHostMasking, // 221 (orig name: NatronOfxImageEffectPropHostMasking)
-  NatronOfxImageEffectPropHostMixing, // 222 (orig name: NatronOfxImageEffectPropHostMixing)
+  NatronOfxParamHostPropRestoresChoiceAsStrChoice, // 200
+  NatronOfxParamHostPropSupportsDynamicChoices, // 201
+  NatronOfxParamPropChoiceCascading, // 202
+  NatronOfxParamPropChoiceHostCanAddOptions, // 203
+  NatronOfxParamPropInViewerContextCanHaveShortcut, // 204
+  NatronOfxParamPropInViewerContextLabel, // 205
+  NatronOfxParamPropInViewerContextLayoutHint, // 206
+  NatronOfxParamPropInViewerContextLayoutPadWidth, // 207
+  NatronOfxParamPropInViewerContextParamsOrder, // 208
+  NatronOfxParamPropInViewerContextSecret, // 209
+  NatronOfxParamPropIsInstanceSpecific, // 210
+  NatronOfxParamPropTypeRectangle, // 211
+  NatronOfxParamTypeMatrix3x3, // 212
+  NatronOfxPropDescriptionIsMarkdown, // 213
+  NatronOfxPropPickerColour, // 214
+  OfxImageClipPropFormat, // 215
+  OfxInteractHostPropSupportedCursors, // 216
+  OfxInteractPropCursor, // 217
+  OfxInteractPropCursorHotSpot, // 218
+  OfxInteractPropCursorImage, // 219
+  OfxInteractPropScreenPixelRatio, // 220
+  OfxParamPropParametricIsPeriodic, // 221
+  NatronOfxImageEffectPropHostMasking, // 222 (orig name: NatronOfxImageEffectPropHostMasking)
+  NatronOfxImageEffectPropHostMixing, // 223 (orig name: NatronOfxImageEffectPropHostMixing)
 #endif // OFX_EXTENSIONS_NATRON
 #ifdef OFX_EXTENSIONS_NUKE
-  FnOfxImageEffectCanTransform, // 223
-  FnOfxParamPropGroupIsTab, // 224
-  FnOfxPropMatrix2D, // 225
-  OfxImageEffectPropIdentityPlane, // 226
-  OfxImageEffectPropRenderAllPlanes, // 227
-  OfxImageEffectPropRenderPlanes, // 228
-  OfxParamPropLayoutHint, // 229
-  OfxParamPropLayoutPadWidth, // 230
-  OfxPropHostBuildVersion, // 231
-  OfxPropHostMajorVersion, // 232
-  OfxPropHostMinorVersion, // 233
-  OfxPropHostProductTitle, // 234
-  OfxPropOverlayColour, // 235
-  FnOfxImageEffectPropPassThroughClip, // 236 (orig name: FnOfxImageEffectPropPassThroughClip)
-  FnOfxImageEffectPropPassThroughTime, // 237 (orig name: FnOfxImageEffectPropPassThroughTime)
-  FnOfxImageEffectPropPassThroughView, // 238 (orig name: FnOfxImageEffectPropPassThroughView)
-  FnOfxImageEffectPropComponentsPresent, // 239 (orig name: FnOfxImageEffectPropComponentsPresent)
-  FnOfxImageEffectPropMultiPlanar, // 240 (orig name: FnOfxImageEffectPropMultiPlanar)
-  FnOfxImageEffectPropPassThroughComponents, // 241 (orig name: FnOfxImageEffectPropPassThroughComponents)
-  FnOfxImageEffectPropView, // 242 (orig name: FnOfxImageEffectPropView)
-  FnOfxImageEffectPropViewAware, // 243 (orig name: FnOfxImageEffectPropViewAware)
-  FnOfxImageEffectPropViewInvariance, // 244 (orig name: FnOfxImageEffectPropViewInvariance)
+  FnOfxImageEffectCanTransform, // 224
+  FnOfxParamPropGroupIsTab, // 225
+  FnOfxPropMatrix2D, // 226
+  OfxImageEffectPropIdentityPlane, // 227
+  OfxImageEffectPropRenderAllPlanes, // 228
+  OfxImageEffectPropRenderPlanes, // 229
+  OfxParamPropLayoutHint, // 230
+  OfxParamPropLayoutPadWidth, // 231
+  OfxPropHostBuildVersion, // 232
+  OfxPropHostMajorVersion, // 233
+  OfxPropHostMinorVersion, // 234
+  OfxPropHostProductTitle, // 235
+  OfxPropOverlayColour, // 236
+  FnOfxImageEffectPropPassThroughClip, // 237 (orig name: FnOfxImageEffectPropPassThroughClip)
+  FnOfxImageEffectPropPassThroughTime, // 238 (orig name: FnOfxImageEffectPropPassThroughTime)
+  FnOfxImageEffectPropPassThroughView, // 239 (orig name: FnOfxImageEffectPropPassThroughView)
+  FnOfxImageEffectPropComponentsPresent, // 240 (orig name: FnOfxImageEffectPropComponentsPresent)
+  FnOfxImageEffectPropMultiPlanar, // 241 (orig name: FnOfxImageEffectPropMultiPlanar)
+  FnOfxImageEffectPropPassThroughComponents, // 242 (orig name: FnOfxImageEffectPropPassThroughComponents)
+  FnOfxImageEffectPropView, // 243 (orig name: FnOfxImageEffectPropView)
+  FnOfxImageEffectPropViewAware, // 244 (orig name: FnOfxImageEffectPropViewAware)
+  FnOfxImageEffectPropViewInvariance, // 245 (orig name: FnOfxImageEffectPropViewInvariance)
 #endif // OFX_EXTENSIONS_NUKE
 #ifdef OFX_EXTENSIONS_RESOLVE
-  OfxImageEffectPropResolvePage, // 245
-  OfxImageClipPropThumbnail, // 246 (orig name: OfxImageClipPropThumbnail)
+  OfxImageEffectPropResolvePage, // 246
+  OfxImageClipPropThumbnail, // 247 (orig name: OfxImageClipPropThumbnail)
 #endif // OFX_EXTENSIONS_RESOLVE
 #ifdef OFX_EXTENSIONS_TUTTLE
-  OfxParamPropChoiceLabelOption, // 247
-  TuttleOfxImageEffectPropEvaluation, // 248
-  TuttleOfxImageEffectPropSupportedExtensions, // 249
+  OfxParamPropChoiceLabelOption, // 248
+  TuttleOfxImageEffectPropEvaluation, // 249
+  TuttleOfxImageEffectPropSupportedExtensions, // 250
 #endif // OFX_EXTENSIONS_TUTTLE
 #ifdef OFX_EXTENSIONS_VEGAS
-  OfxHWndInteractPropLocation, // 250
-  OfxHWndInteractPropMinSize, // 251
-  OfxHWndInteractPropParent, // 252
-  OfxHWndInteractPropPrefferedSize, // 253
-  OfxImageEffectPluginPropHWndInteractV1, // 254
-  OfxImageEffectPropHelpContextID, // 255
-  OfxImageEffectPropHelpFile, // 256
-  OfxImageEffectPropPixelOrder, // 257
-  OfxImageEffectPropRenderQuality, // 258
-  OfxImageEffectPropRenderView, // 259
-  OfxImageEffectPropVegasContext, // 260
-  OfxImageEffectPropVegasUpliftGUID, // 261
-  OfxImageEffectPropViewsToRender, // 262
-  OfxParamColorDefaultColorspace, // 263
-  OfxParamPropColorWheelLevel, // 264
-  OfxParamPropParameterExpanded, // 265
-  OfxProbPluginVegasPresetThumbnail, // 266
-  OfxPropVegasHostAppDataDirectory, // 267
-  OfxPropVegasUpliftData, // 268
-  OfxPropVegasUpliftDataLength, // 269
-  OfxPropVegasUpliftKeyframeData, // 270
-  OfxPropVegasUpliftKeyframeDataLength, // 271
-  OfxPropVegasUpliftKeyframeInterpolation, // 272
-  OfxPropVegasUpliftKeyframeTime, // 273
+  OfxHWndInteractPropLocation, // 251
+  OfxHWndInteractPropMinSize, // 252
+  OfxHWndInteractPropParent, // 253
+  OfxHWndInteractPropPrefferedSize, // 254
+  OfxImageEffectPluginPropHWndInteractV1, // 255
+  OfxImageEffectPropHelpContextID, // 256
+  OfxImageEffectPropHelpFile, // 257
+  OfxImageEffectPropPixelOrder, // 258
+  OfxImageEffectPropRenderQuality, // 259
+  OfxImageEffectPropRenderView, // 260
+  OfxImageEffectPropVegasContext, // 261
+  OfxImageEffectPropVegasUpliftGUID, // 262
+  OfxImageEffectPropViewsToRender, // 263
+  OfxParamColorDefaultColorspace, // 264
+  OfxParamPropColorWheelLevel, // 265
+  OfxParamPropParameterExpanded, // 266
+  OfxProbPluginVegasPresetThumbnail, // 267
+  OfxPropVegasHostAppDataDirectory, // 268
+  OfxPropVegasUpliftData, // 269
+  OfxPropVegasUpliftDataLength, // 270
+  OfxPropVegasUpliftKeyframeData, // 271
+  OfxPropVegasUpliftKeyframeDataLength, // 272
+  OfxPropVegasUpliftKeyframeInterpolation, // 273
+  OfxPropVegasUpliftKeyframeTime, // 274
 #endif // OFX_EXTENSIONS_VEGAS
 #ifdef OFX_SUPPORTS_CUDARENDER
-  OfxImageEffectPropCudaEnabled, // 274
-  OfxImageEffectPropCudaStream, // 275
+  OfxImageEffectPropCudaEnabled, // 275
+  OfxImageEffectPropCudaStream, // 276
 #endif // OFX_SUPPORTS_CUDARENDER
 #ifdef OFX_SUPPORTS_OPENCLRENDER
-  OfxImageEffectPropOpenCLCommandQueue, // 276
-  OfxImageEffectPropOpenCLEnabled, // 277
-  OfxImageEffectPropOpenCLImage, // 278
+  OfxImageEffectPropOpenCLCommandQueue, // 277
+  OfxImageEffectPropOpenCLEnabled, // 278
+  OfxImageEffectPropOpenCLImage, // 279
 #endif // OFX_SUPPORTS_OPENCLRENDER
 #ifdef OFX_SUPPORTS_OPENGLRENDER
-  OfxImageEffectPropOpenGLEnabled, // 279
-  OfxImageEffectPropOpenGLTextureIndex, // 280
-  OfxImageEffectPropOpenGLTextureTarget, // 281
-  OfxOpenGLPropPixelDepth, // 282
+  OfxImageEffectPropOpenGLEnabled, // 280
+  OfxImageEffectPropOpenGLTextureIndex, // 281
+  OfxImageEffectPropOpenGLTextureTarget, // 282
+  OfxOpenGLPropPixelDepth, // 283
 #endif // OFX_SUPPORTS_OPENGLRENDER
 #ifdef OFX_SUPPORTS_PARAMETRIC
-  OfxParamPropParametricDimension, // 283
-  OfxParamPropParametricInteractBackground, // 284
-  OfxParamPropParametricRange, // 285
-  OfxParamPropParametricUIColour, // 286
+  OfxParamPropParametricDimension, // 284
+  OfxParamPropParametricInteractBackground, // 285
+  OfxParamPropParametricRange, // 286
+  OfxParamPropParametricUIColour, // 287
 #endif // OFX_SUPPORTS_PARAMETRIC
 #ifdef OFX_SUPPORTS_PARAMETRIC_V2
-  OfxHostPropSupportedParametricInterpolations, // 287
-  OfxParamParametricInterpolationCustomInterpCallbackV1, // 288
-  OfxParametricParamCustomInterpControlPointIndex, // 289
-  OfxParametricParamCustomInterpCurveIndex, // 290
-  OfxParametricParamCustomInterpInterpolationTime, // 291
-  OfxParametricParamCustomInterpInterpolationValue, // 292
+  OfxHostPropSupportedParametricInterpolations, // 288
+  OfxParamParametricInterpolationCustomInterpCallbackV1, // 289
+  OfxParametricParamCustomInterpControlPointIndex, // 290
+  OfxParametricParamCustomInterpCurveIndex, // 291
+  OfxParametricParamCustomInterpInterpolationTime, // 292
+  OfxParametricParamCustomInterpInterpolationValue, // 293
 #endif // OFX_SUPPORTS_PARAMETRIC_V2
-  NProps // 293
+  NProps // 294
 }; // PropId
 
 // Separate arrays for enum-values for enum props, to keep everything constexpr
@@ -681,6 +682,7 @@ static constexpr PropType NatronOfxInteractHostPropSupportsKeyModifiers_types[] 
 static constexpr PropType NatronOfxInteractPropDrawSuiteShadows_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxInteractPropKeyModifiers_types[] = {PropType::Int};
 static constexpr PropType NatronOfxPageParamPropInViewerContextIsToolbar_types[] = {PropType::Bool};
+static constexpr PropType NatronOfxParamHostPropRestoresChoiceAsStrChoice_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxParamHostPropSupportsDynamicChoices_types[] = {PropType::Int};
 static constexpr PropType NatronOfxParamPropChoiceCascading_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxParamPropChoiceHostCanAddOptions_types[] = {PropType::Int};
@@ -1225,6 +1227,8 @@ static inline constexpr PropDefsArray<PropDef> prop_defs = {
   openfx::span(prop_type_arrays::NatronOfxInteractPropKeyModifiers_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxPageParamPropInViewerContextIsToolbar",
   openfx::span(prop_type_arrays::NatronOfxPageParamPropInViewerContextIsToolbar_types, 1), 1, openfx::span<const char* const>()},
+{ "NatronOfxParamHostPropRestoresChoiceAsStrChoice",
+  openfx::span(prop_type_arrays::NatronOfxParamHostPropRestoresChoiceAsStrChoice_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxParamHostPropSupportsDynamicChoices",
   openfx::span(prop_type_arrays::NatronOfxParamHostPropSupportsDynamicChoices_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxParamPropChoiceCascading",
@@ -1650,6 +1654,7 @@ DEFINE_PROP_TRAITS(NatronOfxInteractHostPropSupportsKeyModifiers, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxInteractPropDrawSuiteShadows, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxInteractPropKeyModifiers, int, false);
 DEFINE_PROP_TRAITS(NatronOfxPageParamPropInViewerContextIsToolbar, bool, false);
+DEFINE_PROP_TRAITS(NatronOfxParamHostPropRestoresChoiceAsStrChoice, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxParamHostPropSupportsDynamicChoices, int, false);
 DEFINE_PROP_TRAITS(NatronOfxParamPropChoiceCascading, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxParamPropChoiceHostCanAddOptions, int, false);
@@ -1969,6 +1974,7 @@ static_assert(string_view("NatronOfxInteractHostPropSupportsKeyModifiers") == st
 static_assert(string_view("NatronOfxInteractPropDrawSuiteShadows") == string_view(kNatronOfxInteractPropDrawSuiteShadows));
 static_assert(string_view("NatronOfxInteractPropKeyModifiers") == string_view(kNatronOfxInteractPropKeyModifiers));
 static_assert(string_view("NatronOfxPageParamPropInViewerContextIsToolbar") == string_view(kNatronOfxParamPropInViewerContextIsInToolbar));
+static_assert(string_view("NatronOfxParamHostPropRestoresChoiceAsStrChoice") == string_view(kNatronOfxParamHostPropRestoresChoiceAsStrChoice));
 static_assert(string_view("NatronOfxParamHostPropSupportsDynamicChoices") == string_view(kNatronOfxParamHostPropSupportsDynamicChoices));
 static_assert(string_view("NatronOfxParamPropChoiceCascading") == string_view(kNatronOfxParamPropChoiceCascading));
 static_assert(string_view("NatronOfxParamPropChoiceHostCanAddOptions") == string_view(kNatronOfxParamPropChoiceHostCanAddOptions));

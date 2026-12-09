@@ -16,6 +16,7 @@ each represent the actions that can be carried out on those particular OFX objec
 
  */
 
+#include <atomic>
 #include <memory>
 #include "ofxsCore.h"
 
@@ -869,7 +870,21 @@ namespace OFX {
     };
   
     ////////////////////////////////////////////////////////////////////////////////
-    /** @brief Wraps up a choice param */
+    /** @brief whether a param of ParamSetDescriptor::defineChoiceParamByID() animates */
+    enum ChoiceAnimationEnum {
+        eChoiceAnimationHostDefault, ///< a Choice param keeps the host's default; a StrChoice param doesn't animate (kOfxParamPropAnimates 0, the spec's default for choice types)
+        eChoiceAnimationNo,          ///< kOfxParamPropAnimates 0
+        eChoiceAnimationYes          ///< kOfxParamPropAnimates 1: a StrChoice param only where the host animates StrChoice params, else a Choice param
+    };
+
+    ////////////////////////////////////////////////////////////////////////////////
+    /** @brief Wraps up a choice param
+
+     Made by ParamSetDescriptor::defineChoiceParam(), a Choice param (kOfxParamTypeChoice), or by
+     ParamSetDescriptor::defineChoiceParamByID(), a Choice or a StrChoice param (kOfxParamTypeStrChoice,
+     isStrChoice()), described the same way: in both, the options are given by appendOption() and
+     the default by setDefault() or setDefaultID().
+     */
     class ChoiceParamDescriptor : public ValueParamDescriptor {
     protected :
         mDeclareProtectedAssignAndCCBase(ChoiceParamDescriptor,ValueParamDescriptor);
@@ -878,16 +893,44 @@ namespace OFX {
         /** @brief hidden constructor */
         ChoiceParamDescriptor(const std::string &name, OfxPropertySetHandle props);
 
+        /** @brief hidden constructor of defineChoiceParamByID(): type is eChoiceParam or eStrChoiceParam */
+        ChoiceParamDescriptor(const std::string &name, ParamTypeEnum type, OfxPropertySetHandle props);
+
         // so it can make one
         friend class ParamSetDescriptor;
+
+    private :
+        bool _byID = false;              ///< made by defineChoiceParamByID(): an ID is appended once only, a default index is >= 0
+        std::vector<std::string> _ids;   ///< the ID of each option (its name, else its label)
+        int _defaultIndex = -1;          ///< the default set by setDefault() or setDefaultID(), -1 if none
+
+        /** @brief StrChoice: write the ID of option _defaultIndex as the default, or reset the default
+         while there is no such option (so that the default is always one of the enums, or unset) */
+        void writeStrChoiceDefault();
+
     public :
-        /** @brief set the default value */
+        /** @brief whether the param is a StrChoice param (made by defineChoiceParamByID() on a host that restores a Choice param as a StrChoice) */
+        bool isStrChoice() const { return getType() == eStrChoiceParam; }
+
+        /** @brief set the default value, an option index.
+         A StrChoice param keeps the index, and gets the ID of that option whenever it exists (also
+         after resetOptions()); while it doesn't, the default is unset and the host uses the first
+         option ("If no default value is set by the plugin, the host should use the first defined
+         option", OFX 1.5). On a param of defineChoiceParamByID(), a negative index throws
+         std::invalid_argument, whatever its type. */
         void setDefault(int v);
+
+        /** @brief set the default value, the ID of an option already appended (its name, else its
+         label), as setDefault() of its index. An unknown ID throws std::invalid_argument. */
+        void setDefaultID(const std::string &id);
 
         /** @brief append an option
          @param label The label of the option as it should appear on the GUI 
          @param hint A hint for the option that could be displayed by the host in a tooltip
          @param name The unique identifier for that option. If empty this is by default set to the label.
+                It is the option's kOfxParamPropChoiceEnum on a StrChoice param, and on a Choice param
+                where the host has that property (Natron extension). On a param of
+                defineChoiceParamByID(), an ID appended twice throws std::invalid_argument.
          */
         void appendOption(const std::string &label, const std::string& hint = "", const std::string& name = "");
 
@@ -1145,11 +1188,13 @@ namespace OFX {
 
             // have we made it already in this param set and is it of the correct type
             if(ParamDescriptor *param  = findPreviouslyDefinedParam(name)) {
-                if(param->getType() == paramType) {
+                // (a ChoiceParamDescriptor of defineChoiceParamByID() has the StrChoice type, not the class)
+                T *typed = dynamic_cast<T *>(param);
+                if(typed && param->getType() == paramType) {
 #                 ifdef DEBUG
                     throw std::logic_error("Trying to redefine existing param '" + name + "'");
 #                 else
-                    paramPtr = (T *) param; // could be a dynamic cast here
+                    paramPtr = typed;
                     return true;
 #                 endif
                 } else {
@@ -1190,8 +1235,10 @@ namespace OFX {
 
             // have we made it already in this param set and is it an int?
             if(ParamDescriptor *param  = findPreviouslyDefinedParam(name)) {
-                if(param->getType() == paramType) {
-                    paramPtr = (T *) param; // could be a dynamic cast here
+                // (a ChoiceParamDescriptor of defineChoiceParamByID() has the StrChoice type, not the class)
+                T *typed = dynamic_cast<T *>(param);
+                if(typed && param->getType() == paramType) {
+                    paramPtr = typed;
                 }
                 else
                   throw OFX::Exception::TypeRequest("Fetching param and attempting to return the wrong type");
@@ -1266,6 +1313,44 @@ namespace OFX {
         /** @brief Define a Choice param */
         ChoiceParamDescriptor *defineChoiceParam(const std::string &name);
 
+        /** @brief Define a choice param whose options are identified by their ID, not by their index
+
+         The param is a StrChoice param (kOfxParamTypeStrChoice, OFX 1.5) on a host that has them
+         (kOfxParamHostPropSupportsStrChoice), that restores a Choice param saved in a project as a
+         StrChoice param of the same name (kNatronOfxParamHostPropRestoresChoiceAsStrChoice,
+         ofxNatron.h), and, for eChoiceAnimationYes, that animates StrChoice params
+         (kOfxParamHostPropSupportsStrChoiceAnimation). Elsewhere it is the Choice param that
+         defineChoiceParam() makes (OFX 1.4 hosts, Nuke...). The decision is made here, once: the
+         instance's ChoiceParam has the same type.
+
+         The plug-in describes and reads it as a Choice param, by option index, in both cases: the
+         ChoiceParamDescriptor writes each option's ID (appendOption()'s name, else its label) as its
+         kOfxParamPropChoiceEnum, and ChoiceParam maps the StrChoice value to its index. So that the
+         projects saved with the Choice param, or with an earlier version of the plug-in, load:
+         - each option's ID must be the old Choice param's kOfxParamPropChoiceEnum of that option, or
+           its old label where it had none (the host restores values and keyframes by ID, with no
+           fallback on the labels);
+         - options are only appended, never removed nor moved in the list: the index stays the
+           value of a Choice param, saved as is in the projects of the hosts without StrChoice. Give
+           the UI order with appendOption()'s order (kOfxParamPropChoiceOrder);
+         - to retire an option, give it a negative order ("some hosts may choose to hide options
+           with negative Order values", OFX 1.5), or replace the param with a new one;
+         - keep its animation: eChoiceAnimationYes if the old Choice param animated (setAnimates(true)),
+           else eChoiceAnimationNo or eChoiceAnimationHostDefault; otherwise the keyframes of old
+           projects are lost where the host restores the param as a StrChoice.
+         Options that change after describe (dynamic or host-driven options) need defineChoiceParam():
+         where the param is a StrChoice param, ChoiceParam's appendOption(), resetOptions() and
+         setEnum() throw (they would change the IDs; setOption() changes a label only, and works).
+
+         @param animation whether the param animates: see ChoiceAnimationEnum. Don't call setAnimates()
+                on the descriptor: the animation decides the type. On a StrChoice param
+                kOfxParamPropAnimates is always written, since the spec's texts disagree: OFX 1.5.1's
+                ofxParam.h has "Default - 1" (no longer in upstream main), and the Parameters chapter
+                (OFX 1.5.1 and main) "If the host does support animation on them, then they do not
+                animate by default" for Choice and StrChoice params.
+         */
+        ChoiceParamDescriptor *defineChoiceParamByID(const std::string &name, ChoiceAnimationEnum animation);
+
         /** @brief Define a String Choice param */
         StrChoiceParamDescriptor* defineStrChoiceParam(const std::string& p_Name);
 
@@ -1335,7 +1420,7 @@ namespace OFX {
         /** @brief Fetch a Boolean  param */
         BooleanParamDescriptor *fetchBooleanParam(const std::string &name) const;
 
-        /** @brief Fetch a Choice param */
+        /** @brief Fetch a Choice param, or a StrChoice param of defineChoiceParamByID() */
         ChoiceParamDescriptor *fetchChoiceParam(const std::string &name) const;
 
         /** @brief Fetch a group param */
@@ -2144,7 +2229,22 @@ namespace OFX {
     };
 
     ////////////////////////////////////////////////////////////////////////////////
-    /** @brief Wraps up a choice param */
+    /** @brief Wraps up a choice param
+
+     A Choice param, or a StrChoice param of ParamSetDescriptor::defineChoiceParamByID()
+     (isStrChoice()), whose value is read and written as the index of its option in
+     kOfxParamPropChoiceEnum: getValue() of a string that is none of the enums gives the default's
+     index (else 0), with a warning in the OFX log the first time for that param (the OFX log is
+     written in DEBUG builds only: elsewhere the default is used silently), and setValue() of an
+     index out of range throws OFX::Exception::Suite(kOfxStatErrValue). The IDs of a StrChoice param
+     can't change after describe: appendOption(), setEnum() and resetOptions() throw std::logic_error
+     there (setOption(), a label, works).
+
+     A StrChoice param of defineChoiceParamByID() is a ChoiceParam: fetch it with fetchChoiceParam()
+     only. Fetched first as a StrChoiceParam (fetchStrChoiceParam()), fetchChoiceParam() throws
+     OFX::Exception::TypeRequest, and fetched first with fetchChoiceParam(), fetchStrChoiceParam()
+     throws it; getParam() returns the param already fetched, whatever its class.
+     */
     class ChoiceParam : public ValueParam {
     protected :
         mDeclareProtectedAssignAndCCBase(ChoiceParam,ValueParam);
@@ -2153,9 +2253,29 @@ namespace OFX {
         /** @brief hidden constructor */
         ChoiceParam(const ParamSet *paramSet, const std::string &name, OfxParamHandle handle);
 
+        /** @brief hidden constructor of ParamSet::fetchChoiceParam(): type is eChoiceParam or eStrChoiceParam */
+        ChoiceParam(const ParamSet *paramSet, const std::string &name, ParamTypeEnum type, OfxParamHandle handle);
+
         // so it can make one
         friend class ParamSet;
+
+    private :
+        /** @brief StrChoice: the index of value in kOfxParamPropChoiceEnum, else that of the default (else 0), with a warning */
+        int indexOfValue(const char *value) const;
+
+        /** @brief StrChoice: the enum of option index, or throw OFX::Exception::Suite(kOfxStatErrValue) */
+        std::string enumOfIndex(int index) const;
+
+        /** @brief StrChoice: throw std::logic_error, from an option setter (what) */
+        void throwIfStrChoice(const char *what) const;
+
+        /** @brief StrChoice: whether indexOfValue() warned (once per param) */
+        mutable std::atomic<bool> _warnedValue{false};
+
     public :
+        /** @brief whether the param is a StrChoice param (see ParamSetDescriptor::defineChoiceParamByID()) */
+        bool isStrChoice() const { return getType() == eStrChoiceParam; }
+
         /** @brief set the default value */
         void setDefault(int v);
 
@@ -2184,10 +2304,11 @@ namespace OFX {
 
         /** @brief set an option enum */
         void setEnum(int item, const std::string &name);
-
-        /** @brief get the option enum */
-        void getEnum(int ix, std::string &name) const;
 #endif
+
+        /** @brief get the option enum (kOfxParamPropChoiceEnum: on a StrChoice param, and on a Choice
+         param where the host has it, the Natron extension; else empty) */
+        void getEnum(int ix, std::string &name) const;
       
         /** @brief get all options at once. Optionally, the label of the options can be retrieved at the same time*/
         void getOptions(std::vector<std::string>* options,std::vector<std::string>* optionsHints = 0, std::vector<std::string>* optionsNames = 0) const;
@@ -2563,8 +2684,10 @@ namespace OFX {
 
             // have we made it already in this param set and is it an int?
             if(Param *param  = findPreviouslyFetchedParam(name)) {
-                if(param->getType() == paramType) {
-                    paramPtr = (T *) param; // could be a dynamic cast here
+                // (a ChoiceParam of a StrChoice param has the StrChoice type, not the class)
+                T *typed = dynamic_cast<T *>(param);
+                if(typed && param->getType() == paramType) {
+                    paramPtr = typed;
                 }
                 else
                   throw OFX::Exception::TypeRequest("Fetching param and attempting to return the wrong type");
@@ -2632,7 +2755,9 @@ namespace OFX {
         /** @brief Fetch a Boolean  param */
         BooleanParam *fetchBooleanParam(const std::string &name) const;
 
-        /** @brief Fetch a Choice param */
+        /** @brief Fetch a Choice param, or a StrChoice param (one of ParamSetDescriptor::defineChoiceParamByID():
+         its kOfxParamPropType says which). A param already fetched as a StrChoiceParam (fetchStrChoiceParam())
+         throws OFX::Exception::TypeRequest, as fetchStrChoiceParam() of a param fetched here does. */
         ChoiceParam *fetchChoiceParam(const std::string &name) const;
 
         /** @brief Fetch a String Choice param */

@@ -401,6 +401,15 @@ namespace OFX {
         static const Property::PropSpec allStrChoice[] = {
           { kOfxParamPropChoiceEnum,      Property::eString,    0,    false,    "" },
           { kOfxParamPropChoiceOption,    Property::eString,    0,    false,    "" },
+          // the extensions of Choice params that StrChoice params also have: the options' hints and
+          // cascading menus (so that a Support ChoiceParamDescriptor of defineChoiceParamByID() is
+          // described the same way in both types)
+#ifdef OFX_EXTENSIONS_TUTTLE
+          { kOfxParamPropChoiceLabelOption, Property::eString,  0,    false,    "" },
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+          { kNatronOfxParamPropChoiceCascading, Property::eInt, 1,    false,    "0"},
+#endif
           // OFX 1.5: "StrChoice parameters may also be reordered using kOfxParamPropChoiceOrder"
           { kOfxParamPropChoiceOrder,     Property::eInt,       0,    false,    "" },
           Property::propSpecEnd

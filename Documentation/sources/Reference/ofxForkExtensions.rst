@@ -71,6 +71,27 @@ Natron-specific extensions, among them:
   around ``getDrawContext()`` calls), and OpenGL drawing code keeps its own;
 - dynamic choice parameters (``kNatronOfxParamHostPropSupportsDynamicChoices``,
   ``kOfxParamPropChoiceEnum`` on Choice parameters, cascading menus);
+- Choice parameters restored as StrChoice parameters
+  (``kNatronOfxParamHostPropRestoresChoiceAsStrChoice``, on the host
+  descriptor): the host loads a Choice parameter saved in a project into a
+  StrChoice parameter of the same name, keeping its value and keyframes by
+  option ID, the option's ``kOfxParamPropChoiceEnum`` where the Choice
+  parameter had one, else its label, with no fallback on the labels. A
+  plug-in can then turn a Choice parameter into a StrChoice parameter whose
+  enums are those IDs, and keep loading old projects. With the Support
+  library, ``ParamSetDescriptor::defineChoiceParamByID()`` makes such a
+  StrChoice parameter on these hosts (and, for an animated one, only where
+  the host animates StrChoice parameters), and the usual Choice parameter
+  elsewhere, read by index in both cases. The IDs are then frozen: each
+  option's ID is the old Choice enum, or the old label where there was none;
+  options are only appended, never removed or moved in the list; the display
+  order is set with ``kOfxParamPropChoiceOrder``, and an option is retired
+  with a negative order or by a new parameter, and its animation is kept
+  (animated if the old Choice parameter animated). HostSupport's StrChoice
+  parameters also accept ``kNatronOfxParamPropChoiceCascading`` and, with the
+  TuttleOFX extension, ``kOfxParamPropChoiceLabelOption``, as its Choice
+  parameters do; HostSupport only declares them, and the host's interface
+  reads them;
 - markdown descriptions (``kNatronOfxPropDescriptionIsMarkdown``).
 
 The header itself has the complete description of each extension.

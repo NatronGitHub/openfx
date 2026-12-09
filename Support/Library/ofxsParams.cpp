@@ -3,9 +3,11 @@
 
 /** @brief This file contains code that skins the ofx param suite */
 
+#include <algorithm> // find
 #include <limits> // numeric_limits (DBL_MAX is missing with some C++20 toolchains)
 #include <type_traits> // is_same
 #include <cstring>
+#include <stdexcept> // invalid_argument, logic_error
 #ifdef DEBUG
 #include <iostream>
 #endif
@@ -1204,10 +1206,48 @@ namespace OFX {
   {
   }
 
+  /** @brief hidden constructor of defineChoiceParamByID() */
+  ChoiceParamDescriptor::ChoiceParamDescriptor(const std::string &name, ParamTypeEnum type, OfxPropertySetHandle props)
+    : ValueParamDescriptor(name, type, props)
+    , _byID(true)
+  {
+    assert(type == eChoiceParam || type == eStrChoiceParam);
+  }
+
+  void ChoiceParamDescriptor::writeStrChoiceDefault()
+  {
+    if (!isStrChoice() || _defaultIndex < 0) {
+      return;
+    }
+    if (_defaultIndex < static_cast<int>(_ids.size())) {
+      _paramProps.propSetString(kOfxParamPropDefault, _ids[_defaultIndex]);
+    } else {
+      // no such option (yet): "the host should use the first defined option"
+      _paramProps.propReset(kOfxParamPropDefault);
+    }
+  }
+
   /** @brief set the default value */
   void ChoiceParamDescriptor::setDefault(int v)
   {
-    _paramProps.propSetInt(kOfxParamPropDefault, v);
+    if (_byID && v < 0) {
+      throw std::invalid_argument("Choice param '" + _paramName + "': setDefault(" + std::to_string(v) + ")");
+    }
+    _defaultIndex = v;
+    if (isStrChoice()) {
+      writeStrChoiceDefault();
+    } else {
+      _paramProps.propSetInt(kOfxParamPropDefault, v);
+    }
+  }
+
+  void ChoiceParamDescriptor::setDefaultID(const std::string &id)
+  {
+    const auto it = std::find(_ids.begin(), _ids.end(), id);
+    if (it == _ids.end()) {
+      throw std::invalid_argument("Choice param '" + _paramName + "': setDefaultID(\"" + id + "\") of no option");
+    }
+    setDefault(static_cast<int>(it - _ids.begin()));
   }
 
   /** @brief how many options do we have */
@@ -1236,6 +1276,14 @@ namespace OFX {
     }
   }
 
+  /// clear kOfxParamPropChoiceEnum, if the host knows it and it was set
+  static void resetChoiceEnum(PropertySet &props)
+  {
+    if (props.propGetDimension(kOfxParamPropChoiceEnum, false) > 0) {
+      props.propReset(kOfxParamPropChoiceEnum);
+    }
+  }
+
   void ChoiceParamDescriptor::appendOption(const std::string &optionLabel, const std::string& optionHint, const std::string& optionEnum)
   {
     appendOption(optionLabel, optionHint, optionEnum, INT_MIN);
@@ -1243,6 +1291,10 @@ namespace OFX {
 
   void ChoiceParamDescriptor::appendOption(const std::string &optionLabel, const std::string& optionHint, const std::string& optionEnum, int order)
   {
+    const std::string id = optionEnum.empty() ? optionLabel : optionEnum;
+    if (_byID && std::find(_ids.begin(), _ids.end(), id) != _ids.end()) {
+      throw std::invalid_argument("Choice param '" + _paramName + "': option ID \"" + id + "\" appended twice");
+    }
     int nCurrentValues = _paramProps.propGetDimension(kOfxParamPropChoiceOption);
     if(!optionHint.empty()) {
 #ifdef OFX_EXTENSIONS_TUTTLE
@@ -1267,15 +1319,20 @@ namespace OFX {
         _paramProps.propSetString(kOfxParamPropHint, hint, false);
       }
     }
-#ifdef OFX_EXTENSIONS_NATRON
-    if (_paramProps.propExists(kOfxParamPropChoiceEnum)) {
-      _paramProps.propSetString(kOfxParamPropChoiceEnum, optionEnum.empty() ? optionLabel : optionEnum, nCurrentValues);
+    if (isStrChoice()) {
+      // "The Option and Enum arrays must be of the same length" (OFX 1.5, String-Valued Choice Parameters)
+      _paramProps.propSetString(kOfxParamPropChoiceEnum, id, nCurrentValues);
     }
-#else
-    unused(optionEnum);
+#ifdef OFX_EXTENSIONS_NATRON
+    else if (_paramProps.propExists(kOfxParamPropChoiceEnum)) {
+      _paramProps.propSetString(kOfxParamPropChoiceEnum, id, nCurrentValues);
+    }
 #endif
     _paramProps.propSetString(kOfxParamPropChoiceOption, optionLabel, nCurrentValues);
     setChoiceOrder(_paramProps, nCurrentValues, order);
+    _ids.resize(nCurrentValues); // (options set through getPropertySet() have no ID here)
+    _ids.push_back(id);
+    writeStrChoiceDefault();
   }
 
   /** @brief set the default value */
@@ -1291,10 +1348,14 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_NATRON
     // also clear the option enums, as resetOptions(newEntries, ...) does, or appendOption() would
     // leave stale enums after the new options
-    if (_paramProps.propGetDimension(kOfxParamPropChoiceEnum, false) > 0) {
-      _paramProps.propReset(kOfxParamPropChoiceEnum);
+    resetChoiceEnum(_paramProps);
+#else
+    if (isStrChoice()) {
+      resetChoiceEnum(_paramProps);
     }
 #endif
+    _ids.clear();
+    writeStrChoiceDefault(); // (unset until its option is appended again)
   }
 
   /** @brief set to the default value */
@@ -1306,6 +1367,7 @@ namespace OFX {
     resetChoiceOrder(_paramProps);
     assert(newEntries.size() == newEntriesHint.size() || newEntriesHint.empty());
     assert(newEntries.size() == newEntriesEnum.size() || newEntriesEnum.empty());
+    _ids.clear();
 
     if ((newEntries.size() != newEntriesHint.size() && !newEntriesHint.empty()) ||
         (newEntries.size() != newEntriesEnum.size() && !newEntriesEnum.empty())) {
@@ -1316,12 +1378,23 @@ namespace OFX {
       }
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-      if (_paramProps.propGetDimension(kOfxParamPropChoiceEnum, false) > 0) {
-        _paramProps.propReset(kOfxParamPropChoiceEnum);
+      resetChoiceEnum(_paramProps);
+#else
+      if (isStrChoice()) {
+        resetChoiceEnum(_paramProps);
       }
 #endif
       _paramProps.propReset(kOfxParamPropChoiceOption);
+      writeStrChoiceDefault();
     } else {
+      // the IDs, as appendOption() makes them
+      std::vector<std::string> ids(newEntries.size());
+      for (std::size_t i = 0; i < newEntries.size(); ++i) {
+        ids[i] = newEntriesEnum.empty() || newEntriesEnum[i].empty() ? newEntries[i] : newEntriesEnum[i];
+        if (_byID && std::find(ids.begin(), ids.begin() + i, ids[i]) != ids.begin() + i) {
+          throw std::invalid_argument("Choice param '" + _paramName + "': option ID \"" + ids[i] + "\" given twice");
+        }
+      }
       // Set the new entries
 #ifdef OFX_EXTENSIONS_TUTTLE
       if (_paramProps.propExists(kOfxParamPropChoiceLabelOption)) {
@@ -1332,9 +1405,15 @@ namespace OFX {
         }
       }
 #endif
+      if (isStrChoice()) {
+        _paramProps.propSetStringN(kOfxParamPropChoiceEnum, ids);
+      }
 #ifdef OFX_EXTENSIONS_NATRON
-      if (_paramProps.propExists(kOfxParamPropChoiceEnum)) {
-        if (!newEntriesEnum.empty()) {
+      else if (_paramProps.propExists(kOfxParamPropChoiceEnum)) {
+        if (_byID) {
+          // the IDs, as appendOption() writes them
+          _paramProps.propSetStringN(kOfxParamPropChoiceEnum, ids, false);
+        } else if (!newEntriesEnum.empty()) {
           _paramProps.propSetStringN(kOfxParamPropChoiceEnum, newEntriesEnum, false);
         } else {
           _paramProps.propReset(kOfxParamPropChoiceEnum);
@@ -1342,7 +1421,8 @@ namespace OFX {
       }
 #endif
       _paramProps.propSetStringN(kOfxParamPropChoiceOption, newEntries);
-      
+      _ids = ids;
+      writeStrChoiceDefault();
     }
   }
 
@@ -1845,6 +1925,41 @@ namespace OFX {
     return param;
   }
 
+  /** @brief Define a choice param identified by its options' IDs */
+  ChoiceParamDescriptor *ParamSetDescriptor::defineChoiceParamByID(const std::string &name, ChoiceAnimationEnum animation)
+  {
+    const ImageEffectHostDescription *host = getImageEffectHostDescription();
+    const bool strChoice = host && host->supportsStrChoice && host->restoresChoiceAsStrChoice &&
+                           (animation != eChoiceAnimationYes || host->supportsStrChoiceAnimation);
+    const ParamTypeEnum type = strChoice ? eStrChoiceParam : eChoiceParam;
+
+    // as defineParamDescriptor(), with the type decided here
+    if (ParamDescriptor *existing = findPreviouslyDefinedParam(name)) {
+      ChoiceParamDescriptor *param = dynamic_cast<ChoiceParamDescriptor *>(existing);
+      if (!param || existing->getType() != type) {
+        throw OFX::Exception::TypeRequest(("Trying to redefine existing param '" + name + "' with a different type").c_str());
+      }
+#   ifdef DEBUG
+      throw std::logic_error("Trying to redefine existing param '" + name + "'");
+#   else
+      return param;
+#   endif
+    }
+    OfxPropertySetHandle props;
+    defineRawParam(name, type, props);
+    auto *param = new ChoiceParamDescriptor(name, type, props);
+    _definedParams[name] = param;
+
+    if (strChoice) {
+      // always written: "Default - 1" (OFX 1.5.1 ofxParam.h, not in upstream main), but choice params
+      // "do not animate by default" (Parameters, Animation, OFX 1.5.1 and upstream main)
+      param->setAnimates(animation == eChoiceAnimationYes);
+    } else if (animation != eChoiceAnimationHostDefault) {
+      param->setAnimates(animation == eChoiceAnimationYes);
+    }
+    return param;
+  }
+
   /** @brief Define a String Choice param */
   StrChoiceParamDescriptor* ParamSetDescriptor::defineStrChoiceParam(const std::string& p_Name)
   {
@@ -2036,9 +2151,16 @@ namespace OFX {
   /** @brief Fetch a Choice param */
   ChoiceParamDescriptor *ParamSetDescriptor::fetchChoiceParam(const std::string &name) const
   {
-    ChoiceParamDescriptor *param = NULL;
-    fetchParamDescriptor(name, eChoiceParam, param);
-    return param;
+    // a Choice or a StrChoice param (defineChoiceParamByID()): its class tells
+    ParamDescriptor *param = findPreviouslyDefinedParam(name);
+    if (!param) {
+      throw std::logic_error("Trying to fetch inexistant param descriptor '" + name + "'");
+    }
+    auto *choice = dynamic_cast<ChoiceParamDescriptor *>(param);
+    if (!choice) {
+      throw OFX::Exception::TypeRequest(("Param descriptor '" + name + "' is not a Choice param").c_str());
+    }
+    return choice;
   }
 
   /** @brief Fetch a group param */
@@ -3682,21 +3804,91 @@ namespace OFX {
   {
   }
 
+  /** @brief hidden constructor of ParamSet::fetchChoiceParam() */
+  ChoiceParam::ChoiceParam(const ParamSet *paramSet, const std::string &name, ParamTypeEnum type, OfxParamHandle handle)
+    : ValueParam(paramSet, name, type, handle)
+  {
+    assert(type == eChoiceParam || type == eStrChoiceParam);
+  }
+
+  /// the index of value in kOfxParamPropChoiceEnum, or -1
+  static int findChoiceEnum(const PropertySet &props, const std::string &value)
+  {
+    const int n = props.propGetDimension(kOfxParamPropChoiceEnum);
+    for (int i = 0; i < n; ++i) {
+      if (props.propGetString(kOfxParamPropChoiceEnum, i) == value) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  int ChoiceParam::indexOfValue(const char *value) const
+  {
+    const std::string v = value ? value : ""; // a host may return NULL, read as "" (as StringParam does)
+    const int index = findChoiceEnum(_paramProps, v);
+    if (index >= 0) {
+      return index;
+    }
+    // "it is recommended that the host use the default value in that case" (OFX 1.5, String-Valued
+    // Choice Parameters): so does the plug-in, if the host doesn't
+    int def;
+    getDefault(def);
+    // once per param (the OFX log is written in DEBUG builds only)
+    OFX::Log::warning(!_warnedValue.exchange(true),
+                      "StrChoice param '%s': its value \"%s\" is none of its enums, read as option %d (the default)",
+                      getName().c_str(), v.c_str(), def);
+    return def;
+  }
+
+  std::string ChoiceParam::enumOfIndex(int index) const
+  {
+    if (index < 0 || index >= _paramProps.propGetDimension(kOfxParamPropChoiceEnum)) {
+      throwSuiteStatusException(kOfxStatErrValue);
+    }
+    return _paramProps.propGetString(kOfxParamPropChoiceEnum, index);
+  }
+
+  void ChoiceParam::throwIfStrChoice(const char *what) const
+  {
+    if (isStrChoice()) {
+      throw std::logic_error("StrChoice param '" + getName() + "': " + what + "() after describe "
+                             "(the options of defineChoiceParamByID() are fixed: use defineChoiceParam())");
+    }
+  }
+
   /** @brief set the default value */
   void ChoiceParam::setDefault(int v)
   {
+    if (isStrChoice()) {
+      _paramProps.propSetString(kOfxParamPropDefault, enumOfIndex(v));
+      return;
+    }
     _paramProps.propSetInt(kOfxParamPropDefault, v);
   }
 
   /** @brief get the default value */
   void ChoiceParam::getDefault(int &v) const
-  {    
+  {
+    if (isStrChoice()) {
+      // a default that is none of the enums: "If no default value is set by the plugin, the host
+      // should use the first defined option (index 0)"
+      v = std::max(0, findChoiceEnum(_paramProps, _paramProps.propGetString(kOfxParamPropDefault)));
+      return;
+    }
     v = _paramProps.propGetInt(kOfxParamPropDefault);
   }
 
   /** @brief get value */
   void ChoiceParam::getValue(int &v) const
   {
+    if (isStrChoice()) {
+      char *cStr = nullptr;
+      OfxStatus stat = OFX::Private::gParamSuite->paramGetValue(_paramHandle, &cStr);
+      throwSuiteStatusException(stat);
+      v = indexOfValue(cStr);
+      return;
+    }
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValue(_paramHandle, &v);
     throwSuiteStatusException(stat);
   }
@@ -3709,6 +3901,13 @@ namespace OFX {
       throwSuiteStatusException(kOfxStatErrValue);
     }
 #  endif
+    if (isStrChoice()) {
+      char *cStr = nullptr;
+      OfxStatus stat = OFX::Private::gParamSuite->paramGetValueAtTime(_paramHandle, t, &cStr);
+      throwSuiteStatusException(stat);
+      v = indexOfValue(cStr);
+      return;
+    }
     OfxStatus stat = OFX::Private::gParamSuite->paramGetValueAtTime(_paramHandle, t, &v);
     throwSuiteStatusException(stat);
   }
@@ -3716,6 +3915,12 @@ namespace OFX {
   /** @brief set value */
   void ChoiceParam::setValue(int v)
   {
+    if (isStrChoice()) {
+      const std::string e = enumOfIndex(v);
+      OfxStatus stat = OFX::Private::gParamSuite->paramSetValue(_paramHandle, e.c_str());
+      throwSuiteStatusException(stat);
+      return;
+    }
     OfxStatus stat = OFX::Private::gParamSuite->paramSetValue(_paramHandle, v);
     throwSuiteStatusException(stat);
   }
@@ -3724,6 +3929,12 @@ namespace OFX {
   void ChoiceParam::setValueAtTime(double t, int v)
   {
     if(!OFX::Private::gParamSuite->paramSetValueAtTime) throwHostMissingSuiteException("paramSetValueAtTime");
+    if (isStrChoice()) {
+      const std::string e = enumOfIndex(v);
+      OfxStatus stat = OFX::Private::gParamSuite->paramSetValueAtTime(_paramHandle, t, e.c_str());
+      throwSuiteStatusException(stat);
+      return;
+    }
     OfxStatus stat = OFX::Private::gParamSuite->paramSetValueAtTime(_paramHandle, t, v);
     throwSuiteStatusException(stat);
   }
@@ -3737,22 +3948,23 @@ namespace OFX {
 
   /** @brief get the option value */
   void ChoiceParam::getOption(int ix, std::string &v) const
-  {    
+  {
     v = _paramProps.propGetString(kOfxParamPropChoiceOption, ix);
   }
 
 #ifdef OFX_EXTENSIONS_NATRON
   void ChoiceParam::setEnum(int item, const std::string &name)
   {
+    throwIfStrChoice("setEnum");
     _paramProps.propSetString(kOfxParamPropChoiceEnum, name, item, false);
   }
+#endif
 
   /** @brief get the option enum */
   void ChoiceParam::getEnum(int ix, std::string &name) const
   {
     name = _paramProps.propGetString(kOfxParamPropChoiceEnum, ix, false);
   }
-#endif
 
   void ChoiceParam::getOptions(std::vector<std::string>* options, std::vector<std::string>* optionsHints, std::vector<std::string>* optionsNames) const
   {
@@ -3764,13 +3976,10 @@ namespace OFX {
 #else
     unused(optionsHints);
 #endif
-#ifdef OFX_EXTENSIONS_NATRON
     if (optionsNames) {
+      // (kOfxParamPropChoiceEnum: a StrChoice param's, or a Choice param's with the Natron extension)
       _paramProps.propGetStringN(kOfxParamPropChoiceEnum, optionsNames, false);
     }
-#else
-    unused(optionsNames);
-#endif
   }
 
   /** @brief add another option */
@@ -3781,6 +3990,7 @@ namespace OFX {
 
   void ChoiceParam::appendOption(const std::string &optionLabel, const std::string& optionHint, const std::string& optionEnum, int order)
   {
+    throwIfStrChoice("appendOption");
     int nCurrentValues = _paramProps.propGetDimension(kOfxParamPropChoiceOption);
     if(!optionHint.empty()) {
 #ifdef OFX_EXTENSIONS_TUTTLE
@@ -3820,6 +4030,7 @@ namespace OFX {
   /** @brief set the string of a specific option */
   void ChoiceParam::setOption(int item, const std::string &str)
   {
+    // (a label: "instance (read/write)", also on a StrChoice param, whose IDs don't change)
     _paramProps.propSetString(kOfxParamPropChoiceOption, str, item);
   }
 
@@ -3828,6 +4039,7 @@ namespace OFX {
                                  const std::vector<std::string>& newEntriesHint,
                                  const std::vector<std::string>& newEntriesEnum)
   {
+    throwIfStrChoice("resetOptions");
     // the new entries have no UI order
     resetChoiceOrder(_paramProps);
     assert(newEntries.size() == newEntriesHint.size() || newEntriesHint.empty());
@@ -4533,6 +4745,10 @@ namespace OFX {
 
   Param* ParamSet::getParam(const std::string& name) const
   {
+    // a param already fetched, whatever its class (a StrChoice param fetched as a ChoiceParam)
+    if (Param *param = findPreviouslyFetchedParam(name)) {
+      return param;
+    }
     OfxParamHandle handle;
     OfxPropertySetHandle propHandle;
     OfxStatus stat = OFX::Private::gParamSuite->paramGetHandle(_paramSetHandle, name.c_str(), &handle, &propHandle);
@@ -4770,8 +4986,26 @@ namespace OFX {
   /** @brief Fetch a Choice param */
   ChoiceParam *ParamSet::fetchChoiceParam(const std::string &name) const
   {
-    ChoiceParam *param = NULL;
-    fetchParam(name, eChoiceParam, param);
+    // as fetchParam(), with the type of the host's param: Choice, or StrChoice (defineChoiceParamByID())
+    if (Param *param = findPreviouslyFetchedParam(name)) {
+      auto *choice = dynamic_cast<ChoiceParam *>(param);
+      if (!choice) {
+        throw OFX::Exception::TypeRequest(("Parameter \"" + name + "\" was fetched as another class than ChoiceParam").c_str());
+      }
+      return choice;
+    }
+    // as fetchRawParam(), accepting both types
+    OfxParamHandle handle;
+    OfxPropertySetHandle propHandle;
+    OfxStatus stat = OFX::Private::gParamSuite->paramGetHandle(_paramSetHandle, name.c_str(), &handle, &propHandle);
+    throwSuiteStatusException(stat);
+    const std::string typeStr = PropertySet(propHandle).propGetString(kOfxParamPropType);
+    if (typeStr != kOfxParamTypeChoice && typeStr != kOfxParamTypeStrChoice) {
+      throw OFX::Exception::TypeRequest(("Parameter \"" + name + "\" exists but has type " + typeStr +
+                                         " instead of " kOfxParamTypeChoice " or " kOfxParamTypeStrChoice).c_str());
+    }
+    auto *param = new ChoiceParam(this, name, typeStr == kOfxParamTypeStrChoice ? eStrChoiceParam : eChoiceParam, handle);
+    _fetchedParams[name] = param;
     return param;
   }
 
