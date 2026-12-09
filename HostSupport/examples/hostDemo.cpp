@@ -563,6 +563,7 @@ static Json paramJson(const OFX::Host::Param::Descriptor& d, const std::string& 
   j["displayMax"] = propJson(p, kOfxParamPropDisplayMax);
   j["doubleType"] = propJson(p, kOfxParamPropDoubleType);
   j["choiceOptions"] = propJson(p, kOfxParamPropChoiceOption, true);
+  j["choiceEnums"] = propJson(p, kOfxParamPropChoiceEnum, true); // the option ids (Choice: a Natron extension)
   j["animates"] = propBoolJson(p, kOfxParamPropAnimates);
   j["evaluateOnChange"] = propBoolJson(p, kOfxParamPropEvaluateOnChange);
   j["children"] = propJson(p, kOfxParamPropPageChild, true); // pages only

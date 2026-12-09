@@ -177,7 +177,7 @@ done
 fails hostdemo-pfm-scale.log "only little-endian" -i Source=file:big-endian.pfm
 
 # the JSON files are removed first, so that a check never reads the file of an earlier run
-rm -f report.json describe.json changed.json dot.json fail.json escape.json keys.json buttons.json render-keys.json
+rm -f report.json describe.json describe-choice.json changed.json dot.json fail.json escape.json keys.json buttons.json render-keys.json
 
 # jcheck NAME FILE CODE: run the Python statements CODE (assertions) with r = the JSON document in
 # FILE, using only the standard library. Any failed assertion or missing key fails the check.
@@ -524,6 +524,24 @@ grep -q 'is not one of its enums, using its default "blue_0.0"' hostdemo-strchoi
   grep -q '^Set parameter blue_choice = blue_0.0$' hostdemo-strchoice.log ||
   { echo "hostDemo -s blue_choice=blue_2: no warning, or the log doesn't show the stored default"; cat hostdemo-strchoice.log; exit 1; }
 echo "hostDemo -s of a StrChoice value outside its enums: OK"
+# --describe lists the option ids (kOfxParamPropChoiceEnum) beside the labels: a StrChoice's enums,
+# and for a Choice the ids that the Support library sets, in definition order (the label when the
+# plug-in gives none). A Choice param has the property only with OFX_EXTENSIONS_NATRON, which this
+# script can't tell: the Choice params' ids are all null (a host without the extension) or all the
+# expected ones. test_choiceparams.py checks them strictly from ofxh's build_config.
+OFX_PLUGIN_PATH="$dirs" "$hostDemo" --no-std-paths --no-cache -p org.openeffects.support.choiceParamsPlugin \
+  --describe describe-choice.json > hostdemo-describe-choice.log 2>&1 ||
+  { echo "hostDemo --describe (choiceParamsPlugin): failed"; cat hostdemo-describe-choice.log; exit 1; }
+jcheck "--describe: choice option ids" describe-choice.json '
+p = dict((q["name"], q) for q in r["contexts"]["OfxImageEffectContextFilter"]["params"])
+assert p["red_choice"]["choiceOptions"] == ["red: none", "red: some", "red: lots"], p["red_choice"]
+ids = {"red_choice": ["red: none", "red: some", "red: lots"], "byid_static": ["alpha_1", "alpha_0", "alpha: half"],
+       "byid_animated": ["red_1", "red_0.5"]}
+got = dict((n, p[n]["choiceEnums"]) for n in ids)
+assert got in (ids, dict.fromkeys(ids)), got
+assert p["blue_choice"]["choiceEnums"] == ["blue_0.0", "blue_0.5", "blue_1.0"], p["blue_choice"]
+assert p["blue_choice"]["choiceOptions"] == ["blue: none", "blue: some", "blue: lots"], p["blue_choice"]
+'
 
 # kOfxActionLoad and kOfxActionDescribe once per load of the binary (ofxCore.h: Load "will not be
 # called again while the binary containing the plug-in remains loaded"), and kOfxActionUnload
