@@ -2234,11 +2234,13 @@ namespace OFX {
      A Choice param, or a StrChoice param of ParamSetDescriptor::defineChoiceParamByID()
      (isStrChoice()), whose value is read and written as the index of its option in
      kOfxParamPropChoiceEnum: getValue() of a string that is none of the enums gives the default's
-     index (else 0), with a warning in the OFX log the first time for that param (the OFX log is
-     written in DEBUG builds only: elsewhere the default is used silently), and setValue() of an
-     index out of range throws OFX::Exception::Suite(kOfxStatErrValue). The IDs of a StrChoice param
-     can't change after describe: appendOption(), setEnum() and resetOptions() throw std::logic_error
-     there (setOption(), a label, works).
+     index (else 0), with a warning the first time for that param instance, in all builds: a
+     kOfxMessageLog message on the effect's handle (a NULL handle if the param set is not an
+     ImageEffect; nothing if the message suite's message function is NULL), and, in DEBUG builds,
+     a line in the OFX log. setValue() of an index out of range throws
+     OFX::Exception::Suite(kOfxStatErrValue). The IDs of a StrChoice param can't change after
+     describe: appendOption(), setEnum() and resetOptions() throw std::logic_error there
+     (setOption(), a label, works).
 
      A StrChoice param of defineChoiceParamByID() is a ChoiceParam: fetch it with fetchChoiceParam()
      only. Fetched first as a StrChoiceParam (fetchStrChoiceParam()), fetchChoiceParam() throws
@@ -2260,7 +2262,7 @@ namespace OFX {
         friend class ParamSet;
 
     private :
-        /** @brief StrChoice: the index of value in kOfxParamPropChoiceEnum, else that of the default (else 0), with a warning */
+        /** @brief StrChoice: the index of value in kOfxParamPropChoiceEnum, else that of the default (else 0), with a warning (see the class) */
         int indexOfValue(const char *value) const;
 
         /** @brief StrChoice: the enum of option index, or throw OFX::Exception::Suite(kOfxStatErrValue) */

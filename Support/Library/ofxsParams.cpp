@@ -3811,6 +3811,20 @@ namespace OFX {
     assert(type == eChoiceParam || type == eStrChoiceParam);
   }
 
+  /// Posts msg as a kOfxMessageLog message ("Log messages are written out to a log and not to the
+  /// end user", ofxMessage.h) through the message suite, on effect's handle, or a NULL handle if
+  /// there is no effect (the handle "may be NULL"). Best effort: nothing on a host without the
+  /// message suite, and the reply (kOfxStatReplyDefault, an error) is ignored.
+  static void postLogMessage(const ImageEffect *effect, const std::string &msg)
+  {
+    const OfxMessageSuiteV1 *suite = Private::gMessageSuite;
+    if (!suite || !suite->message) {
+      return;
+    }
+    // a "%s" format, so that a '%' in msg is written as is
+    (void)suite->message(effect ? effect->getHandle() : NULL, kOfxMessageLog, "", "%s", msg.c_str());
+  }
+
   /// the index of value in kOfxParamPropChoiceEnum, or -1
   static int findChoiceEnum(const PropertySet &props, const std::string &value)
   {
@@ -3834,10 +3848,12 @@ namespace OFX {
     // Choice Parameters): so does the plug-in, if the host doesn't
     int def;
     getDefault(def);
-    // once per param (the OFX log is written in DEBUG builds only)
-    OFX::Log::warning(!_warnedValue.exchange(true),
-                      "StrChoice param '%s': its value \"%s\" is none of its enums, read as option %d (the default)",
-                      getName().c_str(), v.c_str(), def);
+    if (!_warnedValue.exchange(true)) { // once per param instance
+      const std::string msg = "StrChoice param '" + getName() + "': its value \"" + v +
+                              "\" is none of its enums, read as option " + std::to_string(def) + " (the default)";
+      OFX::Log::warning(true, "%s", msg.c_str()); // the OFX log, in DEBUG builds
+      postLogMessage(dynamic_cast<const ImageEffect *>(_paramSet), msg); // the host's log, in all builds
+    }
     return def;
   }
 
