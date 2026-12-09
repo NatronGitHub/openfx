@@ -102,7 +102,11 @@ _HOST_COMPONENT_NAMES = {"rgba": kOfxImageComponentRGBA, "rgb": kOfxImageCompone
 COMPONENTS_EXPECTED = "expected distinct rgba, rgb or alpha, comma-separated"
 # -i: the forms of an input spec
 INPUT_FORMS = ("Clip=default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none|file:rgb.pfm[+alpha.pfm][@x1,y1]"
-               "[#premult|#unpremult|#opaque]")
+               "[%x1,y1,x2,y2][#premult|#unpremult|#opaque]")
+# a file input's "%x1,y1,x2,y2" (kOfxImageClipPropFormat, a Natron extension): hostDemo's refusals
+FORMAT_NEEDS_NATRON = "Error: a file input's %x1,y1,x2,y2 format needs a hostDemo built with OFX_EXTENSIONS_NATRON"
+FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip format "
+                   "is an extension)")
 WINDOW_EXPECTED = ("expected x1,y1,x2,y2 with x1<x2 and y1<y2, at most 1000000 pixels wide or high and 2^28 "
                    "pixels in all")
 
@@ -196,7 +200,8 @@ class Spec:
 
     type: default, none, ramp, checker, solid, file or rod. text: the spec, for the report.
     data (file): H x W x 4 RGBA, bottom-up, float (PF: alpha 1 or the alpha file's; Pf: v, v, v, v).
-    file_x, file_y: the file's position, in pixels at the render scale. premult (file): premult,
+    file_x, file_y: the file's position, in pixels at the render scale. format (file): the clip's format
+    ("%x1,y1,x2,y2", in pixels at scale 1; None: the file's bounds, file_format()). premult (file): premult,
     unpremult, opaque or None. scale: the render scale. components: what is connected to the clip
     (rgba, rgb or alpha: a "#rgb" suffix...).
     """
@@ -208,12 +213,15 @@ class Spec:
     data: Any = None
     file_x: int = 0
     file_y: int = 0
+    format: tuple[int, int, int, int] | None = None
     premult: str | None = None
     scale: tuple = (1., 1.)
     components: str = "rgba"
 
     def file_format(self) -> tuple:
-        """A file input's pixel bounds at scale 1 (its format)."""
+        """A file input's format: its "%x1,y1,x2,y2", else its pixel bounds at scale 1."""
+        if self.format is not None:
+            return self.format
         h, w = self.data.shape[:2]
         return (math.floor(self.file_x / self.scale[0]), math.floor(self.file_y / self.scale[1]),
                 math.ceil((self.file_x + w) / self.scale[0]), math.ceil((self.file_y + h) / self.scale[1]))
@@ -240,13 +248,24 @@ def read_file(path: str) -> np.ndarray:
 
 
 def _file_spec(s: str) -> Spec:
-    """A "file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque]" spec."""
+    """A "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]" spec."""
     path = s[5:]
     premult = None
     hash_ = path.rfind("#")
     if hash_ >= 0 and path[hash_ + 1:] in ("premult", "unpremult", "opaque"):
         premult = path[hash_ + 1:]
         path = path[:hash_]
+    # "%x1,y1,x2,y2": the format, if what follows the last "%" is four integers (else part of the file name)
+    fmt = None
+    pct = path.rfind("%")
+    if pct >= 0:
+        v = [parse_int(x) for x in path[pct + 1:].split(",")]
+        if len(v) == 4 and None not in v:
+            if (v[2] <= v[0] or v[3] <= v[1] or v[0] < -1000000 or v[1] < -1000000 or v[2] > 1000000
+                    or v[3] > 1000000):
+                raise SpecError("invalid format, expected %x1,y1,x2,y2 with x1<x2 and y1<y2, within [-1000000,1000000]")
+            fmt = tuple(v)
+            path = path[:pct]
     fx = fy = 0
     at = path.rfind("@")
     if at >= 0:
@@ -270,7 +289,8 @@ def _file_spec(s: str) -> Spec:
         alpha = read_file(alpha_path)
         if rgb.ndim != 3 or alpha.ndim != 2 or alpha.shape != rgb.shape[:2]:
             raise SpecError(f"{alpha_path}: the alpha file must be a Pf file of the size of a PF file")
-    return Spec(type="file", text=s, data=to_rgba(merge_alpha(rgb, alpha)), file_x=fx, file_y=fy, premult=premult)
+    return Spec(type="file", text=s, data=to_rgba(merge_alpha(rgb, alpha)), file_x=fx, file_y=fy, format=fmt,
+                premult=premult)
 
 
 def parse_spec(s: str) -> Spec:

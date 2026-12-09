@@ -285,7 +285,7 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params", "--transform-edges=N"):
+                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]"):
         assert opt in s.stdout and opt in i.stdout
 
 
@@ -333,6 +333,51 @@ def test_transform_edges(tmp_path, hosts):
         (s, _), (i, _) = both(tmp_path / "usage" / "_".join(args).strip("-"), hosts, [*Q, *args])
         assert s.returncode == i.returncode == 1
         assert errors(s)[:1] == errors(i)[:1] == [msg]
+
+
+FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip format "
+                   "is an extension)")
+
+
+def test_file_format(tmp_path, hosts):
+    """file:in.pfm%x1,y1,x2,y2, the test hook that sets a file input's kOfxImageClipPropFormat (openfx-misc's tests
+    of inputs whose format isn't their bounds), in both hosts: the same files, report (the spec as given) and stdout
+    as each other, and the same files as without it (Invert doesn't read the format). The option with --ofx14 or
+    --ofx11, an empty or out-of-range format, a "%..." before "@x1,y1" (then part of the file name) and a format on a
+    plane are the same errors in both; a build without the Natron extension refuses it, in both (and the ofxh module's
+    build options, not the hosts' answers, say which). That the Python host's value reaches HostSupport:
+    HostSupport/python/tests/functional/test_image_transform.py. hostDemo's value isn't checked in openfx (neither
+    its report nor a sample plug-in shows it): openfx-misc's tests read it."""
+    files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
+    args = [*Q, "-p", INVERT, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0",
+            "--scale", "0.5"]
+    (s, _), (i, _) = both(tmp_path / "probe", hosts, [*Q, "-p", INVERT, "--query", "-i", "Source=file:in.pfm%0,0,8,8"],
+                          files)
+    natron = run([sys.executable, "-c", "import ofxh; print(int(bool(ofxh.build_config['OFX_EXTENSIONS_NATRON'])))"],
+                 tmp_path, hosts.env(), wrap=False)
+    assert natron.returncode == 0, natron.stderr
+    assert bool(s.returncode) == (natron.stdout.strip() == "0"), (s.stderr, natron.stdout)
+    if s.returncode:
+        assert errors(s)[:1] == errors(i)[:1] == [
+            "Error: a file input's %x1,y1,x2,y2 format needs a hostDemo built with OFX_EXTENSIONS_NATRON"]
+    else:
+        assert i.returncode == 0, i.stderr
+        _, _, sd, _ = compare(tmp_path / "none", hosts, [*args, "-i", "Source=file:in.pfm@3,4"], files)
+        s, _, d, _ = compare(tmp_path / "format", hosts, [*args, "-i", "Source=file:in.pfm@3,4%-10,-20,300,200"], files)
+        assert s.returncode == 0, s.stderr
+        assert output_files(d) == output_files(sd)
+        assert json.loads((d / "r.json").read_text())["inputs"]["Source"]["spec"] == "file:in.pfm@3,4%-10,-20,300,200"
+        for p in ("--ofx14", "--ofx11"):
+            (s, _), (i, _) = both(tmp_path / p.strip("-"), hosts, [*Q, p, "-i", "Source=file:in.pfm%0,0,8,8"], files)
+            assert s.returncode == i.returncode == 1
+            assert errors(s)[:1] == errors(i)[:1] == [FORMAT_CONFLICT]
+    for k, spec in enumerate(("Source=file:in.pfm%0,0,0,8", "Source=file:in.pfm%0,0,1000001,8",
+                              "Source=file:in.pfm%0,0,8,8@3,4", "Source@BackMotionVector=file:in.pfm%0,0,8,8")):
+        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, "-i", spec], files)
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
+        assert ("invalid format" if k < 2 else "cannot open in.pfm%0,0,8,8" if k == 2 else
+                "a plane has no %x1,y1,x2,y2 format") in errors(s)[0]
 
 
 @pytest.mark.parametrize("keep", ["0", "1"])

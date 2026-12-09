@@ -243,6 +243,25 @@ def test_usage_errors(sample_plugins, kw):
             ofxhost.render(sample_plugins, BASIC, isolate=isolate, check=False, **kw)
 
 
+def test_file_format_refused(sample_plugins, tmp_path, monkeypatch):
+    """A file input's "%x1,y1,x2,y2" format (hostDemo's test hook, kOfxImageClipPropFormat) with --ofx14 is hostDemo's
+    usage error, in this process and isolated alike, with the same message; where ofxh was built without
+    OFX_EXTENSIONS_NATRON, so is any use of it."""
+    import ofxh
+    from ofxhost.pfm import encode_pfm
+    from ofxhost.specs import FORMAT_CONFLICT, FORMAT_NEEDS_NATRON
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "in.pfm").write_bytes(encode_pfm(np.zeros((12, 16, 3), np.float32)))
+    natron = ofxh.build_config["OFX_EXTENSIONS_NATRON"]
+    for isolate in (False, True):
+        with pytest.raises(ofxhost.RenderError) as e:
+            ofxhost.render(sample_plugins, INVERT, inputs={"Source": "file:in.pfm%0,0,8,8"}, frames=[0], query=True,
+                           extra_args=["--ofx14"], isolate=isolate, check=False)
+        assert e.value.returncode == 1
+        assert (FORMAT_CONFLICT if natron else FORMAT_NEEDS_NATRON) in e.value.stderr.splitlines(), e.value.stderr
+
+
 def test_isolate_arguments(sample_plugins):
     """A timeout needs isolate=True (a render in this process can't be stopped); an isolated render refuses
     --format, -o and --report in extra_args, as it writes its own files and report (#207, #449)."""

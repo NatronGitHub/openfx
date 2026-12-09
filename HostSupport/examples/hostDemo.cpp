@@ -774,8 +774,11 @@ static void usage(const char* prog)
     "  --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM\n"
     "  -d byte|short|float  input depth before clip preferences (default: byte)\n"
     "  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or\n"
-    "                     file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque], then\n"
-    "                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA)\n"
+    "                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then\n"
+    "                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA).\n"
+    "                     %x1,y1,x2,y2 is a test hook (Natron-extension builds, not with --ofx14 or\n"
+    "                     --ofx11): the clip's format (kOfxImageClipPropFormat), in pixels at render\n"
+    "                     scale 1 (default: the file's bounds)\n"
     "  -i Clip@Plane=spec an extra plane of an input (with --multiplane): Plane is ForwardMotionVector,\n"
     "                     BackMotionVector, StereoDisparityLeft or StereoDisparityRight, and its two\n"
     "                     components are the first two of spec (any -i spec but none)\n"
@@ -1983,7 +1986,7 @@ static int run(int argc, char **argv)
         if (eq == std::string::npos || eq == 0 || !MyHost::parseInputSpec(optarg.substr(eq + 1), spec, error)) {
           std::cerr << "Error: invalid input \"" << optarg << "\" (" << error
                     << "), expected Clip=default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none|"
-                       "file:rgb.pfm[+alpha.pfm][@x1,y1][#premult|#unpremult|#opaque], then optionally #rgb|#alpha|#rgba"
+                       "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then optionally #rgb|#alpha|#rgba"
                     << std::endl;
           return 1;
         }
@@ -2242,6 +2245,23 @@ static int run(int argc, char **argv)
     std::cerr << "Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are an "
               << "extension)" << std::endl;
     return 1;
+  }
+  // "%x1,y1,x2,y2" sets kOfxImageClipPropFormat, a Natron extension (ofxNatron.h): an OFX 1.4 or
+  // 1.1 host has none
+  for (const auto& in : inputs) {
+    if (in.second.format) {
+#ifndef OFX_EXTENSIONS_NATRON
+      std::cerr << "Error: a file input's %x1,y1,x2,y2 format needs a hostDemo built with OFX_EXTENSIONS_NATRON"
+                << std::endl;
+      return 1;
+#else
+      if (profile != MyHost::Profile::eDefault) {
+        std::cerr << "Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip "
+                  << "format is an extension)" << std::endl;
+        return 1;
+      }
+#endif
+    }
   }
   // (the OpenCL properties are OFX 1.5: an OFX 1.4 or 1.1 host has none)
   if (profile != MyHost::Profile::eDefault && gpuOpenCL) {

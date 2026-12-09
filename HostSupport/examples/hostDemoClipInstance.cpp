@@ -297,6 +297,32 @@ namespace MyHost {
           spec.path.erase(hash);
         }
       }
+      // "%x1,y1,x2,y2": the format of the clip, if what follows the last '%' is four integers
+      // (as for "@x1,y1", anything else is part of the file name)
+      const std::string::size_type pct = spec.path.rfind('%');
+      if (pct != std::string::npos) {
+        std::vector<std::string> f;
+        std::string::size_type start = pct + 1;
+        for (;;) {
+          const std::string::size_type comma = spec.path.find(',', start);
+          f.push_back(spec.path.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+          if (comma == std::string::npos) {
+            break;
+          }
+          start = comma + 1;
+        }
+        OfxRectI r = {0, 0, 0, 0};
+        if (f.size() == 4 && parseInteger(f[0], r.x1) && parseInteger(f[1], r.y1) && parseInteger(f[2], r.x2) &&
+            parseInteger(f[3], r.y2)) {
+          // a non-empty format (a format is an image size)
+          if (r.x2 <= r.x1 || r.y2 <= r.y1 || r.x1 < -1000000 || r.y1 < -1000000 || r.x2 > 1000000 || r.y2 > 1000000) {
+            error = "invalid format, expected %x1,y1,x2,y2 with x1<x2 and y1<y2, within [-1000000,1000000]";
+            return false;
+          }
+          spec.format = r;
+          spec.path.erase(pct);
+        }
+      }
       // "@x1,y1": the position of the file, if what follows the last '@' is two integers
       const std::string::size_type at = spec.path.rfind('@');
       if (at != std::string::npos) {
@@ -398,6 +424,10 @@ namespace MyHost {
         }
         if (plane.spec.type == InputSpec::eNone) {
           error = "a plane can't be none";
+          return false;
+        }
+        if (plane.spec.format) {
+          error = "a plane has no %x1,y1,x2,y2 format (it has the format of its clip)";
           return false;
         }
         return true;
@@ -902,6 +932,9 @@ namespace MyHost {
   {
     OfxRectI v;
     v.x1 = v.y1 = 0;
+    if (!isOutput() && _input.type == InputSpec::eFile && _input.format) {
+      return *_input.format; // the format given with the file ("%x1,y1,x2,y2")
+    }
     if (!isOutput() && _input.type == InputSpec::eFile) {
       // a PFM file: its bounds, in pixels at render scale 1
       v.x1 = (int)std::floor(_input.fileX / _input.fileScaleX);
