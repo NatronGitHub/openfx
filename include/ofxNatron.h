@@ -1,11 +1,6 @@
 #ifndef _ofxNatron_h_
 #define _ofxNatron_h_
 
-#ifndef __cplusplus
-/* bool, in OfxInverseDistortionFunctionV1: _Bool in C99, the same ABI as C++ bool */
-#include <stdbool.h>
-#endif
-
 /** @brief The kOfxPropName property of the Natron Host */
 #define kNatronOfxHostName          "fr.inria.Natron"
 
@@ -64,7 +59,7 @@ Valid values:
     a special GUI.
 
     This parameter should have the properties
-    - kOfxParamPropPersistent=1,
+    - kOfxParamPropPersistant=1,
     - kOfxParamPropEvaluateOnChange=0.
     You should set its default value during the kOfxImageEffectActionDescribeInContext action.
  */
@@ -525,27 +520,6 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
  */
 #define kNatronOfxImageEffectPropInstanceId "NatronOfxImageEffectPropInstanceId"
 
-/** @brief Indicates if a plug-in can make use of multiple CPU threads within a single call of the kOfxImageEffectActionRender action, for instance
- by using the multi-thread suite.
- The host should only account this as a hint to better organize its multi-threading priority queue.
- Unlike the kOfxImageEffectPluginRenderThreadSafety property, it does not inform in any way about the multi-thread safety of the plug-in.
-
- - Type - int X 1
- - Property Set - plugin descriptor (read/write)
- - Default - 0
- - Valid Values -
- - 0: indicating that only the thread calling the kOfxImageEffectActionRender action is the only thread expected to be doing processing
- - 1: indicating that the plug-in can launch multiple processing threads during a single call to the kOfxImageEffectActionRender action.
- The plug-in should try to use at most the multi-thread suite and especially the multiThreadNumCPUs function to help the host application 
- schedule threads over concurrent tasks.
-
-    @propdef
-    type: bool
-    dimension: 1
-    extension: natron
-*/
-#define kNatronOfxImageEffectPluginUsesMultipleThread "NatronOfxImageEffectPluginUsesMultipleThread"
-
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -569,8 +543,7 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
     9) Add a way to show a custom dialog with fields represented as parameters. This is implemented as a property on a group parameter whether its content can be represented as a non-modal dialog or not.
     10) Plug-ins description (kOfxPropPluginDescription) and parameters hint (kOfxParamPropHint) may be written in markdown.
     11) A plug-in might want to be able to access the host undo/redo actions of the Edit menu when doing special actions from within the overlay interact actions not involving parameters.
-    12) Deprecate kOfxParamPropUseHostOverlayHandle, instead add a property on the image effect descriptor indicating group of parameters which altogether control
- more complex overlays. A host can then provide default overlay interact handling.
+    12) Removed (it was the native overlays property; the standard kOfxParamPropHasHostOverlayHandle and kOfxParamPropUseHostOverlayHandle replace it). Items 13) and 14) keep their numbers.
     13) Pass the state of the keyboard modifiers (Shift, Control, Alt, Meta) to the interact actions, of image effect overlays and of parameter interacts.
     14) Let the host ask for drop shadows on the elements drawn with the OFX 1.5 DrawSuite (kNatronOfxInteractPropDrawSuiteShadows).
 
@@ -622,7 +595,7 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
     The property kNatronOfxImageEffectSelectionRectangle is updated on the effect instance before the host calls the kOfxActionInstanceChanged action for this parameter, indicating the region covered by the selection rectangle, in canonical coordinates (those of kOfxInteractPropPenPosition), with x1 <= x2 and y1 <= y2; it is (0,0,0,0) after a clear.
     The parameter should have the following property settings, like the undo/redo parameters of extension 11):
      - kOfxParamPropEvaluateOnChange = 0 (otherwise every pen motion during a drag would render the effect and everything downstream)
-     - kOfxParamPropPersistent = 0 (so that the selection state is not saved in projects)
+     - kOfxParamPropPersistant = 0 (so that the selection state is not saved in projects)
      - kOfxParamPropSecret = 1
      - kOfxParamPropAnimates = 0 and kOfxParamPropCanUndo = 0 are recommended too (a state that follows the pen should get no keyframes and no undo entries)
     The plug-in should declare the default 0 and never set the parameter itself. A host may enforce these settings, with a warning.
@@ -643,7 +616,7 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
 
  11) To support undo/redo, the plug-in must define a string parameter named kNatronOfxParamUndoRedoText and a boolean parameter named kNatronOfxParamUndoRedoState. The parameters should have the following properties settings:
      - kOfxParamPropEvaluateOnChange = 0
-     - kOfxParamPropPersistent = 0
+     - kOfxParamPropPersistant = 0
      - kOfxParamPropSecret = 1
     The string parameter value represents the text that should be displayed by the host in the undo/redo action of the Edit menu.
     The boolean parameter value is used to notify the plug-in about undo/Redo stack changes. If the value is set to false, the user just pressed Undo, otherwise he/she pressed Redo.
@@ -652,11 +625,6 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
     - The first time an action is push, the host should not call kOfxActionInstanceChanged on the plug-in since the action has already been redone
     - It is up to the plug-in to merge similar undo/redo actions (e.g: imagine each action being typing a letter, the plug-in could merge them under a single one to delimit words instead of letters whenever the user wants to undo something). The first action of such a merge should always call paramSetValue but if a merge is successful, it should not call it.
  
-  12) The new property kNatronOfxPropNativeOverlays is defined on the plug-in image effect descriptor and on the host descriptor. 
- It adds a way for a plug-in to let the host handle overlay interacts.
- kOfxParamPropUseHostOverlayHandle is no longer needed with this new property.
- See property description for more infos.
-
   13) The OFX interact actions give no keyboard modifier state, so overlays that need it (e.g. Shift+click to add to a selection, Shift+drag to constrain a move) had to track the key actions of kOfxKey_Shift_L/R, kOfxKey_Control_L/R... That misses the modifiers that were pressed or released while the interact did not have the input focus, since the host only sends key actions to the interact that has the focus.
  This extension is the proposed OFX 1.6 kOfxInteractPropKeyModifiers, with the same semantics: kNatronOfxInteractPropKeyModifiers, kNatronOfxInteractHostPropSupportsKeyModifiers and kNatronOfxKeyModifier* mirror kOfxInteractPropKeyModifiers, kOfxInteractHostPropSupportsKeyModifiers and kOfxKeyModifier*, with the same values (the property names start with "NatronOfx" instead of "Ofx").
  The host sets the read-only int property kNatronOfxInteractPropKeyModifiers, a bitwise OR of kNatronOfxKeyModifierShift, kNatronOfxKeyModifierControl, kNatronOfxKeyModifierAlt and kNatronOfxKeyModifierMeta, in the inArgs of kOfxInteractActionDraw, kOfxInteractActionPenMotion, kOfxInteractActionPenDown, kOfxInteractActionPenUp, kOfxInteractActionKeyDown, kOfxInteractActionKeyUp, kOfxInteractActionKeyRepeat, kOfxInteractActionGainFocus and kOfxInteractActionLoseFocus, for image effect overlay interacts (kOfxImageEffectPluginPropOverlayInteractV1/V2) and for parameter interacts (kOfxParamPropInteractV1). The other bits are reserved: hosts must set them to 0, and plug-ins must ignore them. It is only set in interact actions: no other action (e.g. kOfxActionInstanceChanged, see 7)) gives the modifiers.
@@ -675,61 +643,6 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
  The shadow is offset by one device pixel right and down, as the OpenGL shadows of the Natron and SupportExt overlays (half a screen pixel on a HiDPI screen whose kOfxInteractPropScreenPixelRatio is 2). Its colour is the host's kOfxStandardColourOverlayBackground (OfxDrawSuiteV1::getColour) in the host's DrawSuite draws, and the fixed standard background colour of include/ofxDrawSuiteOpenGL.h (black) in the Support library's emulation, which can't query the host's colours in V1 draws; with the alpha of the current colour.
  
  */
-
-/**
-  string property xN that indicates for a host the supported native overlay interacts and for a plug-in the native overlay interacts requested to the host.
- 
- Property set - image effect descriptor (read/write) and host descriptor (read only).
-
- On the host side, each string describes one type of native overlay interact. Each native overlay interact is of the following form:
-
- kNatronNativeOverlayType + '_' + "UniqueOverlayName" + '_'
-
- Followed by one or more strings representing parameters (at least one is required). Each parameter is defined of the following form:
- 
- kNatronNativeOverlayParameterHint + '_' + "RoleHint" + '_' + kNatronNativeOverlayParameterType + '_' + "ParamType"
- 
- The type of a parameter is as defined in ofxParam.h such as kOfxParamTypeInteger or kOfxParamTypeDouble2D.
- Each parameter string is separated by a '_'.
- 
- For example:
-
- "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
- 
- Or
-
-"NatronNativeOverlayType_CornerPin2D_NatronNativeOverlayParameterHint_TopLeft_NatronNativeOverlayParameterType_OfxParamTypeDouble2D_NatronNativeOverlayParameterHint_TopRight_NatronNativeOverlayParameterType_OfxParamTypeDouble2D_NatronNativeOverlayParameterHint_BottomRIght_NatronNativeOverlayParameterType_OfxParamTypeDouble2D_NatronNativeOverlayParameterHint_BottomLeft_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
-
- 
- On the plug-in side, each string describes which overlay type of the host to use and a number of parameter strings.
- Each parameter string is of the form:
- 
- "NatronNativeOverlayParameterName" + '_' + "parameterName"
-
- 
- For example:
- 
- "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterName_myPositionParameter"
-
- "NatronNativeOverlayType_CornerPin2D_NatronNativeOverlayParameterName_topLeft_NatronNativeOverlayParameterName_topRight_NatronNativeOverlayParameterName_bottomRight_NatronNativeOverlayParameterName_bottomLeft"
- 
-
- *
-
-    @propdef
-    type: string
-    dimension: N
-    extension: natron
-*/
-#define kNatronOfxPropNativeOverlays "NatronOfxPropNativeOverlays"
-
-/**
- String used to define native overlay interacts in the kNatronOfxPropNativeOverlays property
- **/
-#define kNatronNativeOverlayType "NatronNativeOverlayType"
-#define kNatronNativeOverlayParameterHint "NatronNativeOverlayParameterHint"
-#define kNatronNativeOverlayParameterType "NatronNativeOverlayParameterType"
-#define kNatronNativeOverlayParameterName "NatronNativeOverlayParameterName"
 
 /**
  int property that tells if a hint or description is written in markdown instead of plain text.
@@ -1241,228 +1154,6 @@ says:
 #define kOfxImageClipPropFormat "OfxImageClipPropFormat"
 
 
-
-////////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////
-// Extensions for image effects that can return a distortion function rather
-// than an image. A distortion function gost from a 2D distorted position in
-// canonical coordinates in the output distorted image to the undistorted
-// position in canonical coordinates in the source image.
-
-// This implemented the standard change originally proposed at http://openeffects.org/standard_changes/243
-
-/** @brief Property to indicate that a plugin, clip or host can handle distortions
-
- - Type - int X 1
- - Property Set - host descriptor (read only), plugin instance (read/write), clip descriptor (read/write)
- - Default - 0
- - Valid Values - This must be one of
- - 0 if the host or plugin cannot make use of the kOfxImageEffectActionGetInverseDistortion
- - 1 if the host or plugin can use the kOfxImageEffectActionGetInverseDistortion, or the clip
- can return images with a distortion function attached (@see kOfxPropInverseDistortionFunction)
-
- This is a property on the descriptor.
-
-    @propdef
-    type: int
-    dimension: 1
-    extension: natron
- */
-#define kOfxImageEffectPropCanDistort "OfxImageEffectPropCanDistort"
-
-/** @brief Action called in place of a render to recover a distortion from an effect.
-
- Some effects do a simple matrix transform or distortion on their images, the cleverness in the effect
- is how that transform is arrived at. For example a stabilisation effect which analyses
- it's input clip in user interface and writes key frames to a set of params which represent
- a transform. The render action of such an effect is just a transform by a matrix.
-
- Often, such effects are chained together, and you are incurring both an extra compute cost
- and a degradation in the quality of the output image by having the effects in question
- perform multiple image transforms and filtering actions.
-
- In such a situation it would be much better if you could recover the transforms from each
- of the effects and compose them together and transform the image once. This improves
- both performance and quality. This action allows you to do such a thing and serves in
- place of a standard render call.
-
- To be able to successfully reproduce the same result as the render action with this
- action, any effects that implement it must adhere to several conditions...
- The effect does not need the following called to determine the correct transform,
- - The Get Region of Definition Action
- - The Get Regions Of Interest Action
- - The Get Frames Needed Action
- - The Is Identity Action
- - The Render Action
- - The Begin Sequence Render Action
- - The End Sequence Render Action
- The effect only needs a single image from the clip named in the out args of this action
-
-
- For maximum flexibility, a plug-in must be allowed to fetch images inside this action, so as to be
- able to perform on the fly analysis to calculate the required transform. Ideally this should be
- discouraged in favour of simply returning pre-analysed values.
-
- Note that the render action can still be called if a host so chooses, this action does not
- completely replace the render action of such an effect.
-
- When the plug-in needs to sample a source clip, if the plug-in has flagged the source clip kOfxImageEffectCanDistort to 1
- then an image fetched from this clip *may* receive a pointer to such function.
- In this case, this is a pointer of a function of the host that will call in turn the distortion function of all concatenated source effects
- and return the final undistorted position. 
- Note that even if this effect supports returning a distortion,
- the concatenation will not include the distortion provided by this effect, it will have to be applied on top of the concatenation function.
-
- This action has the following properties on its arguments....
- inargs -
- - kOfxPropTime (double x1)- the time at which to test for identity
- - kOfxImageEffectPropFieldToRender (string x1)- the field being transformed
- - kOfxImageEffectPropRenderScale (double x2)- the scale factor being applied to the images being transformed
- - kFnOfxImageEffectPropView (int x1) (only if view aware)
-
- outargs -
- - kOfxPropName (string x1) - this to the name of the input clip that would be transformed by the effect during render
- defaults to "Source". The input clip image will be fetched at the time and view given in the inArgs.
-
- - kOfxPropMatrix3x3 - (double x9) If the output distortion can be represented as a 3x3 matrix, then prefer this as the
-host may optimize the concatenation of 3x3 matrix into a single matrix. This is in canonical coordinates space,
- going from the source image to the destination, defaults to the identity matrix.
- 
- If however the distortion cannot be a simple 3x3 matrix, then the following properties should be set in the outArgs:
- 
- -  kOfxPropInverseDistortionFunction (pointer x1): A pointer to the distortion function itself that the host should call. 
- The function has the signature described below (OfxDistortionFunctionV1)
-
- -  kOfxPropInverseDistortionFunctionData (pointer x1) : Pointer to datas owned by the plug-in that should be passed back as customData
- to the OfxDistortionFunctionV1 function. This can contain parameter values or STMaps or anything custom to the plug-in.
- These datas will be freed by the kOfxPropInverseDistortionFunctionFreeData speficied below once the host does not need them anymore.
- Note that the host may cache these datas away and it is important to hint the host about the size these datas holds in the host cache.
-
- - kOfxPropInverseDistortionFunctionDataSize (int x1): An estimated size in bytes of the memory held by the datas pointed to by kOfxPropInverseDistortionFunctionData.
- The host may cache these datas away and it is important to hint the host about the size these datas holds in the host cache.
- This should not overflow an integer size.
-
- -  kOfxPropInverseDistortionDataFreeFunction (pointer x1): Pointer to a function called by the host when the concatenation is done to free
-the datas pointed to by kOfxPropInverseDistortionFunctionData
- 
-
-
- @returns
- - ::kOfxStatDefault - don't attempt to any of the out args, but render the image as per normal,
- - ::kOfxStatOK - the transfrom and clip name were set and can be used to modify the named image appropriately,
-
- */
-
-#define kOfxImageEffectActionGetInverseDistortion "OfxImageEffectActionGetInverseDistortion"
-
-/**
- @brief Property that holds a pointer to a function of type OfxDistortionFunctionV1
- - Type - Pointer x1
- - Property Set - outArgs of kOfxImageEffectActionGetInverseDistortion and image instance (read only)
- - Default - 0
- 
- The plug-in returns a pointer of such as function in the kOfxImageEffectActionGetInverseDistortion action.
-
-    @propdef
-    type: pointer
-    dimension: 1
-    extension: natron
- */
-#define kOfxPropInverseDistortionFunction "OfxPropInverseDistortionFunction"
-
-/**
- @brief Property that holds a pointer to data used in the function pointed to by kOfxPropInverseDistortionFunction.
- - Type - Pointer x1
- - Property Set - outArgs of kOfxImageEffectActionGetInverseDistortion and image instance (read only)
- - Default - 0
- 
- When calling kOfxImageEffectActionGetInverseDistortion, the plug-in returns these data that should be used by the kOfxPropInverseDistortionFunction function
- passed in the outArgs of the action.
- 
- When the property is on the image instance, these are host data the should be passed to the function pointed to by the kOfxPropInverseDistortionFunction property
- on the same image.
-
-    @propdef
-    type: pointer
-    dimension: 1
-    extension: natron
- */
-#define kOfxPropInverseDistortionFunctionData "OfxPropInverseDistortionFunctionData"
-
-
-/**
-@brief Property that hints the host about the total size of the datas pointed to by kOfxPropInverseDistortionFunctionData. If these datas contain buffers or images
- they should be summed up.
- The host may cache these datas away and it is important to hint the host about the size these datas holds in the host cache.
- This should not overflow an integer size.
- 
- - Type - Int x1
- - Property Set - outArgs of kOfxImageEffectActionGetInverseDistortion action
- - Default - 0
-
-    @propdef
-    type: int
-    dimension: 1
-    extension: natron
- */
-#define kOfxPropInverseDistortionFunctionDataSize "OfxPropInverseDistortionFunctionDataSize"
-
-/**
-@brief Property that holds a pointer to a function that can be called to free the data pointed to by kOfxPropInverseDistortionFunctionData that were passed back
- by a plug-in in the kOfxImageEffectActionGetInverseDistortion action
- 
- - Type - Pointer x1
- - Property Set - outArgs of the kOfxImageEffectActionGetInverseDistortion action
- - Default - 0
-
-    @propdef
-    type: pointer
-    dimension: 1
-    extension: natron
- */
-#define kOfxPropInverseDistortionDataFreeFunction "OfxPropInverseDistortionDataFreeFunction"
-
-/**
- @brief Prototype of the distortion passed to the kOfxPropInverseDistortionFunction property. It takes in input the distorted position and should output the
- undistorted position, both in canonical coordinates. Optionnally the Jacobian may be output.
- @param customData These are custom datas that were returned by the plug-in in the kOfxImageEffectActionGetInverseDistortion action in kOfxPropInverseDistortionFunctionData
- @param wantsJacobian True if the caller would like the function to return a Jacobian, if possible. Note that the function may not return a Jacobian
- even if it was asked for, in which case the caller will have to compute it using for example finite differences.
- @param gotJaboian True if the jacobian was computed and set in output. If wantsJacobian is set to false, this parameter may be NULL.
- @param jacobian The 4 partial derivatives of the function: [dFx/dx, dFx/dy, dFy/dx, dFy/dy].
- If wantsJacobian is set to false, this parameter may be NULL.
- **/
-typedef void (*OfxInverseDistortionFunctionV1)(const void* customData,
-                                               double distortedX, double distortedY,
-                                               bool wantsJacobian,
-                                               double *undistortedX, double *undistortedY,
-                                               bool* gotJabobian,
-                                               double jacobian[4]);
-
-/*
- * @brief Prototype of the function passed to the kOfxPropInverseDistortionDataFreeFunction property. It takes in input the kOfxPropInverseDistortionFunctionData data that
- were returned by the kOfxImageEffectActionGetInverseDistortion action and should free them.
- */
-typedef void (*OfxInverseDistortionDataFreeFunctionV1)(void* customData);
-
-/** @brief Property that represents a 2D matrix
-
- - Type - double X 9
- - Property Set - out args of kOfxImageEffectActionGetInverseDistortion, or on an image instance (read only)
- - Default - the identity matrix
- - Valid Values - any matrix value
-
- The 9 values of this property represent a 2D 3 by 3 matrix. The matrix is in row/column format.
- *
-
-    @propdef
-    type: double
-    dimension: 9
-    extension: natron
-*/
-
-#define kOfxPropMatrix3x3 "OfxPropMatrix3x3"
 
 ////////////////////////////////////////////////////////////////////////////////
 // Edge handling of folded transforms.

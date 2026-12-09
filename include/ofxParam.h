@@ -400,9 +400,11 @@ This is used to tell the host whether the plug-in is going to attempt to set the
     - Valid Values - 0 or 1
 
 This is used to tell the host whether the value of the parameter is important and should be save in any description of the plug-in.
-Note the spelling error in the string value.
+    @propdef
+    type: bool
+    dimension: 1
 */
-#define kOfxParamPropPersistent "OfxParamPropPersistant"
+#define kOfxParamPropPersistant "OfxParamPropPersistant"
 
 /** @brief Flags whether changing a parameter's value forces an evaluation (ie: render),
 
@@ -794,11 +796,11 @@ This property contains the set of options that will be presented to a user from 
     - Property Set - plugin parameter descriptor (read/write) and instance (read/write),
     - Default - the property is empty with no options set.
 
-This property contains the set of enumeration strings corresponding to the options that will be presented to a user from a choice parameter. This property can be set on a Choice parameter (Natron only) or on a StrChoice parameter (Resolve only). See @ref ParametersChoice for more details. 
+This property contains the set of enumeration strings corresponding to the options that will be presented to a user from a choice parameter. See @ref ParametersChoice for more details.
 
-On a Choice parameter (Natron), this property can be used to have a unique identifier for each option, so that the order of the options or the option labels (kOfxParamPropChoiceOption) may be changed without affecting the actual meaning of each option. The plugin should fetch the enum corresponding to the (integer) value of the parameter.
+On a StrChoice parameter (OFX 1.5), this is the standard property: "the set of enumeration strings stored by the host in the project corresponding to the options that will be presented to a user from a StrChoice parameter". A StrChoice parameter is a string parameter that can only take one value among the strings in this property. The user is presented with the options in the kOfxParamPropChoiceOption property, and the corresponding enum value is returned.
 
-An StrChoice parameter (Resolve) is a string parameter that can only take one value among the strings in the kOfxParamPropChoiceEnum properties. The user is presented with the options in the kOfxParamPropChoiceOption property, and the corresponding enum value is returned.
+On a Choice parameter, this property is a Natron extension: it can be used to have a unique identifier for each option, so that the order of the options or the option labels (kOfxParamPropChoiceOption) may be changed without affecting the actual meaning of each option. The plugin should fetch the enum corresponding to the (integer) value of the parameter. A plug-in sets it on a Choice parameter only if the property exists there (the host supports the extension); the Support library checks this.
 
     @propdef
     type: string
@@ -1702,7 +1704,7 @@ changes a keyframe.  The keyframe indices will not change within a single action
 
 
 /** @name Additions from OFX 1.5 and upstream main
- Bytes, StrChoice, kOfxParamPropChoiceOrder and kOfxParamPropPersistant are in OFX 1.5;
+ Bytes, StrChoice and kOfxParamPropChoiceOrder are in OFX 1.5;
  kOfxParamPropColourManagement and kOfxParamInterpType are not in OFX 1.5.1.
  Imported from AcademySoftwareFoundation/openfx main 4249fe1b, with the same values.
  @{
@@ -1882,15 +1884,6 @@ is used to encode a keyed set of interesting frame numbers to be used as markers
 
 /** @brief value for the ::kOfxParamInterpType property, indicating some kind of smooth interpolation type. See \ref ::kOfxParamInterpType. */
 #define kOfxParamInterpTypeSmooth       "OfxParamInterpTypeSmooth"
-
-/** @brief Flags whether the value of a parameter should persist.
-
-This is used to tell the host whether the value of the parameter is important and should be save in any description of the plug-in.
-    @propdef
-    type: bool
-    dimension: 1
-*/
-#define kOfxParamPropPersistant "OfxParamPropPersistant" // upstream spelling; same value as kOfxParamPropPersistent
 
 /** @brief Provides information for a parameter of type kOfxParamTypeBytes
  */

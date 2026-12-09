@@ -310,14 +310,6 @@ namespace OFX {
         /// via tiling or some such
         bool getHostFrameThreading() const;
 
-#ifdef OFX_EXTENSIONS_NATRON
-        // Indicates if a plug-in can make use of multiple CPU threads within a single call
-        // of the kOfxImageEffectActionRender action, for instance
-        // by using the multi-thread suite.
-        // The host should only account this as a hint to better organize its multi-threading priority queue.
-        bool getUsesMultiThreading() const;
-#endif
-
         /// get the overlay interact main entry if it exists.
         ///
         /// This is the kOfxImageEffectPluginPropOverlayInteractV2 entry if the plug-in set
@@ -415,9 +407,6 @@ namespace OFX {
         bool isObsolete() const;
 
 #ifdef OFX_EXTENSIONS_NATRON
-        /// does this effect handle distortion functions
-        bool canDistort() const;
-
         // Is the plug-in description string encoded in markdown instead of plain-text ?
         bool isPluginDescriptionInMarkdown() const;
 
@@ -1091,21 +1080,6 @@ namespace OFX {
                                              int* transformEdges = nullptr
 #                                         endif
                                              );
-#endif
-
-#ifdef OFX_EXTENSIONS_NATRON
-        /// call the get distortion action at the given time
-        virtual OfxStatus getInverseDistortionAction(OfxTime time,
-                                              const std::string& field,
-                                              OfxPointD renderScale,
-                                              bool draftRender,
-                                              int view,
-                                              std::string& clip,
-                                              double transform[9],
-                                              OfxInverseDistortionFunctionV1* distortionFunc,
-                                              void** distortionFunctionData,
-                                              int* distortionFunctionDataSize,
-                                              OfxInverseDistortionDataFreeFunctionV1* freeDataFunction);
 #endif
 
         /// Call the region of definition action the plugin at the given time

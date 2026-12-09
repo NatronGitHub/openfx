@@ -147,7 +147,6 @@ namespace OFX {
         { kOfxImageEffectPropHelpContextID,     Property::eInt,        1, false, "0" },
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-        { kNatronOfxImageEffectPluginUsesMultipleThread, Property::eInt, 1, false, "0" },
         { kNatronOfxImageEffectPropChannelSelector, Property::eString, 1, false, kOfxImageComponentRGBA },
         { kNatronOfxImageEffectPropHostMasking, Property::eInt, 1, false, "0" },
         { kNatronOfxImageEffectPropHostMixing, Property::eInt, 1, false, "0" },
@@ -164,8 +163,6 @@ namespace OFX {
         { kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, Property::eInt, 0, false, "" },
         { kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, Property::eInt, 0, false, "" },
         { kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, Property::eInt, 0, false, "" },
-        { kNatronOfxPropNativeOverlays, Property::eString, 0, false, ""},
-        { kOfxImageEffectPropCanDistort, Property::eInt, 1, false, "0" },
         { kOfxImageEffectPropRenderAllPlanes, Property::eInt, 1, false, "0"},
 #endif
         // OFX 1.5 / 1.5.1 / next OFX release (after 1.5.1: kOfxImageEffectPluginPropObsolete,
@@ -265,13 +262,6 @@ namespace OFX {
         return _properties.getStringProperty(kOfxImageEffectPluginRenderThreadSafety);
       }
 
-#ifdef OFX_EXTENSIONS_NATRON
-      bool Base::getUsesMultiThreading() const
-      {
-        return _properties.getIntProperty(kNatronOfxImageEffectPluginUsesMultipleThread) != 0;
-      }
-#endif
-      
       /// should the host attempt to managed multi-threaded rendering if it can
       /// via tiling or some such
       bool Base::getHostFrameThreading() const
@@ -447,11 +437,6 @@ namespace OFX {
       }
 
 #ifdef OFX_EXTENSIONS_NATRON
-      bool Base::canDistort() const
-      {
-        return _properties.getIntProperty(kOfxImageEffectPropCanDistort) != 0;
-      }
-
       bool Base::isPluginDescriptionInMarkdown() const
       {
         return _properties.getIntProperty(kNatronOfxPropDescriptionIsMarkdown) != 0;
@@ -2067,84 +2052,6 @@ namespace OFX {
         return kOfxStatFailed;
       }
 #endif // OFX_EXTENSIONS_NUKE
-
-#ifdef OFX_EXTENSIONS_NATRON
-      OfxStatus Instance::getInverseDistortionAction(OfxTime time,
-                                              const std::string& field,
-                                              OfxPointD renderScale,
-                                              bool draftRender,
-                                              int view,
-                                              std::string& clip,
-                                              double transform[9],
-                                              OfxInverseDistortionFunctionV1* distortionFunc,
-                                              void** distortionFunctionData,
-                                              int* distortionFunctionDataSize,
-                                              OfxInverseDistortionDataFreeFunctionV1* freeDataFunction)
-      try {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
-        static const Property::PropSpec inStuff[] = {
-          { kOfxPropTime, Property::eDouble, 1, true, "0" },
-          { kOfxImageEffectPropFieldToRender, Property::eString, 1, true, "" },
-          { kOfxImageEffectPropRenderScale, Property::eDouble, 2, true, "0" },
-          { kOfxImageEffectPropRenderQualityDraft, Property::eInt, 1, true, "0" }, // OFX 1.4
-          { kFnOfxImageEffectPropView, Property::eInt, 1, true, "0" },
-          Property::propSpecEnd
-        };
-
-        static const Property::PropSpec outStuff[] = {
-          { kOfxPropName, Property::eString, 1, false, "" },
-          { kOfxPropMatrix3x3, Property::eDouble, 9, false, "0.0" },
-          { kOfxPropInverseDistortionFunction, Property::ePointer, 1, false, NULL },
-          { kOfxPropInverseDistortionFunctionData, Property::ePointer, 1, false, NULL },
-          { kOfxPropInverseDistortionFunctionDataSize, Property::eInt, 1, false, "0" },
-          { kOfxPropInverseDistortionDataFreeFunction, Property::ePointer, 1, false, NULL },
-          Property::propSpecEnd
-        };
-
-        Property::Set inArgs(inStuff);
-        Property::Set outArgs(outStuff);
-
-        inArgs.setStringProperty(kOfxImageEffectPropFieldToRender,field);
-        inArgs.setDoubleProperty(kOfxPropTime,time);
-        inArgs.setDoublePropertyN(kOfxImageEffectPropRenderScale, &renderScale.x, 2);
-        inArgs.setIntProperty(kOfxImageEffectPropRenderQualityDraft,draftRender);
-        inArgs.setIntProperty(kFnOfxImageEffectPropView, view);
-        for(std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
-            it!=_clips.end();
-            ++it) {
-          it->second->setView(view);
-        }
-
-#       ifdef OFX_DEBUG_ACTIONS
-        OfxPlugin *ofxp = _plugin->getPluginHandle()->getOfxPlugin();
-        const char* id = ofxp->pluginIdentifier;
-        std::cout << "OFX: "<<id<<"("<<(void*)ofxp<<")->"<<kOfxImageEffectActionGetInverseDistortion<<"("<<time<<","<<field<<",("<<renderScale.x<<","<<renderScale.y<<"),"<<view<<")"<<std::endl;
-#       endif
-
-        OfxStatus st = mainEntry(kOfxImageEffectActionGetInverseDistortion,this->getHandle(), &inArgs, &outArgs);
-#       ifdef OFX_DEBUG_ACTIONS
-        std::cout << "OFX: "<<id<<"("<<(void*)ofxp<<")->"<<kOfxImageEffectActionGetInverseDistortion<<"("<<time<<","<<field<<",("<<renderScale.x<<","<<renderScale.y<<"),"<<view<<")->"<<StatStr(st)<<std::endl;
-#       endif
-
-        if (st == kOfxStatOK) {
-          clip = outArgs.getStringProperty(kOfxPropName);
-          outArgs.getDoublePropertyN(kOfxPropMatrix3x3, transform, 9);
-          *distortionFunc = (OfxInverseDistortionFunctionV1)outArgs.getPointerProperty(kOfxPropInverseDistortionFunction);
-          *distortionFunctionData = outArgs.getPointerProperty(kOfxPropInverseDistortionFunctionData);
-          *distortionFunctionDataSize = outArgs.getIntProperty(kOfxPropInverseDistortionFunctionDataSize);
-          *freeDataFunction = (OfxInverseDistortionDataFreeFunctionV1)outArgs.getPointerProperty(kOfxPropInverseDistortionDataFreeFunction);
-        }
-
-        return st;
-      }
-      catch (const Property::Exception &) {
-        // e.g. the plug-in returned NaN values in outArgs (Set::getDoubleProperty() throws
-        // kOfxStatErrValue): the action failed, but the exception must not reach the host
-        return kOfxStatFailed;
-      }
-#endif // OFX_EXTENSIONS_NATRON
 
       /// calculate the default rod for this effect instance
       OfxRectD Instance::calcDefaultRegionOfDefinition(OfxTime  time,
@@ -5630,8 +5537,6 @@ namespace OFX {
         { kNatronOfxImageEffectPropHostMasking, Property::eInt, 1, true, "0" },
         { kNatronOfxImageEffectPropHostMixing, Property::eInt, 1, true, "0" },
         { kNatronOfxPropDescriptionIsMarkdown, Property::eInt, 1, true, "0" },
-        { kNatronOfxPropNativeOverlays, Property::eString, 0, true, ""},
-        { kOfxImageEffectPropCanDistort, Property::eInt, 1, false, "0" },
         // extension 13 of ofxNatron.h. A host application that sets this to 1 should override
         // Interact::Instance::supportsKeyModifiers() and getKeyModifiers() in all its interacts
         // (overlay and parameter interacts); the interacts that don't get no property, and their

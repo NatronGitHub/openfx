@@ -46,8 +46,6 @@
     paramDefineOfUnknownTypeMayCrash());
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
     whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
-  - with OFX_EXTENSIONS_NATRON, OFX::Private::decodeNativeOverlayHandle(), which decodes the host's
-    kNatronOfxPropNativeOverlays strings (ofxNatron.h) into ImageEffectHostDescription::nativeInteracts;
   - with OFX_EXTENSIONS_NATRON, the edge handling of folded transforms
     (kNatronOfxImageEffectPropTransformEdges): the TransformArguments::transformEdges that
     getTransform() sets goes into the out args of kFnOfxImageEffectActionGetTransform only on a
@@ -1172,67 +1170,6 @@ namespace {
     OFX::Private::gPropSuite = saved;
   }
 
-  typedef OFX::ImageEffectHostDescription::NativeOverlayHandle Handle;
-
-  // decodeNativeOverlayHandle() (#219): ofxNatron.h's examples, '_' in names, bad strings refused
-  // and the handle left unchanged
-  void testDecodeNativeOverlayHandle()
-  {
-    // the examples of ofxNatron.h
-    Handle h;
-    CHECK(OFX::Private::decodeNativeOverlayHandle(
-      "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_OfxParamTypeDouble2D", h));
-    CHECK(h.identifier == "Point2D");
-    CHECK(h.parameters.size() == 1);
-    if (h.parameters.size() == 1) {
-      CHECK(h.parameters[0].first == "Position");
-      CHECK(h.parameters[0].second == kOfxParamTypeDouble2D);
-    }
-
-    Handle c;
-    CHECK(OFX::Private::decodeNativeOverlayHandle(
-      "NatronNativeOverlayType_CornerPin2D"
-      "_NatronNativeOverlayParameterHint_TopLeft_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
-      "_NatronNativeOverlayParameterHint_TopRight_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
-      "_NatronNativeOverlayParameterHint_BottomRIght_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
-      "_NatronNativeOverlayParameterHint_BottomLeft_NatronNativeOverlayParameterType_OfxParamTypeInteger2D", c));
-    CHECK(c.identifier == "CornerPin2D");
-    CHECK(c.parameters.size() == 4);
-    if (c.parameters.size() == 4) {
-      CHECK(c.parameters[0].first == "TopLeft" && c.parameters[0].second == kOfxParamTypeDouble2D);
-      CHECK(c.parameters[1].first == "TopRight" && c.parameters[1].second == kOfxParamTypeDouble2D);
-      CHECK(c.parameters[2].first == "BottomRIght" && c.parameters[2].second == kOfxParamTypeDouble2D);
-      CHECK(c.parameters[3].first == "BottomLeft" && c.parameters[3].second == kOfxParamTypeInteger2D);
-    }
-
-    // identifiers and hints may contain '_'
-    Handle u;
-    CHECK(OFX::Private::decodeNativeOverlayHandle(
-      "NatronNativeOverlayType_My_Overlay_NatronNativeOverlayParameterHint_The_Center_NatronNativeOverlayParameterType_OfxParamTypeDouble2D", u));
-    CHECK(u.identifier == "My_Overlay");
-    CHECK(u.parameters.size() == 1 && u.parameters[0].first == "The_Center" && u.parameters[0].second == kOfxParamTypeDouble2D);
-
-    // badly encoded strings are refused, and leave the handle unchanged
-    const char* bad[] = {
-      "",
-      "NatronNativeOverlayType",
-      "NatronNativeOverlayType_Point2D",                                       // no parameter
-      "XNatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_OfxParamTypeDouble2D",
-      "NatronNativeOverlayType__NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_OfxParamTypeDouble2D", // no identifier
-      "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position", // no type
-      "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint__NatronNativeOverlayParameterType_OfxParamTypeDouble2D", // no hint
-      "NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_", // empty type
-      // a second parameter without a type
-      ("NatronNativeOverlayType_Point2D_NatronNativeOverlayParameterHint_Position_NatronNativeOverlayParameterType_OfxParamTypeDouble2D"
-       "_NatronNativeOverlayParameterHint_Scale"),
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-      Handle b = h;
-      report(!OFX::Private::decodeNativeOverlayHandle(bad[i], b), __FILE__, __LINE__,
-             std::string("the bad string '") + bad[i] + "' is refused");
-      CHECK(b.identifier == h.identifier && b.parameters == h.parameters);
-    }
-  }
 #endif
 
 // the feature macro of the view params (#504): defined exactly with OFX_EXTENSIONS_NUKE, and the
@@ -1524,10 +1461,9 @@ int main()
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
   testClipSetLabels();
-  testDecodeNativeOverlayHandle();
   testTransformEdges(); // (after testLazyRegistration: its plug-in)
 #else
-  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels(), decodeNativeOverlayHandle() and the transform edges not tested\n");
+  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels() and the transform edges not tested\n");
 #endif
   runRegressions();
   const char* kinds[2] = { "functional", "regression" };
