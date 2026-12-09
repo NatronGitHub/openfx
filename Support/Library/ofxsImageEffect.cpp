@@ -4529,6 +4529,7 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_NATRON
         gHostDescription.isNatron                   = hostProps.propGetInt(kNatronOfxHostIsNatron, false) != 0;
         gHostDescription.supportsDynamicChoices     = hostProps.propGetInt(kNatronOfxParamHostPropSupportsDynamicChoices, false) != 0;
+        gHostDescription.restoresChoiceAsStrChoice  = hostProps.propGetInt(kNatronOfxParamHostPropRestoresChoiceAsStrChoice, false) != 0;
         gHostDescription.supportsCascadingChoices   = hostProps.propGetInt(kNatronOfxParamPropChoiceCascading, false) != 0;
         gHostDescription.supportsChannelSelector    = hostProps.propGetString(kNatronOfxImageEffectPropChannelSelector, false) == kOfxImageComponentRGBA;
         gHostDescription.supportsInteractKeyModifiers = hostProps.propGetInt(kNatronOfxInteractHostPropSupportsKeyModifiers, false) != 0;

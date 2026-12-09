@@ -5546,6 +5546,9 @@ namespace OFX {
         // transformEdges to Instance::getTransformAction(), and sets the folded
         // kNatronOfxImageEffectPropTransformEdges on the images next to kFnOfxPropMatrix2D
         { kNatronOfxImageEffectHostPropSupportsTransformEdges, Property::eInt, 1, true, "0" },
+        // a host application that loads a Choice param saved in a project into a StrChoice param of
+        // the same name, by option ID, sets this to 1
+        { kNatronOfxParamHostPropRestoresChoiceAsStrChoice, Property::eInt, 1, true, "0" },
 #      ifdef kOfxInteractHostPropSupportsKeyModifiers
         { kOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
 #      endif

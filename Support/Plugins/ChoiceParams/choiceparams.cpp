@@ -24,6 +24,10 @@
 // Choice params with an option order (kOfxParamPropChoiceOrder, OFX 1.5), and a StrChoice param
 // (OFX 1.5). Both are optional: on hosts without them (e.g. OFX 1.4), the order is ignored and the
 // StrChoice param isn't defined (the blue scale is then 1).
+// Two choice params of defineChoiceParamByID(), byid_static and byid_animated: StrChoice params on a
+// host that restores a saved Choice param as a StrChoice (kNatronOfxParamHostPropRestoresChoiceAsStrChoice;
+// byid_animated only if it also animates StrChoice params), Choice params elsewhere, read by index in
+// both cases. Their defaults leave the image unchanged.
 
 ////////////////////////////////////////////////////////////////////////////////
 // a dumb interact that just draw's a square you can drag
@@ -199,6 +203,8 @@ protected :
   OFX::ChoiceParam  *red_choice_;
   OFX::ChoiceParam  *green_choice_;
   OFX::StrChoiceParam  *blue_choice_;
+  OFX::ChoiceParam  *byid_static_;
+  OFX::ChoiceParam  *byid_animated_;
   OFX::RenderMessage renderMessage_;
 
 public :
@@ -211,6 +217,8 @@ public :
     , red_choice_(0)
     , green_choice_(0)
     , blue_choice_(0)
+    , byid_static_(0)
+    , byid_animated_(0)
   {
     dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
     srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
@@ -221,6 +229,9 @@ public :
     if (OFX::getImageEffectHostDescription()->supportsStrChoice)  {
       blue_choice_ = fetchStrChoiceParam("blue_choice");
     }
+    // a Choice or a StrChoice param, as described
+    byid_static_ = fetchChoiceParam("byid_static");
+    byid_animated_ = fetchChoiceParam("byid_animated");
   }
 
   /* Override the render */
@@ -324,7 +335,16 @@ ChoiceParamsPlugin::setupAndProcess(ImageScalerBase &processor, const OFX::Rende
     b = 1.0;
   }
 
-  a = 1.0;                      // always
+  // the params of defineChoiceParamByID(): an index, whatever their type. byid_static's options
+  // are appended as unchanged, none, half (in another UI order); byid_animated scales the red.
+  static const double kAlphaScales[] = { 1.0, 0.0, 0.5 };
+  static const double kRedScales[] = { 1.0, 0.5 };
+  const int si = byid_static_->getValueAtTime(args.time);
+  const int ai = byid_animated_->getValueAtTime(args.time);
+  a = (0 <= si && si < 3) ? kAlphaScales[si] : 1.0;
+  if (0 <= ai && ai < 2) {
+    r *= kRedScales[ai];
+  }
 
   // set the images
   processor.setDstImg(dst.get());
@@ -696,6 +716,24 @@ void ChoiceParamsExamplePluginFactory::describeInContext(OFX::ImageEffectDescrip
     blueSetTest->setLabels("Blue Set Test", "Blue Set Test", "Blue Set Test");
     page->addChild(*blueSetTest);
   }
+
+  // choice params identified by their options' IDs (see the comment at the top). The IDs are frozen:
+  // each is the enum of the option of the Choice param that a project may have saved (else its
+  // label), options are only appended, and the UI order is the order argument.
+  ChoiceParamDescriptor *byIDStatic = desc.defineChoiceParamByID("byid_static", eChoiceAnimationNo);
+  byIDStatic->setLabels("Alpha (by ID)", "Alpha (by ID)", "Alpha (by ID)");
+  byIDStatic->appendOption("alpha: unchanged", "", "alpha_1", 0);
+  byIDStatic->appendOption("alpha: none", "", "alpha_0", 2);
+  byIDStatic->appendOption("alpha: half", "", "", 1); // ID "alpha: half": an old option that had no enum
+  byIDStatic->setDefaultID("alpha_1");
+  page->addChild(*byIDStatic);
+
+  ChoiceParamDescriptor *byIDAnimated = desc.defineChoiceParamByID("byid_animated", eChoiceAnimationYes);
+  byIDAnimated->setLabels("Red Scale (by ID)", "Red Scale (by ID)", "Red Scale (by ID)");
+  byIDAnimated->appendOption("red: unchanged", "the red of red_choice", "red_1");
+  byIDAnimated->appendOption("red: half", "half the red of red_choice", "red_0.5");
+  byIDAnimated->setDefault(0);
+  page->addChild(*byIDAnimated);
 }
 
 ImageEffect *ChoiceParamsExamplePluginFactory::createInstance(OfxImageEffectHandle handle, ContextEnum /*context*/)

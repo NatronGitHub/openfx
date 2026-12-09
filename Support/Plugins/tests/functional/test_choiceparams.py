@@ -1,15 +1,21 @@
-"""ChoiceParams: Choice params whose UI order differs from the index, and a StrChoice param.
+"""ChoiceParams: Choice params whose UI order differs from the index, a StrChoice param, and two params of
+defineChoiceParamByID().
 
 Pattern: a Choice param's value is the option index, whatever its kOfxParamPropChoiceOrder (UI
 order, OFX 1.5): green's options are appended as none, lots, some, so index 1 is "lots" (1.0)
 and index 2 "some" (0.5). A StrChoice param's value is the option enum ("blue_0.5"). hostDemo
 supports StrChoice; on hosts without it, the plug-in doesn't define blue_choice and the blue
-scale is 1. Alpha is never scaled.
+scale is 1. byid_static (alpha) and byid_animated (a factor on red) are StrChoice params only on a
+host that restores a saved Choice param as a StrChoice (kNatronOfxParamHostPropRestoresChoiceAsStrChoice;
+byid_animated also needs kOfxParamHostPropSupportsStrChoiceAnimation), Choice params elsewhere; the
+plug-in reads both by index, and their defaults leave the image unchanged. Those tests run ofxh with
+host properties of their own (a Host whose init_properties() sets them), instead of ofxhost's host.
 """
 
 import numpy as np
 import pytest
 
+from ofxhost import inprocess, minimal
 from ofxhost.testing import assert_close
 
 PLUGIN = "org.openeffects.support.choiceParamsPlugin"
@@ -58,3 +64,111 @@ def test_byte(render):
     expected = np.dstack([np.floor(src * 255 * np.array([0.5, 1.0, 0.5])) / 255,
                           np.ones(src.shape[:2])])
     assert_close(r.output, expected, atol=1e-6)
+
+
+# the host properties of the modes of the defineChoiceParamByID() tests
+STR_CHOICE = "OfxParamHostPropSupportsStrChoice"  # kOfxParamHostPropSupportsStrChoice
+STR_CHOICE_ANIMATION = "OfxParamHostPropSupportsStrChoiceAnimation"  # kOfxParamHostPropSupportsStrChoiceAnimation
+RESTORES = "NatronOfxParamHostPropRestoresChoiceAsStrChoice"  # kNatronOfxParamHostPropRestoresChoiceAsStrChoice
+STRCHOICE, CHOICE = "OfxParamTypeStrChoice", "OfxParamTypeChoice"
+# mode: (host properties, the types of byid_static and byid_animated)
+MODES = {
+    "no-restore": ({RESTORES: 0, STR_CHOICE_ANIMATION: 1}, (CHOICE, CHOICE)),
+    "restores": ({RESTORES: 1, STR_CHOICE_ANIMATION: 0}, (STRCHOICE, CHOICE)),
+    # ofxh keeps one value per StrChoice param (it doesn't animate them), so the tests set at most one
+    # key in this mode; the multi-key reads are in support-library-test.
+    "restores-animates": ({RESTORES: 1, STR_CHOICE_ANIMATION: 1}, (STRCHOICE, STRCHOICE)),
+    "no-strchoice": ({RESTORES: 1, STR_CHOICE_ANIMATION: 1, STR_CHOICE: 0}, (CHOICE, CHOICE)),
+}
+BYID_ENUMS = {"byid_static": ("alpha_1", "alpha_0", "alpha: half"), "byid_animated": ("red_1", "red_0.5")}
+ALPHA = [1.0, 0.0, 0.5]  # byid_static index -> alpha scale
+RED_FACTOR = [1.0, 0.5]  # byid_animated index -> factor on the red scale
+
+
+@pytest.fixture
+def host_with(bundles):
+    """host_with(props): ofxh initialized with a host that sets these host properties (the in-process ofxhost host is
+    shut down first, and this one after the test). Needs OFX_EXTENSIONS_NATRON (the property of the mode)."""
+    ofxh = pytest.importorskip("ofxh")
+    if not ofxh.build_config["OFX_EXTENSIONS_NATRON"]:
+        pytest.skip("kNatronOfxParamHostPropRestoresChoiceAsStrChoice needs OFX_EXTENSIONS_NATRON")
+
+    def init(props):
+        inprocess.shutdown()
+
+        class Host(minimal.Host):
+            def init_properties(self, host_props):
+                for name, value in props.items():
+                    host_props[name] = value
+
+        ofxh.init(Host(), [str(d) for d in bundles], use_env_path=False)
+        return ofxh
+
+    yield init
+    if ofxh.initialized():
+        ofxh.shutdown()
+
+
+def _check(what, stat):
+    assert stat in minimal.OK, f"{what}: {stat!r}"
+
+
+def _render(ofxh, params):
+    """Render frame 0 of SRC with these parameter values; a value {time: value} sets keys."""
+    plugin = ofxh.get_plugin(PLUGIN)
+    with ofxh.create_instance(plugin, "filter", minimal.Instance({"Source": SRC})) as inst:
+        for name, value in params.items():
+            for t, v in (value.items() if isinstance(value, dict) else [(None, value)]):
+                _check(f"set_param({name})", inst.set_param(name, v, time=t))
+        _check("createInstance", inst.create_instance_action())
+        _check("getClipPreferences", inst.get_clip_preferences_action())
+        stat, rod = inst.get_region_of_definition_action(0.)
+        _check("getRegionOfDefinition", stat)
+        window = ofxh.canonical_to_pixel(rod, (1., 1.), inst.clip("Output").aspect_ratio)
+        _check("beginSequenceRender", inst.begin_sequence_render_action(0., 0.))
+        stat, outputs = inst.render_action(0., window)
+        _check("render", stat)
+        _check("endSequenceRender", inst.end_sequence_render_action(0., 0.))
+        return outputs["Colour"].pixels
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_byid_types(host_with, mode):
+    """defineChoiceParamByID(): a StrChoice param exactly on a host with StrChoice params that restores a saved Choice
+    param as a StrChoice (and, for byid_animated, eChoiceAnimationYes, animates StrChoice params); else a Choice param.
+    In both types, the options are the same, the enums are the IDs (the name, else the label: "alpha: half"), the
+    default is the first option, and kOfxParamPropAnimates is the plug-in's."""
+    props, types = MODES[mode]
+    ofxh = host_with(props)
+    params = {p.name: p.props for p in ofxh.get_plugin(PLUGIN).descriptor("filter").params}
+    for name, type_ in zip(("byid_static", "byid_animated"), types):
+        p = params[name]
+        assert p["OfxParamPropType"] == (type_,), name
+        assert p["OfxParamPropChoiceEnum"] == BYID_ENUMS[name], name  # (a Choice param's: the Natron extension)
+        assert len(p["OfxParamPropChoiceOption"]) == len(BYID_ENUMS[name])
+        assert p["OfxParamPropDefault"] == ((BYID_ENUMS[name][0],) if type_ == STRCHOICE else (0,)), name
+        assert p["OfxParamPropAnimates"] == ((1,) if name == "byid_animated" else (0,)), name
+    assert params["byid_static"]["OfxParamPropChoiceOrder"] == (0, 2, 1)
+    if ofxh.build_config.get("OFX_EXTENSIONS_TUTTLE", False):
+        # the option hints: in kOfxParamPropChoiceLabelOption, which HostSupport's StrChoice params also have
+        assert params["byid_animated"]["OfxParamPropChoiceLabelOption"] == (
+            "the red of red_choice", "half the red of red_choice")
+        assert params["byid_animated"]["OfxParamPropHint"] == ("",)
+    assert ("blue_choice" in params) == (props.get(STR_CHOICE, 1) == 1)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("si, ai", [(0, 0), (1, 1), (2, 0)], ids=["unchanged", "none-half", "half-unchanged"])
+def test_byid_render(host_with, mode, si, ai):
+    """The same index renders the same in every mode: the plug-in reads byid_static and byid_animated by index,
+    whether they are Choice or StrChoice params (set by their enum then, as a host loading a project; byid_animated as
+    a key where it is an animated StrChoice)."""
+    props, types = MODES[mode]
+    ofxh = host_with(props)
+    values = {name: (BYID_ENUMS[name][i] if type_ == STRCHOICE else i)
+              for name, type_, i in zip(("byid_static", "byid_animated"), types, (si, ai))}
+    if types[1] == STRCHOICE:
+        values["byid_animated"] = {0.: values["byid_animated"]}  # (a key)
+    out = _render(ofxh, {"red_choice": 2, **values})
+    blue = 0.0 if props.get(STR_CHOICE, 1) else 1.0  # (blue_choice's default, or no blue_choice)
+    assert_close(out, SRC * np.array([RED[2] * RED_FACTOR[ai], GREEN[0], blue, ALPHA[si]], np.float32), atol=1e-6)

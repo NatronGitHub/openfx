@@ -135,6 +135,16 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxParamPropInViewerContextIsInToolbar`.
 
+.. _prop_NatronOfxParamHostPropRestoresChoiceAsStrChoice:
+
+**NatronOfxParamHostPropRestoresChoiceAsStrChoice**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kNatronOfxParamHostPropRestoresChoiceAsStrChoice`
+- **Type**: bool
+- **Dimension**: 1
+- **Doc**: For detailed doc, see :c:macro:`kNatronOfxParamHostPropRestoresChoiceAsStrChoice`.
+
 .. _prop_NatronOfxParamPropChoiceCascading:
 
 **NatronOfxParamPropChoiceCascading**

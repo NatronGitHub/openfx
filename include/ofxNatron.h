@@ -48,6 +48,26 @@ Valid values:
  */
 #define kNatronOfxParamHostPropSupportsDynamicChoices "NatronOfxParamHostPropSupportsDynamicChoices"
 
+/** @brief Indicates whether the host restores a Choice param saved in a project into a StrChoice param of the same name.
+
+    - Type - int x 1
+    - Property Set - image effect host descriptor (read only)
+    - Default - 0
+    - Valid Values - This must be one of
+        - 0 the host restores a saved Choice param only into a Choice param
+        - 1 the host loads a Choice param saved in a project into a StrChoice param (::kOfxParamTypeStrChoice) of the same name, keeping its value and keyframes by option ID
+
+ The option ID of a saved Choice value is the ::kOfxParamPropChoiceEnum of that option where the Choice param had one, else its label (::kOfxParamPropChoiceOption). The host selects the StrChoice option whose ::kOfxParamPropChoiceEnum equals that ID, with no fallback on the labels; a saved ID that is none of the enums is handled as any unknown StrChoice value ("it is recommended that the host use the default value in that case", OFX 1.5, String-Valued Choice Parameters).
+
+ A plug-in may then turn a Choice param into a StrChoice param of the same name, whose enums are the old option IDs, and keep loading old projects. Hosts that predate it don't set it: a plug-in must treat a missing property as 0 (an OFX 1.4 host has no StrChoice either), and keep a Choice param there.
+
+    @propdef
+    type: bool
+    dimension: 1
+    extension: natron
+ */
+#define kNatronOfxParamHostPropRestoresChoiceAsStrChoice "NatronOfxParamHostPropRestoresChoiceAsStrChoice"
+
 /** @brief The name of a string parameter that maps to a sublabel in the GUI,
     e.g. the name of the file in a Reader node, or the name of the operation
     in a Merge node, or the name of the track in a Tracker node.
