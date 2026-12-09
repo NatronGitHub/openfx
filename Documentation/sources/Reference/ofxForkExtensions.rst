@@ -26,8 +26,6 @@ Natron-specific extensions, among them:
 
 - multi-plane images and layer selection
   (``kNatronOfxImageEffectPropChannelSelector``, ``kOfxImageEffectPropRenderPlanes``);
-- distortion and transform concatenation (``kOfxImageEffectPropCanDistort``,
-  ``kOfxPropInverseDistortionFunction``, ``kOfxPropMatrix3x3``);
 - the edge handling of folded transforms
   (``kNatronOfxImageEffectPropTransformEdges``,
   ``kNatronOfxImageEffectHostPropSupportsTransformEdges``): each effect of a

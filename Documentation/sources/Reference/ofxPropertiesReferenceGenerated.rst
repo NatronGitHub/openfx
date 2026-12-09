@@ -45,16 +45,6 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectHostPropSupportsTransformEdges`.
 
-.. _prop_NatronOfxImageEffectPluginUsesMultipleThread:
-
-**NatronOfxImageEffectPluginUsesMultipleThread**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxImageEffectPluginUsesMultipleThread`
-- **Type**: bool
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPluginUsesMultipleThread`.
-
 .. _prop_NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier:
 
 **NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier**
@@ -1138,16 +1128,6 @@ Double Properties
 - **Dimension**: 2
 - **Doc**: For detailed doc, see :c:macro:`kOfxParametricParamCustomInterpInterpolationValue`.
 
-.. _prop_OfxPropMatrix3x3:
-
-**OfxPropMatrix3x3**
-^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxPropMatrix3x3`
-- **Type**: double
-- **Dimension**: 9
-- **Doc**: For detailed doc, see :c:macro:`kOfxPropMatrix3x3`.
-
 .. _prop_OfxPropTime:
 
 **OfxPropTime**
@@ -2100,16 +2080,6 @@ Integer Properties
 - **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectInstancePropSequentialRender`.
 
-.. _prop_OfxImageEffectPropCanDistort:
-
-**OfxImageEffectPropCanDistort**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxImageEffectPropCanDistort`
-- **Type**: int
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropCanDistort`.
-
 .. _prop_OfxImageEffectPropHelpContextID:
 
 **OfxImageEffectPropHelpContextID**
@@ -2375,16 +2345,6 @@ Integer Properties
 - **Used in Property Sets**: :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Doc**: For detailed doc, see :c:macro:`kOfxPropAPIVersion`.
 
-.. _prop_OfxPropInverseDistortionFunctionDataSize:
-
-**OfxPropInverseDistortionFunctionDataSize**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxPropInverseDistortionFunctionDataSize`
-- **Type**: int
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kOfxPropInverseDistortionFunctionDataSize`.
-
 .. _prop_OfxPropVegasUpliftDataLength:
 
 **OfxPropVegasUpliftDataLength**
@@ -2644,36 +2604,6 @@ Pointer Properties
 - **Used in Property Sets**: :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`InteractInstance <propset_InteractInstance>` (all)
 - **Doc**: For detailed doc, see :c:macro:`kOfxPropInstanceData`.
 
-.. _prop_OfxPropInverseDistortionDataFreeFunction:
-
-**OfxPropInverseDistortionDataFreeFunction**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxPropInverseDistortionDataFreeFunction`
-- **Type**: pointer
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kOfxPropInverseDistortionDataFreeFunction`.
-
-.. _prop_OfxPropInverseDistortionFunction:
-
-**OfxPropInverseDistortionFunction**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxPropInverseDistortionFunction`
-- **Type**: pointer
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kOfxPropInverseDistortionFunction`.
-
-.. _prop_OfxPropInverseDistortionFunctionData:
-
-**OfxPropInverseDistortionFunctionData**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kOfxPropInverseDistortionFunctionData`
-- **Type**: pointer
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kOfxPropInverseDistortionFunctionData`.
-
 .. _prop_OfxPropVegasUpliftData:
 
 **OfxPropVegasUpliftData**
@@ -2767,16 +2697,6 @@ String Properties
 - **Type**: string
 - **Dimension**: Variable (0 or more)
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropInViewerContextParamsOrder`.
-
-.. _prop_NatronOfxPropNativeOverlays:
-
-**NatronOfxPropNativeOverlays**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxPropNativeOverlays`
-- **Type**: string
-- **Dimension**: Variable (0 or more)
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxPropNativeOverlays`.
 
 .. _prop_OfxImageClipPropColourspace:
 

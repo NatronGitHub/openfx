@@ -1403,7 +1403,7 @@ namespace {
       check("propReset(instance, kOfxParamPropAnimates) = kOfxStatErrValue", propSuite->propReset(ip, kOfxParamPropAnimates) == kOfxStatErrValue);
       check("propSetString(instance, kOfxParamPropScriptName) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxParamPropScriptName, 0, "x") == kOfxStatErrValue);
       check("propSetInt(instance, kOfxParamPropCanUndo) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropCanUndo, 0, 0) == kOfxStatErrValue);
-      check("propSetInt(instance, kOfxParamPropPersistent) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropPersistent, 0, 0) == kOfxStatErrValue);
+      check("propSetInt(instance, kOfxParamPropPersistant) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropPersistant, 0, 0) == kOfxStatErrValue);
       check("propSetString(instance, kOfxParamPropParent) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxParamPropParent, 0, "g") == kOfxStatErrValue);
       check("propSetInt(instance, kOfxParamPropIsAnimating) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropIsAnimating, 0, 1) == kOfxStatErrValue);
       // under ePluginReadOnlyWarn (Natron's policy), the write is accepted (with a warning)

@@ -435,7 +435,7 @@ namespace OFX {
   /** @brief set whether the param is persistent, defaults to true */
   void ValueParamDescriptor::setIsPersistent(bool v)
   {
-    OFX::Private::propSetIntOr(_paramProps, kOfxParamPropPersistent, v, 1);
+    OFX::Private::propSetIntOr(_paramProps, kOfxParamPropPersistant, v, 1);
   }
 
   /** @brief Set's whether the value of the param is significant (ie: affects the rendered image), defaults to true */
@@ -2314,7 +2314,7 @@ namespace OFX {
   bool 
     ValueParam::getIsPersistent(void) const
   {
-    return OFX::Private::propGetIntOr(_paramProps, kOfxParamPropPersistent, 1) != 0;
+    return OFX::Private::propGetIntOr(_paramProps, kOfxParamPropPersistant, 1) != 0;
   }
 
   /** @brief Get's whether the value of the param is significant (ie: affects the rendered image) */

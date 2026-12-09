@@ -6,7 +6,6 @@
 #include "ofxsSupportPrivate.h"
 #include <algorithm> // for find, min, max
 #include <cstring> // for strlen
-#include <sstream> // stringstream
 #include <set>
 #include <utility> // pair
 #include <vector>
@@ -869,14 +868,6 @@ namespace OFX {
     OFX::Private::propSetIntOr(_clipProps, kOfxImageClipPropIsMask, int(v), 0);
   }
 
-#ifdef OFX_EXTENSIONS_NATRON
-  /** @brief say whether this clip may contain images with a distortion function attached */
-  void ClipDescriptor::setCanDistort(bool v)
-  {
-    _clipProps.propSetInt(kOfxImageEffectPropCanDistort, int(v), false);
-  }
-#endif
-
 #ifdef OFX_EXTENSIONS_NUKE
   /** @brief say whether this clip may contain images with a transform attached */
   void ClipDescriptor::setCanTransform(bool v)
@@ -1544,11 +1535,6 @@ namespace OFX {
     
 #ifdef OFX_EXTENSIONS_NATRON
 
-  void ImageEffectDescriptor::setUsesMultiThreading(bool isMultiThreaded)
-  {
-    _effectProps.propSetInt(kNatronOfxImageEffectPluginUsesMultipleThread, (int)isMultiThreaded, 0, false);
-  }
-
     /*Indicates if the host may add a mask that will be handled automatically.*/
   void ImageEffectDescriptor::setHostMaskingEnabled(bool enabled)
   {
@@ -1583,20 +1569,6 @@ namespace OFX {
     _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, (int)(modifiers & eShortcutModifierShift), n, false);
     _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, (int)(modifiers & eShortcutModifierAlt), n, false);
     _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, (int)(modifiers & eShortcutModifierMeta), n, false);
-  }
-
-  void
-  ImageEffectDescriptor::addNativeOverlayInteractForParameters(const std::string& interactType, const std::list<ParamDescriptor*>& parameters)
-  {
-    std::stringstream ss;
-    ss << kNatronNativeOverlayType << '_' << interactType;
-    for (std::list<ParamDescriptor*>::const_iterator it = parameters.begin(); it != parameters.end(); ++it) {
-      ss << '_' << kNatronNativeOverlayParameterName << '_';
-      ss << (*it)->getName();
-      (*it)->setUseHostNativeOverlayHandle(true); // also set the OFX 1.2 property
-    }
-    int n = _effectProps.propGetDimension(kNatronOfxPropNativeOverlays, false);
-    _effectProps.propSetString(kNatronOfxPropNativeOverlays, ss.str(), n, false);
   }
 #endif
 
@@ -1857,15 +1829,6 @@ namespace OFX {
 #endif
 
 #ifdef OFX_EXTENSIONS_NATRON
-  /** @brief indicate that a plugin or host can handle distortion function effects */
-  void ImageEffectDescriptor::setCanDistort(bool v)
-  {
-    // the header says this property is on the effect instance, but on Nuke it only exists on the effect descriptor
-    if (gHostDescription.canDistort) {
-      _effectProps.propSetInt(kOfxImageEffectPropCanDistort, int(v), false);
-    }
-  }
-
   /** @brief indicate if the host may add a channel selector */
   void ImageEffectDescriptor::setChannelSelector(PixelComponentEnum v)
   {
@@ -2018,9 +1981,6 @@ namespace OFX {
     _renderScale.x = _renderScale.y = 1.;
     _imageProps.propGetDoubleN(kOfxImageEffectPropRenderScale, &_renderScale.x, 2, false);
 
-#if defined(OFX_EXTENSIONS_NATRON) || defined(OFX_EXTENSIONS_NUKE)
-    bool gotDistortion = false;
-#endif
 #ifdef OFX_EXTENSIONS_NUKE
     // no transform (a zero matrix is considered identity) unless the image has one below
     std::fill(_transform, _transform + 9, 0.);
@@ -2029,50 +1989,25 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_NATRON
     // no folded edge handling unless the image has a kFnOfxPropMatrix2D below
     _transformEdges = eTransformEdgesNone;
-
-    // Check for distortion function
-    _inverseDistortionFunction = (OfxInverseDistortionFunctionV1)_imageProps.propGetPointer(kOfxPropInverseDistortionFunction, false);
-    _inverseDistortionFunctionData = _imageProps.propGetPointer(kOfxPropInverseDistortionFunctionData, false);
-    if (_inverseDistortionFunction) {
-      gotDistortion = true;
-    }
-
-    if (!gotDistortion) {
-      // Check for canonical transform matrix
-      if (_imageProps.propGetDimension(kOfxPropMatrix3x3, false) != 0) {
-        gotDistortion = true;
-
-        std::fill(_transform, _transform + 9, 0.);
-        _imageProps.propGetDoubleN(kOfxPropMatrix3x3, _transform, 9);
-        // check if the transform is identity (a zero matrix is considered identity)
-        _transformIsIdentity = (_transform[1] == 0. && _transform[2] == 0. &&
-                                _transform[3] == 0. && _transform[5] == 0. &&
-                                _transform[6] == 0. && _transform[7] == 0. &&
-                                _transform[0] == _transform[4] && _transform[0] == _transform[8]);
-      }
-    }
 #endif
 #ifdef OFX_EXTENSIONS_NUKE
-    if (!gotDistortion) {
-      if (_imageProps.propGetDimension(kFnOfxPropMatrix2D, false) != 0) {
-        // Check for deprecated pixel transform matrix
-
-        std::fill(_transform, _transform + 9, 0.);
-        _imageProps.propGetDoubleN(kFnOfxPropMatrix2D, _transform, 9);
-        // check if the transform is identity (a zero matrix is considered identity)
-        _transformIsIdentity = (_transform[1] == 0. && _transform[2] == 0. &&
-                                _transform[3] == 0. && _transform[5] == 0. &&
-                                _transform[6] == 0. && _transform[7] == 0. &&
-                                _transform[0] == _transform[4] && _transform[0] == _transform[8]);
+    if (_imageProps.propGetDimension(kFnOfxPropMatrix2D, false) != 0) {
+      // the pixel transform matrix of a folded transform
+      std::fill(_transform, _transform + 9, 0.);
+      _imageProps.propGetDoubleN(kFnOfxPropMatrix2D, _transform, 9);
+      // check if the transform is identity (a zero matrix is considered identity)
+      _transformIsIdentity = (_transform[1] == 0. && _transform[2] == 0. &&
+                              _transform[3] == 0. && _transform[5] == 0. &&
+                              _transform[6] == 0. && _transform[7] == 0. &&
+                              _transform[0] == _transform[4] && _transform[0] == _transform[8]);
 #     ifdef OFX_EXTENSIONS_NATRON
-        // its folded edge handling (none if absent, or another value)
-        switch (_imageProps.propGetInt(kNatronOfxImageEffectPropTransformEdges, false)) {
-          case kNatronOfxImageEffectPropTransformEdgesBlackOutside: _transformEdges = eTransformEdgesBlackOutside; break;
-          case kNatronOfxImageEffectPropTransformEdgesExtend: _transformEdges = eTransformEdgesExtend; break;
-          default: _transformEdges = eTransformEdgesNone; break;
-        }
-#     endif
+      // its folded edge handling (none if absent, or another value)
+      switch (_imageProps.propGetInt(kNatronOfxImageEffectPropTransformEdges, false)) {
+        case kNatronOfxImageEffectPropTransformEdgesBlackOutside: _transformEdges = eTransformEdgesBlackOutside; break;
+        case kNatronOfxImageEffectPropTransformEdgesExtend: _transformEdges = eTransformEdgesExtend; break;
+        default: _transformEdges = eTransformEdgesNone; break;
       }
+#     endif
     }
 #endif
   }
@@ -3265,18 +3200,6 @@ namespace OFX {
   }
 
 #ifdef OFX_EXTENSIONS_NATRON
-  void
-  ImageEffect::setCanDistort(bool v)
-  {
-    _effectProps.propSetInt(kOfxImageEffectPropCanDistort, int(v), false);
-  }
-
-  bool
-  ImageEffect::getCanDistort() const
-  {
-    return _effectProps.propGetInt(kOfxImageEffectPropCanDistort, false) != 0;
-  }
-
   void ImageEffect::getExtraneousPlanesCreated(std::vector<std::string>* planes) const
   {
       _effectProps.propGetStringN(kNatronOfxExtraCreatedPlanes, planes, false);
@@ -3965,19 +3888,6 @@ namespace OFX {
   }
 #endif
 
-#ifdef OFX_EXTENSIONS_NATRON
-  /** @brief get the distortion function */
-  bool ImageEffect::getInverseDistortion(const DistortionArguments &/*args*/, Clip * &/*transformClip*/, double /*transformMatrix*/[9],
-                                  OfxInverseDistortionFunctionV1* /*distortionFunction*/,
-                                  void** /*distortionFunctionData*/,
-                                  int* /*distortionFunctionDataSizeHintInBytes*/,
-                                  OfxInverseDistortionDataFreeFunctionV1* /*freeDataFunction*/)
-  {
-    // by default, do the default
-    return false;
-  }
-#endif
-
 #ifdef OFX_EXTENSIONS_NUKE
   OfxStatus ImageEffect::getClipComponents(const ClipComponentsArguments& /*args*/, ClipComponentsSetter& /*clipComponents*/)
   {
@@ -4506,54 +4416,6 @@ namespace OFX {
   /** @brief OFX::Private namespace, for things private to the support library code here generally calls image effect class members */
   namespace Private {
 
-#ifdef OFX_EXTENSIONS_NATRON
-    /** @brief Decodes a host's kNatronOfxPropNativeOverlays string (ofxNatron.h):
-        kNatronNativeOverlayType + '_' + identifier, then for each parameter
-        '_' + kNatronNativeOverlayParameterHint + '_' + hint + '_' + kNatronNativeOverlayParameterType + '_' + type.
-        At least one parameter is required. Returns false, and leaves handle unchanged, if the string isn't of that form. */
-    bool
-    decodeNativeOverlayHandle(const std::string& str, ImageEffectHostDescription::NativeOverlayHandle& handle)
-    {
-      const std::string idToken = std::string(kNatronNativeOverlayType) + '_';
-      const std::string paramHintToken = '_' + std::string(kNatronNativeOverlayParameterHint) + '_';
-      const std::string paramTypeToken = '_' + std::string(kNatronNativeOverlayParameterType) + '_';
-      if (str.compare(0, idToken.size(), idToken) != 0) {
-        return false;
-      }
-
-      // the identifier, up to the first parameter
-      const std::size_t identifierStart = idToken.size();
-      std::size_t foundParamHint = str.find(paramHintToken, identifierStart);
-      if (foundParamHint == std::string::npos || foundParamHint == identifierStart) {
-        return false;
-      }
-      ImageEffectHostDescription::NativeOverlayHandle decoded;
-      decoded.identifier = str.substr(identifierStart, foundParamHint - identifierStart);
-
-      while (foundParamHint != std::string::npos) {
-        const std::size_t paramHintStart = foundParamHint + paramHintToken.size();
-        const std::size_t foundParamType = str.find(paramTypeToken, paramHintStart);
-        if (foundParamType == std::string::npos || foundParamType == paramHintStart) {
-          // badly encoded: no type, or no hint
-          return false;
-        }
-        const std::string paramHint = str.substr(paramHintStart, foundParamType - paramHintStart);
-
-        const std::size_t paramTypeStart = foundParamType + paramTypeToken.size();
-        // the next parameter, if any, ends the type string
-        foundParamHint = str.find(paramHintToken, paramTypeStart);
-        const std::size_t paramTypeEnd = (foundParamHint == std::string::npos) ? str.size() : foundParamHint;
-        if (paramTypeEnd <= paramTypeStart) {
-          // no type
-          return false;
-        }
-        decoded.parameters.push_back(std::make_pair(paramHint, str.substr(paramTypeStart, paramTypeEnd - paramTypeStart)));
-      }
-
-      handle = decoded;
-      return true;
-    }
-#endif
     /** @brief Creates the global host description and sets its properties */
     static
     void
@@ -4669,23 +4531,12 @@ namespace OFX {
         gHostDescription.supportsDynamicChoices     = hostProps.propGetInt(kNatronOfxParamHostPropSupportsDynamicChoices, false) != 0;
         gHostDescription.supportsCascadingChoices   = hostProps.propGetInt(kNatronOfxParamPropChoiceCascading, false) != 0;
         gHostDescription.supportsChannelSelector    = hostProps.propGetString(kNatronOfxImageEffectPropChannelSelector, false) == kOfxImageComponentRGBA;
-        gHostDescription.canDistort                 = hostProps.propGetInt(kOfxImageEffectPropCanDistort, false) != 0;
         gHostDescription.supportsInteractKeyModifiers = hostProps.propGetInt(kNatronOfxInteractHostPropSupportsKeyModifiers, false) != 0;
         gHostDescription.supportsTransformEdges     = hostProps.propGetInt(kNatronOfxImageEffectHostPropSupportsTransformEdges, false) != 0;
 #  ifdef kOfxInteractHostPropSupportsKeyModifiers
         gHostDescription.supportsInteractKeyModifiers = gHostDescription.supportsInteractKeyModifiers ||
                                                         hostProps.propGetInt(kOfxInteractHostPropSupportsKeyModifiers, false) != 0;
 #  endif
-
-        int nOverlayHandles = hostProps.propGetDimension(kNatronOfxPropNativeOverlays, false);
-        for (int i = 0; i < nOverlayHandles; ++i) {
-          std::string overlayHandleEncoded = hostProps.propGetString(kNatronOfxPropNativeOverlays, i, false);
-          ImageEffectHostDescription::NativeOverlayHandle h;
-          if (decodeNativeOverlayHandle(overlayHandleEncoded, h)) {
-            gHostDescription.nativeInteracts.push_back(h);
-          }
-
-        }
 
         gHostDescription.supportedCursors.clear();
         int nCursors = hostProps.propGetDimension(kOfxInteractHostPropSupportedCursors, false);
@@ -5777,104 +5628,6 @@ namespace OFX {
     }
 #endif
 
-#ifdef OFX_EXTENSIONS_NATRON
-    /** @brief Action called in place of a render to recover a distortion function from an effect. */
-    static
-    bool
-      getInverseDistortion(OfxImageEffectHandle handle, OFX::PropertySet inArgs, OFX::PropertySet &outArgs)
-    {
-      ImageEffect *effectInstance = retrieveImageEffectPointer(handle);
-      DistortionArguments args;
-
-      // get the arguments 
-      args.time = inArgs.propGetDouble(kOfxPropTime);
-
-      args.renderScale.x = args.renderScale.y = 1.;
-      inArgs.propGetDoubleN(kOfxImageEffectPropRenderScale, &args.renderScale.x, 2);
-
-      // kOfxImageEffectPropRenderQualityDraft appeared in OFX 1.4
-      args.renderQualityDraft = inArgs.propGetInt(kOfxImageEffectPropRenderQualityDraft, false) != 0;
-
-      args.renderView = inArgs.propGetInt(kFnOfxImageEffectPropView, 0, false);
-
-      std::string str = inArgs.propGetString(kOfxImageEffectPropFieldToRender);
-      try {
-        args.fieldToRender = eFieldBoth;
-        args.fieldToRender = mapStrToFieldEnum(str);
-      } catch (const std::invalid_argument&) {
-        OFX::Log::error(true, "Unknown field to render '%s'", str.c_str());
-      }
-
-      // and call the plugin client getTransform code
-      Clip *transformClip = 0;
-      double transformMatrix[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-      if ( effectInstance->getCanDistort() ) {
-        OfxInverseDistortionFunctionV1 distortionFunc = NULL;
-        void* distortionFunctionData = NULL;
-        int distortionFunctionDataSize = 0;
-        OfxInverseDistortionDataFreeFunctionV1 freeDataFunction = NULL;
-        bool v = effectInstance->getInverseDistortion(args, transformClip, transformMatrix, &distortionFunc, &distortionFunctionData, &distortionFunctionDataSize, &freeDataFunction);
-
-        if(v && transformClip) {
-          outArgs.propSetString(kOfxPropName, transformClip->name());
-          if (distortionFunc == NULL) {
-            outArgs.propSetDoubleN(kOfxPropMatrix3x3, transformMatrix, 9);
-          } else {
-            outArgs.propSetPointer(kOfxPropInverseDistortionFunction, (void*)distortionFunc);
-            outArgs.propSetPointer(kOfxPropInverseDistortionFunctionData, distortionFunctionData);
-            outArgs.propSetInt(kOfxPropInverseDistortionFunctionDataSize, distortionFunctionDataSize);
-            outArgs.propSetPointer(kOfxPropInverseDistortionDataFreeFunction, (void*)freeDataFunction);
-          }
-          return true; // the transfrom and clip name were set and can be used to modify the named image appropriately
-        }
-      } else {
-        // effect can not distort, maybe it can transform?
-
-        TransformArguments argsTransform = {
-          args.time,
-          args.renderScale,
-          args.fieldToRender,
-          args.renderQualityDraft,
-          args.renderView
-        };
-
-        // get the transform in pixel coords using the legacy getTransform function, then convert it to canonical coords
-        bool v = effectInstance->getTransform(argsTransform, transformClip, transformMatrix);
-
-        // transform from pixel to canonical: this divides by the PAR and the render scale, which
-        // the spec defines as positive. If they are not, the conversion would give infinities
-        // and NaNs: don't use the transform, and render the image as per normal
-        const double par = (v && transformClip) ? transformClip->getPixelAspectRatio() : 1.;
-        if(v && transformClip && par > 0. && args.renderScale.x > 0. && args.renderScale.y > 0.) {
-          outArgs.propSetString(kOfxPropName, transformClip->name());
-          const bool fielded = args.fieldToRender == eFieldLower || args.fieldToRender == eFieldUpper;
-          // FS = fielded ? 0.5 : 1.
-          // canonical to pixel:
-          // X' = (X * SX)/PAR -> multiply first column by SX/PAR
-          // Y' = Y * SY * FS -> multiply second column by SY*FS
-          // pixel to canonical:
-          // X' = (X * PAR)/SX -> divide first line by SX/PAR
-          // Y' = Y/(SY * FS) -> divide second line by SY*FS
-          double fx = args.renderScale.x / par;
-          double fy = args.renderScale.y * (fielded ? 0.5 : 1.);
-          //transformMatrix[0] *= 1.;
-          transformMatrix[1] *= fy/fx;
-          transformMatrix[2] *= 1./fx;
-          transformMatrix[3] *= fx/fy;
-          //transformMatrix[4] *= 1.;
-          transformMatrix[5] *= 1./fy;
-          transformMatrix[6] *= fx;
-          transformMatrix[7] *= fy;
-          //transformMatrix[8] *= 1.;
-
-          outArgs.propSetDoubleN(kOfxPropMatrix3x3, transformMatrix, 9);
-          return true; // the transfrom and clip name were set and can be used to modify the named image appropriately
-        }
-      }
-      return false; // don't attempt to use the distortion function, but render the image as per normal
-    }
-#endif
-
     /** @brief The main entry point for the plugin
     */
     OfxStatus mainEntryStr(const char    *actionRaw,
@@ -6240,15 +5993,6 @@ namespace OFX {
 
           // call the get transform function
           if(getTransform(handle, inArgs, outArgs))
-            stat = kOfxStatOK;
-        }
-#endif
-#ifdef OFX_EXTENSIONS_NATRON
-        else if(action == kOfxImageEffectActionGetInverseDistortion) {
-          checkMainHandles(actionRaw, handleRaw, inArgsRaw, outArgsRaw, false, false, false);
-
-          // call the get transform function
-          if(getInverseDistortion(handle, inArgs, outArgs))
             stat = kOfxStatOK;
         }
 #endif

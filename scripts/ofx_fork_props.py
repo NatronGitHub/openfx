@@ -9,7 +9,7 @@ Upstream's check only looks at #defines with "Prop" in their name, so it misses 
 named otherwise (e.g. kOfxParamInterpType, kNatronOfxHostIsNatron). Here every
 `#define kName "string"` of include/ must be one of:
   - a property, with a @propdef;
-  - an alias of a property (another macro with the same string, e.g. kOfxParamPropPersistent);
+  - an alias of a property (another macro with the same string);
   - a value of an enum property: listed in its @propdef `values`, or in EXTRA_VALUES below;
   - a name that is not a property (NAMES below): suite, action, parameter type, clip or
     parameter name, host name...
@@ -84,7 +84,6 @@ NAMES = [
      "Natron parameter name, label or hint"),
     (r"kNatronParam(Tracking\w+|Format\w+)", "Natron parameter name"),
     (r"kNatronOfxImageComponentsPlane\w+", "Natron multi-plane component encoding"),
-    (r"kNatronNativeOverlay\w+", "key in the kNatronOfxPropNativeOverlays encoding"),
     (r"kFnOfxImageEffectActionGetClipComponentsPropString",
      "prefix of the clip property names in kFnOfxImageEffectActionGetClipComponents"),
 ]

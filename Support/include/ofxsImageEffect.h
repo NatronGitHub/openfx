@@ -601,19 +601,6 @@ namespace OFX {
     bool supportsDynamicChoices;
     bool supportsCascadingChoices;
     bool supportsChannelSelector;
-    bool canDistort;
-
-    struct NativeOverlayHandle
-    {
-      // Uniquely identifies the overlay handle in the host
-      std::string identifier;
-
-      // A vector of parameters, where each parameter contains a pair <parameterHint, parameterType>
-      // The parameterHint is a hint of the host as to what kind of parameter should be used for that role
-      // The parameterType allows the host to contrain which parameter type should be passed to the native overlay handle
-      std::vector<std::pair<std::string,std::string> > parameters;
-    };
-    std::vector<NativeOverlayHandle> nativeInteracts;
 
     /// cursors the host can display for interacts (kOfxInteractHostPropSupportedCursors,
     /// proposed extension NatronGitHub/openfx#4); empty if the host doesn't support it
@@ -686,9 +673,6 @@ namespace OFX {
 
     /** @brief set the clip label and hint */
     void setLabelAndHint(const std::string &label, const std::string &hint);
-
-    /** @brief say whether this clip may contain images with a distortion function attached */
-    void setCanDistort(bool v);
 #endif
 
     /** @brief set how fielded images are extracted from the clip defaults to eFieldExtractDoubled */
@@ -900,12 +884,6 @@ namespace OFX {
     /** @brief How thread safe is the plugin, defaults to eRenderInstanceSafe */
     void setRenderThreadSafety(RenderSafetyEnum v);
 
-#ifdef OFX_EXTENSIONS_NATRON
-    /** @brief Indicates if the plug-in can make use of multiple CPU threads within a single call
-     of the kOfxImageEffectActionRender action, for instance by using the multi-thread suite.*/
-    void setUsesMultiThreading(bool isMultiThreaded);
-#endif
-
     /** @brief If the slave  param changes the clip preferences need to be re-evaluated */
     void addClipPreferencesSlaveParam(ParamDescriptor &p);
 
@@ -994,13 +972,6 @@ namespace OFX {
 
       /** @brief Add a shortcut for the given parameter and set its default value. The host could then display this shortcut in an editor. */
       void setDefaultParamInViewportShortcut(const std::string& paramName, int symbolKey, ShortcutModifierEnum modifiers);
-
-      /** @brief Add a native overlay interact for the given parameters.
-       
-       This should be called in describeInContext().
-       It sets the properties kOfxParamPropUseHostOverlayHandle on each parameter,
-       and kNatronOfxPropNativeOverlays on the effect descriptor. */
-      void addNativeOverlayInteractForParameters(const std::string& interactType, const std::list<ParamDescriptor*>& parameters);
 #endif
 
     /** @brief Create a clip, only callable from describe in context
@@ -1094,9 +1065,6 @@ namespace OFX {
 #endif // #if defined(_WIN32) || defined(WIN32) || defined(WIN64)
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-  /** @brief indicate that a plugin or host can handle distortion function effects */
-  void setCanDistort(bool v);
-
   /** @brief indicate if the host may add a channel selector */
   void setChannelSelector(PixelComponentEnum v);
 
@@ -1155,8 +1123,6 @@ namespace OFX {
     bool _transformIsIdentity;
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-    OfxInverseDistortionFunctionV1 _inverseDistortionFunction;
-    const void* _inverseDistortionFunctionData;
     TransformEdgesEnum _transformEdges;      /**< @brief the folded edge handling of the transform */
 #endif
 
@@ -1237,12 +1203,6 @@ namespace OFX {
         image is the same without it. A plug-in that applies getTransform() uses this value if it
         isn't eTransformEdgesNone, and its own edge settings otherwise. */
     TransformEdgesEnum getTransformEdges() const { return _transformEdges; }
-
-    /** @brief the 2D distortion function attached to this image. */
-    OfxInverseDistortionFunctionV1 getInverseDistortionFunction(const void** distortionFunctionData) const {
-      *distortionFunctionData = _inverseDistortionFunctionData;
-      return _inverseDistortionFunction;
-    }
 #endif
   };
 
@@ -1869,17 +1829,6 @@ namespace OFX {
   };
 #endif
 
-#ifdef OFX_EXTENSIONS_NATRON
-  /** @brief POD struct to pass arguments into @ref OFX::ImageEffect::getInverseDistortion */
-  struct DistortionArguments {
-    double    time;
-    OfxPointD renderScale;
-    FieldEnum fieldToRender;
-    bool      renderQualityDraft;
-    int       renderView;
-  };
-#endif
-
   /** @brief Class used to set regions of interest on a clip in @ref OFX::ImageEffect::getRegionsOfInterest
 
   This is a base class, the actual class is private and you don't need to see the glue involved.
@@ -2242,11 +2191,6 @@ namespace OFX {
 #endif
 
 #ifdef OFX_EXTENSIONS_NATRON
-    /** @brief indicate that a plugin or host can handle distortion function effects */
-    void setCanDistort(bool v);
-
-    bool getCanDistort() const;
-
     /** @brief Returns a list of planes that were created by the user on the host side*/
     void getExtraneousPlanesCreated(std::vector<std::string>* planes) const;
 
@@ -2602,27 +2546,6 @@ namespace OFX {
     
     /** @brief Returns the number of views*/
     int getViewCount() const;
-#endif
-
-#ifdef OFX_EXTENSIONS_NATRON
-    /** @brief Implement if you effect can apply a 2D distortion.
-     In the generic form, the distortion function pointer must be set and a pointer to the data that should be passed back
-     to the function. A free function must also be provided to free the data once the host does not need them any more.
-     This let a chance to the host to concatenate distortion effects together filter only once.
-     @param distortionFunctionDataSizeHintInBytes This should indicate the size in bytes of the data held by distortionFunctionData.
-     Since distortionFunctionData may contain the result of heavy computations (such as a STMap), the host will attempt to cache these data.
-     However the void* does not indicate much to the host as to "how heavy" these datas are in its cache, so this parameter should hint
-     the host of the size of these datas in bytes.
-
-     If the effect distortion can be represented as a 3x3 matrix, then leave the function pointer to NULL and fill the transform matrix.
-     This will enable the host to better concatenate the distortion in such cases where 3x3 matrices can be multiplied together instead
-     of multiplying the transformation matrices for each pixel.
-     */
-    virtual bool getInverseDistortion(const DistortionArguments &args, Clip * &transformClip, double transformMatrix[9],
-                               OfxInverseDistortionFunctionV1* distortionFunction,
-                               void** distortionFunctionData,
-                               int* distortionFunctionDataSizeHintInBytes,
-                               OfxInverseDistortionDataFreeFunctionV1* freeDataFunction);
 #endif
 
     /** @brief called when a custom param needs to be interpolated */

@@ -847,7 +847,7 @@ namespace OFX {
     {
       PropertyDescription(kOfxParamPropIsAnimating,               OFX::eInt,    1, eDescFinished),
       PropertyDescription(kOfxParamPropIsAutoKeying,              OFX::eInt,    1, eDescFinished),
-      PropertyDescription(kOfxParamPropPersistent,                OFX::eInt,    1, eDescDefault, 1, eDescFinished),
+      PropertyDescription(kOfxParamPropPersistant,                OFX::eInt,    1, eDescDefault, 1, eDescFinished),
       PropertyDescription(kOfxParamPropEvaluateOnChange,          OFX::eInt,    1, eDescDefault, 1, eDescFinished),
 #    ifdef kOfxParamPropPluginMayWrite
       PropertyDescription(kOfxParamPropPluginMayWrite,            OFX::eInt,    1, eDescDefault, 0, eDescHostOptional, eDescFinished), // removed in OFX 1.4
