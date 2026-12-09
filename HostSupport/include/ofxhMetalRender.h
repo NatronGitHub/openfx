@@ -80,8 +80,8 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropMetalRenderSupported is
       /// "true") and textures (hostTextures: likewise with kOfxImageEffectPropMetalTextureSupported).
       /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true", or
-      /// "needed": it renders with Metal buffers, and can't render on the CPU, HostSupport's
-      /// reading of upstream main's @propdef, as the spec's prose defines "needed" for OpenGL only);
+      /// "needed": it renders with Metal buffers, and can't render on the CPU, "a plug-in has to
+      /// have Metal buffer render support, without which it cannot work", ofxGPURender.h);
       /// Textures if its
       /// kOfxImageEffectPropMetalTextureSupported is "true" and the output and the connected inputs
       /// are RGBA or Alpha ("a host MUST NOT pass ::kOfxImageComponentRGB images as textures"); if

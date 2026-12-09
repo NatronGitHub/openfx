@@ -684,7 +684,7 @@ namespace {
     // the session's precondition, kOfxImageEffectPropOpenCLEnabled only "If a plug-in and host
     // have both set kOfxImageEffectPropOpenCLRenderSupported="true" or have both set
     // kOfxImageEffectPropOpenCLSupported="true"": a session for a mode one of them doesn't support
-    // isn't ok(), and the actions get 0 and no queue; "needed" (upstream main's @propdef of
+    // isn't ok(), and the actions get 0 and no queue; "needed" (ofxGPURender.h, of
     // kOfxImageEffectPropOpenCLRenderSupported): Buffers, and no CPU render or retry unless the
     // plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (#418); and
     // GPUGain without a source: kOfxStatGPURenderFailed with OpenCL ("the GPU kernels need a

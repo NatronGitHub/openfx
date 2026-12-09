@@ -46,7 +46,9 @@ rendering
                   accelerated rendering
      - "true"   - which means a host or plug-in can support OpenGL accelerated
                   rendering, in the case of plug-ins this also means that it
-                  is capable of CPU based rendering in the absence of a GPU
+                  is capable of CPU based rendering in the absence of a GPU,
+                  unless it sets ::kOfxImageEffectPropCPURenderSupported to
+                  "false"
      - "needed" - only for plug-ins, this means that an plug-in has to have
                   OpenGL support, without which it cannot work.
 
@@ -176,6 +178,18 @@ when performing OpenGL texture operations.
      - "false"  - in which case the host or plug-in does not support CPU
                   rendering
      - "true"   - which means a host or plug-in can support CPU rendering
+
+   A host SHOULD render a plug-in that sets this property to "false" only
+   with a GPU API that the plug-in sets to "true" or "needed"
+   (::kOfxImageEffectPropOpenGLRenderSupported,
+   ::kOfxImageEffectPropCudaRenderSupported,
+   ::kOfxImageEffectPropMetalRenderSupported,
+   ::kOfxImageEffectPropMetalTextureSupported,
+   ::kOfxImageEffectPropOpenCLRenderSupported or
+   ::kOfxImageEffectPropOpenCLSupported), never with images in CPU memory.
+   For example, a plug-in that sets this property to "false" and
+   ::kOfxImageEffectPropOpenGLRenderSupported to "true" should be rendered
+   only with OpenGL.
 
     @propdef
     type: enum
@@ -446,7 +460,9 @@ ways....
     should set ::kOfxImageEffectPropOpenGLRenderSupported to be "false" (the
     default),
   - on CPUs but with optional OpenGL support, in which case they should set
-    ::kOfxImageEffectPropOpenGLRenderSupported to be "true",
+    ::kOfxImageEffectPropOpenGLRenderSupported to be "true" (or only with
+    OpenGL, if they also set ::kOfxImageEffectPropCPURenderSupported to
+    "false"),
   - only with OpenGL support, in which case they should set
     ::kOfxImageEffectPropOpenGLRenderSupported to be "needed".
 
@@ -576,6 +592,8 @@ current for other OFX calls, such as ::kOfxImageEffectActionDescribeInContext.
     - Valid Values -
       - "false"  - the host or plug-in does not support CUDA render
       - "true"   - the host or plug-in can support CUDA render
+      - "needed" - only for plug-ins, this means that a plug-in has to have
+                   CUDA render support, without which it cannot work
 
 An instance inherits the value set on the plug-in descriptor until the plug-in sets this property on the instance; a host must not substitute its own default at the instance level.
 
@@ -593,7 +611,8 @@ An instance inherits the value set on the plug-in descriptor until the plug-in s
 the current action
 
    If a plug-in and host have both set
-   kOfxImageEffectPropCudaRenderSupported="true" then the host MAY set
+   kOfxImageEffectPropCudaRenderSupported="true" (or "needed" for the
+   plug-in) then the host MAY set
    this property to indicate that it is passing images as CUDA memory
    pointers.
 
@@ -602,6 +621,9 @@ the current action
           is a CPU memory pointer.
       - 1 indicates that the kOfxImagePropData of each image of each clip
 	      is a CUDA memory pointer.
+
+   CUDA images are stored bottom-up, as CPU images are: see
+   ::kOfxImagePropData.
 
     @propdef
     type: bool
@@ -614,6 +636,13 @@ the current action
     - Valid Values -
       - "false"  - in which case the host or plug-in does not support CUDA streams
       - "true"   - which means a host or plug-in can support CUDA streams
+      - "needed" - only for plug-ins, the host treats it as "true". CUDA
+                   streams are an option on top of CUDA render: a plug-in
+                   also renders with CUDA when it is given no stream (see
+                   ::kOfxImageEffectPropCudaStream), so it cannot require
+                   one. Whether the plug-in can render without CUDA is set
+                   by ::kOfxImageEffectPropCudaRenderSupported and
+                   ::kOfxImageEffectPropCPURenderSupported.
 
 An instance inherits the value set on the plug-in descriptor until the plug-in sets this property on the instance; a host must not substitute its own default at the instance level.
 
@@ -677,6 +706,8 @@ If not set:
     - Valid Values -
       - "false"  - the host or plug-in does not support Metal buffer render
       - "true"   - the host or plug-in can support Metal buffer render
+      - "needed" - only for plug-ins, this means that a plug-in has to have
+                   Metal buffer render support, without which it cannot work
 
 Texture handover is declared separately with
 ::kOfxImageEffectPropMetalTextureSupported; this property covers Metal
@@ -699,7 +730,8 @@ An instance inherits the value set on the plug-in descriptor until the plug-in s
 the current action
 
    If a plug-in and host have both set
-   kOfxImageEffectPropMetalRenderSupported="true" then the host MAY
+   kOfxImageEffectPropMetalRenderSupported="true" (or "needed" for the
+   plug-in) then the host MAY
    set this property to indicate that it is passing images as Metal
    buffers (id<MTLBuffer>).
 
@@ -709,6 +741,9 @@ the current action
           is 1, in which case it is a Metal id<MTLTexture>.
       - 1 indicates that the kOfxImagePropData of each image of each clip
 	      is a Metal id<MTLBuffer>.
+
+   Metal buffers are stored bottom-up, as CPU images are: see
+   ::kOfxImagePropData.
 
     @propdef
     type: bool
@@ -848,6 +883,9 @@ the current action
     - Valid Values -
       - "false"  - the host or plug-in does not support OpenCL Buffers render
       - "true"   - the host or plug-in can support OpenCL Buffers render
+      - "needed" - only for plug-ins, this means that a plug-in has to have
+                   OpenCL Buffers render support, without which it cannot
+                   work
 
 An instance inherits the value set on the plug-in descriptor until the plug-in sets this property on the instance; a host must not substitute its own default at the instance level.
 
@@ -882,15 +920,17 @@ An instance inherits the value set on the plug-in descriptor until the plug-in s
 the current action
 
    If a plug-in and host have both set
-   kOfxImageEffectPropOpenCLRenderSupported="true" or have both 
+   kOfxImageEffectPropOpenCLRenderSupported="true" (or "needed" for the
+   plug-in) or have both 
    set kOfxImageEffectPropOpenCLSupported="true" then the host MAY
    set this property to indicate that it is passing images as OpenCL
    Buffers or Images.
 
    When rendering using OpenCL Buffers, the cl_mem of the buffers are retrieved using ::kOfxImagePropData.
    When rendering using OpenCL Images, the cl_mem of the images are retrieved using ::kOfxImageEffectPropOpenCLImage.
-   If both ::kOfxImageEffectPropOpenCLSupported (Buffers) and ::kOfxImageEffectPropOpenCLRenderSupported (Images) are
+   If both ::kOfxImageEffectPropOpenCLRenderSupported (Buffers) and ::kOfxImageEffectPropOpenCLSupported (Images) are
    enabled by the plug-in, it should use ::kOfxImageEffectPropOpenCLImage to determine which is being used by the host.
+   OpenCL Buffers and Images are stored bottom-up, as CPU images are: see ::kOfxImagePropData.
 
    - Valid Values
       - 0 indicates that a plug-in SHOULD NOT use OpenCL render in
@@ -933,6 +973,8 @@ to determine whether Images or Buffers should be used if a plug-in supports both
 ::kOfxImageEffectPropOpenCLSupported and ::kOfxImageEffectPropOpenCLRenderSupported.
 Note: the kOfxImagePropRowBytes property is not required to be set by the host, since
 OpenCL Images do not have the concept of row bytes.
+OpenCL Image coordinates (0, 0) are the bottom left pixel of the image, at
+(x1, y1) of ::kOfxImagePropBounds, and y increases upwards.
     
     @propdef
     type: pointer

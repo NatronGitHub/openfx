@@ -72,8 +72,8 @@ namespace OFX {
       /// "true") and Images (hostImages: likewise with kOfxImageEffectPropOpenCLSupported, and the
       /// device's DeviceInfo::imageSupport). Buffers or Images if the plug-in can too (its property
       /// is "true"; for Buffers also "needed": it renders with OpenCL Buffers, and can't render
-      /// on the CPU, HostSupport's reading of upstream main's @propdef, as the spec's prose defines
-      /// "needed" for OpenGL only), Images only if
+      /// on the CPU, "a plug-in has to have OpenCL Buffers render support, without which it
+      /// cannot work", ofxGPURender.h), Images only if
       /// the output and the connected inputs are RGBA (the clips' components: the session's
       /// OpenCL Images are CL_RGBA); if both, Images if preferImages ("If both host and plug-in
       /// support both, it is up to the host which it uses"); else the CPU if

@@ -63,8 +63,8 @@ namespace OFX {
       /// memory (hostCUDA: it has a Device that is usable(), and its
       /// kOfxImageEffectPropCudaRenderSupported is "true"): CUDA if the plug-in can too (its
       /// kOfxImageEffectPropCudaRenderSupported is "true", or "needed": it renders with CUDA, and
-      /// can't render on the CPU, HostSupport's reading of upstream main's @propdef, as the spec's
-      /// prose defines "needed" for OpenGL only); else the CPU if ImageEffect::canRenderOnCPU() (its
+      /// can't render on the CPU, "a plug-in has to have CUDA render support, without which it
+      /// cannot work", ofxGPURender.h); else the CPU if ImageEffect::canRenderOnCPU() (its
       /// kOfxImageEffectPropCPURenderSupported isn't "false", and no render support property is
       /// "needed" unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself, with
       /// a warning); else None.

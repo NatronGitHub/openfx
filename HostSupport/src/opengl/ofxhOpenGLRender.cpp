@@ -24,7 +24,8 @@ namespace OFX {
       {
         // kOfxImageEffectPropOpenGLRenderSupported: "true" - "a host or plug-in can support OpenGL
         // accelerated rendering, in the case of plug-ins this also means that it is capable of CPU
-        // based rendering in the absence of a GPU"; "needed" - "only for plug-ins, this means that
+        // based rendering in the absence of a GPU, unless it sets kOfxImageEffectPropCPURenderSupported
+        // to "false""; "needed" - "only for plug-ins, this means that
         // an plug-in has to have OpenGL support, without which it cannot work."
         // kOfxImageEffectPropCPURenderSupported: "false" - "the host or plug-in does not support CPU
         // rendering" (ofxGPURender.h, OFX 1.5.1): ImageEffect::canRenderOnCPU(), the rule of the
