@@ -930,12 +930,15 @@ namespace MyHost {
   // The format of the clip or image (in pixel coordinates)
   OfxRectI MyClipInstance::getFormat() const
   {
-    OfxRectI v;
-    v.x1 = v.y1 = 0;
-    if (!isOutput() && _input.type == InputSpec::eFile && _input.format) {
+    if (isOutput()) {
+      return _effect->getOutputFormat(); // the clip preferences' (see Instance::getOutputFormat())
+    }
+    if (_input.type == InputSpec::eFile && _input.format) {
       return *_input.format; // the format given with the file ("%x1,y1,x2,y2")
     }
-    if (!isOutput() && _input.type == InputSpec::eFile) {
+    OfxRectI v;
+    v.x1 = v.y1 = 0;
+    if (_input.type == InputSpec::eFile) {
       // a PFM file: its bounds, in pixels at render scale 1
       v.x1 = (int)std::floor(_input.fileX / _input.fileScaleX);
       v.y1 = (int)std::floor(_input.fileY / _input.fileScaleY);

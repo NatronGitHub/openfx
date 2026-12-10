@@ -405,9 +405,10 @@ assert x["regionOfDefinition"]["rod"] == [-100.5, 0, 2000, 300]
 '
 fails hostdemo-badrod.log "invalid RoD" -i Source=rod:1,0,0,1
 # %x1,y1,x2,y2: the format of a file input (kOfxImageClipPropFormat, a Natron extension), a test
-# hook for the plug-ins that read it (openfx-misc's; none here does). The input's RoD and pixels stay
-# the file's, and the report has the spec as given. A hostDemo without the extension refuses it, and
-# so do --ofx14 and --ofx11 (an OFX 1.4 or 1.1 host has no clip format).
+# hook for the plug-ins that read it (openfx-misc's; here Tester's outputFormatTest, below, reports
+# the output format that follows it). The input's RoD and pixels stay the file's, and the report
+# has the spec as given. A hostDemo without the extension refuses it, and so do --ofx14 and --ofx11
+# (an OFX 1.4 or 1.1 host has no clip format).
 fmt="Source=file:$node1.pfm@10,20%-8,-4,300,200"
 rm -f format.json
 if hostdemo -d float --format pfm --frames 0.5 --scale 0.5 -i "$fmt" -o Format --report format.json > hostdemo-format.log 2>&1; then
@@ -423,11 +424,34 @@ for x in r["renders"]:
   for p in ofx14 ofx11; do
     fails hostdemo-format-$p.log "format can't be used with --ofx14 or --ofx11" --$p -i "$fmt"
   done
+  # the output clip's format (#519), as Tester's outputFormatTest sends it at each render: the
+  # plug-in's (2: -10,-20,300,200), else HostSupport's default (see Instance::getOutputFormat()),
+  # here the Source's, the only connected input (a file input)
+  for t in "1 -8,-4,300,200" "2 -10,-20,300,200"; do
+    read -r v expected <<< "$t"
+    run hostdemo-outformat$v.log -p net.sf.openfx.GenericTestPlugin -d float --frames 0 \
+      -i "$fmt" -s outputFormatTest=$v --report outformat$v.json
+    jcheck "output format (outputFormatTest=$v)" outformat$v.json '
+texts = {m["text"] for m in r["messages"]}
+assert texts == {"output format: '"$expected"'"}, r["messages"]
+'
+  done
 else
   grep -q "format needs a hostDemo built with OFX_EXTENSIONS_NATRON" hostdemo-format.log ||
     { echo "hostDemo -i $fmt: failed"; cat hostdemo-format.log; exit 1; }
   echo "a file input's format: refused without the Natron extension: OK"
 fi
+# --ofx11 (an OFX 1.1 host: no multi-resolution) is unchanged by the output format (#519): the
+# output is the project frame, 720x576 pixels with the RoD 0,0,768,576, whatever the input's bounds
+# (what openfx-gmic's user-filter tests expect; test_ofx11.py checks it in both hosts, this also
+# where the Python bindings aren't built)
+run hostdemo-ofx11-frame.log --ofx11 -d float --format pfm --frames 0.5 -i "Source=file:$node1.pfm@10,20" \
+  -o Ofx11Frame --report ofx11-frame.json
+jcheck "--ofx11: the output is the project frame" ofx11-frame.json '
+for x in r["renders"]:
+    assert x["regionOfDefinition"]["rod"] == [0, 0, 768, 576], x["regionOfDefinition"]
+    assert x["renderWindow"] == x["output"]["bounds"] == [0, 0, 720, 576], (x["renderWindow"], x["output"])
+'
 fails hostdemo-format-empty.log "invalid format, expected %x1,y1,x2,y2 with x1<x2 and y1<y2" -i "Source=file:$node1.pfm%0,0,0,10"
 fails hostdemo-format-range.log "invalid format" -i "Source=file:$node1.pfm%0,0,1000001,10"
 # the suffixes in their order only: after @x1,y1, "%..." is part of the file name

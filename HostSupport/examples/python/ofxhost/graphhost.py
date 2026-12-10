@@ -370,10 +370,16 @@ class Clip(ofxh.ClipInstance):
 
     @property
     def format(self):
+        # the output: the clip preferences (HostSupport's default: see Instance::getOutputFormat()); another
+        # node: its output's
+        if self.is_output:
+            return self.instance.output_format
+        if self.child is not None:
+            return self._out().format
         if self.files is not None:
             h, w = self.files.size
             return (0, 0, w, h)
-        if self.spec.type == "file" and not self.is_output:
+        if self.spec.type == "file":
             return self.spec.file_format()
         return rects.to_pixels(self.run.project_rect(), (1., 1.), self.run.project.pixel_aspect_ratio)
 

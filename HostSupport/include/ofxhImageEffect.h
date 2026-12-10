@@ -700,6 +700,9 @@ namespace OFX {
         std::string                                   _outputFielding;  ///< set by clip prefs
         double                                        _outputFrameRate; ///< set by clip prefs
         double                                        _outputPixelAspectRatio; ///< set by clip prefs
+#ifdef OFX_EXTENSIONS_NATRON
+        OfxRectI                                      _outputFormat; ///< set by clip prefs
+#endif
 
       public:        
         /// constructor based on effect descriptor
@@ -756,6 +759,13 @@ namespace OFX {
         /// the output clip's pixel aspect ratio after the clip preferences action: the plug-in's
         /// if it may set it (see setupClipPreferencesArgs()), else the inputs' or the project's.
         double getOutputPixelAspectRatio() const {return _outputPixelAspectRatio;}
+
+#ifdef OFX_EXTENSIONS_NATRON
+        /// the output clip's format (kOfxImageClipPropFormat, in pixels at render scale 1) after the
+        /// clip preferences action: the plug-in's, else the default (see setupClipPreferencesArgs());
+        /// (0, 0, 0, 0) before the first action
+        const OfxRectI &getOutputFormat() const {return _outputFormat;}
+#endif
 
 
         /// called after construction to populate the various members

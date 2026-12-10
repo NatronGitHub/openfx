@@ -6,12 +6,14 @@ files, and each case id names the test it was. That file is now test_isolate.py,
 its process with its isolated run, the command line of these cases in a worker.)"""
 
 import os
+import sys
 
 import numpy as np
 import pytest
 
 from hostdemo_helpers import (BASIC, CHOICES, DOT, GPUGAIN, INVERT, LOOKUP, NOISE, Q, RETIMER, TESTER, both, compare,
-                              compared_render, errors, pfm_input, random_rgba, same_json, skip_or_fail, strict_json)
+                              compared_render, errors, pfm_input, random_rgba, run, same_json, skip_or_fail,
+                              strict_json)
 
 _Y, _X = np.mgrid[0:16, 0:24]
 MASK = ((_X // 4 + _Y // 4) % 2).astype(np.float32)  # a checker, grey (a Pf file)
@@ -147,6 +149,29 @@ def test_buttons_and_messages(tmp_path, hosts):
     s, _, sd, idir = compare(tmp_path, hosts, _args(TESTER, "-s", "keysTest", "--frames", "0", "--query"))
     assert s.returncode == 0, s.stderr
     assert _messages(sd) == _messages(idir) == ["Keys test passed"]
+
+
+@pytest.mark.parametrize("value, clip, suffix, expected",
+                         [(1, None, None, "0,0,720,576"), (1, "Source", "%-8,-4,300,200", "-8,-4,300,200"),
+                          (1, "Extra", "%-8,-4,300,200", "0,0,720,576"),
+                          (2, "Source", "%-8,-4,300,200", "-10,-20,300,200")],
+                         ids=["default input", "file format", "optional input", "plug-in format"])
+def test_output_format(tmp_path, hosts, value, clip, suffix, expected):
+    """The output clip's format (kOfxImageClipPropFormat, a Natron extension), as Tester's outputFormatTest sends it at
+    each render, in both: the plug-in's (2: -10,-20,300,200), else the first connected non-optional input's, the
+    Source (a file input's %x1,y1,x2,y2, a default input's 720x576), even with a formatted optional Extra; before
+    #519, 720x576 whatever the plug-in and the inputs. HostSupport's other defaults (only optional inputs, a
+    generator): HostSupport/python/tests/regression/test_output_format.py."""
+    natron = run([sys.executable, "-c", "import ofxh; print(int(bool(ofxh.build_config['OFX_EXTENSIONS_NATRON'])))"],
+                 tmp_path, hosts.env(), wrap=False)
+    assert natron.returncode == 0, natron.stderr
+    if natron.stdout.strip() != "1":
+        pytest.skip("built without OFX_EXTENSIONS_NATRON (no clip format)")
+    i, files = _input(clip, random_rgba(8, 8), suffix) if clip else ([], [])
+    s, _, sd, idir = compare(tmp_path, hosts, _args(TESTER, *i, "-s", f"outputFormatTest={value}", "--frames", "0"),
+                             files)
+    assert s.returncode == 0, s.stderr
+    assert set(_messages(sd)) == set(_messages(idir)) == {f"output format: {expected}"}
 
 
 def test_progress(tmp_path, hosts):

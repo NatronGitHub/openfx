@@ -1159,8 +1159,7 @@ says:
 
  - Type - int X4
  - Property Set - a read/write out argument property of the kOfxImageEffectActionGetClipPreferences and a read only property of a clip instance
- - Default - Host by default sets the format to the "Source" clip format. If the effect is in the General context, the format is initialized to the first non-optional input clip.
- If there are no input clips, the format is initialized to the project extent/size.
+ - Default - Host by default sets the format to the format of the first connected non-optional input clip, in the order the clips were defined. If no non-optional input clip is connected, it is the format of the first connected optional input clip. If no input clip is connected (a generator, for example), it is the project extent/size.
 
  The order of the values is x1, y1, x2, y2 where x1 <= x2 and y1 <= y2.
 

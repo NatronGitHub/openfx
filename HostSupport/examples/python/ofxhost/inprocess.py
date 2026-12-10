@@ -283,7 +283,10 @@ class _Clip(ofxh.ClipInstance):
 
     @property
     def format(self):
-        if not self.is_output and self.spec.type == "file":
+        # the output: the clip preferences (HostSupport's default: see Instance::getOutputFormat())
+        if self.is_output:
+            return self.instance.output_format
+        if self.spec.type == "file":
             return self.spec.file_format()
         return (0, 0, 720, 576)
 
