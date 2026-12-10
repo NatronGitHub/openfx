@@ -116,6 +116,34 @@ def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo, tmp_path):
     assert "blue_choice" in [p["name"] for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]]
 
 
+@pytest.mark.parametrize("profile", ["default", "ofx14", "ofx11"])
+def test_choice_enums(plugin_dir, profile):
+    """kOfxParamPropChoiceEnum on a Choice param is a Natron extension: OFX 1.5 defines it for StrChoice params only
+    ("Set a enumeration string in a StrChoice (string-valued choice) parameter", ofxParam.h). The ChoiceParams
+    sample's Choice params have it, on their descriptors and instances, in the default profile of a build with the
+    extension, and nowhere else: not in the "ofx14" and "ofx11" profiles, as an OFX 1.4 or 1.1 host (hostDemo
+    --ofx14 and --ofx11, whose describe is the same: test_ofx14_describe_equals_hostdemo). Its StrChoice param, in
+    the default profile only, has its enums. (#511)"""
+    enums = bool(ofxh.build_config["OFX_EXTENSIONS_NATRON"]) and profile == "default"
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile=profile)
+    try:
+        plugin = ofxh.get_plugin(CHOICES)
+        d = plugin.descriptor("filter")
+        assert d.param("red_choice").choice_enums == (("red: none", "red: some", "red: lots") if enums else None)
+        choices = [p for p in d.params if p.type == "choice"]
+        assert len(choices) == 4 and all((p.choice_enums is not None) == enums for p in choices)
+        assert all((k.kOfxParamPropChoiceEnum in p.props) == enums for p in choices)
+        strchoices = [p for p in d.params if p.type == "strchoice"]
+        assert ("blue_choice" in {p.name for p in strchoices}) == (profile == "default")
+        assert all(p.choice_enums for p in strchoices)
+        inst = ofxh.create_instance(plugin, "filter", ofxh.ImageEffectInstance())
+        with inst:
+            for p in choices:
+                assert (k.kOfxParamPropChoiceEnum in inst.param_props(p.name)) == enums, p.name
+    finally:
+        ofxh.shutdown()
+
+
 def test_one_host_per_process(plugin_dir):
     """init() refuses an unknown profile (ValueError, no host left), and a second host while one is initialized
     (RuntimeError "one host per process", the first host and its profile stay); after shutdown() another host may

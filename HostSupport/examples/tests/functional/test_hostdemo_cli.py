@@ -91,6 +91,21 @@ def test_describe(tmp_path, hosts):
     same_json(strict_json((sd / "d.json").read_text()), strict_json((idir / "d.json").read_text()))
 
 
+@pytest.mark.parametrize("profile", [[], ["--ofx14"], ["--ofx11"]], ids=["default", "ofx14", "ofx11"])
+def test_describe_choice_enums(tmp_path, hosts, profile):
+    """--describe of ChoiceParams gives the same JSON with both hosts, in each profile. With --ofx14 and --ofx11 its
+    Choice params have no choiceEnums (kOfxParamPropChoiceEnum is a Natron extension on them, OFX 1.5 has it on
+    StrChoice params only), in builds with the extension too (#511)."""
+    (s, sd), (i, idir) = both(tmp_path, hosts, [*Q, *profile, "-p", CHOICES, "--describe", "d.json"])
+    assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+    d = strict_json((sd / "d.json").read_text())
+    same_json(d, strict_json((idir / "d.json").read_text()))
+    choices = [p for p in d["contexts"]["OfxImageEffectContextFilter"]["params"] if p["type"] == "OfxParamTypeChoice"]
+    assert len(choices) == 4
+    if profile:
+        assert all(p["choiceEnums"] is None for p in choices), choices
+
+
 @pytest.mark.parametrize("profile", [[], ["--ofx14"]], ids=["default", "ofx14"])
 def test_opengl_describe(tmp_path, hosts, profile):
     """--opengl-describe: the host's kOfxImageEffectPropOpenGLRenderSupported is "true", which the OpenGL

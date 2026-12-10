@@ -410,6 +410,11 @@ public:
   /// params (valueParamType())
   bool supportsNukeViewParams() const override { return _nukeViewParams; }
 #endif
+#ifdef OFX_EXTENSIONS_NATRON
+  /// kOfxParamPropChoiceEnum on Choice params (a Natron extension); false with the OFX 1.4 and 1.1
+  /// profiles, as hostDemo --ofx14 and --ofx11
+  bool supportsChoiceParamEnum() const override { return _profile == Profile::eDefault; }
+#endif
 
   OHIE::Instance *newInstance(void *clientData, OHIE::ImageEffectPlugin *plugin,
                               OHIE::Descriptor &desc, const std::string &context) override;

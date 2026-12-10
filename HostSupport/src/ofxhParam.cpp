@@ -389,7 +389,6 @@ namespace OFX {
           { kOfxParamPropChoiceLabelOption, Property::eString,  0,    false,    "" },
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-          { kOfxParamPropChoiceEnum,                    Property::eString, 0, false,    "" },
           { kNatronOfxParamPropChoiceCascading,         Property::eInt, 1,    false,    "0"},
           { kNatronOfxParamPropChoiceHostCanAddOptions, Property::eInt, 1,    false,    "0"},
 #endif
@@ -479,6 +478,17 @@ namespace OFX {
 
         if (type == kOfxParamTypeChoice) {
           _properties.addProperties(allChoice);
+#ifdef OFX_EXTENSIONS_NATRON
+          // kOfxParamPropChoiceEnum on a Choice param: a Natron extension (OFX 1.5 has it on StrChoice
+          // params only), if the host has it (Host::supportsChoiceParamEnum())
+          if (!ImageEffect::gImageEffectHost || ImageEffect::gImageEffectHost->supportsChoiceParamEnum()) {
+            static const Property::PropSpec choiceEnum[] = {
+              { kOfxParamPropChoiceEnum, Property::eString, 0, false, "" },
+              Property::propSpecEnd
+            };
+            _properties.addProperties(choiceEnum);
+          }
+#endif
         }
 
         if (type == kOfxParamTypeStrChoice) {

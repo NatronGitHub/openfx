@@ -411,7 +411,9 @@ fails hostdemo-badrod.log "invalid RoD" -i Source=rod:1,0,0,1
 # (an OFX 1.4 or 1.1 host has no clip format).
 fmt="Source=file:$node1.pfm@10,20%-8,-4,300,200"
 rm -f format.json
+natron=0 # 1 if hostDemo has the Natron extension (OFX_EXTENSIONS_NATRON): it then accepts the format
 if hostdemo -d float --format pfm --frames 0.5 --scale 0.5 -i "$fmt" -o Format --report format.json > hostdemo-format.log 2>&1; then
+  natron=1
   jcheck "PFM input with a format" format.json '
 par = 768. / 720.
 assert r["inputs"]["Source"]["spec"].endswith(".pfm@10,20%-8,-4,300,200"), r["inputs"]
@@ -457,6 +459,20 @@ fails hostdemo-format-range.log "invalid format" -i "Source=file:$node1.pfm%0,0,
 # the suffixes in their order only: after @x1,y1, "%..." is part of the file name
 fails hostdemo-format-order.log "cannot open $node1.pfm%0,0,10,10" -i "Source=file:$node1.pfm%0,0,10,10@10,20"
 fails hostdemo-format-plane.log "a plane has no %x1,y1,x2,y2 format" -i "Source@ForwardMotionVector=file:$node1.pfm%0,0,10,10"
+
+# kOfxParamPropChoiceEnum on a Choice param is a Natron extension: OFX 1.5 defines it for StrChoice
+# params only ("Set a enumeration string in a StrChoice (string-valued choice) parameter",
+# ofxParam.h). With --ofx14 and --ofx11, as in an OFX 1.4 or 1.1 host, no Choice param of
+# ChoiceParams has it, with the extension too (#511); the default profile: below.
+for p in ofx14 ofx11; do
+  rm -f choiceenums-$p.json
+  run hostdemo-choiceenums-$p.log --$p -p org.openeffects.support.choiceParamsPlugin --describe choiceenums-$p.json
+  jcheck "--describe: no Choice param enums (--$p)" choiceenums-$p.json '
+ps = [q for q in r["contexts"]["OfxImageEffectContextFilter"]["params"] if q["type"] == "OfxParamTypeChoice"]
+assert len(ps) == 4 and all(q["choiceEnums"] is None for q in ps), ps
+'
+done
+rm -f choiceenums-ofx14.json choiceenums-ofx11.json
 
 # kOfxImageEffectPropSupportsTiles: "If a clip or plugin does not support tiled images, then the
 # host should supply full RoD images to the effect whenever it fetches one". Invert's supportsTiles
@@ -550,19 +566,18 @@ grep -q 'is not one of its enums, using its default "blue_0.0"' hostdemo-strchoi
 echo "hostDemo -s of a StrChoice value outside its enums: OK"
 # --describe lists the option ids (kOfxParamPropChoiceEnum) beside the labels: a StrChoice's enums,
 # and for a Choice the ids that the Support library sets, in definition order (the label when the
-# plug-in gives none). A Choice param has the property only with OFX_EXTENSIONS_NATRON, which this
-# script can't tell: the Choice params' ids are all null (a host without the extension) or all the
-# expected ones. test_choiceparams.py checks them strictly from ofxh's build_config.
+# plug-in gives none). A Choice param has the property only with OFX_EXTENSIONS_NATRON ($natron, from
+# the format check above): else the Choice params' ids are all null.
 OFX_PLUGIN_PATH="$dirs" "$hostDemo" --no-std-paths --no-cache -p org.openeffects.support.choiceParamsPlugin \
   --describe describe-choice.json > hostdemo-describe-choice.log 2>&1 ||
   { echo "hostDemo --describe (choiceParamsPlugin): failed"; cat hostdemo-describe-choice.log; exit 1; }
-jcheck "--describe: choice option ids" describe-choice.json '
+jcheck "--describe: choice option ids" describe-choice.json "natron = $natron"'
 p = dict((q["name"], q) for q in r["contexts"]["OfxImageEffectContextFilter"]["params"])
 assert p["red_choice"]["choiceOptions"] == ["red: none", "red: some", "red: lots"], p["red_choice"]
 ids = {"red_choice": ["red: none", "red: some", "red: lots"], "byid_static": ["alpha_1", "alpha_0", "alpha: half"],
        "byid_animated": ["red_1", "red_0.5"]}
 got = dict((n, p[n]["choiceEnums"]) for n in ids)
-assert got in (ids, dict.fromkeys(ids)), got
+assert got == (ids if natron else dict.fromkeys(ids)), got
 assert p["blue_choice"]["choiceEnums"] == ["blue_0.0", "blue_0.5", "blue_1.0"], p["blue_choice"]
 assert p["blue_choice"]["choiceOptions"] == ["blue: none", "blue: some", "blue: lots"], p["blue_choice"]
 '

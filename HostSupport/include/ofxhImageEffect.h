@@ -133,6 +133,15 @@ namespace OFX {
         virtual bool supportsNukeViewParams() const;
 #endif
 
+#ifdef OFX_EXTENSIONS_NATRON
+        /// Override this and return false to behave as a host without the Natron extension that
+        /// gives Choice params (kOfxParamTypeChoice) a kOfxParamPropChoiceEnum (ofxParam.h), as an
+        /// OFX 1.4 host: OFX 1.5 defines the property for StrChoice params only, which always have
+        /// it. Then the Choice param descriptors and instances don't have it, and plug-ins fall back
+        /// to the option labels. Default: true. Asked when each Choice param is described.
+        virtual bool supportsChoiceParamEnum() const;
+#endif
+
         /// Override this and return true if the host draws overlays with OpenGL (it makes an
         /// OpenGL context current around kOfxInteractActionDraw) and prefers that to the
         /// DrawSuite. Then, when a plug-in sets both kOfxImageEffectPluginPropOverlayInteractV1
