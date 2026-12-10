@@ -402,6 +402,23 @@ def test_errors(sample_plugins, tmp_path):
     assert not ofxh.initialized()
 
 
+def test_output_format(sample_plugins, tmp_path):
+    """The output clip's format (kOfxImageClipPropFormat, a Natron extension), as Tester's outputFormatTest sends it at
+    each render (#519): by default the first connected input's, here the Source, which is another node's output format
+    (a generator's: the project, in pixels), an image sequence's size, or the plug-in's of the node before (2:
+    -10,-20,300,200); before #519, the project's whatever the plug-in and the inputs."""
+    if not ofxh.build_config["OFX_EXTENSIONS_NATRON"]:
+        pytest.skip("the clip format needs OFX_EXTENSIONS_NATRON")
+    seq = write_sequence(tmp_path, [1], h=6, w=8)
+    project = Project(size=(80., 30.), pixel_aspect_ratio=2.)
+    for source, expected in ((Node(NOISE, "generator"), "0,0,40,30"), (Files(seq), "0,0,8,6"),
+                             (Node(TESTER, params={"outputFormatTest": 2}, inputs={"Source": "ramp"}),
+                              "-10,-20,300,200")):
+        tester = Node(TESTER, params={"outputFormatTest": 1}, inputs={"Source": source}, name="t")
+        r = run_graph(Graph.of(tester, frames=[1.], project=project), sample_plugins)
+        assert {m["text"] for m in r.report["nodes"]["t"]["messages"]} == {f"output format: {expected}"}, expected
+
+
 def test_disconnected_by_default(sample_plugins):
     """An input clip that the graph doesn't give is disconnected (the test patterns are asked for) (#211)."""
     r = run_graph(Graph.of(Node(BASIC, "general", {"scale": 2.}, inputs={"Source": "ramp"}, name="b"), frames=[0]),

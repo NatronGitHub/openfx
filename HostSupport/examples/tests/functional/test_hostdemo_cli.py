@@ -346,8 +346,8 @@ def test_file_format(tmp_path, hosts):
     --ofx11, an empty or out-of-range format, a "%..." before "@x1,y1" (then part of the file name) and a format on a
     plane are the same errors in both; a build without the Natron extension refuses it, in both (and the ofxh module's
     build options, not the hosts' answers, say which). That the Python host's value reaches HostSupport:
-    HostSupport/python/tests/functional/test_image_transform.py. hostDemo's value isn't checked in openfx (neither
-    its report nor a sample plug-in shows it): openfx-misc's tests read it."""
+    HostSupport/python/tests/functional/test_image_transform.py; the output's, which follows it (#519), in both:
+    test_hostdemo_renders.py's test_output_format."""
     files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
     args = [*Q, "-p", INVERT, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0",
             "--scale", "0.5"]

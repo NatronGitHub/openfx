@@ -298,6 +298,14 @@ public :
     if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
       clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
     }
+#ifdef OFX_EXTENSIONS_NATRON
+    // a test hook: outputFormatTest 2 sets the output format (kOfxImageClipPropFormat, a Natron
+    // extension), which the render then reports
+    if (fetchIntParam("outputFormatTest")->getValue() == 2) {
+      const OfxRectI format = { -10, -20, 300, 200 };
+      clipPreferences.setOutputFormat(format);
+    }
+#endif
     // kOfxParamPropDefaultCoordinateSystem (OFX 1.2) is canonical in a host without it
     // (hostDemo --ofx11 or --no-normalised-defaults)
     OFX::DefaultCoordinateSystemEnum coords;
@@ -583,6 +591,16 @@ void GenericTestPlugin::render(const OFX::RenderArguments &args)
       setPersistentMessage(OFX::Message::eMessageError, "", "render: paramGetValue isn't the value at the render's time");
     }
   }
+#ifdef OFX_EXTENSIONS_NATRON
+  // a test hook: outputFormatTest 1 or 2 sends the output clip's format as a message, at each render
+  if (fetchIntParam("outputFormatTest")->getValue() != 0) {
+    OfxRectI format;
+    dstClip_->getFormat(format);
+    std::ostringstream text;
+    text << "output format: " << format.x1 << "," << format.y1 << "," << format.x2 << "," << format.y2;
+    sendMessage(OFX::Message::eMessageMessage, "", text.str());
+  }
+#endif
   // a test of the Support library, intentional: the progressUpdate() and progressEnd() after
   // progressEnd() must not reach the host ("\post - you can no longer call progressUpdate on the
   // instance", ofxProgress.h); Support/Plugins/tests/regression/test_tester.py checks it in
@@ -765,6 +783,20 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
                               "preferences.");
   defaultOutputComps->setAnimates(false);
   defaultOutputComps->setIsSecret(true);
+
+#ifdef OFX_EXTENSIONS_NATRON
+  // test_output_format.py, test_hostdemo_renders.py, test_graphhost.py, hostdemo-checks.sh: 1
+  // sends the output clip's format (kOfxImageClipPropFormat) as a message at each render; 2 also
+  // sets it to -10,-20,300,200 in the clip preferences
+  IntParamDescriptor* outputFormatTest = desc.defineIntParam("outputFormatTest");
+  outputFormatTest->setLabels("Output Format Test", "Output Format Test", "Output Format Test");
+  outputFormatTest->setHint("1: send the output format as a message at each render; 2: also set it to "
+                            "-10,-20,300,200 in the clip preferences.");
+  outputFormatTest->setRange(0, 2);
+  outputFormatTest->setAnimates(false);
+  outputFormatTest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*outputFormatTest);
+#endif
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

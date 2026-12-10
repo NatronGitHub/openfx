@@ -909,6 +909,9 @@ namespace OFX {
         , _frameVarying(false)
         , _outputFrameRate(24)
         , _outputPixelAspectRatio(1.)
+#ifdef OFX_EXTENSIONS_NATRON
+        , _outputFormat()
+#endif
       {
         // this will add parameters that are needed in an instance but not a Descriptor
         _properties.addProperties(effectInstanceStuff);
@@ -968,6 +971,9 @@ namespace OFX {
       , _outputFielding(other._outputFielding)
       , _outputFrameRate(other._outputFrameRate)
       , _outputPixelAspectRatio(other._outputPixelAspectRatio)
+#ifdef OFX_EXTENSIONS_NATRON
+      , _outputFormat(other._outputFormat)
+#endif
       {
         // Base(other) copied the property set, but a Property::Set copy has no chained set, and its
         // properties have no get hooks: without them, a copy (e.g. a host's render clone) would
@@ -3246,7 +3252,9 @@ namespace OFX {
           projectOffset[0] /= projectPAR;
           projectExtent[0] /= projectPAR;
         }
-        bool outputFormatSet = false;
+        // the output's default format (ofxNatron.h, as Natron): the format of the first connected
+        // non-optional input, in the order of declaration; else the first connected optional input's;
+        // else (a generator, nothing connected) the project's
         OfxRectI outputFormat = { (int)(projectOffset[0] + 0.5),
                                   (int)(projectOffset[1] + 0.5),
                                   (int)(projectOffset[0] + projectExtent[0] + 0.5),
@@ -3272,14 +3280,25 @@ namespace OFX {
               // We have several inputs with different aspect ratio, which should be forbidden by the host.
               throw Property::Exception(kOfxStatErrValue);
             }
-#ifdef OFX_EXTENSIONS_NATRON
-            if (!outputFormatSet && !it2->second->isOptional()) {
-              outputFormat = it2->second->getFormat();
-              outputFormatSet = true;
-            }
-#endif
           }
         }
+#ifdef OFX_EXTENSIONS_NATRON
+        const ClipInstance *firstOptional = NULL;
+        const ClipInstance *firstNonOptional = NULL;
+        for (int i = 0; !firstNonOptional && i < getNClips(); ++i) {
+          const ClipInstance *clip = getNthClip(i);
+          if (clip && !clip->isOutput() && clip->getConnected()) {
+            if (!clip->isOptional()) {
+              firstNonOptional = clip;
+            } else if (!firstOptional) {
+              firstOptional = clip;
+            }
+          }
+        }
+        if (const ClipInstance *formatClip = firstNonOptional ? firstNonOptional : firstOptional) {
+          outputFormat = formatClip->getFormat();
+        }
+#endif
 
         for(std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
             it!=_clips.end();
@@ -3351,6 +3370,8 @@ namespace OFX {
         outArgs.setDoubleProperty(kOfxImageEffectPropFrameRate, outputFrameRate);
 #ifdef OFX_EXTENSIONS_NATRON
         outArgs.setIntPropertyN(kOfxImageClipPropFormat, (const int*)&outputFormat.x1, 4);
+        // the default until the action sets one (as setDefaultClipPreferences() does for the others)
+        _outputFormat = outputFormat;
 #endif
 
         // OFX 1.5 colour management
@@ -3464,6 +3485,13 @@ namespace OFX {
         _outputPreMultiplication   = outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication);
         _continuousSamples = outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) != 0;
         _frameVarying      = outArgs.getIntProperty(kOfxImageEffectFrameVarying) != 0;
+#ifdef OFX_EXTENSIONS_NATRON
+        // the plug-in's output format, else the default that setupClipPreferencesArgs() set (a host
+        // profile without the extension may have removed the property: then the default stays)
+        if (const Property::Int *format = outArgs.fetchIntProperty(kOfxImageClipPropFormat)) {
+          format->getValueN(&_outputFormat.x1, 4);
+        }
+#endif
         // OFX 1.5 colour management: the colourspaces requested by the plug-in, for each input clip
         readClipPreferencesColourArgs(outArgs);
 #       ifdef OFX_DEBUG_ACTIONS

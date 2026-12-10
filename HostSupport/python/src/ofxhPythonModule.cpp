@@ -1834,6 +1834,12 @@ static void bindImageEffectInstance(nb::module_ &m)
     .def_prop_ro("output_frame_rate", [](InstanceBase &s) { return s.get()->getOutputFrameRate(); })
     .def_prop_ro("output_pixel_aspect_ratio", [](InstanceBase &s) { return s.get()->getOutputPixelAspectRatio(); },
                  "The output PAR after the clip preferences (Instance::getOutputPixelAspectRatio()).")
+#ifdef OFX_EXTENSIONS_NATRON
+    .def_prop_ro("output_format", [](InstanceBase &s) { return tuple(s.get()->getOutputFormat()); },
+                 "The output format (Natron extension, pixels at render scale 1) after the clip preferences:\n"
+                 "the plug-in's, else the first connected non-optional input's, else the first connected\n"
+                 "optional input's, else the project's (Instance::getOutputFormat()).")
+#endif
     .def_prop_ro("output_continuous_samples", [](InstanceBase &s) { return s.get()->continuousSamples(); })
     .def_prop_ro("output_frame_varying", [](InstanceBase &s) { return s.get()->isFrameVarying(); })
     .def_prop_ro("clip_preferences_dirty", [](InstanceBase &s) { return s.get()->areClipPrefsDirty(); })
@@ -2431,9 +2437,16 @@ static void bindClipInstance(nb::module_ &m)
   overridable(clip, "format", [](ClipBase &s) {
     OfxPointD one;
     one.x = one.y = 1.;
-    PyEffectInstance *e = s.get()->_effect;
+    PyClipInstance *c = s.get();
+    PyEffectInstance *e = c->_effect;
+#ifdef OFX_EXTENSIONS_NATRON
+    if (c->isOutput()) {
+      return nb::object(tuple(e->getOutputFormat()));
+    }
+#endif
     return nb::object(scoped("format", [&] { return tuple(e->projectPixelRect(one)); }));
-  }, "The format in pixels (Natron extension); default: the project.");
+  }, "The format in pixels (Natron extension); default: the clip preferences' for the output\n"
+     "(ImageEffectInstance.output_format), the project for an input.");
   overridable(clip, "aspect_ratio", [](ClipBase &s) {
     PyEffectInstance *e = s.get()->_effect;
     return nb::cast(scoped("aspect_ratio", [&] { return e->getProjectPixelAspectRatio(); }));

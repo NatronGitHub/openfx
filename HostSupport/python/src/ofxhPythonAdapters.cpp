@@ -1366,7 +1366,8 @@ OfxRectI PyClipInstance::getFormat() const
 {
   OfxPointD one;
   one.x = one.y = 1.;
-  const OfxRectI fallback = _effect->projectPixelRect(one);
+  // (on a Python error: the default format, the clip preferences' for the output)
+  const OfxRectI fallback = isOutput() ? _effect->getOutputFormat() : _effect->projectPixelRect(one);
   return callPython(fallback, [&] { return toRectI(_py.attr("format"), "format"); });
 }
 #endif
