@@ -107,6 +107,10 @@ namespace MyHost {
     /// kFnOfxImageEffectActionGetTransform, and its own kFnOfxImageEffectCanTransform stays 0.
     /// Call it before the plug-in scan.
     void setTransformEdges(int edges);
+
+    /// kOfxParamPropChoiceEnum on Choice params (a Natron extension); false with restrictToOFX14()
+    /// or restrictToOFX11(), as in an OFX 1.4 or 1.1 host
+    virtual bool supportsChoiceParamEnum() const { return _profile == Profile::eDefault; }
 #endif
 
     /// true if the environment variable OFX_HOSTDEMO_KEEP_LOADED is 1: the scanned plug-ins stay

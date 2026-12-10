@@ -5647,6 +5647,13 @@ namespace OFX {
       }
 #endif
 
+#ifdef OFX_EXTENSIONS_NATRON
+      bool Host::supportsChoiceParamEnum() const
+      {
+        return true;
+      }
+#endif
+
       bool Host::preferOverlayInteractV1() const
       {
         return false;

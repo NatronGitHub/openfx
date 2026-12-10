@@ -26,6 +26,9 @@ def test_choiceparams_without_strchoice(describe, render):
     params = {p["name"]: p for p in describe(plugin, extra_args=OFX14)["contexts"][FILTER]["params"]}
     assert "blue_choice" not in params and params["red_choice"]["type"] == "OfxParamTypeChoice"
     assert params["byid_static"]["type"] == params["byid_animated"]["type"] == "OfxParamTypeChoice"
+    # no Choice param has enums (kOfxParamPropChoiceEnum, a Natron extension on Choice params): the plug-in reads
+    # them by index, and an option by its label (#511)
+    assert all(p["choiceEnums"] is None for p in params.values() if p["type"] == "OfxParamTypeChoice")
     r = render(plugin, inputs={"Source": SRC}, depth="float", params={"red_choice": 2, "green_choice": 2},
                extra_args=OFX14)
     assert r.report["host"]["profile"] == "ofx14"

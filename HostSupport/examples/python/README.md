@@ -499,8 +499,8 @@ evaluateOnChange, children}; a property that the type doesn't have is null, one-
 values are scalars. choiceEnums is the kOfxParamPropChoiceEnum property as the plug-in
 described it, in definition order: a StrChoice's values, and for a Choice (a Natron extension,
 ofxNatron.h) the ids of its options, an option without an id being identified by its label.
-It is null for a Choice on a host without the Natron extension, and empty if the plug-in gives
-no ids.
+It is null for a Choice on a host without the Natron extension, or with `--ofx14` or `--ofx11`
+(an OFX 1.4 or 1.1 host has none), and empty if the plug-in gives no ids.
 
 ## Graphs
 
