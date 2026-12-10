@@ -950,7 +950,7 @@ changing a header. CI fails if it is out of date, and `scripts/check-props.py` f
 ## Tests
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
     -DOFX_PYTHON_BINDINGS=ON && cmake --build build -j4
 ctest --test-dir build -R '^py-(ofxhost|hostdemo|plugins)-' --output-on-failure   # these tests (ctest -N lists them all)
 ctest --test-dir build -N -V -R '^py-ofxhost-functional$'   # its command and environment, to run pytest by hand:

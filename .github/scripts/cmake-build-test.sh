@@ -16,6 +16,9 @@
 # OFX_CMAKE_EXTRA_ARGS: more (space-separated) arguments for the configure step, e.g.
 # -DOFX_PYTHON_BINDINGS=ON (the Linux and macOS jobs).
 # OFX_CI_BUILD_TYPE: CMAKE_BUILD_TYPE (default Release; extended.yml's Debug job).
+# CMAKE_GENERATOR: the generator of every configure here and in the project scripts (default Ninja;
+# single-config only: ctest and the installs pass no configuration). A build-ci or build-ci-natron
+# tree configured with another generator must be deleted first.
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -39,9 +42,9 @@ cmake -S . -B "$build" -DCMAKE_BUILD_TYPE="${OFX_CI_BUILD_TYPE:-Release}" \
   -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=$opencl \
   -DOFX_HOSTSUPPORT_OPENGL=ON -DOFX_HOSTSUPPORT_OPENCL=ON -DOFX_HOSTSUPPORT_METAL=$metal -DOFX_HOSTSUPPORT_CUDA=ON \
   $ext \
-  -DPLUGIN_INSTALLDIR="$build/install/OFX/Plugins" ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"} \
+  -DPLUGIN_INSTALLDIR="$build/install/OFX/Plugins" -G "${CMAKE_GENERATOR:-Ninja}" \
   ${OFX_CMAKE_EXTRA_ARGS}
-# --parallel alone is the build tool's default (gmake: no limit); CMAKE_BUILD_PARALLEL_LEVEL, if set, caps it
+# --parallel alone is the build tool's default (Ninja: the CPUs plus 2); CMAKE_BUILD_PARALLEL_LEVEL, if set, sets it
 # (CMake reads the variable only without --parallel)
 cmake --build "$build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
 # the tests (ctest; cmake/OpenFXTests.cmake): the C++ check programs (the Support self-tests, the

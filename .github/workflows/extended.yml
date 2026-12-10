@@ -143,7 +143,7 @@ jobs:
           # (as build.yml's Linux job: EGL and llvmpipe for openglRenderChecks, GLX and Xvfb for the glx
           # label; nanobind, NumPy and pytest for the ofxh module and the python label; the OpenCL ICD loader and headers, and PoCL's CPU device, in the opencl job)
           sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev libegl1 libegl-mesa0 libgl1-mesa-dri \
-            libglx-mesa0 xvfb ${{ matrix.opencl && 'ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd' || '' }}
+            libglx-mesa0 xvfb ninja-build ${{ matrix.opencl && 'ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd' || '' }}
           pip install "nanobind>=2.0,<4" numpy pytest
       - name: Install MacPorts
         id: macports
@@ -176,6 +176,7 @@ jobs:
           ! command -v brew
           test "$(command -v c++)" = /usr/bin/c++
           test "$(command -v cmake)" = /opt/local/bin/cmake
+          test "$(command -v ninja)" = /opt/local/bin/ninja
           ls /opt/local/lib/libomp/libomp.dylib
           python3.11 -c "import nanobind, numpy, pytest; print(nanobind.__version__, numpy.__version__)"
       - name: UBSan reports directory (log_path, see the job's env)
@@ -219,7 +220,7 @@ jobs:
           # as build.yml's Linux job: GPUGain with its OpenCL kernels in a tree of its own (the bundles
           # of cmake-build-test.sh need only system libraries), on PoCL's CPU device; this job's build
           # type and C++ standard
-          cmake -S . -B build-ci-opencl -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=ON \
+          cmake -S . -B build-ci-opencl -G Ninja -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=ON \
             -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=ON -DOFX_HOSTSUPPORT_OPENCL=ON \
             -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
@@ -233,7 +234,7 @@ jobs:
         run: |
           # the code under these macros (HostSupport/src) is in no other build: libOfxHost alone, in a
           # tree of its own, with this job's flags; nothing runs
-          cmake -S . -B build-ci-debug-print -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=OFF \
+          cmake -S . -B build-ci-debug-print -G Ninja -DCMAKE_BUILD_TYPE="$OFX_CI_BUILD_TYPE" -DBUILD_EXAMPLE_PLUGINS=OFF \
             -DBUILD_EXAMPLE_HOSTS=OFF -DCMAKE_CXX_FLAGS="$CXXFLAGS -DOFX_DEBUG_ACTIONS -DOFX_DEBUG_PARAMETERS -DOFX_DEBUG_PROPERTIES" \
             $OFX_CXX_ARGS > /dev/null
           cmake --build build-ci-debug-print --parallel 4 --target OfxHost
@@ -256,11 +257,19 @@ jobs:
         run: |
           vcpkg install expat:x64-windows
           echo "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+      - name: MSVC environment (x64; cl, link and the SDK for the Ninja generator)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: MSVC tools (VS's bundled CMake and Ninja come first on PATH)
+        if: runner.os == 'Windows'
+        run: |
+          command -v cl cmake ninja
+          cmake --version | head -1
       - name: Configure (MSVC)
         id: msvc-configure
         if: runner.os == 'Windows'
         run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON
           -DOFX_EXTENSIONS_NATRON=${{ matrix.extensions }} -DOFX_EXTENSIONS_NUKE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_VEGAS=${{ matrix.extensions }} -DOFX_EXTENSIONS_TUTTLE=${{ matrix.extensions }}
@@ -425,6 +434,7 @@ jobs:
         run: |
           ! command -v brew
           test "$(command -v c++)" = /usr/bin/c++
+          test "$(command -v ninja)" = /opt/local/bin/ninja
           python3.11 -c "import nanobind, scikit_build_core, numpy, pytest; print(nanobind.__version__, scikit_build_core.__version__, numpy.__version__)"
       - name: pip install ./HostSupport/python (the extensions off)
         id: pip-install
@@ -440,7 +450,7 @@ jobs:
         # (OFX_TEST_OFXH_PYTHON, cmake/OpenFXTests.cmake: ctest's pytest tests run with the venv's
         # Python, on its ofxh module, against this tree's plug-ins and hostDemo)
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
             -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
