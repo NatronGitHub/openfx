@@ -43,4 +43,7 @@ def test_invert_same_in_both_hosts(render):
     default = render("net.sf.openfx.invertPlugin", inputs={"Source": SRC}, depth="float")
     ofx14 = render("net.sf.openfx.invertPlugin", inputs={"Source": SRC}, depth="float", extra_args=OFX14)
     assert default.report["host"]["profile"] == "default" and ofx14.report["host"]["profile"] == "ofx14"
+    # the clips have no format (kOfxImageClipPropFormat, a Natron extension): plug-ins that read it fall back to the
+    # project size (#518)
+    assert all(c["format"] is None for c in ofx14.report["clipPreferences"]["clips"].values())
     assert_close(ofx14.output, default.output, atol=0)

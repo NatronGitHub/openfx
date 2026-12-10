@@ -404,9 +404,10 @@ def test_errors(sample_plugins, tmp_path):
 
 def test_output_format(sample_plugins, tmp_path):
     """The output clip's format (kOfxImageClipPropFormat, a Natron extension), as Tester's outputFormatTest sends it at
-    each render (#519): by default the first connected input's, here the Source, which is another node's output format
-    (a generator's: the project, in pixels), an image sequence's size, or the plug-in's of the node before (2:
-    -10,-20,300,200); before #519, the project's whatever the plug-in and the inputs."""
+    each render (#519): the plug-in's, else the first connected non-optional input's, else the first connected optional
+    input's, else the project's. Here it is the Source's, which is another node's output format (a generator's: the
+    project, in pixels), an image sequence's size, or the plug-in's of the node before (2: -10,-20,300,200); before
+    #519, the project's whatever the plug-in and the inputs."""
     if not ofxh.build_config["OFX_EXTENSIONS_NATRON"]:
         pytest.skip("the clip format needs OFX_EXTENSIONS_NATRON")
     seq = write_sequence(tmp_path, [1], h=6, w=8)

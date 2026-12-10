@@ -422,6 +422,7 @@ for x in r["renders"]:
     assert x["inputs"]["Source"]["regionOfDefinition"] == [10 / 0.5 * par, 40, 110 / 0.5 * par, 140]
     assert x["renderWindow"] == x["output"]["bounds"] == [10, 20, 110, 70]
     assert x["output"]["min"][:3] == x["output"]["max"][:3] == [0.5 * c for c in pat[0]], x["output"]
+assert r["clipPreferences"]["clips"]["Source"]["format"] == [-8, -4, 300, 200], r["clipPreferences"]
 '
   for p in ofx14 ofx11; do
     fails hostdemo-format-$p.log "format can't be used with --ofx14 or --ofx11" --$p -i "$fmt"
@@ -436,6 +437,15 @@ for x in r["renders"]:
     jcheck "output format (outputFormatTest=$v)" outformat$v.json '
 texts = {m["text"] for m in r["messages"]}
 assert texts == {"output format: '"$expected"'"}, r["messages"]
+'
+  done
+  # with --ofx14 and --ofx11 the clips have no format (#518): Support's Clip::getFormat() gives
+  # 0,0,0,0, the fallback of the plug-ins that read it
+  for p in ofx14 ofx11; do
+    run hostdemo-outformat-$p.log --$p -p net.sf.openfx.GenericTestPlugin -d float --frames 0 -s outputFormatTest=1 \
+      --report outformat-$p.json
+    jcheck "output format (outputFormatTest=1, --$p)" outformat-$p.json '
+assert {m["text"] for m in r["messages"]} == {"output format: 0,0,0,0"}, r["messages"]
 '
   done
 else
@@ -473,6 +483,20 @@ assert len(ps) == 4 and all(q["choiceEnums"] is None for q in ps), ps
 '
 done
 rm -f choiceenums-ofx14.json choiceenums-ofx11.json
+# kOfxImageClipPropFormat is a Natron extension too (ofxNatron.h; OFX 1.5 has no clip format): the
+# report's clip preferences give each clip's format as a plug-in reads it, hostDemo's PAL frame with
+# the extension, and null without it and with --ofx14 and --ofx11 (#518)
+for p in default ofx14 ofx11; do
+  rm -f clipformat-$p.json
+  run hostdemo-clipformat-$p.log $([ $p = default ] || echo "--$p") -p net.sf.openfx.invertPlugin --frames 0 --query \
+    --report clipformat-$p.json
+  jcheck "--report: the clips' format ($p)" clipformat-$p.json "
+fmt = [0, 0, 720, 576] if $natron == 1 and '$p' == 'default' else None
+c = r['clipPreferences']['clips']
+assert sorted(c) == ['Output', 'Source'] and all(x['format'] == fmt for x in c.values()), c
+"
+done
+rm -f clipformat-default.json clipformat-ofx14.json clipformat-ofx11.json
 
 # kOfxImageEffectPropSupportsTiles: "If a clip or plugin does not support tiled images, then the
 # host should supply full RoD images to the effect whenever it fetches one". Invert's supportsTiles

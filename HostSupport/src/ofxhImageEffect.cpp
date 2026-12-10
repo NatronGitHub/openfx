@@ -3220,13 +3220,21 @@ namespace OFX {
             { kOfxImageClipPropFieldOrder,           Property::eString,  1, false,  "" },
             { kOfxImageClipPropContinuousSamples,    Property::eInt,     1, false,  "0" },
             { kOfxImageEffectFrameVarying,           Property::eInt,     1, false,  "0" },
-#ifdef OFX_EXTENSIONS_NATRON
-            { kOfxImageClipPropFormat,             Property::eInt,     4, false,   "0"},
-#endif
             Property::propSpecEnd
           };
         
         outArgs.addProperties(clipPrefsStuffs);
+#ifdef OFX_EXTENSIONS_NATRON
+        // the output format (kOfxImageClipPropFormat, a Natron extension), if the host has it
+        // (Host::supportsClipFormat()); without it, setting the default format below does nothing
+        if (!gImageEffectHost || gImageEffectHost->supportsClipFormat()) {
+          static const Property::PropSpec formatStuffs[] = {
+            { kOfxImageClipPropFormat,             Property::eInt,     4, false,   "0"},
+            Property::propSpecEnd
+          };
+          outArgs.addProperties(formatStuffs);
+        }
+#endif
         
         /// set the default for those
 
@@ -5649,6 +5657,11 @@ namespace OFX {
 
 #ifdef OFX_EXTENSIONS_NATRON
       bool Host::supportsChoiceParamEnum() const
+      {
+        return true;
+      }
+
+      bool Host::supportsClipFormat() const
       {
         return true;
       }

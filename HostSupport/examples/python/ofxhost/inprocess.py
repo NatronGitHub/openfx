@@ -40,7 +40,7 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
                         kNatronOfxImageEffectHostPropSupportsTransformEdges, kOfxBitDepthByte, kOfxBitDepthFloat,
                         kOfxBitDepthNone, kOfxBitDepthShort,
                         kOfxImageComponentAlpha, kOfxImageComponentNone, kOfxImageComponentRGB,
-                        kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
+                        kOfxImageClipPropFormat, kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
                         kOfxImageEffectOutputClipName, kOfxImageEffectPropOpenGLRenderSupported,
                         kOfxImageEffectPropSupportedComponents, kOfxImageEffectPropSupportedPixelDepths,
                         kOfxParamPropAnimates,
@@ -1365,7 +1365,10 @@ def _create(run: _Run, inst, report: dict) -> None:
                          "unmappedDepth": _ofx("depth", c.unmapped_bit_depth) if c.connected else kOfxBitDepthNone,
                          "unmappedComponents": _ofx("components", c.unmapped_components) if c.connected else
                          kOfxImageComponentNone,
-                         "connected": c.connected}
+                         "connected": c.connected,
+                         # (a Natron extension, as a plug-in reads it: None without it, with --ofx14 and --ofx11)
+                         "format": list(c.props[kOfxImageClipPropFormat]) if kOfxImageClipPropFormat in c.props
+                         else None}
                   for name, c in inst.clips.items()},
         "outputPremultiplication": _ofx("premult", inst.output_premultiplication),
         "outputFielding": _ofx("field", inst.output_fielding),

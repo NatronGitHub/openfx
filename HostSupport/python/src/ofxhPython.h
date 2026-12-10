@@ -414,6 +414,9 @@ public:
   /// kOfxParamPropChoiceEnum on Choice params (a Natron extension); false with the OFX 1.4 and 1.1
   /// profiles, as hostDemo --ofx14 and --ofx11
   bool supportsChoiceParamEnum() const override { return _profile == Profile::eDefault; }
+  /// kOfxImageClipPropFormat on clips (a Natron extension); false with the OFX 1.4 and 1.1
+  /// profiles, as hostDemo --ofx14 and --ofx11
+  bool supportsClipFormat() const override { return _profile == Profile::eDefault; }
 #endif
 
   OHIE::Instance *newInstance(void *clientData, OHIE::ImageEffectPlugin *plugin,

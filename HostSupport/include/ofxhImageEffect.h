@@ -140,6 +140,13 @@ namespace OFX {
         /// it. Then the Choice param descriptors and instances don't have it, and plug-ins fall back
         /// to the option labels. Default: true. Asked when each Choice param is described.
         virtual bool supportsChoiceParamEnum() const;
+
+        /// Override this and return false to behave as a host without the Natron extension
+        /// kOfxImageClipPropFormat (ofxNatron.h), as an OFX 1.4 host (OFX 1.5 has no clip format).
+        /// Then the clip instances and the out args of kOfxImageEffectActionGetClipPreferences don't
+        /// have it, and plug-ins fall back to the project size. Default: true. Asked when each clip
+        /// instance is created and at each clip preferences action.
+        virtual bool supportsClipFormat() const;
 #endif
 
         /// Override this and return true if the host draws overlays with OpenGL (it makes an

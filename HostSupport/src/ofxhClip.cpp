@@ -233,9 +233,6 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_NUKE
         { kFnOfxImageEffectPropComponentsPresent, Property::eString, 0, true, kFnOfxImagePlaneColour},
 #endif
-#ifdef OFX_EXTENSIONS_NATRON
-        { kOfxImageClipPropFormat, Property::eInt, 4, true, "0"},
-#endif
         Property::propSpecEnd,
       };
 
@@ -291,6 +288,18 @@ namespace OFX {
 
           i++;
         }
+#ifdef OFX_EXTENSIONS_NATRON
+        // kOfxImageClipPropFormat, a Natron extension (getFormat()), if the host has it
+        // (Host::supportsClipFormat())
+        if (!gImageEffectHost || gImageEffectHost->supportsClipFormat()) {
+          static const Property::PropSpec clipFormat[] = {
+            { kOfxImageClipPropFormat, Property::eInt, 4, true, "0"},
+            Property::propSpecEnd
+          };
+          _properties.addProperties(clipFormat);
+          _properties.setGetHook(kOfxImageClipPropFormat, this);
+        }
+#endif
         _properties.addProperties(clipInstanceStoredStuffs);
         _properties.addProperties(clipInstanceColourStuffs);
 #     ifdef OFX_EXTENSIONS_NATRON
