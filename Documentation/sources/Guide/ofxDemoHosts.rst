@@ -212,10 +212,12 @@ only the OFX 1.4 host properties, ``fetchSuite`` returns only the OFX 1.4
 suites, ``OfxSetHost`` is not called, StrChoice and Bytes parameters
 can't be defined, Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum` (a Natron extension on them: OFX 1.5
-defines it for StrChoice parameters only), and one view is rendered. It
-uses its own plug-in cache file, ``hostDemoPluginCache-ofx14.xml``,
-because a plug-in may describe itself differently to an OFX 1.4 host.
-The report's ``host.profile`` is ``"ofx14"``.
+defines it for StrChoice parameters only), clips have no
+:c:macro:`kOfxImageClipPropFormat` (a Natron extension), and one view is
+rendered. It uses its own plug-in cache file,
+``hostDemoPluginCache-ofx14.xml``, because a plug-in may describe itself
+differently to an OFX 1.4 host. The report's ``host.profile`` is
+``"ofx14"``.
 
 An OFX 1.1 Host: ``--ofx11``
 ----------------------------
@@ -234,8 +236,9 @@ parameters have no :c:macro:`kOfxParamPropDefaultCoordinateSystem` (OFX
 1.2), and the plug-in descriptors and instances no
 :c:macro:`kOfxImageEffectInstancePropSequentialRender`, which other hosts
 lack on the descriptor. As with ``--ofx14``, Choice parameters have no
-:c:macro:`kOfxParamPropChoiceEnum`. One view is rendered. It uses its own plug-in
-cache file, ``hostDemoPluginCache-ofx11.xml``, and the report's
+:c:macro:`kOfxParamPropChoiceEnum` and clips no
+:c:macro:`kOfxImageClipPropFormat`. One view is rendered. It uses its own
+plug-in cache file, ``hostDemoPluginCache-ofx11.xml``, and the report's
 ``host.profile`` is ``"ofx11"``. ``python -m ofxhost.hostdemo`` takes the
 same option (``ofxh.init(profile="ofx11")``).
 

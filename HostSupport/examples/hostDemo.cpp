@@ -798,13 +798,14 @@ static void usage(const char* prog)
     "  --report file.json write a JSON report of the run (even if it failed)\n"
     "  --describe file.json  describe the plug-in as JSON (no instance, no render)\n"
     "  --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,\n"
-    "                     no OfxSetHost, no StrChoice or Bytes params, no Choice param enums, one view\n"
+    "                     no OfxSetHost, no StrChoice or Bytes params, no Choice param enums or clip\n"
+    "                     format, one view\n"
     "  --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties\n"
     "                     (API version 1.1) and suites, no interact suite, message suite V2 that refuses\n"
     "                     persistent messages, no tiles, no multi-resolution,\n"
     "                     no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no\n"
     "                     kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults,\n"
-    "                     no Choice param enums, one view\n"
+    "                     no Choice param enums or clip format, one view\n"
     "  --opengl-describe  with --describe only: say the host supports OpenGL render\n"
     "                     (kOfxImageEffectPropOpenGLRenderSupported \"true\"), to describe OpenGL-only plug-ins\n"
     "  --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):\n"
@@ -2783,6 +2784,13 @@ static int run(int argc, char **argv)
         c["unmappedDepth"] = it->second->getUnmappedBitDepth();
         c["unmappedComponents"] = it->second->getUnmappedComponents();
         c["connected"] = it->second->getConnected();
+        // kOfxImageClipPropFormat (a Natron extension), as a plug-in reads it: null if the clip
+        // doesn't have it (a build without the extension, --ofx14, --ofx11)
+#ifdef OFX_EXTENSIONS_NATRON
+        c["format"] = propJson(it->second->getProps(), kOfxImageClipPropFormat, true);
+#else
+        c["format"] = Json();
+#endif
 #ifdef OFX_EXTENSIONS_NUKE
         if (multiPlane) {
           // kFnOfxImageEffectPropComponentsPresent: "the planes present", as a plug-in reads it

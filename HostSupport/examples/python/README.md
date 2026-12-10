@@ -452,8 +452,10 @@ with `--ofx14`)}, `depth`,
 `inputs` {Clip: {spec, connected, optional, isMask, unmappedDepth, unmappedComponents}},
 `actions` [{action, ok, status[, param, value, time]}] (value null for a button press) (createInstance, getClipPreferences,
 begin/end/instanceChanged, begin/endSequenceRender), `clipPreferences` {clips {Clip: {depth,
-components, pixelAspectRatio, unmappedDepth, unmappedComponents, connected}},
-outputPremultiplication, outputFielding, outputFrameRate, continuousSamples, frameVarying},
+components, pixelAspectRatio, unmappedDepth, unmappedComponents, connected, format}},
+outputPremultiplication, outputFielding, outputFrameRate, continuousSamples, frameVarying} (format: the
+clip's `kOfxImageClipPropFormat` [x1, y1, x2, y2] as a plug-in reads it, null without the Natron
+extension, or with `--ofx14` or `--ofx11`),
 `timeDomain` {ok, status, range} (null outside the general context), `renders`, `params`
 {name: {type, value, enabled, secret[, keys]}} (after the run; value at time 0, null for groups,
 pages, push buttons, bytes and parametric parameters; keys [[time, value]...] for the numeric

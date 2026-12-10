@@ -144,6 +144,25 @@ def test_choice_enums(plugin_dir, profile):
         ofxh.shutdown()
 
 
+@pytest.mark.parametrize("profile", ["default", "ofx14", "ofx11"])
+def test_clip_format(plugin_dir, profile):
+    """kOfxImageClipPropFormat is a Natron extension (ofxNatron.h; OFX 1.5 has no clip format): the clips have it in
+    the default profile of a build with the extension, and not in the "ofx14" and "ofx11" profiles, as an OFX 1.4 or
+    1.1 host (hostDemo --ofx14 and --ofx11); the clip preferences action succeeds in each. (#518)"""
+    natron = bool(ofxh.build_config["OFX_EXTENSIONS_NATRON"])
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile=profile)
+    try:
+        inst = ofxh.create_instance(ofxh.get_plugin(BASIC), "filter", ofxh.ImageEffectInstance())
+        with inst:
+            for name in ("Source", "Output"):
+                props = inst.clip(name).props
+                assert (k.kOfxImageClipPropFormat in props) == (natron and profile == "default"), name
+            assert inst.create_instance_action() in (ofxh.Stat.OK, ofxh.Stat.ReplyDefault)
+            assert inst.get_clip_preferences_action() == ofxh.Stat.OK
+    finally:
+        ofxh.shutdown()
+
+
 def test_one_host_per_process(plugin_dir):
     """init() refuses an unknown profile (ValueError, no host left), and a second host while one is initialized
     (RuntimeError "one host per process", the first host and its profile stay); after shutdown() another host may

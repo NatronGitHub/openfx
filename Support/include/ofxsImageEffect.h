@@ -2038,7 +2038,9 @@ namespace OFX {
 
 #ifdef OFX_EXTENSIONS_NATRON
     /** @brief Sets the output format in pixel coordinates.
-     Default to first non optional input clip format
+     If the plug-in doesn't set it, the host's default is the format of the first connected
+     non-optional input clip, else of the first connected optional input clip, else the project's
+     (ofxNatron.h, kOfxImageClipPropFormat).
      */
     void setOutputFormat(const OfxRectI& format);
 #endif

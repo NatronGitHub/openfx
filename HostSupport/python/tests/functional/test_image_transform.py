@@ -163,9 +163,10 @@ def test_hostdemo_transform_edges(plugin_dir, monkeypatch, tmp_path, edges, can)
                                             ("file:in.pfm@3,4%-10,-20,300,200", (-10, -20, 300, 200))])
 def test_hostdemo_file_format(plugin_dir, monkeypatch, tmp_path, spec, expected):
     """python -m ofxhost.hostdemo -i Source=file:in.pfm%x1,y1,x2,y2: the Source clip's kOfxImageClipPropFormat, as
-    HostSupport reads it for the clip preferences (the output's default format: the first connected input's), is
-    x1,y1,x2,y2 (pixels at scale 1, whatever --scale and @x1,y1); without it, the file's bounds at scale 1. The
-    output's follows it (#519, regression/test_output_format.py).
+    HostSupport reads it for the clip preferences, is x1,y1,x2,y2 (pixels at scale 1, whatever --scale and @x1,y1);
+    without it, the file's bounds at scale 1. The output's follows it (#519, regression/test_output_format.py): the
+    output format is the plug-in's, else the first connected non-optional input's, else the first connected optional
+    input's, else the project's.
     (Both hosts' command lines: HostSupport/examples/tests, test_hostdemo_cli.py's test_file_format.)"""
     from ofxhost import hostdemo, inprocess
     from ofxhost.pfm import encode_pfm
