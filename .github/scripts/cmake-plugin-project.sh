@@ -37,7 +37,7 @@ run() { # mode: package | subdirectory
   [ "$mode" = subdirectory ] && via=ON hosts=(-DBUILD_EXAMPLE_HOSTS=ON)
   cmake -S "$src/cmake/tests/plugin-project" -B "$w/build" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$prefix" -DOFX_SOURCE_DIR="$src" -DOFX_VIA_SUBDIRECTORY=$via "${hosts[@]}" -DOFX_TEST_REQUIRE_OPENMP=$openmp \
-    -DCMAKE_INSTALL_PREFIX="$w/install" -DOFX_DEPLOY_BUNDLES=$deploy $osxtarget "${sdkopt[@]}" ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"}
+    -DCMAKE_INSTALL_PREFIX="$w/install" -DOFX_DEPLOY_BUNDLES=$deploy $osxtarget "${sdkopt[@]}" -G "${CMAKE_GENERATOR:-Ninja}"
   cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
   # with add_subdirectory(openfx), BUILD_EXAMPLE_HOSTS=ON still gives the hostDemo target
   if [ "$mode" = subdirectory ]; then cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL} --target hostDemo; fi
@@ -251,7 +251,7 @@ check_group_errors() {
     if [ "$c" != "$prev" ]; then
       prev=$c
       if cmake -S "$src/cmake/tests/bundle-group-errors" -B "$w/build" -DCMAKE_PREFIX_PATH="$prefix" \
-           -DOFX_TEST_CASE="$c" $osxtarget ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"} > "$log" 2>&1; then
+           -DOFX_TEST_CASE="$c" $osxtarget -G "${CMAKE_GENERATOR:-Ninja}" > "$log" 2>&1; then
         case $c in warnings|ok-*) ;; *) cat "$log"; fail "bundle group error case $c: configured" ;; esac
       else
         case $c in warnings|ok-*) cat "$log"; fail "bundle group case $c: configure failed" ;; esac
@@ -300,7 +300,7 @@ run package
 w="$work/separate"
 cmake -S "$src/cmake/tests/plugin-project" -B "$w/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$prefix" -DOFX_SOURCE_DIR="$src" -DOFX_PLUGIN_BUNDLES=SEPARATE -DOFX_TEST_REQUIRE_OPENMP=$openmp \
-  -DCMAKE_INSTALL_PREFIX="$w/install" -DOFX_DEPLOY_BUNDLES=$deploy $osxtarget "${sdkopt[@]}" ${CMAKE_GENERATOR:+-G "$CMAKE_GENERATOR"}
+  -DCMAKE_INSTALL_PREFIX="$w/install" -DOFX_DEPLOY_BUNDLES=$deploy $osxtarget "${sdkopt[@]}" -G "${CMAKE_GENERATOR:-Ninja}"
 targets=$(awk '{ print $1 }' "$w/build/ofx_bundle_groups.txt" | tr '\n' ' ')
 cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL} --target $targets
 for t in $targets; do cmake --install "$w/build" --component "$t" > /dev/null; done

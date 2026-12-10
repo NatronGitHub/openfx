@@ -83,9 +83,9 @@ jobs:
         run: |
           # (libegl1, libegl-mesa0, libgl1-mesa-dri: EGL and llvmpipe for openglRenderChecks;
           # libglx-mesa0 and xvfb: its GLX run; the OpenCL ICD loader and headers, and PoCL's CPU
-          # device, for openclRenderChecks)
+          # device, for openclRenderChecks; ninja-build: the CMake builds' generator)
           sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev libegl1 libegl-mesa0 libgl1-mesa-dri \
-            libglx-mesa0 xvfb ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd
+            libglx-mesa0 xvfb ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd ninja-build
           pip install pyyaml "nanobind>=2.0,<4" numpy pytest "ruff~=0.17.0"
       - name: Python lint (ruff, with the rules of HostSupport/python/pyproject.toml)
         run: |
@@ -234,7 +234,7 @@ jobs:
           # checks on PoCL's CPU device: devices and queues, the copies to OpenCL buffers and
           # images, and GPUGain's OpenCL renders
           set -eo pipefail
-          cmake -S . -B build-ci-opencl -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON \
+          cmake -S . -B build-ci-opencl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON \
             -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=ON -DOFX_HOSTSUPPORT_OPENCL=ON \
             -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
@@ -288,6 +288,7 @@ jobs:
           c++ --version
           gsed --version | head -1
           test "$(command -v cmake)" = /opt/local/bin/cmake
+          test "$(command -v ninja)" = /opt/local/bin/ninja
           cmake --version | head -1
           ls /opt/local/lib/libomp/libomp.dylib
           python3.11 -c "import nanobind, numpy, pytest; print(nanobind.__version__, numpy.__version__)"
@@ -415,11 +416,11 @@ jobs:
       - name: Plug-in project built against the installed package and with add_subdirectory
         run: |
           set -eo pipefail
-          CMAKE_GENERATOR=Ninja .github/scripts/cmake-plugin-project.sh "$PWD/install" "$PWD/plugin project"
+          .github/scripts/cmake-plugin-project.sh "$PWD/install" "$PWD/plugin project"
       - name: Host project using HostSupport with add_subdirectory and the system expat
         run: |
           set -eo pipefail
-          CMAKE_GENERATOR=Ninja .github/scripts/cmake-host-project.sh "$PWD/host project"
+          .github/scripts/cmake-host-project.sh "$PWD/host project"
       - name: Every plug-in exports OfxGetPlugin
         run: |
           set -eo pipefail

@@ -84,10 +84,11 @@ to `Support/Plugins` and `Examples` (in `Support/Plugins` it also covers the Sup
 `HostSupport/examples`. `libOfxSupport.a` from `make -C Support/Library` is compiled without any, so link it only into a
 plug-in compiled without any (see the rule on these definitions below).
 
-With CMake (3.21 or newer):
+With CMake (3.21 or newer) and Ninja (with MSVC, from a Visual Studio developer command prompt; the Xcode and
+Visual Studio generators remain alternatives, building with `--config Release`):
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4
 cmake --install build --prefix /path/to/prefix   # provides find_package(openfx): openfx::Api, openfx::Support, openfx::HostSupport
 ```
 Main options (see below for the rule on the `OFX_EXTENSIONS_*` and `OFX_SUPPORTS_*` ones):

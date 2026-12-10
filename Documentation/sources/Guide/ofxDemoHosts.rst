@@ -63,7 +63,7 @@ With CMake, two options of the top-level ``CMakeLists.txt`` build them
 
 .. code-block:: sh
 
-   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
        -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON -DOFX_PYTHON_BINDINGS=ON
    cmake --build build -j4
 
