@@ -2020,8 +2020,8 @@ This will be in \ref PixelCoordinates
       - OfxPropLongLabel
       - OfxImageEffectPropSupportedComponents
       - OfxImageEffectPropTemporalClipAccess
-      - OfxImageClipPropColourspace
-      - OfxImageClipPropPreferredColourspaces
+      - OfxImageClipPropColourspace | host_optional=true
+      - OfxImageClipPropPreferredColourspaces | host_optional=true
       - OfxImageClipPropOptional
       - OfxImageClipPropFieldExtraction
       - OfxImageClipPropIsMask
@@ -2039,7 +2039,7 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropUnmappedFrameRange
       - OfxImageEffectPropUnmappedFrameRate
       - OfxImageClipPropContinuousSamples
-      - kOfxImageClipPropDisplayTimeOffset
+      - kOfxImageClipPropDisplayTimeOffset | host_optional=true
 */
 
 
@@ -2077,13 +2077,13 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropCPURenderSupported | host_optional=true, write=all
       - OfxImageEffectPropFrameRate
       - OfxPropIsInteractive
-      - OfxImageEffectPropOCIOConfig
-      - OfxImageEffectPropOCIODisplay
-      - OfxImageEffectPropOCIOView
-      - OfxImageEffectPropColourManagementConfig
-      - OfxImageEffectPropColourManagementStyle
-      - OfxImageEffectPropDisplayColourspace
-      - OfxImageEffectPropPluginHandle
+      - OfxImageEffectPropOCIOConfig | host_optional=true
+      - OfxImageEffectPropOCIODisplay | host_optional=true
+      - OfxImageEffectPropOCIOView | host_optional=true
+      - OfxImageEffectPropColourManagementConfig | host_optional=true
+      - OfxImageEffectPropColourManagementStyle | host_optional=true
+      - OfxImageEffectPropDisplayColourspace | host_optional=true
+      - OfxImageEffectPropPluginHandle | host_optional=true
 */
 
 

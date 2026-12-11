@@ -45,11 +45,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ofx_prop_utils as u  # noqa: E402
 
 # metadata property-set name for each param type dumped by propsetDump
-# (None: no upstream property set; compared with the common param lists only)
 PARAM_SETS = {
-    'OfxParamTypeInteger': 'ParamsByte',
+    'OfxParamTypeInteger': 'ParamsInt1D',
     'OfxParamTypeDouble': 'ParamsDouble1D',
-    'OfxParamTypeBoolean': None,
+    'OfxParamTypeBoolean': 'ParamsBoolean',
     'OfxParamTypeChoice': 'ParamsChoice',
     'OfxParamTypeStrChoice': 'ParamsStrChoice',
     'OfxParamTypeRGBA': 'ParamsRGBA',
@@ -60,17 +59,11 @@ PARAM_SETS = {
     'OfxParamTypeInteger3D': 'ParamsInt2D3D',
     'OfxParamTypeString': 'ParamsString',
     'OfxParamTypeCustom': 'ParamsCustom',
-    'OfxParamTypeBytes': None,
+    'OfxParamTypeBytes': 'ParamsBytes',
     'OfxParamTypeGroup': 'ParamsGroup',
     'OfxParamTypePage': 'ParamsPage',
-    'OfxParamTypePushButton': None,
+    'OfxParamTypePushButton': 'ParamsPushButton',
     'OfxParamTypeParametric': 'ParamsParametric',
-}
-# fallback lists for param types without an upstream set
-PARAM_FALLBACK = {
-    'OfxParamTypeBoolean': ['ParamsCommon_REF', 'ParamsAllButGroupPage_REF', 'ParamsValue_REF'],
-    'OfxParamTypeBytes': ['ParamsCommon_REF', 'ParamsAllButGroupPage_REF', 'ParamsValue_REF'],
-    'OfxParamTypePushButton': ['ParamsCommon_REF', 'ParamsAllButGroupPage_REF'],
 }
 
 # Deliberate or understood differences: (set pattern, property) -> reason.
@@ -80,10 +73,6 @@ KNOWN = [
      'host overlay handles: declared by hosts that draw them (Natron adds them in its '
      'OfxImageEffectDescriptor::paramDefine override; note that the value of kOfxParamPropUseHostOverlayHandle '
      'really is "kOfxParamPropUseHostOverlayHandle")'),
-    (r'Param(Descriptor|Instance):OfxParamTypeString',
-     'OfxParamPropMin|OfxParamPropMax|OfxParamPropDisplayMin|OfxParamPropDisplayMax',
-     'upstream metadata artifact: ParamsString includes ParamsNumeric_REF, but the spec text '
-     'defines these for "a numeric parameter" only'),
     (r'InteractInstance', 'OfxInteractPropHasAlpha|OfxInteractPropBitDepth',
      'reachable: the interact instance chains its descriptor set (Interact::Instance constructor)'),
     (r'InteractInstance', 'OfxInteractPropSuggestedColour',
@@ -159,8 +148,6 @@ def expected_for(setname, sets, actions):
         ps = PARAM_SETS.get(ptype)
         if ps:
             return expand(sets[ps]['props'], sets), sets[ps].get('write', 'plugin')
-        if ptype in PARAM_FALLBACK:
-            return expand(PARAM_FALLBACK[ptype], sets), 'plugin'
         return None, None
     if setname in sets and isinstance(sets[setname], dict):
         return expand(sets[setname]['props'], sets), sets[setname].get('write')

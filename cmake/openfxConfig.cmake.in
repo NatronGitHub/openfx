@@ -1,7 +1,8 @@
 @PACKAGE_INIT@
 
 # openfx CMake package: targets openfx::Api (C headers), openfx::HostSupport
-# (libOfxHost) and openfx::Support (libOfxSupport), plus add_ofx_plugin(); with
+# (libOfxHost), openfx::Support (libOfxSupport) and openfx::ColourConvert (the header-only
+# contrib/colour/ofxColourConvert.h), plus add_ofx_plugin(); with
 # OFX_HOSTSUPPORT_OPENGL, openfx::HostSupportOpenGL (libOfxHostOpenGL); with OFX_HOSTSUPPORT_OPENCL,
 # openfx::HostSupportOpenCL (libOfxHostOpenCL); with OFX_HOSTSUPPORT_METAL (macOS),
 # openfx::HostSupportMetal (libOfxHostMetal); with OFX_HOSTSUPPORT_CUDA, openfx::HostSupportCUDA
