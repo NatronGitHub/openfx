@@ -1,6 +1,6 @@
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
-from conan.tools.files import load
+from conan.tools.files import copy, load
 import os.path
 import re
 
@@ -108,6 +108,7 @@ class openfx(ConanFile):
 	def package(self):
 		cmake = CMake(self)
 		cmake.install()
+		copy(self, "LICENSE*", src=self.source_folder, dst=os.path.join(self.package_folder, "licenses"))
 		# install() puts headers in include/ (C API), include/HostSupport, include/Support,
 		# include/Support/Plugins and include/contrib/colour, the libraries in lib/, and
 		# OpenFX.cmake (add_ofx_plugin) with its Info.plist template in lib/cmake/openfx.

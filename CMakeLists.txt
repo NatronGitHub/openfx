@@ -330,6 +330,8 @@ install(DIRECTORY Support/Plugins/include/ DESTINATION include/Support/Plugins
         FILES_MATCHING PATTERN "*.h" PATTERN "*.H")
 # the header-only colour-conversion library (contrib/colour; not its tests)
 install(FILES contrib/colour/ofxColourConvert.h DESTINATION include/contrib/colour)
+# the licence of the installed headers and libraries (BSD-3-Clause)
+install(FILES LICENSE.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES cmake/OpenFX.cmake cmake/OpenFXExpat.cmake Examples/Info.plist.in DESTINATION lib/cmake/openfx)
 install(PROGRAMS Support/include/osxDeploy.sh Support/include/linuxCheckBundle.sh DESTINATION lib/cmake/openfx)
 set(_ofx_export_targets OfxApi OfxSupport OfxColourConvert)
