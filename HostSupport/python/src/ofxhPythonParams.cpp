@@ -5,7 +5,8 @@
 //   ones (integer, double, boolean, choice, colours, 2D and 3D) have keys, interpolated as
 //   hostDemo's MyCurve (HostSupport/examples/hostDemoParamInstance.cpp), with the curve math of
 //   HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h): linearly (rounded for
-//   integers), held for booleans and choices; strings, custom, string choice and bytes parameters
+//   integers), held for booleans, choices and string choices (these only if the host descriptor's
+//   kOfxParamHostPropSupportsStrChoiceAnimation is 1); strings, custom and bytes parameters
 //   don't animate. The value starts at the descriptor's default (kOfxParamPropDefault, with
 //   normalised spatial defaults converted to canonical coordinates, as hostDemo does);
 // - or a Python parameter: an instance of a subclass of ofxh.Param, returned by the instance's
@@ -113,12 +114,14 @@ class Curve {
 public:
   using Keys = CE::Keys<std::vector<double> >;
 
+  // hostAnimates: false if the host doesn't animate this type of parameter (no keys, whatever
+  // kOfxParamPropAnimates)
   Curve(PyEffectInstance *effect, const P::Descriptor &descriptor, CE::Interpolation interpolation,
-        const std::vector<double> &defaultValue)
+        const std::vector<double> &defaultValue, bool hostAnimates = true)
     : _effect(effect)
     , _dimension(defaultValue.size())
     , _interpolation(interpolation)
-    , _animates(descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
+    , _animates(hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
     , _value(defaultValue)
   {
   }
@@ -295,6 +298,9 @@ template <class HostParam> class CurveParam : public HostParam {
 public:
   CurveParam(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation, int n, bool isDouble)
     : HostParam(d, e), _curve(e, d, interpolation, numericDefault(d, e, n, isDouble)) {}
+  CurveParam(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation,
+             const std::vector<double> &defaultValue, bool hostAnimates)
+    : HostParam(d, e), _curve(e, d, interpolation, defaultValue, hostAnimates) {}
   OfxStatus getNumKeys(unsigned int &n) const override { return _curve.getNumKeys(n); }
   OfxStatus getKeyTime(int nth, OfxTime &t) const override { return _curve.getKeyTime(nth, t); }
   OfxStatus getKeyIndex(OfxTime t, int dir, int &i) const override { return _curve.getKeyIndex(t, dir, i); }
@@ -352,13 +358,39 @@ public:
   }
 };
 
-// (strings, custom, string choices and bytes don't animate: the host descriptor says so)
-class StoredStrChoice : public P::StrChoiceInstance {
-  std::string _v;
+/// the host descriptor's kOfxParamHostPropSupportsStrChoiceAnimation (none, e.g. with
+/// profile="ofx14": 0)
+static bool hostAnimatesStrChoices()
+{
+  OHIE::Host *host = OHIE::gImageEffectHost;
+  const OH::Property::Int *p =
+    host ? host->getProperties().fetchIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation) : nullptr;
+  return p && p->getValue() != 0;
+}
+
+/// a string choice: keys held until the next key, as a choice's, if the host animates string
+/// choices (and the parameter animates); else one value. The curve's values are indices in _ids,
+/// the option IDs it has had (an option ID stays the same when the options change)
+class StoredStrChoice : public CurveParam<P::StrChoiceInstance> {
+  std::vector<std::string> _ids;
+  double idIndex(const std::string &v)
+  {
+    const auto it = std::find(_ids.begin(), _ids.end(), v);
+    if (it == _ids.end()) {
+      _ids.push_back(v);
+      return static_cast<double>(_ids.size() - 1);
+    }
+    return static_cast<double>(it - _ids.begin());
+  }
+  std::string id(double d) const { return _ids[static_cast<std::size_t>(d)]; }
 public:
-  StoredStrChoice(PyEffectInstance *e, P::Descriptor &d) : P::StrChoiceInstance(d, e) { _v = getDefaultEnum(); }
-  OfxStatus get(std::string &v) override { v = _v; return kOfxStatOK; }
-  OfxStatus get(OfxTime, std::string &v) override { v = _v; return kOfxStatOK; }
+  StoredStrChoice(PyEffectInstance *e, P::Descriptor &d)
+    : CurveParam(e, d, CE::eConstant, std::vector<double>(1, 0.), hostAnimatesStrChoices())
+  {
+    _ids.push_back(getDefaultEnum());  // (index 0, the curve's default)
+  }
+  OfxStatus get(std::string &v) override { double d; _curve.getCurrent(&d); v = id(d); return kOfxStatOK; }
+  OfxStatus get(OfxTime t, std::string &v) override { double d; _curve.get(t, &d); v = id(d); return kOfxStatOK; }
   /// a value that isn't one of the enums is kOfxStatErrValue: a plug-in's paramSetValue (the
   /// spec doesn't say; hostDemo's MyStrChoiceInstance too; set_param() gives the host's value,
   /// StrChoiceInstance::hostValue())
@@ -368,12 +400,21 @@ public:
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    _v = s;
-    return kOfxStatOK;
+    const double d = idIndex(s);
+    return _curve.set(&d);
   }
-  OfxStatus set(OfxTime, const char *v) override { return set(v); }
+  OfxStatus set(OfxTime t, const char *v) override
+  {
+    const std::string s = v ? v : "";
+    if (!isEnum(s)) {
+      return kOfxStatErrValue;
+    }
+    const double d = idIndex(s);
+    return _curve.set(t, &d);
+  }
 };
 
+// (strings, custom and bytes don't animate: the host descriptor says so)
 class StoredString : public P::StringInstance {
   std::string _v;
 public:
