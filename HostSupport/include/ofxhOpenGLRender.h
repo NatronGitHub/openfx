@@ -143,6 +143,10 @@ namespace OFX {
         /// from a thread that holds no context: else (unless it holds the one attached context and
         /// no render of the instance runs) Detached isn't sent, the instance stays attached, and
         /// this returns kOfxStatFailed at once. kOfxStatErrMemory: still attached there.
+        /// It waits for a context that a render of another thread reserves (in a fetch), until that
+        /// render ends; meanwhile the instance's renders wait for it, except those in a
+        /// FetchRenderScope, which fail while it detaches. So a fetch must not wait for it
+        /// (ContextPool::acquire(), lock order).
         OfxStatus detach();
         /// Attached or Detached returned kOfxStatFailed (or another error but
         /// kOfxStatErrMemory): "the host should not attempt to run the plug-in in OpenGL render

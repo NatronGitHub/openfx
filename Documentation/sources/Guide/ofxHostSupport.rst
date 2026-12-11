@@ -645,7 +645,9 @@ passes performed on the CPU" (``ofxGPURender.h``), so its OpenGL state must
 last for the whole action of the plug-in. While ``RenderSession::loadTexture()`` calls
 ``ClipInstance::getImage()``, the context is suspended (current nowhere) but
 reserved to the render. A render that the fetch starts on another thread
-(for example the tiles of an input rendered on demand) gets its context
+and waits for (for example the tiles of an input rendered on demand) runs
+inside an ``OpenGL::FetchRenderScope``, which the host opens on that thread,
+and gets its context
 with ``ContextPool::tryAcquire()`` and a key of its own, which never waits:
 with no context available, it renders on the CPU if the plug-in can, and
 fails otherwise. A render nested on the same thread may use the reserved
@@ -655,6 +657,58 @@ same: ``suspend()`` the session's ``CurrentContext`` before rendering, and
 ``resume()`` it after. The header
 of ``ofxhOpenGLRender.h`` shows the sequence, and
 ``HostSupport/tests/functional/openglRenderChecks.cpp`` runs it.
+
+Contexts can't deadlock among themselves: a thread that holds or reserves
+a context never waits for another context. This needs one rule from the
+host as well. A thread that holds or reserves a context must not wait for
+anything that may itself wait for a context, whether it is inside a render
+action, inside a ``getImage()`` fetch, or in
+:c:macro:`kOfxActionOpenGLContextAttached` or
+:c:macro:`kOfxActionOpenGLContextDetached`. That rules out waiting for host
+locks, for pixels rendered on another thread, and for another render or
+attachment switch of the same instance. While an attachment switches
+contexts, the thread holds its pool lease and the instance, so the
+instance's other renders and switches wait, but it holds no context. One
+exception: a fetch may wait for renders on other threads that run inside a
+``FetchRenderScope``, take their context with ``tryAcquire()``, and wait
+for nothing that may wait for the fetching render: no host lock the
+fetching thread holds, and no pixels or locks of unmarked renders, which
+may wait for the reserved context. The fetching thread holds no other
+context while it waits for them: a context it takes inside the fetch is
+released (or suspended, by a render of its own that fetches) before it
+waits. The scope is a named local on the tile thread (a pool whose threads
+steal tasks opens it inside each task); a tile rendered nested on the
+fetching thread needs none.
+
+Such a marked render doesn't wait for the fetching render. Its
+``RenderSession`` fails at once when it would switch its instance away from
+a context that another thread reserves, and while another thread's
+unmarked switch of the instance, or ``Attachment::detach()``, is detaching
+it (that may wait for the reserved context). The instance then stays
+attached where it was. A marked render still waits for the instance's
+renders on other contexts, for another marked switch, for a first attach
+or an Attached action on another thread, and for a context that another
+thread holds without reserving it, none of which waits for the fetch: the
+tiles of one instance on several marked threads take turns. After a
+failure, the host renders that tile on the CPU if the plug-in can
+(``"true"``). If it can't (``"needed"``), returning no image from the fetch
+is not enough: the plug-in's ``clipLoadTexture`` then returns
+:c:macro:`kOfxStatFailed`, after which "the plug-in should continue
+operation, but assume the image was black and transparent", so the
+fetching render would succeed with wrong pixels. The host either renders
+that tile nested on the fetching thread, where it uses the reserved context
+and the instance doesn't switch, or fails the fetching render itself and
+discards its output, whatever its render action returns. A host must mark
+these renders: unmarked, a tile render waits for the reserved context, or
+for a switch of its instance that waits for that context, while the fetch
+waits for the tile.
+
+Every other render waits, as does ``Attachment::detach()``. A render of
+another render tree on another thread, whose instance is attached to a
+context that a fetch has reserved, waits until the fetching render ends,
+then switches the instance. So a fetch must not wait for such a render. A
+host that marks no render and never waits in a fetch for renders on other
+threads behaves as before.
 
 OpenCL Rendering
 ----------------
