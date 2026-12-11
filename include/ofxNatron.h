@@ -1256,7 +1256,7 @@ says:
 /** @brief kNatronOfxImageEffectPropTransformEdges: the edge pixels repeat, and the region of the source is covered */
 #define kNatronOfxImageEffectPropTransformEdgesExtend 2
 
-/** @brief The pixel ratio of the screen. On Retina screens, this would typically return 2.
+/** @brief The pixel ratio of the screen: the number of device pixels in a screen pixel. On Retina screens, it is typically 2.
  This is needed because typically when displayed on a Retina screen, the OpenGL framebuffer drawn to
  would be bigger, hence all functions taking pixels need to be scaled accordingly. Namely:
  - glPointSize
@@ -1264,9 +1264,11 @@ says:
  - glScissor,
  - etc...
 
+ In a host that sets this property, kOfxInteractPropPixelScale is the size of a screen pixel (a logical pixel of the windowing system), not of a device pixel: a plug-in that draws with these OpenGL functions multiplies its sizes in screen pixels by this ratio.
+
  - Type - double X 1
- - Property Set - read only in argument to the ::kOfxInteractActionPenMotion, ::kOfxInteractActionPenDown and ::kOfxInteractActionPenUp actions
- - Default value - 1.
+ - Property Set - inArgs of kOfxInteractActionDraw, kOfxInteractActionPenMotion, kOfxInteractActionPenDown, kOfxInteractActionPenUp, kOfxInteractActionKeyDown, kOfxInteractActionKeyUp, kOfxInteractActionKeyRepeat, kOfxInteractActionGainFocus and kOfxInteractActionLoseFocus, of image effect overlay interacts and of parameter interacts (read only). It is not on the interact instance's property set.
+ - Default value - 1. A host that doesn't support this extension doesn't set it: a plug-in uses 1 when the property is missing.
 
     @propdef
     type: double
