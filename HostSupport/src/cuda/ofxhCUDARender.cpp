@@ -97,6 +97,10 @@ namespace OFX {
         , _ok(sessionAllowed(effect, stream, _context))
         , _scope(effect, _ok ? ImageEffect::GPURenderScope::API::CUDA : ImageEffect::GPURenderScope::API::CPU,
                  _ok ? stream.native() : nullptr)
+        // (only if the plug-in gets the stream: one without streams may have used any stream; and a
+        // Stream that another session opened, for a frame, has a stream it doesn't get)
+        , _streamOrdered(_ok && stream.native() && ImageEffect::cudaStreamsSupported(effect) &&
+                         stream.device().streamOrderedMemory())
         , _allocations(new Allocations)
         , _images(new GPU::SessionImages("CUDA", [&stream](LogLevel level, const std::string &message) {
             stream.device().log(level, message);
@@ -120,9 +124,10 @@ namespace OFX {
           }
           const Device &device = _stream.device();
           // (a sticky error may show only here, e.g. without a stream: the device becomes unusable)
+          CUstream stream = static_cast<CUstream>(_stream.native());
           device.withContext([&] {
             for (CUdeviceptr p : all) {
-              device.checkError(device.cu().MemFree(p));
+              device.checkError(_streamOrdered ? device.cu().MemFreeAsync(p, stream) : device.cu().MemFree(p));
             }
             return kCudaSuccess;
           });
@@ -210,10 +215,15 @@ namespace OFX {
         const Device &device = _stream.device();
         const std::string what = std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName + " " + l.depth;
         CUdeviceptr memory = 0;
-        CUresult err = device.withContext([&] { return device.cu().MemAlloc(&memory, bytes); });
+        // (ordered before the copy on the stream, which is waited for: the plug-in gets memory that is ready)
+        CUresult err = device.withContext([&] {
+          return _streamOrdered ? device.cu().MemAllocAsync(&memory, bytes, static_cast<CUstream>(_stream.native()))
+                                : device.cu().MemAlloc(&memory, bytes);
+        });
         device.checkError(err);
         if (err != kCudaSuccess) {
-          _images->fail("cuMemAlloc of " + std::to_string(bytes) + " bytes (" + what + "): " + errorName(err));
+          _images->fail(std::string(_streamOrdered ? "cuMemAllocAsync" : "cuMemAlloc") + " of " +
+                        std::to_string(bytes) + " bytes (" + what + "): " + errorName(err));
           return nullptr;
         }
         {

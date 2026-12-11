@@ -105,6 +105,9 @@ namespace OFX {
           OFXH_CU(MemFree, "cuMemFree_v2")
           OFXH_CU(Memcpy2DAsync, "cuMemcpy2DAsync_v2")
 #undef OFXH_CU
+          // the stream-ordered allocator (driver 11.2+), optional: Device::streamOrderedMemory()
+          cu->MemAllocAsync = reinterpret_cast<decltype(cu->MemAllocAsync)>(get("cuMemAllocAsync"));
+          cu->MemFreeAsync = reinterpret_cast<decltype(cu->MemFreeAsync)>(get("cuMemFreeAsync"));
           return cu;
         }
 
@@ -235,16 +238,22 @@ namespace OFX {
           } else {
             CUcontext context = nullptr;
             CUresult err = kCudaSuccess;
-            GPU::driverCall(hooks.driverCall, [&] { err = cu->DevicePrimaryCtxRetain(&context, devices[chosen]); });
+            bool streamOrdered = false;
+            GPU::driverCall(hooks.driverCall, [&] {
+              err = cu->DevicePrimaryCtxRetain(&context, devices[chosen]);
+              streamOrdered = cu->MemAllocAsync && cu->MemFreeAsync &&
+                attribute(*cu, devices[chosen], kCuDeviceAttributeMemoryPoolsSupported) == 1;
+            });
             if (err != kCudaSuccess || !context) {
               why = "cuDevicePrimaryCtxRetain: " + errorName(err);
             } else {
-              result.reset(new Device(hooks, cu, infos[chosen], devices[chosen], context));
+              result.reset(new Device(hooks, cu, infos[chosen], devices[chosen], context, streamOrdered));
               if (hooks.log) {
                 const DeviceInfo &d = infos[chosen];
                 hooks.log(LogLevel::Info, "CUDA: " + d.name + " (" + d.uuid + ", compute capability " +
                           std::to_string(d.computeMajor) + "." + std::to_string(d.computeMinor) + ", PCI " + d.pciBusId + ", driver " +
-                          std::to_string(d.driverVersion) + ")");
+                          std::to_string(d.driverVersion) + ", stream-ordered memory: " +
+                          (streamOrdered ? "yes" : "no") + ")");
               }
             }
           }
@@ -280,8 +289,9 @@ namespace OFX {
       // Device
 
       Device::Device(const Hooks &hooks, std::shared_ptr<const CUFunctions> cu, const DeviceInfo &info, int device,
-                     void *context)
+                     void *context, bool streamOrderedMemory)
         : _hooks(hooks), _cu(std::move(cu)), _info(info), _device(device), _context(context)
+        , _streamOrderedMemory(streamOrderedMemory)
       {
       }
 

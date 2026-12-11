@@ -942,6 +942,11 @@ time, unless the host gives its own loader.
    from the render action", so the session waits for the stream before it
    reads the output back and before it frees the memory, which it keeps
    until it ends (the plug-in releases its images before its work is done).
+   With a stream, the memory is allocated and freed on it
+   (``cuMemAllocAsync``, ``cuMemFreeAsync``) when the driver and the device
+   support it (``Device::streamOrderedMemory()``): ``cuMemFree`` would wait
+   for the work of every stream of the device, and serialize renders that
+   run in parallel on separate streams.
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``), also after a stream
 or a copy failed. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the
