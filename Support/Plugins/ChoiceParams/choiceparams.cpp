@@ -16,6 +16,7 @@
 
 #include <stdio.h>
 #include <memory>
+#include <string>
 #include "ofxsImageEffect.h"
 
 #include "ofxsProcessing.H"
@@ -27,7 +28,8 @@
 // Two choice params of defineChoiceParamByID(), byid_static and byid_animated: StrChoice params on a
 // host that restores a saved Choice param as a StrChoice (kNatronOfxParamHostPropRestoresChoiceAsStrChoice;
 // byid_animated only if it also animates StrChoice params), Choice params elsewhere, read by index in
-// both cases. Their defaults leave the image unchanged.
+// both cases. Their defaults leave the image unchanged. The push button byid_keys_test sets two
+// keys on byid_animated and sends what the host reads back as a message.
 
 ////////////////////////////////////////////////////////////////////////////////
 // a dumb interact that just draw's a square you can drag
@@ -471,6 +473,19 @@ ChoiceParamsPlugin::changedParam(const OFX::InstanceChangedArgs &/*args*/, const
     blue_choice_->getValue(v);
     sendMessage(OFX::Message::eMessageMessage, "", text + "; blue_choice is \"" + v + "\"");
   }
+  if (paramName == "byid_keys_test") {
+    // a test of the host: keys at t = 0 (red half) and t = 2 (red unchanged), then the number of
+    // keys and the values at -1, 0, 1 and 2, e.g. "byid_animated: 2 keys; at -1, 0, 1, 2: 1, 1, 1, 0"
+    // (held until the next key; a host that keeps one value: "0 keys; ...: 0, 0, 0, 0")
+    byid_animated_->setValueAtTime(0., 1);
+    byid_animated_->setValueAtTime(2., 0);
+    std::string text = "byid_animated: " + std::to_string(byid_animated_->getNumKeys()) + " keys; at -1, 0, 1, 2: ";
+    const double times[] = { -1., 0., 1., 2. };
+    for (int i = 0; i < 4; ++i) {
+      text += (i ? ", " : "") + std::to_string(byid_animated_->getValueAtTime(times[i]));
+    }
+    sendMessage(OFX::Message::eMessageMessage, "", text);
+  }
 }
 
 // we have changed a param
@@ -734,6 +749,11 @@ void ChoiceParamsExamplePluginFactory::describeInContext(OFX::ImageEffectDescrip
   byIDAnimated->appendOption("red: half", "half the red of red_choice", "red_0.5");
   byIDAnimated->setDefault(0);
   page->addChild(*byIDAnimated);
+  // byid_keys_test: sets keys on byid_animated, and sends what the host reads back as a message
+  // (ChoiceParamsPlugin::changedParam)
+  auto *byIDKeysTest = desc.definePushButtonParam("byid_keys_test");
+  byIDKeysTest->setLabels("By ID Keys Test", "By ID Keys Test", "By ID Keys Test");
+  page->addChild(*byIDKeysTest);
 }
 
 ImageEffect *ChoiceParamsExamplePluginFactory::createInstance(OfxImageEffectHandle handle, ContextEnum /*context*/)

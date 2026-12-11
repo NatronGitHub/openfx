@@ -1591,7 +1591,8 @@ static void bindImageEffectInstance(nb::module_ &m)
     .def("new_param", [](InstanceBase &, nb::object) { return nb::none(); }, "desc"_a,
          "Make the parameter of a parameter descriptor (an ofxh.ParamDescriptor): an ofxh.Param subclass\n"
          "instance, whose get()/set()... hold the value, or None (the default) for ofxh's C++ parameter,\n"
-         "which stores its value and keys (linear interpolation; held for booleans and choices).")
+         "which stores its value and keys (linear interpolation; held for booleans and choices, and for\n"
+         "string choices if the host descriptor's kOfxParamHostPropSupportsStrChoiceAnimation is 1).")
     .def("message", [](InstanceBase &, const std::string &type, const std::string &id, const std::string &text) -> nb::object {
       State &st = state();
       if (st.host) {

@@ -84,8 +84,6 @@ STRCHOICE, CHOICE = "OfxParamTypeStrChoice", "OfxParamTypeChoice"
 MODES = {
     "no-restore": ({RESTORES: 0, STR_CHOICE_ANIMATION: 1}, (CHOICE, CHOICE)),
     "restores": ({RESTORES: 1, STR_CHOICE_ANIMATION: 0}, (STRCHOICE, CHOICE)),
-    # ofxh keeps one value per StrChoice param (it doesn't animate them), so the tests set at most one
-    # key in this mode; the multi-key reads are in support-library-test.
     "restores-animates": ({RESTORES: 1, STR_CHOICE_ANIMATION: 1}, (STRCHOICE, STRCHOICE)),
     "no-strchoice": ({RESTORES: 1, STR_CHOICE_ANIMATION: 1, STR_CHOICE: 0}, (CHOICE, CHOICE)),
 }
@@ -122,8 +120,21 @@ def _check(what, stat):
     assert stat in minimal.OK, f"{what}: {stat!r}"
 
 
-def _render(ofxh, params):
-    """Render frame 0 of SRC with these parameter values; a value {time: value} sets keys."""
+class _Recorder(minimal.Instance):
+    """minimal.Instance, with the plug-in's messages."""
+
+    def __init__(self, inputs):
+        super().__init__(inputs)
+        self.messages = []
+
+    def message(self, message_type, message_id, text):
+        import ofxh  # (the fixture skipped the test without it)
+        self.messages.append(text)
+        return ofxh.Stat.OK
+
+
+def _render(ofxh, params, time=0.):
+    """Render SRC at time (a frame) with these parameter values; a value {time: value} sets keys."""
     plugin = ofxh.get_plugin(PLUGIN)
     with ofxh.create_instance(plugin, "filter", minimal.Instance({"Source": SRC})) as inst:
         for name, value in params.items():
@@ -131,13 +142,13 @@ def _render(ofxh, params):
                 _check(f"set_param({name})", inst.set_param(name, v, time=t))
         _check("createInstance", inst.create_instance_action())
         _check("getClipPreferences", inst.get_clip_preferences_action())
-        stat, rod = inst.get_region_of_definition_action(0.)
+        stat, rod = inst.get_region_of_definition_action(time)
         _check("getRegionOfDefinition", stat)
         window = ofxh.canonical_to_pixel(rod, (1., 1.), inst.clip("Output").aspect_ratio)
-        _check("beginSequenceRender", inst.begin_sequence_render_action(0., 0.))
-        stat, outputs = inst.render_action(0., window)
+        _check("beginSequenceRender", inst.begin_sequence_render_action(time, time))
+        stat, outputs = inst.render_action(time, window)
         _check("render", stat)
-        _check("endSequenceRender", inst.end_sequence_render_action(0., 0.))
+        _check("endSequenceRender", inst.end_sequence_render_action(time, time))
         return outputs["Colour"].pixels
 
 
@@ -181,3 +192,32 @@ def test_byid_render(host_with, mode, si, ai):
     out = _render(ofxh, {"red_choice": 2, **values})
     blue = 0.0 if props.get(STR_CHOICE, 1) else 1.0  # (blue_choice's default, or no blue_choice)
     assert_close(out, SRC * np.array([RED[2] * RED_FACTOR[ai], GREEN[0], blue, ALPHA[si]], np.float32), atol=1e-6)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_byid_keys(host_with, mode):
+    """byid_animated keeps keys in every mode, held until the next key: as a Choice param, and as a StrChoice param
+    on a host that animates StrChoice params (kOfxParamHostPropSupportsStrChoiceAnimation, #513), keyed by option
+    ID. Keys at t = 0 and t = 2, set by the host, render the value of each key at those times and the first key's
+    before it; the plug-in's own keys (byid_keys_test: keys at 0 and 2, then what it reads back through the
+    parameter suite) are read back. byid_static doesn't animate: set at a time, it keeps one value, and no key, as
+    before (in the restores mode, a StrChoice param on a host that doesn't animate them)."""
+    props, types = MODES[mode]
+    ofxh = host_with(props)
+    keyed = {0.: 1, 2.: 0}  # time -> byid_animated index (red half, then unchanged)
+    if types[1] == STRCHOICE:
+        keyed = {t: BYID_ENUMS["byid_animated"][i] for t, i in keyed.items()}
+    blue = 0.0 if props.get(STR_CHOICE, 1) else 1.0
+    for t, ai in ((-1., 1), (0., 1), (1., 1), (2., 0), (3., 0)):
+        out = _render(ofxh, {"red_choice": 2, "byid_animated": keyed}, time=t)
+        assert_close(out, SRC * np.array([RED[2] * RED_FACTOR[ai], GREEN[0], blue, 1.0], np.float32), atol=1e-6)
+    plugin = ofxh.get_plugin(PLUGIN)
+    with ofxh.create_instance(plugin, "filter", _Recorder({"Source": SRC})) as inst:
+        _check("createInstance", inst.create_instance_action())
+        assert inst.press("byid_keys_test") in minimal.OK
+        assert inst.messages == ["byid_animated: 2 keys; at -1, 0, 1, 2: 1, 1, 1, 0"]
+        assert inst.param_keys("byid_animated") == [0., 2.]
+        assert inst.get_param("byid_animated", 1.) == keyed[0.]
+        static = BYID_ENUMS["byid_static"] if types[0] == STRCHOICE else range(3)
+        _check("set_param(byid_static)", inst.set_param("byid_static", static[2], time=3.))
+        assert inst.param_keys("byid_static") == [] and inst.get_param("byid_static", 0.) == static[2]
