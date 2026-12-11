@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -72,6 +73,7 @@ static int gFailures = 0;
 
 static void *gFakeDrawContextHandle = NULL; // kOfxInteractPropDrawContext
 [[maybe_unused]] static double gFakeScreenPixelRatio = 1.; // read only with kOfxInteractPropScreenPixelRatio (Natron)
+[[maybe_unused]] static bool gFakeScreenPixelRatioAbsent = false; // the host doesn't set kOfxInteractPropScreenPixelRatio
 static int gFakeDrawSuiteShadows = -1; // kNatronOfxInteractPropDrawSuiteShadows, -1: absent
 static bool gRefuseOverlayInteractV2 = false; // the host refuses kOfxImageEffectPluginPropOverlayInteractV2
 
@@ -130,6 +132,9 @@ static OfxStatus fakeGetDouble(OfxPropertySetHandle, const char *property, int i
   }
 #ifdef kOfxInteractPropScreenPixelRatio
   if (std::strcmp(property, kOfxInteractPropScreenPixelRatio) == 0) {
+    if (gFakeScreenPixelRatioAbsent) {
+      return kOfxStatErrUnknown;
+    }
     *value = gFakeScreenPixelRatio;
   }
 #endif
@@ -166,7 +171,19 @@ static OfxStatus fakeGetIntN(OfxPropertySetHandle, const char *, int count, int 
   return kOfxStatErrUnknown;
 }
 static OfxStatus fakeReset(OfxPropertySetHandle, const char *) { return kOfxStatOK; }
-static OfxStatus fakeGetDimension(OfxPropertySetHandle, const char *, int *count) { *count = 0; return kOfxStatErrUnknown; }
+static OfxStatus fakeGetDimension(OfxPropertySetHandle, const char *property, int *count)
+{
+  *count = 0;
+#ifdef kOfxInteractPropScreenPixelRatio
+  if (!gFakeScreenPixelRatioAbsent && std::strcmp(property, kOfxInteractPropScreenPixelRatio) == 0) {
+    *count = 1;
+    return kOfxStatOK;
+  }
+#else
+  (void)property;
+#endif
+  return kOfxStatErrUnknown;
+}
 
 static OfxPropertySuiteV1 gFakePropSuite = {
   fakeSetPointer, fakeSetString, fakeSetDouble, fakeSetInt,
@@ -322,6 +339,25 @@ static void testBackendSelection()
     CHECK(!args.getDrawContext().canDraw());
     CHECK(!args.getDrawContext().setColour(1.f, 1.f, 1.f));
   }
+#ifdef OFX_EXTENSIONS_NATRON
+  // InteractArgs::screenPixelRatio: the host's kOfxInteractPropScreenPixelRatio if it is > 0, else
+  // 1, also when the host doesn't set it (ofxNatron.h)
+  {
+    gFakeScreenPixelRatio = 2.;
+    CHECK(DrawArgs(PropertySet(inArgs)).screenPixelRatio == 2.);
+    gFakeScreenPixelRatio = 0.;
+    CHECK(DrawArgs(PropertySet(inArgs)).screenPixelRatio == 1.);
+    gFakeScreenPixelRatio = -2.;
+    CHECK(DrawArgs(PropertySet(inArgs)).screenPixelRatio == 1.);
+    gFakeScreenPixelRatio = std::numeric_limits<double>::quiet_NaN();
+    CHECK(DrawArgs(PropertySet(inArgs)).screenPixelRatio == 1.);
+    gFakeScreenPixelRatio = 2.;
+    gFakeScreenPixelRatioAbsent = true;
+    CHECK(DrawArgs(PropertySet(inArgs)).screenPixelRatio == 1.);
+    gFakeScreenPixelRatioAbsent = false;
+    gFakeScreenPixelRatio = 1.;
+  }
+#endif
   // with a host draw context
   gFakeDrawContextHandle = &dummyHandle;
   {
