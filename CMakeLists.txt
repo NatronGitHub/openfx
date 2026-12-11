@@ -329,7 +329,7 @@ install(DIRECTORY Support/Plugins/include/ DESTINATION include/Support/Plugins
 install(FILES contrib/colour/ofxColourConvert.h DESTINATION include/contrib/colour)
 install(FILES cmake/OpenFX.cmake cmake/OpenFXExpat.cmake Examples/Info.plist.in DESTINATION lib/cmake/openfx)
 install(PROGRAMS Support/include/osxDeploy.sh Support/include/linuxCheckBundle.sh DESTINATION lib/cmake/openfx)
-set(_ofx_export_targets OfxApi OfxSupport)
+set(_ofx_export_targets OfxApi OfxSupport OfxColourConvert)
 if(OFX_BUILD_HOSTSUPPORT)
   list(APPEND _ofx_export_targets OfxHost)
   foreach(_c IN LISTS _ofx_hs_components)

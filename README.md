@@ -21,6 +21,7 @@ and the Natron, Nuke, Vegas, Resolve and TuttleOFX extensions. See `release-note
 | `include/` | The OpenFX C API headers. They include the OFX 1.5 headers `ofxGPURender.h`, `ofxColour.h` (with the native OCIO/ACES config) and `ofxDrawSuite.h`. `ofxOpenGLRender.h` is kept as a compatibility header that includes `ofxGPURender.h`. Every property definition carries `@propdef` metadata (`scripts/check-props.py`). Extension headers: `ofxNatron.h`, `nuke/`, `ofxSonyVegas.h`, `tuttle/`. |
 | `Support/` | The C++ plug-in support library (`OFX::ImageEffect`, params, clips, interacts), compiled into each plug-in. |
 | `HostSupport/` | The C++ host support library (plug-in cache, property suite, param/clip/effect instances) used by Natron. It needs the system expat library (e.g. `libexpat1-dev`, MacPorts `expat`, MSYS2 `mingw-w64-ucrt-x86_64-expat`, vcpkg or conan `expat`). |
+| `contrib/colour/` | Upstream's header-only C++17 library that converts RGB values between the OFX native colourspaces and ACES2065-1 (`ofxColourConvert.h`). It is installed in `include/contrib/colour`, with the CMake target `openfx::ColourConvert`. |
 | `openfx-cpp/` | Upstream's newer C++ layer (generated property accessors). It is additive: `Support/` remains the main plug-in library. |
 | `Examples/`, `Support/Plugins/`, `HostSupport/examples/` | Example plug-ins and the `hostDemo`/`cacheDemo` example hosts. |
 | `Documentation/` | The OFX 1.5.1 documentation (Sphinx and doxygen), with pages on the fork's extensions. |

@@ -54,10 +54,12 @@ RGB out2 = convert(c, Colourspace::slog3_sgamut3, Colourspace::lin_rec709_srgb);
 
 ### CMake
 
-The header is exposed as an `INTERFACE` target:
+The header is exposed as an `INTERFACE` target, `openfx::ColourConvert`, both
+in-tree (`add_subdirectory`) and in the installed package (`find_package(openfx)`),
+where the header is in `include/contrib/colour`:
 
 ```cmake
-target_link_libraries(my_plugin PRIVATE OpenFX::ColourConvert)
+target_link_libraries(my_plugin PRIVATE openfx::ColourConvert)
 ```
 
 ### Conan

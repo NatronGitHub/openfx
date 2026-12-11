@@ -7,14 +7,18 @@
 # for OpenColorIO (see ofxColourConvert.h and README.md).
 
 add_library(OfxColourConvert INTERFACE)
-add_library(OpenFX::ColourConvert ALIAS OfxColourConvert)
+add_library(openfx::ColourConvert ALIAS OfxColourConvert)
+set_target_properties(OfxColourConvert PROPERTIES EXPORT_NAME ColourConvert)
 
 target_compile_features(OfxColourConvert INTERFACE cxx_std_17)
-target_include_directories(OfxColourConvert INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(OfxColourConvert INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  $<INSTALL_INTERFACE:include/contrib/colour>)
 
-# The header is distributed via the Conan package (conanfile.py) and the CI
-# release tarball, matching the rest of the OFX headers; it is not installed by
-# CMake (the project's `install` target only installs example plugins).
+# NatronGitHub fork: the top-level CMakeLists.txt installs the header in
+# include/contrib/colour and exports this target as openfx::ColourConvert
+# (find_package(openfx)); the Conan package (conanfile.py) has it as the
+# ColourConvert component.
 
 # The validation tests compare against OpenColorIO (heavy to build) and are
 # driven by pcons, which fetches OpenColorIO and GoogleTest via Conan. They are
