@@ -368,6 +368,24 @@ namespace OFX {
         /// tryAcquire(). Don't call it on behalf of a render in progress on another thread (a
         /// fetch's tile renders): it may wait forever for the context that render reserves (such a
         /// thread can't tell, reservedContext() being per thread); use tryAcquire().
+        ///
+        /// Lock order. Contexts can't deadlock among themselves: a thread that holds or reserves a
+        /// context never waits for another context. This needs one rule from the host as well. A
+        /// thread that holds or reserves a context must not wait for anything that may itself
+        /// wait for a context, whether it is inside a render action, inside a getImage() fetch, or
+        /// in Attached or Detached. That rules out waiting for host locks, for pixels rendered on
+        /// another thread, and for another render or attachment switch of the same instance. While
+        /// an attachment switches contexts, the thread holds its pool lease and the instance, so
+        /// the instance's other renders and switches wait, but it holds no context. One exception:
+        /// a fetch may wait for renders on other threads that run inside a FetchRenderScope
+        /// (ofxhOpenGLRender.h), take their context with tryAcquire(), and wait for nothing that
+        /// may wait for the fetching render: no host lock the fetching thread holds, and no pixels
+        /// or locks of unmarked renders, which may wait for the reserved context. The fetching
+        /// thread holds no other context while it waits for them: a context it takes inside the
+        /// fetch is released (or suspended, by a render of its own that fetches) before it waits.
+        /// Their RenderSession doesn't wait for the fetching render: it fails instead where it
+        /// would (see RenderSession()). The other renders, and Attachment::detach(), may wait for
+        /// the fetching render's reserved context, so a fetch must not wait for them.
         Context *acquire(Key key, const std::function<bool()> &abort = {});
         /// Like acquire(), but never waits: for a render on another thread on behalf of a render
         /// in progress (the tiles of an input that a fetch renders on demand), which must not
