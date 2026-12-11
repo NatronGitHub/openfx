@@ -103,7 +103,7 @@ namespace {
 #endif
     virtual void getPixelScale(double &x, double &y) const { x = y = 1.; }
 #ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const { return 1.; }
+    virtual double getScreenPixelRatio() const { return 2.; } // a HiDPI screen
 #endif
     virtual void getBackgroundColour(double &r, double &g, double &b) const { r = g = b = 0.; }
     virtual bool getSuggestedColour(double &, double &, double &) const { return false; }
@@ -151,6 +151,9 @@ namespace {
   int gDraws = 0;
   bool gDrawContextIsHandle = false;
   OfxStatus gDrawInstanceStatus = kOfxStatOK, gDrawDescriptorStatus = kOfxStatOK, gDrawNullStatus = kOfxStatOK;
+#ifdef OFX_EXTENSIONS_NATRON
+  double gDrawScreenPixelRatio = 0.; ///< kOfxInteractPropScreenPixelRatio in the draw action's inArgs
+#endif
 
   /// the interact's entry point: in kOfxInteractActionDraw, use the DrawSuite with the draw
   /// context, with the descriptor's handle and with NULL
@@ -162,6 +165,9 @@ namespace {
     ++gDraws;
     void *context = reinterpret_cast<Property::Set *>(inArgs)->getPointerProperty(kOfxInteractPropDrawContext);
     gDrawContextIsHandle = context != NULL && context == handle && handle == gDrawInteractHandle;
+#ifdef OFX_EXTENSIONS_NATRON
+    gDrawScreenPixelRatio = reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio);
+#endif
     // the base Instance doesn't implement the DrawSuite: "kOfxStatErrMissingHostFeature" means
     // that the call reached the instance
     gDrawInstanceStatus = gDrawSuite->setLineWidth((OfxDrawContextHandle)context, 1.f);
@@ -226,6 +232,13 @@ namespace {
     check("DrawSuite(draw context, in the draw action) reaches the instance", gDrawInstanceStatus == kOfxStatErrMissingHostFeature);
     check("DrawSuite(descriptor, in the draw action) = kOfxStatFailed", gDrawDescriptorStatus == kOfxStatFailed);
     check("DrawSuite(NULL, in the draw action) = kOfxStatFailed", gDrawNullStatus == kOfxStatFailed);
+#ifdef OFX_EXTENSIONS_NATRON
+    // ofxNatron.h: kOfxInteractPropScreenPixelRatio is in the inArgs of the interact actions, Draw
+    // included, and not on the interact instance's property set
+    check("kOfxInteractPropScreenPixelRatio in the draw action's inArgs", gDrawScreenPixelRatio == 2.);
+    check("kOfxInteractPropScreenPixelRatio not on the interact instance",
+          inst.getProperties().fetchProperty(kOfxInteractPropScreenPixelRatio, true) == NULL);
+#endif
     gDrawInteractHandle = gDrawDescriptorHandle = NULL;
   }
 

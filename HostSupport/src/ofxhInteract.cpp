@@ -175,7 +175,6 @@ namespace OFX {
         _properties.setGetHook(kOfxPropOverlayColour,this);
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-        _properties.setGetHook(kOfxInteractPropScreenPixelRatio, this);
         if (hostSupportsCursors()) {
           _properties.addProperties(interactCursorStuffs);
         }
@@ -280,12 +279,6 @@ namespace OFX {
           return first[index];
         }
 #endif
-#ifdef OFX_EXTENSIONS_NATRON
-        else if (name == kOfxInteractPropScreenPixelRatio) {
-          if(index>=1) throw Property::Exception(kOfxStatErrBadIndex);
-          return getScreenPixelRatio();
-        }
-#endif
         else
           throw Property::Exception(kOfxStatErrUnknown);
       }
@@ -314,12 +307,6 @@ namespace OFX {
         else if(name == kOfxInteractPropViewportSize){
           getViewportSize(values[0],values[1]);
           Property::copyHookValuesN(first, values, n, 2);
-        }
-#endif
-#ifdef OFX_EXTENSIONS_NATRON
-        else if (name == kOfxInteractPropScreenPixelRatio) {
-          values[0] = getScreenPixelRatio();
-          Property::copyHookValuesN(first, values, n, 1);
         }
 #endif
         else

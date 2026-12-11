@@ -203,7 +203,7 @@ namespace OFX {
         virtual void getPixelScale(double& xScale, double& yScale) const = 0;
 
 #ifdef OFX_EXTENSIONS_NATRON
-        // hooks to live kOfxInteractPropScreenPixelRatio in the property set
+        // the value of kOfxInteractPropScreenPixelRatio, set in the inArgs of every interact action (initArgProp)
         virtual double getScreenPixelRatio() const = 0;
 
         /// Keyboard modifiers (extension 13 of ofxNatron.h, the proposed OFX 1.6 kOfxInteractPropKeyModifiers).
