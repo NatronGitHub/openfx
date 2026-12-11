@@ -81,7 +81,7 @@ NO_CPU = [("OfxImageEffectPropCPURenderSupported", "false"), ("OfxImageEffectPro
 @pytest.mark.parametrize("prop, value", NO_CPU, ids=["cpu-false", "opengl-needed"])
 def test_refuses_a_plugin_that_cannot_render_on_the_cpu(plugin_dir, monkeypatch, prop, value):
     """The minimal host renders on the CPU only: a plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or
-    that "needs" a GPU render, isn't rendered (can_render_on_cpu(), HostSupport's rule; #426). No sample plug-in
+    whose OpenGL is "needed", isn't rendered (can_render_on_cpu(), HostSupport's rule; #426). No sample plug-in
     renders without the CPU but the OpenGL example, which needs a host with OpenGL to describe itself: Invert, with the
     property set as the plug-in's in createInstance."""
     class NoCPU(minimal_host.Instance):

@@ -85,7 +85,8 @@ namespace OFX {
         /// \arg versionMinor - the plugin minor version number
         virtual void loadingStatus(bool loading, const std::string &id, int versionMajor, int versionMinor);
         
-        /// Override this to filter out plugins which the host can't support for whatever reason
+        /// Override this to filter out plugins which the host can't support for whatever reason.
+        /// The plug-in scan calls it only for the plug-ins that canRenderOnHost() accepts.
         ///
         ///   \arg plugin - the plugin to examine
         ///   \arg reason - set this to report the reason the plugin was not loaded
@@ -659,26 +660,48 @@ namespace OFX {
       /// out of memory") or kOfxStatErrMemory (ofxGPURender.h)
       bool gpuRenderFailed(OfxStatus st);
       /// the plug-in can render on the CPU, the rule of the GPU components' chooseRenderMode() and
-      /// cpuRetryAllowed(): its kOfxImageEffectPropCPURenderSupported isn't "false" ("the host or
-      /// plug-in does not support CPU rendering", ofxGPURender.h, OFX 1.5.1), and none of its
-      /// kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
-      /// kOfxImageEffectPropMetalRenderSupported and kOfxImageEffectPropOpenCLRenderSupported is
-      /// "needed" ("this means that an plug-in has to have OpenGL support, without which it cannot
-      /// work", ofxGPURender.h, and the same for the other three). "A host SHOULD render a plug-in
-      /// that sets [kOfxImageEffectPropCPURenderSupported] to "false" only with a GPU API that the
-      /// plug-in sets to "true" or "needed"" (ofxGPURender.h). Except, where HostSupport departs
-      /// from the spec: a plug-in that said "needed" and set
-      /// kOfxImageEffectPropCPURenderSupported to "true" itself (Property::isSetByPlugin(), not
-      /// the default "true") may render on the CPU, and a Warning goes to setLogHook()'s hook
-      /// (ofxhUtilities.h; default std::cerr), once per plug-in (identifier and version), as the two
-      /// properties contradict each other.
-      /// (kOfxImageEffectPropCudaStreamSupported "needed" is "true": cudaStreamsSupported(). OpenCL
-      /// Images and Metal textures have no "needed".)
+      /// cpuRetryAllowed(), in the render actions: its kOfxImageEffectPropCPURenderSupported isn't
+      /// "false" ("the host or plug-in does not support CPU rendering", ofxGPURender.h, OFX 1.5.1),
+      /// and its kOfxImageEffectPropOpenGLRenderSupported isn't "needed" ("this means that an
+      /// plug-in has to have OpenGL support, without which it cannot work", ofxGPURender.h). "In
+      /// the render actions [...], a host SHOULD render a plug-in that sets this property to
+      /// "false" only with a GPU API that the plug-in supports, never with images in CPU memory";
+      /// "The other actions are not restricted" (ofxGPURender.h): HostSupport's clips give CPU
+      /// images outside a GPURenderScope, e.g. in kOfxActionInstanceChanged. The other render
+      /// support properties have no "needed": "A host treats a plug-in's "needed" as "true""
+      /// (#529). Except, where HostSupport departs from the spec: a plug-in whose OpenGL is
+      /// "needed" and that set kOfxImageEffectPropCPURenderSupported to "true" itself
+      /// (Property::isSetByPlugin(), not the default "true") may render on the CPU, and a Warning
+      /// goes to setLogHook()'s hook (ofxhUtilities.h; default std::cerr), once per plug-in
+      /// (identifier and version), as the two properties contradict each other.
       bool canRenderOnCPU(const Instance &effect);
+      /// the plug-in of descriptor (its base descriptor, after kOfxActionDescribe or read from the
+      /// plug-in cache) can render on this host. False, with reason, if its OpenGL is "needed" ("has
+      /// to have OpenGL support, without which it cannot work", ofxGPURender.h) and the host
+      /// descriptor's (gImageEffectHost) isn't "true", whatever its
+      /// kOfxImageEffectPropCPURenderSupported: HostSupport's reading, without canRenderOnCPU()'s
+      /// exception for the plug-in's own CPU "true", which the plug-in cache doesn't keep (a fresh
+      /// and a cached scan agree). Else true if its kOfxImageEffectPropCPURenderSupported isn't
+      /// "false", or if the host descriptor supports one of its GPU APIs (the host's property is
+      /// "true", and the plug-in's "true", or "needed" for OpenGL and for the stray "needed" of
+      /// CUDA, Metal buffers and OpenCL Buffers). Else false, with reason: "A host SHOULD NOT offer
+      /// a plug-in that sets this property to "false" if none of these GPU APIs is supported by
+      /// both the host (on its descriptor) and the plug-in" (kOfxImageEffectPropCPURenderSupported,
+      /// ofxGPURender.h, #529): the plug-in scan ignores it (PluginCache::pluginSupported(), before
+      /// Host::pluginSupported()), with a Warning. Set the host descriptor's GPU properties before
+      /// the scan. A new scan (scanPluginFiles()) applies this rule again to every plug-in, the
+      /// cached ones included, but describes again only the plug-ins whose binary changed: a
+      /// description that depends on these properties (e.g. OpenGL "needed" only on a host whose
+      /// OpenGL is "true") needs a cache per host configuration, as hostDemo's and Natron's (see
+      /// the Guide, ofxHostSupport.rst: the host properties the descriptions depend on). Also warns
+      /// once per plug-in about a
+      /// stray "needed" (on CUDA, CUDA streams, Metal buffers or OpenCL Buffers: "A host treats a
+      /// plug-in's "needed" as "true"").
+      bool canRenderOnHost(const Descriptor &descriptor, std::string &reason);
       /// the host descriptor (gImageEffectHost) and the plug-in both support CUDA streams: their
-      /// kOfxImageEffectPropCudaStreamSupported is "true" (for the plug-in, also "needed", a value
-      /// of its @propdef in ofxGPURender.h). kOfxImageEffectPropCudaStream "will only be set if the host
-      /// and plug-in both support CUDA streams" (ofxGPURender.h): see GPURenderScope.
+      /// kOfxImageEffectPropCudaStreamSupported is "true" (for the plug-in, a stray "needed" too,
+      /// which "A host treats [...] as "true""). kOfxImageEffectPropCudaStream "will only be set if
+      /// the host and plug-in both support CUDA streams" (ofxGPURender.h): see GPURenderScope.
       bool cudaStreamsSupported(const Instance &effect);
 
       /// an image effect plugin instance.

@@ -1103,7 +1103,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
             st, planes, used_gpu, cpu_retry = gpu_render("cuda", cuda=True)
         elif mode == "none" and run.job.gpu in GPU_NAMES:
             run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", '
-                    'or a GPU render "needed"), '
+                    'or OpenGL "needed"), '
                     f"and hostDemo has no {GPU_NAMES[run.job.gpu]} device it can use")
             st, planes = ofxh.Stat.Failed, {}
         elif mode == "opengl":
@@ -1121,11 +1121,11 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
                 st = ofxh.Stat.Failed
         elif mode == "none":
             run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", '
-                    'or a GPU render "needed"), and hostDemo has no OpenGL context it can use')
+                    'or OpenGL "needed"), and hostDemo has no OpenGL context it can use')
             st, planes = ofxh.Stat.Failed, {}
         elif not inst.can_render_on_cpu():  # (#426)
             run.err('Error: the plug-in can\'t render on the CPU (kOfxImageEffectPropCPURenderSupported "false", '
-                    'or a GPU render "needed"), and hostDemo renders on the CPU (--gpu=cpu, the default)')
+                    'or OpenGL "needed"), and hostDemo renders on the CPU (--gpu=cpu, the default)')
             st, planes = ofxh.Stat.Failed, {}
         else:
             st, planes = render(False)

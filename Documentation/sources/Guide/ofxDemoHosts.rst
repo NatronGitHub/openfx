@@ -380,7 +380,7 @@ else the first device; PoCL's CPU device in the Linux CI job). The host
 descriptor then sets :c:macro:`kOfxImageEffectPropOpenCLRenderSupported`
 (Buffers) to ``"true"``, and :c:macro:`kOfxImageEffectPropOpenCLSupported`
 (Images) too if the device has images. A plug-in that supports Buffers
-(``"true"``, or ``"needed"``) renders with OpenCL Buffers; one that supports
+(``"true"``) renders with OpenCL Buffers; one that supports
 only Images renders with OpenCL Images if its clips are RGBA; the others
 render on the CPU. The actions then get
 :c:macro:`kOfxImageEffectPropOpenCLEnabled` 1 and
@@ -404,7 +404,7 @@ hosts render on the system default Metal device of
 ``openfx::HostSupportMetal``, as with ``--gpu=opencl``: the host descriptor
 sets :c:macro:`kOfxImageEffectPropMetalRenderSupported` and
 :c:macro:`kOfxImageEffectPropMetalTextureSupported` to ``"true"``, a plug-in
-that supports Metal buffers (``"true"``, or ``"needed"``) gets them, with
+that supports Metal buffers (``"true"``) gets them, with
 :c:macro:`kOfxImageEffectPropMetalEnabled` 1 and
 :c:macro:`kOfxImageEffectPropMetalCommandQueue`, one that supports Metal
 textures only gets textures if its clips are RGBA or Alpha
@@ -422,7 +422,7 @@ on the first CUDA device of ``openfx::HostSupportCUDA``, as with
 ``--gpu=opencl``: the host descriptor sets
 :c:macro:`kOfxImageEffectPropCudaRenderSupported` and
 :c:macro:`kOfxImageEffectPropCudaStreamSupported` to ``"true"``, a plug-in
-that supports CUDA (``"true"``, or ``"needed"``) gets its images in CUDA
+that supports CUDA (``"true"``) gets its images in CUDA
 device memory, with :c:macro:`kOfxImageEffectPropCudaEnabled` 1, and also
 :c:macro:`kOfxImageEffectPropCudaStream` if it supports CUDA streams; the
 others render on the CPU. Without a CUDA device (or driver), both warn and
@@ -432,11 +432,27 @@ Not with ``--ofx14`` or ``--ofx11``: CUDA render is OFX 1.5. GPUGain has a
 CUDA kernel when it is built with ``OFX_SUPPORTS_CUDARENDER`` (it needs the
 CUDA toolkit; not on macOS).
 
+Only :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` has a ``"needed"``
+value. On the CUDA, CUDA stream, Metal buffer and OpenCL Buffers
+properties, a plug-in's ``"needed"`` is ``"true"``, with a warning.
+
 A plug-in that can't render on the CPU
-(:c:macro:`kOfxImageEffectPropCPURenderSupported` ``"false"``, or a GPU
-render ``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a
-GPU API it can use. Without ``--gpu``, both hosts refuse its render with an
-error ("the plug-in can't render on the CPU"), and so do the Python hosts
+(:c:macro:`kOfxImageEffectPropCPURenderSupported` ``"false"``, or OpenGL
+``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a GPU
+API it can use, in the render actions; its other actions, such as
+:c:macro:`kOfxActionInstanceChanged`, get CPU images. A plug-in whose
+:c:macro:`kOfxImageEffectPropCPURenderSupported` is ``"false"`` and that
+supports none of the host's GPU APIs isn't offered, and neither is a
+plug-in whose OpenGL is ``"needed"`` when the host's OpenGL isn't
+``"true"`` (it is ``"true"`` only when ``--gpu=opengl`` made an OpenGL
+context, or with ``--opengl-describe``): the plug-in
+scan ignores it, with a warning, and the hosts then say that the plug-in
+isn't found (``--opengl-describe`` lists it). Without ``--gpu``, the hosts
+refuse the render of a plug-in that can't render on the CPU only from its
+instance (such as OpenGL ``"needed"`` set in
+:c:macro:`kOfxActionCreateInstance` or :c:macro:`kOfxActionInstanceChanged`)
+with an error
+("the plug-in can't render on the CPU"), and so do the Python hosts
 ``ofxhost.minimal``, which renders on the CPU, and ``ofxhost.graphhost``
 without a GPU API.
 

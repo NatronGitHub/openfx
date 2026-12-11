@@ -855,7 +855,7 @@ class _Run:
         With the GPU API if the instance renders with it (gpu_option(), after the inputs and the begin: they
         may change it, e.g. a plug-in that sets its support property, or an attach that failed), else on the CPU,
         which a plug-in that can't render on the CPU (ImageEffect::canRenderOnCPU():
-        kOfxImageEffectPropCPURenderSupported "false", or a GPU render "needed") can't use: an error.
+        kOfxImageEffectPropCPURenderSupported "false", or OpenGL "needed") can't use: an error.
         """
         inst = ns.instance
         self._gpu_or_cpu(ns)  # (before the inputs render: a plug-in that can't render fails first)
@@ -926,7 +926,7 @@ class _Run:
         option = self.gpu_option(ns)
         if not option and not ns.instance.can_render_on_cpu():
             raise GraphError(f"{ns.name}: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported "
-                             '"false", or a GPU render "needed"), and graphhost '
+                             '"false", or OpenGL "needed"), and graphhost '
                              + (f"has no {_API_NAMES[self.gpu.api]} render it can use" if self.gpu.api
                                 else "renders on the CPU (no GPU API)"))
         return option

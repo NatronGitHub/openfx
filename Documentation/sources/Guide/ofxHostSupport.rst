@@ -721,35 +721,60 @@ namespace, so that a host calls them unqualified for all of them). The rule
 is the OpenGL one, ``ImageEffect::gpuRenderFailed()``
 and ``ImageEffect::canRenderOnCPU()`` in ``ofxhImageEffect.h``.
 
-``"needed"`` means the same for OpenGL, CUDA, Metal buffers and OpenCL
-Buffers: "only for plug-ins, this means that a plug-in has to have [that]
-support, without which it cannot work"
-(:c:macro:`kOfxImageEffectPropOpenGLRenderSupported` and the CUDA, Metal
-and OpenCL properties). And "a host SHOULD render a plug-in that sets
-[:c:macro:`kOfxImageEffectPropCPURenderSupported`] to "false" only with a
-GPU API that the plug-in sets to "true" or "needed"". The definitions for
-CUDA, Metal and OpenCL, the extension of the OpenGL rule to every GPU API
-and the CUDA streams reading below are proposals to upstream that it has
-not confirmed yet. HostSupport follows
-both: the plug-in renders with the API, as with ``"true"``, and with
-``"needed"`` or the CPU ``"false"`` it can't render on the CPU, so
-``chooseRenderMode()`` gives the GPU mode or ``None``, and
-``cpuRetryAllowed()`` is false. HostSupport departs from the spec in one
-case, where the two properties contradict each other: a plug-in that also set
-:c:macro:`kOfxImageEffectPropCPURenderSupported` to ``"true"`` itself (not
-the default ``"true"``: HostSupport records the plug-in's own writes,
+``"needed"`` is a value of
+:c:macro:`kOfxImageEffectPropOpenGLRenderSupported` only: "only for
+plug-ins, this means that an plug-in has to have OpenGL support, without
+which it cannot work". The CUDA, CUDA stream, Metal buffer and OpenCL
+Buffers properties have no ``"needed"``: "A host treats a plug-in's
+"needed" as "true"". HostSupport does, with a warning in the HostSupport
+log, once per plug-in (at the plug-in scan, or at the first render that
+reads it).
+
+With OpenGL ``"needed"`` or :c:macro:`kOfxImageEffectPropCPURenderSupported`
+``"false"``, the plug-in can't render on the CPU: "In the render actions
+[...], a host SHOULD render a plug-in that sets this property to "false"
+only with a GPU API that the plug-in supports, never with images in CPU
+memory". So ``chooseRenderMode()`` gives the GPU mode or ``None``, and
+``cpuRetryAllowed()`` is false. "The other actions are not restricted":
+outside a ``GPURenderScope``, for example in
+:c:macro:`kOfxActionInstanceChanged`, ``clipGetImage`` gives CPU images.
+HostSupport departs from the spec in one case, where the two properties
+contradict each other: a plug-in whose OpenGL is ``"needed"`` and that also
+set :c:macro:`kOfxImageEffectPropCPURenderSupported` to ``"true"`` itself
+(not the default ``"true"``: HostSupport records the plug-in's own writes,
 ``Property::isSetByPlugin()``) may render on the CPU, and a warning goes to
-the HostSupport log once per plug-in. A host that writes :c:macro:`kOfxImageEffectPropCPURenderSupported`
-itself (for example from its own cache of the descriptors) clears the
-plug-in's ``"true"``, and the exception no longer applies. The flag is not
-synchronised, like the property values: hosts read it after the actions in
-which the plug-in may write it (Describe, DescribeInContext, InstanceChanged),
-as they read the other properties. With ``"true"``, :c:macro:`kOfxImageEffectPropCPURenderSupported`
-(default ``"true"``) decides the CPU fallback. For CUDA streams,
-``"needed"`` is ``"true"``, since a CUDA plug-in must work without a stream
-(:c:macro:`kOfxImageEffectPropCudaStream`: "If not set: the plug-in SHOULD
-ensure that any asynchronous operations it enqueues have completed before
-returning from the render action"); OpenCL Images and Metal textures have no ``"needed"``.
+the HostSupport log once per plug-in. A host that writes
+:c:macro:`kOfxImageEffectPropCPURenderSupported` itself (for example from
+its own cache of the descriptors) clears the plug-in's ``"true"``, and the
+exception no longer applies. The flag is not synchronised, like the
+property values: hosts read it after the actions in which the plug-in may
+write it (Describe, DescribeInContext, InstanceChanged), as they read the
+other properties. With ``"true"``,
+:c:macro:`kOfxImageEffectPropCPURenderSupported` (default ``"true"``)
+decides the CPU fallback.
+
+"A host SHOULD NOT offer a plug-in that sets this property to "false" if
+none of these GPU APIs is supported by both the host (on its descriptor)
+and the plug-in": the plug-in scan ignores such a plug-in, with a warning
+(``ImageEffect::canRenderOnHost()``, which ``PluginCache::pluginSupported()``
+checks before the host's ``Host::pluginSupported()``). The scan also
+ignores a plug-in whose OpenGL is ``"needed"`` when the host's
+:c:macro:`kOfxImageEffectPropOpenGLRenderSupported` isn't ``"true"``,
+whatever its :c:macro:`kOfxImageEffectPropCPURenderSupported` says: it
+"cannot work" without OpenGL, and a plug-in that leaves the CPU at the
+default ``"true"`` may simply not have set it. The exception above for the
+plug-in's own CPU ``"true"`` doesn't apply at the scan: the plug-in cache
+doesn't keep ``Property::isSetByPlugin()``, and a scan that reads the
+descriptor from the cache must decide as one that describes the plug-in.
+A host therefore sets the GPU properties of its descriptor before the scan.
+A new scan (``PluginCache::scanPluginFiles()``) applies this rule again to
+every plug-in, the cached ones included, but describes again only the
+plug-ins whose binary changed. As said above, the host properties that the
+descriptions depend on must not change between launches without a new
+cache version: a host whose GPU properties change keeps a cache per
+configuration, as hostDemo and Natron do. A plug-in that sets
+:c:macro:`kOfxImageEffectPropCPURenderSupported` to ``"false"`` on an
+instance only is refused at render time (``None``).
 ``HostSupport/tests/functional/openclRenderChecks.cpp`` runs a render
 with the GPUGain sample.
 

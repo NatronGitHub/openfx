@@ -487,9 +487,15 @@ namespace OFX {
         return sofar;
       }
 
-      /// whether we support this plugin.  
+      /// whether we support this plugin: canRenderOnHost() (a plug-in that can't render on the
+      /// CPU nor with the host's GPU APIs isn't offered, nor one whose OpenGL is "needed" when the
+      /// host's isn't "true"), then the host's Host::pluginSupported()
       bool PluginCache::pluginSupported(OFX::Host::Plugin *p, std::string &reason) const {
-        return gImageEffectHost->pluginSupported(dynamic_cast<OFX::Host::ImageEffect::ImageEffectPlugin *>(p), reason);
+        ImageEffectPlugin *plugin = dynamic_cast<OFX::Host::ImageEffect::ImageEffectPlugin *>(p);
+        if (plugin && !canRenderOnHost(plugin->getDescriptor(), reason)) {
+          return false;
+        }
+        return gImageEffectHost->pluginSupported(plugin, reason);
       }
 
       /// get the plugin by label.  vermaj and vermin can be specified.  if they are not it will

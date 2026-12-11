@@ -207,8 +207,8 @@ def test_renders_outside_the_sequence(sample_plugins, gpu):
                          ids=["cpu-false", "opengl-needed"])
 def test_no_render_of_a_plugin_that_cannot_render_on_the_cpu(sample_plugins, monkeypatch, prop, value):
     """graphhost renders on the CPU without a GPU API (with one: test_graphhost_gpu.py): a plug-in whose
-    kOfxImageEffectPropCPURenderSupported is "false", or that
-    "needs" a GPU render, isn't rendered, it is an error (ImageEffect::canRenderOnCPU()); it was rendered on the CPU
+    kOfxImageEffectPropCPURenderSupported is "false", or whose
+    OpenGL is "needed", isn't rendered, it is an error (ImageEffect::canRenderOnCPU()); it was rendered on the CPU
     (#426). Invert, with the property set as the plug-in's in createInstance (no sample plug-in says so and
     describes itself to a host without OpenGL)."""
     class NoCPU(graphhost.Instance):

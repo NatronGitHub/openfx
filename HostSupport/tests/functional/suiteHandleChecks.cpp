@@ -111,6 +111,39 @@ namespace {
     virtual OfxStatus redraw() { ++redraws; return kOfxStatOK; }
   };
 
+  /// HostSupport's messages (setLogHook()) go to lines, and std::cerr to cerr (which must stay
+  /// empty), while it lives
+  struct LogCapture {
+    std::vector<std::pair<LogLevel, std::string>> lines;
+    std::ostringstream cerr;
+    std::streambuf *saved = std::cerr.rdbuf(cerr.rdbuf());
+    LogCapture() { setLogHook(&LogCapture::hook, this); }
+    ~LogCapture() { setLogHook(nullptr, nullptr); std::cerr.rdbuf(saved); }
+    LogCapture(const LogCapture &) = delete;
+    LogCapture &operator=(const LogCapture &) = delete;
+    static void hook(LogLevel level, const std::string &message, void *user)
+    {
+      static_cast<LogCapture *>(user)->lines.emplace_back(level, message);
+    }
+    /// the Warnings that start with prefix, and all the lines (log, one per line)
+    size_t warnings(const std::string &prefix, std::string &log) const
+    {
+      size_t n = 0;
+      for (const auto &l : lines) {
+        log += l.second + "\n";
+        if (l.first == LogLevel::Warning && l.second.compare(0, prefix.size(), prefix) == 0) {
+          ++n;
+        }
+      }
+      return n;
+    }
+  };
+
+  /// GPU::warnStrayNeeded() warns once per plug-in in the process: whichever of checkOfferRule()
+  /// (the plug-in scan's warning) and checkCudaStreamArg() (the render's) sees Invert's stray
+  /// "needed" first expects its one Warning, and sets this
+  bool gStrayNeededWarned = false;
+
   /// what the interact's kOfxInteractActionDraw saw (gInteractEntry)
   const OfxDrawSuiteV1 *gDrawSuite = NULL;
   void *gDrawInteractHandle = NULL;  ///< the handle of the interact instance being drawn
@@ -636,9 +669,12 @@ namespace {
   }
 
   /// kOfxImageEffectPropCudaStream (#384; ofxGPURender.h): "This property will only be set if the
-  /// host and plug-in both support CUDA streams", the plug-in's "needed" ("the host treats
-  /// it as "true"", ofxGPURender.h) included; and a nested CUDA scope without a stream. (The scopes of the other APIs,
-  /// nested or not, and no scope: checkGPURenderScope().)
+  /// host and plug-in both support CUDA streams", the plug-in's stray "needed" ("A host treats a
+  /// plug-in's "needed" as "true"", ofxGPURender.h, #529) included, with one Warning for the
+  /// plug-in through setLogHook()'s hook, whatever the number of reads, unless checkOfferRule()
+  /// already saw it (gStrayNeededWarned: GPU::warnStrayNeeded() is once per plug-in); and a nested CUDA scope
+  /// without a stream. (The scopes of the other APIs, nested or not, and no scope:
+  /// checkGPURenderScope().)
   void checkCudaStreamArg(MyHost::Host &host, TestEffectInstance &instance)
   {
     Property::Set &hostProps = host.getProperties();
@@ -657,8 +693,27 @@ namespace {
       check("CUDA scope, the plug-in without CUDA streams: no kOfxImageEffectPropCudaStream",
             gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, false)));
       pluginProps.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "needed");
-      check("CUDA scope, the host supports CUDA streams, the plug-in says \"needed\" (treated as \"true\"): "
-            "kOfxImageEffectPropCudaStream is the scope's stream", gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, true)));
+      {
+        LogCapture capture;
+        check("CUDA scope, the host supports CUDA streams, the plug-in says \"needed\" (treated as \"true\"): "
+              "kOfxImageEffectPropCudaStream is the scope's stream",
+              gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, true)) &&
+              gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, true)));
+        const ImageEffect::ImageEffectPlugin *plugin = instance.getPlugin();
+        std::string log;
+        const size_t warnings = capture.warnings("OFX: warning: " + (plugin ? plugin->getIdentifier() : std::string()) + " ", log);
+        if (gStrayNeededWarned) {
+          check("the stray \"needed\" of kOfxImageEffectPropCudaStreamSupported: no new Warning for the plug-in "
+                "(the plug-in scan's check warned about it, once per plug-in), nothing on std::cerr (" + log +
+                capture.cerr.str() + ")", plugin && warnings == 0 && capture.cerr.str().empty());
+        } else {
+          check("the stray \"needed\" of kOfxImageEffectPropCudaStreamSupported: one Warning for the plug-in, naming "
+                "it, nothing on std::cerr (" + log + capture.cerr.str() + ")",
+                plugin && warnings == 1 && log.find("kOfxImageEffectPropCudaStreamSupported \"needed\"") != std::string::npos &&
+                log.find("treated as \"true\"") != std::string::npos && capture.cerr.str().empty());
+          gStrayNeededWarned = true;
+        }
+      }
       pluginProps.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
       check("CUDA scope, both support CUDA streams: kOfxImageEffectPropCudaStream is the scope's stream",
             gpuArgsAre(instance, expectedGPUArgs(API::CUDA, &streamTag, true)));
@@ -1187,12 +1242,12 @@ namespace {
   /// ImageEffect::canRenderOnCPU() (#418), the CPU rule of the four GPU components'
   /// chooseRenderMode() and cpuRetryAllowed(), on instances of plugin (Invert, which doesn't set
   /// kOfxImageEffectPropCPURenderSupported). "needed" (kOfxImageEffectPropOpenGLRenderSupported:
-  /// "this means that an plug-in has to have OpenGL support, without which it cannot work";
-  /// and the same for CUDA, Metal and OpenCL Buffers): no CPU render with the
-  /// default "true", the host's "true", the plug-in's "false" or after its propReset; the CPU with
-  /// the plug-in's own "true" (Property::isSetByPlugin()), and one Warning (setLogHook()) for the
-  /// plug-in, whatever the number of calls and properties. "true" keeps the CPU; CUDA streams,
-  /// OpenCL Images and Metal textures "needed" say nothing about the CPU. The plug-in's write
+  /// "this means that an plug-in has to have OpenGL support, without which it cannot work"): no
+  /// CPU render with the default "true", the host's "true", the plug-in's "false" or after its
+  /// propReset; the CPU with the plug-in's own "true" (Property::isSetByPlugin()), and one Warning
+  /// (setLogHook()) for the plug-in, whatever the number of calls. "true" keeps the CPU. The other
+  /// render support properties have no "needed" ("A host treats a plug-in's "needed" as "true"",
+  /// #529): it says nothing about the CPU. The plug-in's write
   /// reaches the instances through the context descriptor (Describe, DescribeInContext) and a
   /// copy; a new Load and Describe (createInstance() after kOfxActionUnload) starts from a fresh
   /// descriptor. (A plug-in read from the plug-in cache isn't checked here: its descriptor has the
@@ -1209,19 +1264,7 @@ namespace {
       const Property::Property *p = i ? i->getProps().fetchProperty(cpu) : nullptr;
       return p && p->isSetByPlugin();
     };
-    /// HostSupport's messages (setLogHook()) go to lines, and std::cerr to cerr (which must stay
-    /// empty), while it lives
-    struct Capture {
-      std::vector<std::pair<LogLevel, std::string>> lines;
-      std::ostringstream cerr;
-      std::streambuf *saved = std::cerr.rdbuf(cerr.rdbuf());
-      Capture() { setLogHook(&Capture::hook, this); }
-      ~Capture() { setLogHook(nullptr, nullptr); std::cerr.rdbuf(saved); }
-      static void hook(LogLevel level, const std::string &message, void *user)
-      {
-        static_cast<Capture *>(user)->lines.emplace_back(level, message);
-      }
-    } capture;
+    LogCapture capture;
     std::unique_ptr<ImageEffect::Instance> instance(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
     check("CPU rule: an instance", instance != nullptr);
     if (!instance) {
@@ -1229,8 +1272,8 @@ namespace {
     }
     Property::Set &props = instance->getProps();
     OfxPropertySetHandle h = props.getHandle();
-    for (const char *p : { kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
-                           kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported }) {
+    {
+      const char *const p = kOfxImageEffectPropOpenGLRenderSupported;
       const std::string name = std::string(p) + " \"needed\"";
       props.setStringProperty(p, "needed");
       check(name + ", the default CPU \"true\": no CPU render", !pluginSet(instance.get()) && !ImageEffect::canRenderOnCPU(*instance));
@@ -1250,22 +1293,16 @@ namespace {
       check(std::string(p) + " \"true\", the default CPU \"true\": the CPU", ImageEffect::canRenderOnCPU(*instance));
       props.setStringProperty(p, "false");
     }
-    for (const char *p : { kOfxImageEffectPropCudaStreamSupported, kOfxImageEffectPropOpenCLSupported,
-                           kOfxImageEffectPropMetalTextureSupported }) {
+    for (const char *p : { kOfxImageEffectPropCudaRenderSupported, kOfxImageEffectPropCudaStreamSupported,
+                           kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropMetalTextureSupported,
+                           kOfxImageEffectPropOpenCLRenderSupported, kOfxImageEffectPropOpenCLSupported }) {
       props.setStringProperty(p, "needed");
       check(std::string(p) + " \"needed\", the default CPU \"true\": the CPU (no CPU aspect)", ImageEffect::canRenderOnCPU(*instance));
       props.setStringProperty(p, "false");
     }
     instance.reset();
-    const std::string warning = "OFX: warning: " + plugin->getIdentifier() + " ";
     std::string log;
-    size_t warnings = 0;
-    for (const auto &l : capture.lines) {
-      log += l.second + "\n";
-      if (l.first == LogLevel::Warning && l.second.compare(0, warning.size(), warning) == 0) {
-        ++warnings;
-      }
-    }
+    const size_t warnings = capture.warnings("OFX: warning: " + plugin->getIdentifier() + " ", log);
     check("CPU rule: one Warning for the plug-in through setLogHook()'s hook, naming both properties and the outcome, "
           "nothing on std::cerr (" + log + capture.cerr.str() + ")",
           warnings == 1 && log.find("kOfxImageEffectPropOpenGLRenderSupported is \"needed\"") != std::string::npos &&
@@ -1306,6 +1343,159 @@ namespace {
           instance && base && !base->isSetByPlugin() && !pluginSet(instance.get()));
   }
 
+  /// ImageEffect::canRenderOnHost(), the rule of the plug-in scan (PluginCache::pluginSupported(),
+  /// #529): "A host SHOULD NOT offer a plug-in that sets [kOfxImageEffectPropCPURenderSupported]
+  /// to "false" if none of these GPU APIs is supported by both the host (on its descriptor) and
+  /// the plug-in" (ofxGPURender.h). On the base descriptor of plugin (Invert) and the host
+  /// descriptor, their values put back after each row: OpenGL "true" or "needed", the other render
+  /// support properties "true" or a stray "needed" ("A host treats a plug-in's "needed" as
+  /// "true""); not CUDA streams (they come on top of CUDA render), nor a "needed" of Metal
+  /// textures or OpenCL Images (not one of their values). OpenGL "needed" with the host's OpenGL
+  /// not "true": not offered, whatever the plug-in's CPU, also its own "true" (canRenderOnCPU()'s
+  /// exception doesn't apply at the scan), on a fresh descriptor (the plug-in's write through the
+  /// property suite, Property::isSetByPlugin()) and on one read from the plug-in cache (which
+  /// doesn't keep isSetByPlugin()): the two scans agree. One Warning for the stray "needed" rows
+  /// (GPU::warnStrayNeeded(), at the scan), unless checkCudaStreamArg() saw it first
+  /// (gStrayNeededWarned).
+  void checkOfferRule(ImageEffect::PluginCache &cache, ImageEffect::ImageEffectPlugin *plugin)
+  {
+    const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+    const char *const gl = kOfxImageEffectPropOpenGLRenderSupported;
+    Property::Set &props = plugin->getDescriptor().getProps();
+    Property::Set &host = ImageEffect::gImageEffectHost->getProperties();
+    struct Setting { Property::Set *set; const char *name; const char *value; };
+    std::string reason;
+    /// canRenderOnHost() with settings applied (then put back), and its reason
+    auto offered = [&](const std::vector<Setting> &settings) {
+      std::vector<std::string> saved;
+      for (const Setting &s : settings) {
+        saved.push_back(s.set->getStringProperty(s.name));
+        s.set->setStringProperty(s.name, s.value);
+      }
+      reason.clear();
+      const bool ok = ImageEffect::canRenderOnHost(plugin->getDescriptor(), reason);
+      for (size_t i = settings.size(); i-- > 0;) {
+        settings[i].set->setStringProperty(settings[i].name, saved[i]);
+      }
+      return ok;
+    };
+    const char *const cpu = kOfxImageEffectPropCPURenderSupported;
+    LogCapture capture;
+    check("offer rule: the plug-in's CPU \"true\" (the default), no GPU API: offered", offered({}));
+    check("offer rule: the plug-in's CPU \"false\", no GPU API: not offered, with a reason",
+          !offered({ { &props, cpu, "false" } }) && reason.find(cpu) != std::string::npos);
+    std::string scan;
+    {
+      const std::string saved = props.getStringProperty(cpu);
+      props.setStringProperty(cpu, "false");
+      const bool refused = !cache.pluginSupported(plugin, scan);
+      props.setStringProperty(cpu, saved);
+      check("offer rule: the plug-in scan's PluginCache::pluginSupported() refuses it (" + scan + ")",
+            refused && scan.find(cpu) != std::string::npos);
+      scan.clear();
+      check("offer rule: ... and accepts it with its CPU \"true\"", cache.pluginSupported(plugin, scan));
+    }
+    const struct { const char *prop, *value; bool offered; } rows[] = {
+      { kOfxImageEffectPropOpenGLRenderSupported, "true", true },
+      { kOfxImageEffectPropOpenGLRenderSupported, "needed", true },
+      { kOfxImageEffectPropCudaRenderSupported, "true", true },
+      { kOfxImageEffectPropCudaRenderSupported, "needed", true }, // (stray: "true")
+      { kOfxImageEffectPropMetalRenderSupported, "true", true },
+      { kOfxImageEffectPropMetalRenderSupported, "needed", true },
+      { kOfxImageEffectPropMetalTextureSupported, "true", true },
+      { kOfxImageEffectPropMetalTextureSupported, "needed", false }, // (not one of its values)
+      { kOfxImageEffectPropOpenCLRenderSupported, "true", true },
+      { kOfxImageEffectPropOpenCLRenderSupported, "needed", true },
+      { kOfxImageEffectPropOpenCLSupported, "true", true },
+      { kOfxImageEffectPropCudaStreamSupported, "true", false }, // (not a render API)
+    };
+    for (const auto &r : rows) {
+      const std::string name = std::string("offer rule: the plug-in's CPU \"false\" and ") + r.prop + " \"" + r.value + "\"";
+      check(name + ", the host's \"true\": " + (r.offered ? "offered" : "not offered"),
+            offered({ { &props, cpu, "false" }, { &props, r.prop, r.value }, { &host, r.prop, "true" } }) == r.offered);
+      check(name + ", the host's \"false\": not offered",
+            !offered({ { &props, cpu, "false" }, { &props, r.prop, r.value }, { &host, r.prop, "false" } }));
+    }
+    // OpenGL "needed" ("without which it cannot work"): the host's OpenGL decides, whatever the CPU
+    for (const char *hostGL : { "true", "false" }) {
+      const bool expected = std::strcmp(hostGL, "true") == 0;
+      const std::string outcome = std::string(", the host's OpenGL \"") + hostGL + "\": " + (expected ? "offered" : "not offered");
+      check("offer rule: OpenGL \"needed\", the default CPU \"true\"" + outcome,
+            offered({ { &props, gl, "needed" }, { &host, gl, hostGL } }) == expected &&
+            (expected || reason.find(gl) != std::string::npos));
+      check("offer rule: OpenGL \"needed\", the CPU \"false\"" + outcome,
+            offered({ { &props, cpu, "false" }, { &props, gl, "needed" }, { &host, gl, hostGL } }) == expected);
+    }
+    check("offer rule: the CPU \"false\", OpenGL \"needed\" and CUDA \"true\", the host's CUDA only: not offered",
+          !offered({ { &props, cpu, "false" }, { &props, gl, "needed" }, { &props, kOfxImageEffectPropCudaRenderSupported, "true" },
+                     { &host, gl, "false" }, { &host, kOfxImageEffectPropCudaRenderSupported, "true" } }));
+    const std::string savedGL = props.getStringProperty(gl), savedCPU = props.getStringProperty(cpu);
+    const Property::Property *ownCPU = props.fetchProperty(cpu, true);
+    {
+      // the fresh descriptor: the plug-in's own CPU "true" (through the property suite)
+      ps->propSetString(props.getHandle(), cpu, 0, "true");
+      const bool own = ownCPU && ownCPU->isSetByPlugin();
+      check("offer rule (a fresh scan): OpenGL \"needed\", the plug-in's own CPU \"true\", the host's OpenGL \"false\": not offered",
+            own && !offered({ { &props, gl, "needed" }, { &host, gl, "false" } }));
+      check("offer rule (a fresh scan): ... the host's OpenGL \"true\": offered",
+            own && offered({ { &props, gl, "needed" }, { &host, gl, "true" } }));
+    }
+    {
+      // the same descriptor read from the plug-in cache (another PluginCache, as a host's next run)
+      props.setStringProperty(gl, "needed");
+      std::ostringstream written;
+      PluginCache::getPluginCache()->writePluginCache(written);
+      props.setStringProperty(gl, savedGL);
+      props.setStringProperty(cpu, savedCPU);
+      ImageEffect::Host *const effectHost = ImageEffect::gImageEffectHost;
+      const std::string hostGL = host.getStringProperty(gl);
+      for (const char *scanGL : { "false", "true" }) {
+        host.setStringProperty(gl, scanGL);
+        ImageEffect::PluginCache effects(effectHost);
+        PluginCache other;
+        effects.registerInCache(other);
+        std::istringstream is(written.str());
+        bool read = true;
+        try {
+          other.readCache(is);
+        } catch (const std::runtime_error &) {
+          read = false;
+        }
+        other.scanPluginFiles();
+        ImageEffect::ImageEffectPlugin *cached = effects.getPluginById(plugin->getIdentifier());
+        if (std::strcmp(scanGL, "false") == 0) {
+          check("offer rule (a cached scan): OpenGL \"needed\", the plug-in's CPU \"true\", the host's OpenGL \"false\": "
+                "not offered, as by the fresh scan", read && cached == nullptr);
+        } else {
+          const Property::Property *cachedCPU = cached ? cached->getDescriptor().getProps().fetchProperty(cpu, true) : nullptr;
+          check("offer rule (a cached scan): ... the host's OpenGL \"true\": offered, from the cache (OpenGL \"needed\", "
+                "the CPU \"true\" not the plug-in's)",
+                read && cached && cached->getDescriptor().getProps().getStringProperty(gl) == "needed" &&
+                cachedCPU && cachedCPU->getStringValue(0) == "true" && !cachedCPU->isSetByPlugin());
+          host.setStringProperty(gl, "false");
+          reason.clear();
+          check("offer rule (a cached scan): ... and canRenderOnHost() of the cached descriptor with the host's OpenGL "
+                "\"false\": not offered, as the fresh one",
+                cached && !ImageEffect::canRenderOnHost(cached->getDescriptor(), reason) && reason.find(gl) != std::string::npos);
+        }
+        ImageEffect::gImageEffectHost = effectHost;
+      }
+      host.setStringProperty(gl, hostGL);
+    }
+    std::string log;
+    const size_t warnings = capture.warnings("OFX: warning: " + plugin->getIdentifier() + " ", log);
+    if (gStrayNeededWarned) {
+      check("offer rule: no new Warning for the plug-in (its stray \"needed\" was warned about before), "
+            "nothing on std::cerr (" + log + capture.cerr.str() + ")", warnings == 0 && capture.cerr.str().empty());
+    } else {
+      check("offer rule: the plug-in scan's one Warning for the plug-in's stray \"needed\" (on CUDA, the first row), "
+            "nothing on std::cerr (" + log + capture.cerr.str() + ")",
+            warnings == 1 && log.find(std::string(kOfxImageEffectPropCudaRenderSupported) + " \"needed\"") != std::string::npos &&
+            log.find("treated as \"true\"") != std::string::npos && capture.cerr.str().empty());
+      gStrayNeededWarned = true;
+    }
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -1328,6 +1518,9 @@ namespace {
     PluginCache::getPluginCache()->scanPluginFiles();
     ImageEffect::ImageEffectPlugin *plugin = imageEffectPluginCache.getPluginById(pluginId);
     check((std::string("plug-in ") + pluginId + " in OFX_PLUGIN_PATH").c_str(), plugin != NULL);
+    if (plugin) {
+      checkOfferRule(imageEffectPluginCache, plugin); // first: the scan's stray "needed" Warning
+    }
     ImageEffect::Instance *instance = plugin ? plugin->createInstance(kOfxImageEffectContextFilter, NULL) : NULL;
     MyHost::MyEffectInstance *myInstance = dynamic_cast<MyHost::MyEffectInstance *>(instance);
     check("createInstance", myInstance != NULL);

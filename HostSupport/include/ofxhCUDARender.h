@@ -62,12 +62,11 @@ namespace OFX {
       /// The mode of the next render of effect, for a host that can pass its images now in CUDA
       /// memory (hostCUDA: it has a Device that is usable(), and its
       /// kOfxImageEffectPropCudaRenderSupported is "true"): CUDA if the plug-in can too (its
-      /// kOfxImageEffectPropCudaRenderSupported is "true", or "needed": it renders with CUDA, and
-      /// can't render on the CPU, "a plug-in has to have CUDA render support, without which it
-      /// cannot work", ofxGPURender.h); else the CPU if ImageEffect::canRenderOnCPU() (its
-      /// kOfxImageEffectPropCPURenderSupported isn't "false", and no render support property is
-      /// "needed" unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself, with
-      /// a warning); else None.
+      /// kOfxImageEffectPropCudaRenderSupported is "true"; a stray "needed", which the property
+      /// doesn't have, is "true" too, with a warning: "A host treats a plug-in's "needed" as
+      /// "true"", ofxGPURender.h); else the CPU if ImageEffect::canRenderOnCPU() (its
+      /// kOfxImageEffectPropCPURenderSupported isn't "false", and its OpenGL isn't "needed");
+      /// else None.
       /// After a failed CUDA render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostCUDA);
@@ -100,7 +99,7 @@ namespace OFX {
         /// The session is ok() only if the plug-in and the host descriptor
         /// (ImageEffect::gImageEffectHost) both support CUDA: "If a plug-in and host have both set
         /// kOfxImageEffectPropCudaRenderSupported="true" then the host MAY set this property"
-        /// (kOfxImageEffectPropCudaEnabled; the plug-in's "needed" counts as "true"), the device is
+        /// (kOfxImageEffectPropCudaEnabled; the plug-in's stray "needed" counts as "true"), the device is
         /// usable() (no sticky error), and its primary context could be made current (pushed by the
         /// session, popped when it ends: current during the actions on this thread); then, if
         /// ImageEffect::cudaStreamsSupported(effect)
