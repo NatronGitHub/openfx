@@ -355,8 +355,15 @@ namespace OFX {
       props.propGetDoubleN(kNatronOfxPropPickerColour, &pickerColour.r, 4, false);
       hasPickerColour = (pickerColour.r != -1. || pickerColour.g != -1. || pickerColour.b != -1. || pickerColour.a != -1.);
     }
+    // 1 when the host doesn't set kOfxInteractPropScreenPixelRatio (ofxNatron.h: "a plug-in uses 1
+    // when the property is missing"), or sets it to a value that is not > 0
     screenPixelRatio = 1.;
-    screenPixelRatio = props.propGetDouble(kOfxInteractPropScreenPixelRatio, 0, false);
+    if ( props.propExists(kOfxInteractPropScreenPixelRatio, false) ) {
+      const double ratio = props.propGetDouble(kOfxInteractPropScreenPixelRatio, 0, false);
+      if (ratio > 0.) { // false for NaN
+        screenPixelRatio = ratio;
+      }
+    }
     // the dispatcher (interactMainEntry) updated the effect's state from these inArgs before
     // building the args, see Private::updateKeyModifiers()
     int hostModifiers = 0;
@@ -481,8 +488,7 @@ namespace OFX {
     backGroundColour = getBackgroundColour(props);
     pixelScale       = getPixelScale(props);
     // the OpenGL backend's context (its backend is set by getDrawContext())
-    // (kOfxInteractPropScreenPixelRatio, Natron extension: 0 if the host doesn't set it, the
-    // backend then uses 1)
+    // (kOfxInteractPropScreenPixelRatio, Natron extension: 1 if the host doesn't set it)
 #ifdef OFX_EXTENSIONS_NATRON
     const double ratio = screenPixelRatio;
     // Natron extension 14: drop shadows on the emulated DrawSuite elements (absent is 0; only

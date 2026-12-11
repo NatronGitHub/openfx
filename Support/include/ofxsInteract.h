@@ -232,7 +232,7 @@ namespace OFX {
     bool            hasPickerColour;   /**< @brief If true, the pickerColour is valid and may be used */
     OfxRGBAColourD  pickerColour;      /**< @brief The picked colour */
 
-    /**@brief pixel ratio of the screen, typically 2 for Retina screen. Should be used for functions using screen pixels such as glPointSize, glLineWidth, etc...*/
+    /**@brief pixel ratio of the screen (kOfxInteractPropScreenPixelRatio: the device pixels in a screen pixel), typically 2 for Retina screen. Should be used for functions using screen pixels such as glPointSize, glLineWidth, etc... It is 1 when the host doesn't set the property, or sets it to a value that is not > 0. */
     double          screenPixelRatio;
 
     /** @brief The keyboard modifiers, a bitmask of kNatronOfxKeyModifier* (ofxNatron.h, extension 13):
