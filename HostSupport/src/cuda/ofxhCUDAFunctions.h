@@ -60,6 +60,8 @@ namespace OFX {
         static const int kCuDeviceAttributePciDomainId = 50;
         static const int kCuDeviceAttributeComputeCapabilityMajor = 75;
         static const int kCuDeviceAttributeComputeCapabilityMinor = 76;
+        /// CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED: cuMemAllocAsync and cuMemFreeAsync work
+        static const int kCuDeviceAttributeMemoryPoolsSupported = 115;
 
         /// CUmemorytype
         static const int kCuMemoryTypeHost = 1;
@@ -120,7 +122,9 @@ namespace OFX {
         static_assert(sizeof(CUDA_MEMCPY2D) == 128, "CUDA_MEMCPY2D: cuda.h's layout on 64-bit platforms");
 
         /// the CUDA driver library and the functions used here, by their exported names (cuda.h
-        /// maps cuMemAlloc to cuMemAlloc_v2...); it stays loaded while a CUFunctions refers to it
+        /// maps cuMemAlloc to cuMemAlloc_v2...); it stays loaded while a CUFunctions refers to it.
+        /// The stream-ordered allocator (MemAllocAsync, MemFreeAsync: CUDA 11.2) is optional:
+        /// nullptr with an older driver.
         struct CUFunctions {
           std::shared_ptr<void> library;
           CUresult (OFXH_CUDAAPI *Init)(unsigned) = nullptr;
@@ -141,10 +145,12 @@ namespace OFX {
           CUresult (OFXH_CUDAAPI *MemAlloc)(CUdeviceptr *, size_t) = nullptr;              ///< _v2
           CUresult (OFXH_CUDAAPI *MemFree)(CUdeviceptr) = nullptr;                         ///< _v2
           CUresult (OFXH_CUDAAPI *Memcpy2DAsync)(const CUDA_MEMCPY2D *, CUstream) = nullptr; ///< _v2
+          CUresult (OFXH_CUDAAPI *MemAllocAsync)(CUdeviceptr *, size_t, CUstream) = nullptr;  ///< optional
+          CUresult (OFXH_CUDAAPI *MemFreeAsync)(CUdeviceptr, CUstream) = nullptr;            ///< optional
         };
 
         /// the functions, from hooks.getProcAddress or the driver library; nullptr and error if one
-        /// is missing
+        /// that isn't optional is missing
         std::shared_ptr<const CUFunctions> loadCUFunctions(const Hooks &hooks, std::string &error);
 
         /// "CUDA_ERROR_OUT_OF_MEMORY (2)"... for the messages

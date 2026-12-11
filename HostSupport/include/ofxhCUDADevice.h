@@ -120,6 +120,12 @@ namespace OFX {
         int streamCount() const;
         /// no sticky error happened on the device's context (see the class doc)
         bool usable() const { return _usable; }
+        /// the driver has the stream-ordered allocator (cuMemAllocAsync, cuMemFreeAsync: driver
+        /// 11.2+) and the device supports it (CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED): a
+        /// RenderSession that passes a stream to the plug-in allocates and frees its memory on it.
+        /// cuMemFree waits for the work of every stream of the device, which serializes the renders
+        /// of separate streams; cuMemFreeAsync is ordered on its stream only.
+        bool streamOrderedMemory() const { return _streamOrderedMemory; }
 
       private:
         friend class Stream;
@@ -128,7 +134,7 @@ namespace OFX {
         /// err (a CUresult) is CUDA_SUCCESS; a sticky error makes the device unusable()
         bool checkError(int err) const;
         Device(const Hooks &hooks, std::shared_ptr<const Detail::CUFunctions> cu, const DeviceInfo &info, int device,
-               void *context);
+               void *context, bool streamOrderedMemory);
         void *takeStream(std::string &error);
         void giveBack(void *stream);
         /// destroys a stream that failed
@@ -143,6 +149,7 @@ namespace OFX {
         std::vector<void *> _idle;  ///< idle streams
         int _streams = 0;           ///< streams created
         mutable std::atomic<bool> _usable{ true };
+        const bool _streamOrderedMemory;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:

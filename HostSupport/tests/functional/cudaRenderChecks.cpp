@@ -11,8 +11,8 @@
 ///   them only when they are synchronized. On it: the loader (a missing function, cuInit failing),
 ///   the device list, createDevice() by index, ContextScope, the streams lent, reused, and
 ///   destroyed when they fail; the copies to device memory and back (all depths and components,
-///   packed, padded and negative rowBytes; the render window only; an empty image; cuMemAlloc
-///   out of memory); and, with Support/Plugins/GPUGain from OFX_PLUGIN_PATH (any build: its CUDA
+///   packed, padded and negative rowBytes; the render window only; an empty image; out of memory,
+///   from cuMemAlloc and cuMemAllocAsync); and, with Support/Plugins/GPUGain from OFX_PLUGIN_PATH (any build: its CUDA
 ///   support is set on the instance, and a "kernel" of these checks stands for the plug-in's on
 ///   the fake device memory): chooseRenderMode(), the inArgs of Begin/Render/EndSequenceRender
 ///   (kOfxImageEffectPropCudaEnabled 1, kOfxImageEffectPropCudaStream only when the plug-in and
@@ -21,7 +21,10 @@
 ///   the precondition (the plug-in's or the host descriptor's "false"), a stray "needed" ("true"), and the CPU
 ///   retry after kOfxStatGPURenderFailed, a failed stream or an allocation failure; and the
 ///   comparison of the renders catches unwritten (NaN) output pixels, on the CPU and with CUDA
-///   (for every GPU component: they share it, gpuRenderChecks.h).
+///   (for every GPU component: they share it, gpuRenderChecks.h); and two renders on separate
+///   streams: with memory pools, the memory of one is allocated and freed on its stream
+///   (cuMemAllocAsync, cuMemFreeAsync) and its end doesn't wait for the other's work; without them
+///   (a driver before 11.2, or a device without them), cuMemAlloc and cuMemFree.
 ///   Without the plug-in, the render checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// - A real CUDA device, if there is one: the copies, and GPUGain's CUDA render if it was built
 ///   with CUDA (OFX_SUPPORTS_CUDARENDER), compared with the expected pixels. Without a device or
@@ -106,19 +109,29 @@ namespace {
       std::vector<std::function<void()>> pending;  ///< the work enqueued, run by cuStreamSynchronize
     };
 
+    /// a call of the memory functions or of cuStreamSynchronize, in the order of the calls
+    struct Call {
+      std::string name;  ///< "cuMemAlloc", "cuMemFree", "cuMemAllocAsync", "cuMemFreeAsync", "cuStreamSynchronize"
+      void *stream;      ///< the stream of the call (nullptr for cuMemAlloc and cuMemFree)
+    };
+
     struct State {
       std::mutex mutex;
       int deviceCount = 2;
       int initResult = kSuccess;
-      bool failAlloc = false;  ///< cuMemAlloc: CUDA_ERROR_OUT_OF_MEMORY
+      bool failAlloc = false;  ///< cuMemAlloc and cuMemAllocAsync: CUDA_ERROR_OUT_OF_MEMORY
       int failSync = kSuccess;  ///< what cuStreamSynchronize returns (and then the work is dropped)
       bool failAfterWork = false;  ///< failSync only for a stream with work pending (a failed kernel)
-      int failFree = kSuccess;     ///< what cuMemFree returns (the memory is freed anyway)
+      int failFree = kSuccess;     ///< what cuMemFree and cuMemFreeAsync return (the memory is freed anyway)
+      bool pools = true;           ///< CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED
       int nullSyncs = 0;        ///< cuStreamSynchronize of the legacy default stream
       std::map<Ptr, std::vector<char>> memory;  ///< the live allocations, by address
       std::set<Stream *> streams;               ///< the live streams
       int allocs = 0, frees = 0, streamsCreated = 0, streamsDestroyed = 0, syncs = 0, retains = 0, releases = 0;
-      int freedWhileBusy = 0;  ///< cuMemFree while a stream had work pending
+      int freedWhileBusy = 0;  ///< cuMemFree while a stream had work pending (a real one waits for it)
+      int freedBeforeOwnWork = 0;  ///< cuMemFreeAsync while its stream had work pending (the host didn't wait)
+      std::vector<std::string> log;  ///< the library's messages (hooks())
+      std::vector<Call> calls;  ///< the memory calls and the synchronizations
       int badCalls = 0;        ///< calls without the context they need, copies out of their allocation
       std::string missing;     ///< a function the loader doesn't find
       bool uuidV2 = false;     ///< offer cuDeviceGetUuid_v2 (driver 11.4+)
@@ -160,6 +173,7 @@ namespace {
       g.failSync = kSuccess;
       g.failAfterWork = false;
       g.failFree = kSuccess;
+      g.pools = true;
       g.uuidV2 = false;
       g.missing.clear();
     }
@@ -206,6 +220,7 @@ namespace {
       case 33: *v = d + 1; break;  // CU_DEVICE_ATTRIBUTE_PCI_BUS_ID
       case 34: *v = 0; break;      // _PCI_DEVICE_ID
       case 50: *v = 0; break;      // _PCI_DOMAIN_ID
+      case 115: *v = g.pools ? 1 : 0; break;  // _MEMORY_POOLS_SUPPORTED
       default: return kInvalidValue;
       }
       return kSuccess;
@@ -281,6 +296,7 @@ namespace {
           return kInvalidValue;
         }
         ++g.syncs;
+        g.calls.push_back({ "cuStreamSynchronize", s });
         const bool busy = !s->pending.empty();
         work.swap(s->pending);
         if (g.failSync != kSuccess && (busy || !g.failAfterWork)) {
@@ -303,12 +319,9 @@ namespace {
       ++g.streamsDestroyed;
       return kSuccess;
     }
-    int FAKE_CUDAAPI memAlloc(Ptr *p, size_t bytes)
+    /// cuMemAlloc and cuMemAllocAsync, with g.mutex held
+    int allocate(Ptr *p, size_t bytes)
     {
-      std::lock_guard<std::mutex> lock(g.mutex);
-      if (!hasContext()) {
-        return kInvalidContext;
-      }
       if (bytes == 0) {
         return kInvalidValue;
       }
@@ -322,16 +335,68 @@ namespace {
       *p = a;
       return kSuccess;
     }
+    int FAKE_CUDAAPI memAlloc(Ptr *p, size_t bytes)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      g.calls.push_back({ "cuMemAlloc", nullptr });
+      return allocate(p, bytes);
+    }
+    /// a real cuMemFree waits for the work of every stream of the device: freedWhileBusy counts the
+    /// streams it would wait for
     int FAKE_CUDAAPI memFree(Ptr p)
     {
       std::lock_guard<std::mutex> lock(g.mutex);
       if (!hasContext() || !g.memory.erase(p)) {
         return kInvalidValue;
       }
+      g.calls.push_back({ "cuMemFree", nullptr });
       for (Stream *s : g.streams) {
         g.freedWhileBusy += s->pending.empty() ? 0 : 1;
       }
       ++g.frees;
+      return g.failFree;
+    }
+    /// the stream-ordered allocator (driver 11.2+), on a stream of the library (it passes no other)
+    int FAKE_CUDAAPI memAllocAsync(Ptr *p, size_t bytes, void *stream)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      Stream *s = static_cast<Stream *>(stream);
+      if (!g.pools || !g.streams.count(s)) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      g.calls.push_back({ "cuMemAllocAsync", s });
+      return allocate(p, bytes);
+    }
+    /// freed after the work pending on stream, which it waits for alone (no other stream's)
+    int FAKE_CUDAAPI memFreeAsync(Ptr p, void *stream)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      Stream *s = static_cast<Stream *>(stream);
+      if (!g.pools || !g.streams.count(s) || !g.memory.count(p)) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      g.calls.push_back({ "cuMemFreeAsync", s });
+      ++g.frees;
+      g.freedBeforeOwnWork += s->pending.empty() ? 0 : 1;
+      if (s->pending.empty()) {
+        g.memory.erase(p);
+      } else {
+        s->pending.push_back([p] {
+          std::lock_guard<std::mutex> l(g.mutex);
+          g.memory.erase(p);
+        });
+      }
       return g.failFree;
     }
     int copy2D(const Copy2D *c);
@@ -401,6 +466,8 @@ namespace {
         { "cuMemAlloc_v2", reinterpret_cast<void *>(&memAlloc) },
         { "cuMemFree_v2", reinterpret_cast<void *>(&memFree) },
         { "cuMemcpy2DAsync_v2", reinterpret_cast<void *>(&memcpy2DAsync) },
+        { "cuMemAllocAsync", reinterpret_cast<void *>(&memAllocAsync) },
+        { "cuMemFreeAsync", reinterpret_cast<void *>(&memFreeAsync) },
       };
       if (g.missing == name) {
         return nullptr;
@@ -416,8 +483,45 @@ namespace {
     {
       CU::Hooks h;
       h.getProcAddress = &getProcAddress;
-      h.log = [](LogLevel, const std::string &message) { std::printf("  %s\n", message.c_str()); };
+      h.log = [](LogLevel, const std::string &message) {
+        std::printf("  %s\n", message.c_str());
+        std::lock_guard<std::mutex> lock(g.mutex);
+        g.log.push_back(message);
+      };
       return h;
+    }
+
+    /// a device of the fake driver that reports no memory pools: cuMemAlloc and cuMemFree
+    std::unique_ptr<CU::Device> deviceWithoutPools()
+    {
+      g.pools = false;
+      std::unique_ptr<CU::Device> d = CU::createDevice(hooks(), 0);
+      g.pools = true;
+      return d;
+    }
+
+    /// device and noPools (deviceWithoutPools()), for the checks of both allocators; a failed
+    /// check, and device alone, if noPools is null
+    std::vector<CU::Device *> withAndWithoutPools(CU::Device &device, const std::unique_ptr<CU::Device> &noPools)
+    {
+      check("a device of the fake driver without memory pools", noPools != nullptr);
+      std::vector<CU::Device *> v = { &device };
+      if (noPools) {
+        v.push_back(noPools.get());
+      }
+      return v;
+    }
+
+    /// a message of the library since log was cleared starts with prefix
+    bool logged(const std::string &prefix)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      for (const std::string &m : g.log) {
+        if (m.compare(0, prefix.size(), prefix) == 0) {
+          return true;
+        }
+      }
+      return false;
     }
 
   } // Fake
@@ -627,6 +731,22 @@ namespace {
       Fake::reset();
     }
     {
+      // the stream-ordered allocator is optional: a driver without it (before 11.2), or a device
+      // without memory pools, still gives a device, which uses cuMemAlloc and cuMemFree
+      std::unique_ptr<CU::Device> pools = CU::createDevice(Fake::hooks());
+      Fake::g.missing = "cuMemFreeAsync";
+      std::unique_ptr<CU::Device> noAsync = CU::createDevice(Fake::hooks());
+      Fake::reset();
+      Fake::g.pools = false;
+      std::unique_ptr<CU::Device> noPools = CU::createDevice(Fake::hooks());
+      Fake::reset();
+      check("the driver and the device have memory pools: streamOrderedMemory()", pools && pools->streamOrderedMemory());
+      check("a driver without cuMemFreeAsync: a device, without streamOrderedMemory()",
+            noAsync && !noAsync->streamOrderedMemory());
+      check("a device without CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED: no streamOrderedMemory()",
+            noPools && !noPools->streamOrderedMemory());
+    }
+    {
       Fake::g.initResult = Fake::kNoDevice;
       std::string error;
       const std::vector<CU::DeviceInfo> none = CU::listDevices(Fake::hooks(), &error);
@@ -777,15 +897,21 @@ namespace {
     }
     GPUChecks::checkCopies(c, clip);
     if (fake) {
-      // cuMemAlloc out of memory: the session failed, the CPU retry is allowed
-      TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { -3, 5, 14, 12 }, 0);
-      CUDASession f(device, instance);
-      Fake::g.failAlloc = true;
-      const bool none = !f.session.setOutput(clip, image, { -3, 5, 14, 12 });
-      Fake::g.failAlloc = false;
-      check("cuMemAlloc out of memory: no output, failed(), the CPU retry allowed",
-            none && f.session.failed() && CU::gpuFailed(f.session, kOfxStatOK) &&
-            CU::cpuRetryAllowed(instance, f.session, kOfxStatOK));
+      // out of memory: the session failed, the CPU retry is allowed; with memory pools from
+      // cuMemAllocAsync, without them from cuMemAlloc
+      std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
+      for (CU::Device *d : Fake::withAndWithoutPools(device, noPools)) {
+        const std::string alloc = d->streamOrderedMemory() ? "cuMemAllocAsync" : "cuMemAlloc";
+        TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { -3, 5, 14, 12 }, 0);
+        CUDASession f(*d, instance);
+        Fake::g.log.clear();
+        Fake::g.failAlloc = true;
+        const bool none = !f.session.setOutput(clip, image, { -3, 5, 14, 12 });
+        Fake::g.failAlloc = false;
+        check(alloc + " out of memory: no output, failed(), the CPU retry allowed, \"" + alloc + " of ...\" logged",
+              none && f.session.failed() && CU::gpuFailed(f.session, kOfxStatOK) &&
+              CU::cpuRetryAllowed(instance, f.session, kOfxStatOK) && Fake::logged("CUDA: " + alloc + " of "));
+      }
     }
   }
 
@@ -926,24 +1052,27 @@ namespace {
       check("... the memory freed anyway, the device still usable",
             Fake::g.frees - frees == Fake::g.allocs - allocs && Fake::g.memory.empty() && device.usable());
     }
-    {
+    std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
+    for (CU::Device *d : Fake::withAndWithoutPools(device, noPools)) {
       Fake::g.failAlloc = true;
-      r = render(instance, device, true, "ramp");
+      r = render(instance, *d, true, "ramp");
       Fake::g.failAlloc = false;
-      check("cuMemAlloc out of memory: failed, the CPU retry allowed", r.failed && r.cpuRetry && !r.readBack);
+      check(std::string(d->streamOrderedMemory() ? "cuMemAllocAsync" : "cuMemAlloc") +
+            " out of memory: failed, the CPU retry allowed", r.failed && r.cpuRetry && !r.readBack);
     }
 
-    {
+    for (CU::Device *d : Fake::withAndWithoutPools(device, noPools)) {
       // a session that ends with the plug-in's work still pending on its stream (no readOutput():
-      // e.g. a failed or aborted render): ~RenderSession waits for the stream before freeing
+      // e.g. a failed or aborted render): ~RenderSession waits for the stream before freeing, with
+      // cuMemFreeAsync or cuMemFree
       instance.cudaActions = Actions::FakeKernel;
-      const int freedWhileBusy = Fake::g.freedWhileBusy;
+      const int freedWhileBusy = Fake::g.freedWhileBusy, freedBeforeOwnWork = Fake::g.freedBeforeOwnWork;
       size_t pendingAtEnd = 0;
       instance.args.clear();
       GPUChecks::renderGPUGain(instance, "ramp", false,
                                [&](MyHost::MyClipInstance &output, ImageEffect::Image &outputImage, const OfxRectI &window,
                                    const std::function<OfxStatus()> &actions, RenderResult &result) {
-        CU::Stream stream(device);
+        CU::Stream stream(*d);
         CU::RenderSession session(instance, stream);
         session.setOutput(output, outputImage, window);
         instance.session = &session;
@@ -951,9 +1080,11 @@ namespace {
         instance.session = nullptr;
         pendingAtEnd = Fake::pending();
       });
-      check("a session ending with the plug-in's work pending (no readOutput()): the work was pending, no memory "
-            "freed while it was, all of it freed",
-            pendingAtEnd > 0 && Fake::g.freedWhileBusy == freedWhileBusy && Fake::g.memory.empty() && Fake::pending() == 0);
+      const char *free = d->streamOrderedMemory() ? "cuMemFreeAsync" : "cuMemFree";
+      check(std::string("a session ending with the plug-in's work pending (no readOutput()): the work was pending, no "
+            "memory freed while it was, all of it freed (") + free + ")",
+            pendingAtEnd > 0 && Fake::g.freedWhileBusy == freedWhileBusy &&
+            Fake::g.freedBeforeOwnWork == freedBeforeOwnWork && Fake::g.memory.empty() && Fake::pending() == 0);
     }
 
     {
@@ -1005,10 +1136,14 @@ namespace {
             r.failed && r.cpuRetry && !r.readBack && unusable && again.failed &&
             instance.args == expectedArgs(0, false, nullptr, d->nativeContext()));
     }
-    {
-      // a sticky error seen only when ~RenderSession frees its memory (e.g. a plug-in without
-      // streams: no stream to synchronize): the device becomes unusable too
+    for (const char *streams : { "true", "false" }) {
+      // a sticky error seen only when ~RenderSession frees its memory: the device becomes unusable
+      // too; with a stream (cuMemFreeAsync), and for a plug-in without streams (cuMemFree, no stream
+      // to synchronize)
+      const bool ordered = std::strcmp(streams, "true") == 0;
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, streams);
       std::unique_ptr<CU::Device> d = CU::createDevice(Fake::hooks(), 0);
+      Fake::g.calls.clear();
       {
         TestImage image(*instance.getClip(kOfxImageEffectOutputClipName), kOfxBitDepthFloat, kOfxImageComponentRGBA,
                         { 0, 0, 4, 4 }, 0);  // (outlives the session)
@@ -1018,12 +1153,102 @@ namespace {
         Fake::g.failFree = 700;
       }
       Fake::reset();
-      check("a sticky error from cuMemFree in ~RenderSession: the device unusable, the memory freed",
-            !d->usable() && Fake::g.memory.empty());
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
+      const std::string free = ordered ? "cuMemFreeAsync" : "cuMemFree";
+      bool freedThatWay = false;
+      for (const Fake::Call &c : Fake::g.calls) {
+        freedThatWay = freedThatWay || c.name == free;
+      }
+      check("a sticky error from " + free + " in ~RenderSession: the device unusable, the memory freed",
+            freedThatWay && !d->usable() && Fake::g.memory.empty());
     }
     instance.cudaActions = Actions::Plugin;
     check("the driver calls had the context they need, no context left current", Fake::g.badCalls == 0 && Fake::tCurrent.empty());
     check("all the device memory freed", Fake::g.memory.empty() && Fake::g.allocs == Fake::g.frees);
+  }
+
+  /// Two renders on separate streams of device: A's work (a long kernel) is pending on its stream
+  /// while B renders and its session ends. With Device::streamOrderedMemory(), B's memory is
+  /// allocated and freed on B's stream only (cuMemAllocAsync, cuMemFreeAsync), its frees after B's
+  /// work, and nobody waits for A's; without it, cuMemFree runs while A is busy (a real one waits
+  /// for A's work: the renders are serialized). A plug-in without streams gets cuMemAlloc and
+  /// cuMemFree either way: the host doesn't know which streams its work used.
+  void checkParallelSessions(CUDATestInstance &instance, CU::Device &device)
+  {
+    const bool ordered = device.streamOrderedMemory();
+    const std::string suffix = ordered ? " (stream-ordered memory)" : " (no memory pools)";
+    instance.cudaActions = Actions::FakeKernel;
+    CU::Stream a(device);
+    bool aRan = false;
+    check("A's stream" + suffix, a.open());
+    Fake::enqueue(a.native(), [&aRan] { aRan = true; });
+    const int busyFrees = Fake::g.freedWhileBusy, earlyFrees = Fake::g.freedBeforeOwnWork;
+    Fake::g.calls.clear();
+    const RenderResult r = render(instance, device, true, "ramp");
+    void *b = instance.args.size() == 3 ? instance.args[1].stream : nullptr;
+    check("B's render on its own stream while A's work is pending: the expected pixels" + suffix,
+          r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f && b && b != a.native() &&
+          Fake::g.memory.empty());
+    int allocs = 0, frees = 0, otherCalls = 0;
+    for (const Fake::Call &c : Fake::g.calls) {
+      if (c.name == "cuStreamSynchronize") {
+        continue;
+      } else if (c.name == (ordered ? "cuMemAllocAsync" : "cuMemAlloc") && c.stream == (ordered ? b : nullptr)) {
+        ++allocs;
+      } else if (c.name == (ordered ? "cuMemFreeAsync" : "cuMemFree") && c.stream == (ordered ? b : nullptr)) {
+        ++frees;
+      } else {
+        ++otherCalls;
+      }
+    }
+    if (ordered) {
+      check("... its memory allocated and freed on its stream only (cuMemAllocAsync, cuMemFreeAsync, no cuMemFree), "
+            "freed once its own work was done",
+            allocs >= 2 && frees == allocs && otherCalls == 0 && Fake::g.freedBeforeOwnWork == earlyFrees);
+    } else {
+      check("... cuMemAlloc and cuMemFree, which ran while A was busy (a real cuMemFree waits for A's work)",
+            allocs >= 2 && frees == allocs && otherCalls == 0 && Fake::g.freedWhileBusy > busyFrees);
+    }
+    check("... A's work still pending: nobody waited for it" + suffix, !aRan);
+
+    Property::Set &props = instance.getProps();
+    props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "false");
+    Fake::g.calls.clear();
+    const RenderResult n = render(instance, device, true, "ramp");
+    props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
+    bool plain = !Fake::g.calls.empty();
+    for (const Fake::Call &c : Fake::g.calls) {
+      plain = plain && (c.name == "cuMemAlloc" || c.name == "cuMemFree" || c.name == "cuStreamSynchronize");
+    }
+    check("a plug-in without streams: cuMemAlloc and cuMemFree" + suffix,
+          n.status == kOfxStatOK && n.maxError <= 1e-6f && plain && Fake::g.memory.empty());
+    {
+      // the same on a frame's Stream that another session opened: the plug-in doesn't get it
+      CU::Stream frame(device);
+      frame.open();
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "false");
+      Fake::g.calls.clear();
+      instance.args.clear();
+      const RenderResult f = GPUChecks::renderGPUGain(instance, "ramp", false,
+                                                      [&](MyHost::MyClipInstance &output, ImageEffect::Image &outputImage,
+                                                          const OfxRectI &window, const std::function<OfxStatus()> &actions,
+                                                          RenderResult &result) {
+        CU::RenderSession session(instance, frame);
+        GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
+                                &CU::gpuFailed, &CU::cpuRetryAllowed);
+      });
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
+      bool unordered = !Fake::g.calls.empty();
+      for (const Fake::Call &c : Fake::g.calls) {
+        unordered = unordered && c.name != "cuMemAllocAsync" && c.name != "cuMemFreeAsync";
+      }
+      check("a plug-in without streams, on a frame's opened Stream: no stream in the inArgs, cuMemAlloc and cuMemFree" +
+            suffix, f.status == kOfxStatOK && f.maxError <= 1e-6f && instance.args == expectedArgs(1, false, nullptr,
+            device.nativeContext()) && unordered && Fake::g.memory.empty());
+    }
+
+    check("A's work runs when A's stream is synchronized" + suffix, a.synchronize() && aRan);
+    instance.cudaActions = Actions::Plugin;
   }
 
   /// the renders of GPUGain built with CUDA on a real device (never run in CI)
@@ -1113,6 +1338,13 @@ int main()
     std::unique_ptr<CUDATestInstance> instance = createGPUGain(*plugin);
     if (instance) {
       checkFakeRenders(host, *instance, *fake);
+      checkParallelSessions(*instance, *fake);
+      std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
+      if (noPools) {
+        checkParallelSessions(*instance, *noPools);
+      }
+      check("the parallel sessions: the driver calls had the context they need, all the device memory freed",
+            Fake::g.badCalls == 0 && Fake::g.memory.empty() && Fake::g.allocs == Fake::g.frees);
       instance->destroyInstanceAction();
     }
   }

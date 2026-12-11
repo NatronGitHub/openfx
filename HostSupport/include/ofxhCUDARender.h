@@ -21,11 +21,15 @@
     output image.
 
   The device images have the bounds, depth and components of the CPU images, with no conversion,
-  packed (kOfxImagePropRowBytes is the width times the pixel size), in memory of cuMemAlloc. The
-  rows are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal,
-  OpenCL; kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the
-  plug-in's work there (or on the legacy default stream without one), and waited for
-  (cuMemcpy2DAsync, cuStreamSynchronize).
+  packed (kOfxImagePropRowBytes is the width times the pixel size). With a stream (in the actions'
+  kOfxImageEffectPropCudaStream), and if the device has the stream-ordered allocator
+  (Device::streamOrderedMemory()), the memory is allocated and freed on the stream (cuMemAllocAsync,
+  cuMemFreeAsync), so that the end of a session waits for no other stream of the device; else, and
+  without a stream, cuMemAlloc and cuMemFree, which waits for every stream of the device. The rows
+  are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal, OpenCL;
+  kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the plug-in's
+  work there (or on the legacy default stream without one), and waited for (cuMemcpy2DAsync,
+  cuStreamSynchronize).
 
   A host's render with CUDA, one stream per render:
 
@@ -108,9 +112,9 @@ namespace OFX {
         /// actions get kOfxImageEffectPropCudaEnabled 0 and no stream, and nothing is copied.
         RenderSession(ImageEffect::Instance &effect, Stream &stream);
         /// Waits for the stream (if any), whether readOutput() ran or not, then frees the device
-        /// memory, and deletes the images the plug-in didn't release. A plug-in releases its images
-        /// (clipReleaseImage) while its work on the stream may still use them: the session keeps
-        /// every allocation until then.
+        /// memory (on the stream, if it was allocated there), and deletes the images the plug-in
+        /// didn't release. A plug-in releases its images (clipReleaseImage) while its work on the
+        /// stream may still use them: the session keeps every allocation until then.
         ~RenderSession();
         RenderSession(const RenderSession &) = delete;
         RenderSession &operator=(const RenderSession &) = delete;
@@ -163,6 +167,10 @@ namespace OFX {
         ContextScope _context;
         bool _ok;
         ImageEffect::GPURenderScope _scope;
+        /// the plug-in gets the stream, and the device has Device::streamOrderedMemory(): the
+        /// session's memory is allocated and freed on the stream (cuMemAllocAsync, cuMemFreeAsync),
+        /// so that freeing waits for no other stream; else cuMemAlloc and cuMemFree
+        const bool _streamOrdered;
         struct Allocations;
         std::unique_ptr<Allocations> _allocations;    ///< every allocation of the session, until it ends
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
