@@ -70,7 +70,8 @@ jobs:
   #     and the cpp and script labels: the Support self-tests, suiteHandleChecks, multiThreadChecks
   #     (the _beginthreadex threads of HostSupport's multi-thread suite) and script-stack-reserve
   #     (the /STACK reserve of MSVC links). The MSYS2 job of build.yml runs the rest on Windows.
-  # The MSYS2 build runs on every pull request (build.yml).
+  # The MSYS2 build runs on every pull request (build.yml), unless it is labelled ci:skip and
+  # changes no file that Windows builds or runs.
   cmake:
     name: CMake (${{ matrix.os }}, ${{ matrix.config }}, extensions ${{ matrix.extensions }}${{ matrix.cxx && format(', C++{0}', matrix.cxx) || '' }}${{ matrix.ubsan && ', UBSan' || '' }})
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)

@@ -22,7 +22,12 @@ name: Build
 #
 # Frugal CI (NatronGitHub runners are shared by all repos): one run per change.
 # Pushes run CI only on master and tags; feature branches run through their pull
-# request (not on every push, and not twice). Draft pull requests don't run CI.
+# request (not on every push, and not twice). Draft pull requests don't run CI, and their runs
+# (all skipped) have a concurrency group of their own: they cancel no run.
+# A pull request labelled ci:skip (the local tier, README.md's "CI") skips Linux and macOS, and
+# runs Windows only if it changes a C, C++ or CMake file or a CI script; CI-tier files override
+# the label. Adding or removing it runs this workflow through ci-skip.yml (workflow_call), so
+# that other labels start no run here.
 # Superseded runs are cancelled, except for tags. Jobs time out. The ofxhost-v* tags run pypi.yml
 # only: their commit is on master, which has run this workflow.
 
@@ -35,12 +40,17 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ['Documentation/**', '**.md']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# ("Build", not github.workflow, which is the caller's name in a run from ci-skip.yml: both share
+# the group of the pull request; a draft run, all skipped, has a group of its own)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    Build-${{ github.event.pull_request.number || github.ref }}${{
+    github.event.pull_request.draft && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
@@ -66,10 +76,52 @@ env:
     -DOFX_EXTENSIONS_TUTTLE=ON -DOFX_EXTENSIONS_RESOLVE=ON
 
 jobs:
-  linux:
-    name: Linux (ubuntu-24.04, CMake)
+  tier:
+    name: CI tier (ci:skip label)
     # no CI for draft pull requests
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.tier.outputs.full }}
+      windows: ${{ steps.tier.outputs.windows }}
+    env:
+      CI_SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+    steps:
+      - uses: actions/checkout@v5
+        if: env.CI_SKIP == 'true'
+        with:
+          fetch-depth: 2  # the merge commit and its first parent, the base branch
+      - id: tier
+        run: |
+          # full: every job; windows: the Windows job, which a ci:skip pull request still runs if it
+          # changes what Windows builds or runs: a C or C++ source or header (the MinGW headers define
+          # macros such as near), a CMake file or template, a CI script, or the ofxhost Python host
+          # (Windows imports it and runs hostdemo-inprocess). CI-tier files (include/, openfx-cpp/,
+          # cmake/, the workflows, the Support and HostSupport public headers, the GPU backends, the
+          # bindings, CMakeLists.txt, pyproject.toml) override the label.
+          if [ "$CI_SKIP" != true ]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          ci=$(grep -E '^(include/|openfx-cpp/|cmake/|\.github/workflows/|(Support|HostSupport)/include/|HostSupport/src/(cuda|gpu|metal|opencl|opengl)/|HostSupport/python/src/)|(^|/)(CMakeLists\.txt|pyproject\.toml)$' <<< "$files" || true)
+          if [ -n "$ci" ]; then
+            echo "::warning::ci:skip ignored, CI-tier files changed: ${ci//$'\n'/ }"
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          win=$(grep -E '\.(c|cc|cpp|cxx|cu|h|hh|hpp|hxx|H|inl|ipp|cmake|in)$|^\.github/scripts/|^HostSupport/examples/python/(ofxhost/|hostdemo-inprocess$)' <<< "$files" || true)
+          echo "ci:skip: Linux and macOS skipped; files Windows builds or runs: ${win:-none}"
+          echo "full=false" >> "$GITHUB_OUTPUT"
+          echo "windows=$([ -n "$win" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux (ubuntu-24.04, CMake)
+    needs: tier
+    if: needs.tier.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -260,8 +312,8 @@ jobs:
     name: macOS 15 arm64 (CMake, Xcode clang, MacPorts)
     # macOS arm64 runners are scarce: start only once Linux and Windows have passed. Merging only
     # requires Linux and Windows; macOS is also built weekly (extended.yml).
-    needs: [linux, windows]
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: [tier, linux, windows]
+    if: needs.tier.outputs.full == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -331,7 +383,8 @@ jobs:
 
   windows:
     name: Windows (MSYS2 UCRT64, CMake)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: tier
+    if: needs.tier.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
