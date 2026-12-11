@@ -17,9 +17,9 @@ The plug-in sets on its descriptor:
 - kOfxImageEffectPropCudaRenderSupported = "true": "the host or plug-in can
   support CUDA render". "true" means that it can render with CUDA; it also
   renders on the CPU (one that can't would also set
-  kOfxImageEffectPropCPURenderSupported to "false"; "needed", an OpenGL-era
-  value, means for HostSupport that it renders with CUDA and not on the CPU,
-  unless it also sets kOfxImageEffectPropCPURenderSupported to "true").
+  kOfxImageEffectPropCPURenderSupported to "false"; the property has no
+  "needed", which only kOfxImageEffectPropOpenGLRenderSupported has: "A host
+  treats a plug-in's "needed" as "true"").
 - kOfxImageEffectPropCudaStreamSupported = "true": "the host or plug-in can
   support CUDA streams".
 An OFX 1.4 host doesn't know these properties: their status is ignored, and the

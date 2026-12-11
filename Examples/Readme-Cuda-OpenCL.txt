@@ -34,10 +34,10 @@ The examples follow the same scheme:
 
 - describe sets the "...Supported" properties of the plug-in to "true": it
   can render on the GPU, and on the CPU (one that can't render on the CPU
-  also sets kOfxImageEffectPropCPURenderSupported to "false"; "needed", an
-  OpenGL-era value, means for HostSupport that it renders on the GPU and not on
-  the CPU, unless it also sets kOfxImageEffectPropCPURenderSupported to
-  "true"). An OFX 1.4 host doesn't know these properties: the
+  also sets kOfxImageEffectPropCPURenderSupported to "false"; these
+  properties have no "needed", which only
+  kOfxImageEffectPropOpenGLRenderSupported has: "A host treats a plug-in's
+  "needed" as "true""). An OFX 1.4 host doesn't know these properties: the
   plug-in ignores the status, and renders on the CPU there.
 - render reads the "...Enabled" property in its inArgs (0 if it is missing,
   as on an OFX 1.4 host; whatever the host descriptor says). When it is 1, the
