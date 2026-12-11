@@ -103,7 +103,8 @@ namespace OFX {
       //   until resume() and the end of the render.
       // A thread holds at most one context (tHeld), and may reserve several, innermost last:
       // tReserved is the innermost, each suspend() keeps the previous one and resume() restores
-      // it. A thread that holds or reserves a context waits for no context (no deadlock).
+      // it. A thread that holds or reserves a context waits for no context (no deadlock among
+      // contexts).
 
       /// the context the thread holds (CurrentContext): a thread holds at most one
       static thread_local Context *tHeld = nullptr;
@@ -236,6 +237,11 @@ namespace OFX {
       }
 
       CurrentContext::CurrentContext(Context &context)
+        : CurrentContext(context, /*waitIfReserved=*/true)
+      {
+      }
+
+      CurrentContext::CurrentContext(Context &context, bool waitIfReserved)
         : _context(context)
       {
         if (tHeld == &context) {
@@ -255,8 +261,8 @@ namespace OFX {
             _held = _overSuspended = true;
           }
         } else {
-          // a thread that reserves a context waits for no other one (no deadlock)
-          _held = claim(1, /*wait=*/tReserved == nullptr);
+          // a thread that reserves a context waits for no other one (no deadlock among contexts)
+          _held = claim(1, /*wait=*/tReserved == nullptr, waitIfReserved);
         }
         _ok = _held;
       }
@@ -267,7 +273,7 @@ namespace OFX {
         return _context._suspended > 0 && _context._owner == std::this_thread::get_id();
       }
 
-      bool CurrentContext::claim(int depth, bool wait)
+      bool CurrentContext::claim(int depth, bool wait, bool waitIfReserved)
       {
         // claimed (depth > 0) before making it current, so that no other thread makes it current
         // in between; the driver is called without the lock (CP.22)
@@ -276,7 +282,13 @@ namespace OFX {
           if (!wait && _context._depth != 0) {
             return false;
           }
-          _context._released.wait(lock, [&] { return _context._depth == 0; });
+          // !waitIfReserved: gives up once a suspended render of another thread reserves it
+          // (_depth stays > 0 until that render ends); suspend() notifies
+          const auto reserved = [&] { return !waitIfReserved && _context._suspended > 0; };
+          _context._released.wait(lock, [&] { return _context._depth == 0 || reserved(); });
+          if (_context._depth != 0) {
+            return false;
+          }
           _context._depth = depth;
           _context._owner = std::this_thread::get_id();
         }
@@ -344,6 +356,7 @@ namespace OFX {
         _previousReserved = tReserved;
         tReserved = &_context;
         _suspendedHere = true;
+        _context._released.notify_all(); // (the claims that don't wait for a reserved context)
       }
 
       bool CurrentContext::resume()

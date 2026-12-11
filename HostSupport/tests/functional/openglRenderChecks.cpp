@@ -16,8 +16,11 @@
 ///   plug-in's kOfxOpenGLPropPixelDepth), kOfxActionOpenGLContextAttached and Detached (their
 ///   pairing, and the context really current when they are sent, also on two threads crosswise
 ///   and in a nested scope), one render action at a time per context (a fetch rendering on
-///   another thread gets another context or none, and a render with the same key waits), the
-///   texture lifetime of clipFreeTexture, the cleanup of textures the plug-in didn't free, and
+///   another thread gets another context or none, and a render with the same key waits; a tile
+///   render of the fetch (FetchRenderScope) that would switch an instance away from the reserved
+///   context, or wait for an unmarked detach, fails instead of waiting; an unrelated render waits,
+///   and marked renders wait for each other's switches, for first attaches and for the
+///   Attached of an unmarked switch), the texture lifetime of clipFreeTexture, the cleanup of textures the plug-in didn't free, and
 ///   chooseRenderMode(); kOfxStatGLOutOfMemory and clipLoadTexture's kOfxStatErrMemory (the CPU
 ///   retry; also for an input larger than GL_MAX_TEXTURE_SIZE), clipLoadTexture with each explicit format and a region (and the formats it refuses),
 ///   kOfxImageEffectPropOpenGLRenderSupported switched in kOfxActionInstanceChanged, and
@@ -28,7 +31,7 @@
 /// Without an OpenGL context or the plug-in, those checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// OFXH_OPENGL_BACKENDS: the backends to try, by name, comma-separated (default: defaultBackends()),
 /// e.g. "glx" under an X server.
-/// All these checks are functional (#362, part 1 of #361; #365, #368, #369, #370, #378). The
+/// All these checks are functional (#362, part 1 of #361; #365, #368, #369, #370, #378, #527). The
 /// checks and the pixel comparison are those of gpuRenderChecks.h.
 /// Exits with 1 if a check fails.
 
@@ -47,6 +50,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -1067,6 +1071,27 @@ namespace {
 
   class GLTestInstance;
 
+  /// A RenderSession of another instance (attachment) on a thread of its own, during an input
+  /// fetch of an OpenGL render (Fetch::Workers). marked: a tile render of the fetch (in a
+  /// GL::FetchRenderScope, with tryAcquire() and a key of its own), which the fetch waits for;
+  /// else an unrelated render (another render tree: acquire() with a key of its own), which the
+  /// fetch doesn't wait for. Started in loadTexture() before the fetch reserves the context if
+  /// beforeFetch, else in the fetch; started means its switch released its own context
+  /// (startWorker()). The other fields are read after its thread ends.
+  struct Worker {
+    GL::ContextPool *pool = nullptr;
+    GL::Attachment *attachment = nullptr;
+    bool marked = true;
+    bool beforeFetch = false;
+    std::thread thread;
+    std::atomic<int> driverCalls{ 0 }; ///< its Hooks::driverCall calls (countDriverCall())
+    std::atomic<bool> done{ false };
+    bool waitingAtFetchEnd = false;    ///< not done yet when the fetch returned
+    GL::Context *context = nullptr;    ///< the context it got
+    OfxStatus status = kOfxStatOK;     ///< of its RenderSession
+    bool currentAgain = false;         ///< its context current again after the RenderSession
+  };
+
   /// hostDemo's clip, with loadTexture() from the RenderSession of its instance
   class GLTestClip : public MyHost::MyClipInstance {
   public:
@@ -1088,22 +1113,26 @@ namespace {
     /// thread pool) with fetchPool: TryOwnKey, tryAcquire() with a key of its own (fetchContext:
     /// what it got, fetchRendered: it was current there); SameKey, acquire() with fetchKey and
     /// a CurrentContext, in a thread that fetchThread runs on (sameKeyDuringRender: it got the
-    /// context while the render action was in progress)
-    enum class Fetch { None, TryOwnKey, SameKey } fetch = Fetch::None;
+    /// context while the render action was in progress); Workers, the renders of workers
+    /// (Worker)
+    enum class Fetch { None, TryOwnKey, SameKey, Workers } fetch = Fetch::None;
     GL::ContextPool *fetchPool = nullptr;
     GL::ContextPool::Key fetchKey = nullptr;
     GL::Context *fetchContext = nullptr;
     bool fetchRendered = false;
     std::thread fetchThread;
     std::atomic<bool> inRender{ false }, sameKeyDuringRender{ false }, sameKeyGot{ false };
+    std::vector<Worker *> workers;
     /// Attached returns kNatronOfxImageEffectPropOpenGLContextData (1, 2... in order), as a
     /// plug-in that renders on several contexts at once; the actions then record the data
     /// ("attached:c1:1", "detached:c1:1")
     bool returnContextData = false;
     std::mutex actionsMutex; ///< (renders on several threads)
     int contextDataCount = 0;
-    /// Attached waits while blockAttached, with inAttached set (a slow Attached on another thread)
+    /// Attached waits while blockAttached, with inAttached set (a slow Attached on another thread);
+    /// Detached the same with blockDetached and inDetached
     std::atomic<bool> blockAttached{ false }, inAttached{ false };
+    std::atomic<bool> blockDetached{ false }, inDetached{ false };
     /// not kOfxStatOK: what the render action returns after the plug-in's (a plug-in that ran out
     /// of GPU memory, kOfxStatGLOutOfMemory)
     OfxStatus forceRenderStatus = kOfxStatOK;
@@ -1164,6 +1193,11 @@ namespace {
         return st;
       }
       if (std::strcmp(action, kOfxActionOpenGLContextDetached) == 0) {
+        inDetached = true;
+        while (blockDetached) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        inDetached = false;
         std::lock_guard<std::mutex> lock(actionsMutex);
         std::string data;
 #ifdef OFX_EXTENSIONS_NATRON
@@ -1181,6 +1215,62 @@ namespace {
   GLTestClip::GLTestClip(GLTestInstance *effect, ImageEffect::ClipDescriptor *desc)
     : MyHost::MyClipInstance(effect, desc), _glEffect(effect) {}
 
+  /// the Worker of the thread
+  thread_local Worker *tWorker = nullptr;
+
+  /// a Hooks::driverCall that counts the calls of each Worker's thread
+  void countDriverCall(const std::function<void()> &call)
+  {
+    if (tWorker) {
+      ++tWorker->driverCalls;
+    }
+    call();
+  }
+
+  void runWorker(Worker &w)
+  {
+    tWorker = &w;
+    std::optional<GL::FetchRenderScope> marked;
+    if (w.marked) {
+      marked.emplace();
+    }
+    int ownKey = 0;
+    w.context = w.marked ? w.pool->tryAcquire(&ownKey) : w.pool->acquire(&ownKey);
+    if (w.context) {
+      {
+        GL::CurrentContext current(*w.context);
+        {
+          GL::RenderSession session(*w.attachment, current);
+          w.status = session.status();
+        }
+        // (the switch released it, and made it current again)
+        w.currentAgain = current.ok() && w.context->isCurrent() && currentNativeContext() == w.context->nativeContext();
+      }
+      w.pool->release(&ownKey);
+    }
+    tWorker = nullptr;
+    w.done = true;
+  }
+
+  /// waits (10 ms steps, at most ms) until done()
+  bool waitUntil(const std::function<bool()> &done, int ms)
+  {
+    for (int i = 0; i < ms / 10 && !done(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+  }
+
+  /// starts w, and waits until its first two driver calls (its own context made current, then
+  /// released for the switch, detachLocked()) or its end: it then claims the old context or
+  /// waits for another thread's switch (pool contexts are created before, so no driver call
+  /// comes from a new context)
+  void startWorker(Worker &w)
+  {
+    w.thread = std::thread(runWorker, std::ref(w));
+    waitUntil([&w] { return w.driverCalls >= 2 || w.done; }, 10000);
+  }
+
   ImageEffect::Texture *GLTestClip::loadTexture(OfxTime time, const char *format, const OfxRectD *optionalBounds)
   {
     if (!_glEffect->session) {
@@ -1188,6 +1278,14 @@ namespace {
     }
     if (_glEffect->inputOutOfMemory && !isOutput()) {
       throw std::bad_alloc(); // (RenderSession::loadTexture()'s, when OpenGL is out of memory)
+    }
+    if (!isOutput() && _glEffect->fetch == GLTestInstance::Fetch::Workers) {
+      // these start while this thread holds the context, before the fetch reserves it
+      for (Worker *w : _glEffect->workers) {
+        if (w->beforeFetch && !w->thread.joinable()) {
+          startWorker(*w);
+        }
+      }
     }
     ImageEffect::Texture *t = _glEffect->session->loadTexture(*this, time, format, optionalBounds);
     if (t && !isOutput()) {
@@ -1218,15 +1316,30 @@ namespace {
         }
         done = true;
       });
-      for (int i = 0; i < 200 && !done; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-      }
-      if (!done) {
+      if (!waitUntil([&done] { return done.load(); }, 10000)) {
         check("a fetch that renders on another thread during an OpenGL render: no deadlock (10 s)", false);
         std::fflush(stdout);
         std::_Exit(1);
       }
       t.join();
+    } else if (fetch == GLTestInstance::Fetch::Workers) {
+      e.fetch = GLTestInstance::Fetch::None;
+      for (Worker *w : e.workers) {
+        if (!w->beforeFetch) {
+          startWorker(*w);
+        }
+      }
+      // the fetch waits for its tile renders, the context reserved (not for the others)
+      for (Worker *w : e.workers) {
+        if (w->marked && !waitUntil([w] { return w->done.load(); }, 10000)) {
+          check("a fetch's tile renders on other threads: no deadlock (10 s)", false);
+          std::fflush(stdout);
+          std::_Exit(1);
+        }
+      }
+      for (Worker *w : e.workers) {
+        w->waitingAtFetchEnd = !w->done;
+      }
     } else if (fetch == GLTestInstance::Fetch::SameKey) {
       e.fetch = GLTestInstance::Fetch::None;
       // not waited for here: it must wait for the end of the render action
@@ -1761,6 +1874,227 @@ namespace {
     }
   }
 
+  /// Renders on other threads during a fetch of an OpenGL render on context b, of an instance y
+  /// attached to b (an earlier render of that input attached it there). The fetch keeps b
+  /// reserved until its tile renders are done.
+  /// - A tile render of the fetch (GL::FetchRenderScope), its switch started in the fetch, or
+  ///   before the fetch reserved b: its RenderSession fails at once instead of waiting for b. y
+  ///   stays attached to b, OpenGL isn't refused for it (Attachment::failed()), the tile render's
+  ///   context is current again, and the fetching render is right.
+  /// - An unrelated render on another thread (another render tree, not marked): it waits for b
+  ///   until the fetching render ends, then switches y (Detached, then Attached), as before.
+  /// - Both: the unrelated render's switch of y waits for b, and the fetch's tile render of y
+  ///   fails at once instead of waiting for that switch; then the unrelated render switches y.
+  /// Each without its part of the fix deadlocks (the 10 s watchdog of the fetch's tile renders;
+  /// the unmarked workers and the joins have none: ctest's timeout).
+  /// #527.
+  void checkSwitchFromReserved(ImageEffect::ImageEffectPlugin *plugin, GLTestInstance &x)
+  {
+    GLTestInstance *y = dynamic_cast<GLTestInstance *>(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
+    check("an instance for the renders on other threads", y != nullptr && y->createInstanceAction() != kOfxStatFailed);
+    if (!y) {
+      return;
+    }
+    GL::Hooks hooks;
+    hooks.driverCall = countDriverCall;
+    const OfxRectI window = { 0, 0, 64, 48 };
+    int key = 0, k2 = 0, k3 = 0;
+    {
+      GL::ContextPool pool([hooks] { return GL::createContext(hooks, gBackends); }, 3);
+      GL::ContextPool::Lease lease(pool, &key);
+      GL::Context *const b = lease.context();
+      // the other two contexts, made now (no driver call of a worker for a new context)
+      const bool three = b && pool.tryAcquire(&k2) && pool.tryAcquire(&k3);
+      pool.release(&k2);
+      pool.release(&k3);
+      check("a pool of 3 contexts", three && pool.size() == 3);
+      GL::Attachment ax(x), ay(*y); // (before the pool's end)
+      const auto isDetached = [](const std::string &a) { return a.compare(0, 9, "detached:") == 0; };
+      const auto isAttached = [](const std::string &a) { return a.compare(0, 9, "attached:") == 0; };
+      // y attached to b, then a render of x on b whose fetch runs workers
+      const auto run = [&](const std::vector<Worker *> &workers, const std::string &what) {
+        check("y attached to the fetching render's context" + what, attachOn(ay, *b) && ay.context() == b);
+        y->actions.clear();
+        for (Worker *w : workers) {
+          w->pool = &pool;
+          w->attachment = &ay;
+        }
+        x.workers = workers;
+        x.fetch = GLTestInstance::Fetch::Workers;
+        const RenderResult r = glRender(x, ax, *b, window, "checker:5");
+        for (Worker *w : workers) {
+          if (w->thread.joinable()) {
+            w->thread.join();
+          }
+        }
+        x.workers.clear();
+        x.fetch = GLTestInstance::Fetch::None;
+        check("... the fetching render is right" + what + " (" + describeError(r) + ")",
+              r.status == kOfxStatOK && r.maxError <= 1e-3f);
+      };
+      // a tile render that failed at once: y still on b, no Detached
+      const auto failedFast = [&](const Worker &w) {
+        return w.done && w.context && w.context != b && w.status == kOfxStatFailed && w.currentAgain &&
+          ay.context() == b && ay.contexts() == 1 && !ay.failed() &&
+          std::none_of(y->actions.begin(), y->actions.end(), isDetached);
+      };
+      // an unrelated render that waited for the fetching render, then switched y
+      const auto waitedThenSwitched = [&](const Worker &w) {
+        const bool attached = w.status == kOfxStatOK || w.status == kOfxStatReplyDefault; // (RenderSession::ok())
+        return w.waitingAtFetchEnd && w.context && attached && ay.context() == w.context &&
+          !ay.failed() && y->actions.size() >= 2 && isDetached(y->actions[y->actions.size() - 2]) &&
+          isAttached(y->actions.back());
+      };
+      for (const bool beforeFetch : { false, true }) {
+        if (!three) {
+          break;
+        }
+        const std::string what = beforeFetch ? " (its switch started before the fetch)" : "";
+        Worker tile;
+        tile.beforeFetch = beforeFetch;
+        run({ &tile }, what);
+        check("a fetch's tile render of an instance attached to the reserved context: another context, its "
+              "RenderSession fails at once (kOfxStatFailed), still attached there, OpenGL not refused, its "
+              "context current again" + what,
+              failedFast(tile));
+      }
+      if (three) {
+        Worker other;
+        other.marked = false;
+        run({ &other }, " (an unrelated render)");
+        check("an unrelated render on another thread (not marked) of an instance attached to the reserved "
+              "context: it waits for the fetching render, then Detached and Attached on its context",
+              waitedThenSwitched(other));
+      }
+      if (three) {
+        Worker other, tile;
+        other.marked = false;
+        other.beforeFetch = true;
+        run({ &other, &tile }, " (an unrelated switch, then a tile render)");
+        check("an unrelated render's switch waits for the reserved context, and the fetch's tile render of the same "
+              "instance fails at once instead of waiting for that switch",
+              tile.done && tile.context && tile.status == kOfxStatFailed && tile.currentAgain);
+        check("... then the unrelated render switches the instance", waitedThenSwitched(other));
+      }
+    }
+    y->destroyInstanceAction();
+    delete y;
+  }
+
+  /// Marked renders (GL::FetchRenderScope) of one instance y on several threads, outside a fetch,
+  /// wait for each other's switches and for the phases of an unmarked switch that wait for no
+  /// reserved context, as unmarked renders do, and all succeed:
+  /// - y not attached, an unmarked render of it held in its first Attached: a marked render of y
+  ///   on another thread waits, then switches y;
+  /// - y attached to a free context (held by no thread), a marked render of it held in its
+  ///   Detached there: another marked render waits, then switches y;
+  /// - y attached to a free context, an unmarked render switching it away, held in its Attached
+  ///   after its Detached there (its detach phase is over): a marked render waits, then
+  ///   switches y;
+  /// - y not attached, three marked renders: the first held in its first Attached, the other two
+  ///   wait; all three succeed (the first attach by several tile threads).
+  /// A waiting worker released its own context (its second driver call); one that fails gives up
+  /// before that.
+  /// #527.
+  void checkMarkedRendersWait(ImageEffect::ImageEffectPlugin *plugin)
+  {
+    GLTestInstance *y = dynamic_cast<GLTestInstance *>(plugin->createInstance(kOfxImageEffectContextFilter, NULL));
+    check("an instance for the marked renders", y != nullptr && y->createInstanceAction() != kOfxStatFailed);
+    if (!y) {
+      return;
+    }
+    GL::Hooks hooks;
+    hooks.driverCall = countDriverCall;
+    {
+      GL::ContextPool pool([hooks] { return GL::createContext(hooks, gBackends); }, 4);
+      int keys[4] = { 0, 0, 0, 0 };
+      bool four = true;
+      for (int &k : keys) {
+        four = four && pool.tryAcquire(&k) != nullptr; // (made now: no driver call of a worker for a new context)
+      }
+      for (int &k : keys) {
+        pool.release(&k);
+      }
+      check("a pool of 4 contexts", four && pool.size() == 4);
+      GL::Attachment ay(*y);
+      const auto ok = [](const Worker &w) {
+        return w.done && w.context && (w.status == kOfxStatOK || w.status == kOfxStatReplyDefault) && w.currentAgain;
+      };
+      const auto prepare = [&](Worker &w, bool marked) {
+        w.pool = &pool;
+        w.attachment = &ay;
+        w.marked = marked;
+      };
+      // the first worker, held in Attached or Detached (gate), then the others, which must wait
+      const auto run = [&](Worker &first, std::atomic<bool> &gate, std::atomic<bool> &inGate,
+                           const std::vector<Worker *> &others) {
+        gate = true;
+        first.thread = std::thread(runWorker, std::ref(first));
+        const bool held = waitUntil([&] { return inGate.load(); }, 10000);
+        bool waited = held;
+        for (Worker *w : others) {
+          startWorker(*w);
+          waited = waited && !w->done; // (gave up its context, and waits)
+        }
+        gate = false;
+        first.thread.join();
+        for (Worker *w : others) {
+          w->thread.join();
+        }
+        return waited;
+      };
+      if (four) {
+        Worker unmarked, tile;
+        prepare(unmarked, false);
+        prepare(tile, true);
+        const bool waited = run(unmarked, y->blockAttached, y->inAttached, { &tile });
+        check("a marked render waits for an unmarked first Attached of its instance on another thread, then "
+              "switches it",
+              waited && ok(unmarked) && ok(tile) && ay.context() == tile.context && !ay.failed());
+      }
+      if (four) {
+        // y attached to a free context that this thread's lease keeps from the workers
+        int key = 0;
+        GL::ContextPool::Lease lease(pool, &key);
+        check("the instance attached to a free context", lease.context() && attachOn(ay, *lease.context()));
+        Worker first, second;
+        prepare(first, true);
+        prepare(second, true);
+        const bool waited = run(first, y->blockDetached, y->inDetached, { &second });
+        check("a marked render waits for another marked switch of its instance (held in its Detached), then "
+              "switches it",
+              waited && ok(first) && ok(second) && ay.context() == second.context && !ay.failed());
+      }
+      if (four) {
+        // an unmarked switch away from that free context, held in its Attached after its Detached:
+        // its detach phase is over, so a marked render waits
+        int key = 0;
+        GL::ContextPool::Lease lease(pool, &key);
+        check("the instance attached to a free context again", lease.context() && attachOn(ay, *lease.context()));
+        Worker unmarked, tile;
+        prepare(unmarked, false);
+        prepare(tile, true);
+        const bool waited = run(unmarked, y->blockAttached, y->inAttached, { &tile });
+        check("a marked render waits for an unmarked switch of its instance held in its Attached (after its "
+              "Detached), then switches it",
+              waited && ok(unmarked) && ok(tile) && ay.context() == tile.context && !ay.failed());
+      }
+      if (four) {
+        ay.detach();
+        Worker tiles[3];
+        for (Worker &w : tiles) {
+          prepare(w, true);
+        }
+        const bool waited = run(tiles[0], y->blockAttached, y->inAttached, { &tiles[1], &tiles[2] });
+        check("the first attach of an instance by three marked renders on three threads: the others wait for the "
+              "first Attached, and all three succeed",
+              waited && ok(tiles[0]) && ok(tiles[1]) && ok(tiles[2]) && ay.contexts() == 1 && !ay.failed());
+      }
+    }
+    y->destroyInstanceAction();
+    delete y;
+  }
+
   /// setMaxContexts() lowered from 4 to 1, also below the number of contexts in use: the four
   /// contexts stay allocated, those lent stay with their renders, and no other is lent until
   /// fewer than the maximum are in use (tryAcquire() gives none, acquire() waits); raising it
@@ -2171,6 +2505,8 @@ namespace {
     checkSwitchWaits(*instance, c1, c2);
     checkConcurrentAttachment(*instance, c1, c2);
     checkExclusiveContext(*instance);
+    checkSwitchFromReserved(plugin, *instance);
+    checkMarkedRendersWait(plugin);
     checkPoolLowered();
     checkFlushResources(host, *instance);
     instance->destroyInstanceAction();
