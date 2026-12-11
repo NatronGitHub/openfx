@@ -1,0 +1,21 @@
+name: ci:skip label
+
+# Adding or removing the ci:skip label runs build.yml (workflow_call), which reads the label: with
+# it, the local tier (README.md's "CI"); without it, the full CI. Other labels skip this workflow's
+# job and start no Build run, so they never hide Build's results. The called run shares Build's
+# concurrency group for the pull request (set in build.yml only: a caller and the workflow it calls
+# must not use the same group), so a label change cancels a superseded run, and a push cancels it.
+
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+    paths-ignore: ['Documentation/**', '**.md']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    if: github.event.label.name == 'ci:skip' && !github.event.pull_request.draft
+    uses: ./.github/workflows/build.yml
