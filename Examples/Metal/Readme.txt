@@ -16,9 +16,9 @@ Describe
 The plug-in sets kOfxImageEffectPropMetalRenderSupported = "true" on its
 descriptor: "the host or plug-in can support Metal buffer render". "true" means
 that it can render with Metal; it also renders on the CPU (one that can't would
-also set kOfxImageEffectPropCPURenderSupported to "false"; "needed", an
-OpenGL-era value, means for HostSupport that it renders with Metal and not on
-the CPU, unless it also sets kOfxImageEffectPropCPURenderSupported to "true"). It doesn't declare Metal textures (kOfxImageEffectPropMetalTextureSupported,
+also set kOfxImageEffectPropCPURenderSupported to "false"; the property has
+no "needed", which only kOfxImageEffectPropOpenGLRenderSupported has: "A host
+treats a plug-in's "needed" as "true""). It doesn't declare Metal textures (kOfxImageEffectPropMetalTextureSupported,
 "false" by default), so the host passes Metal buffers or CPU memory.
 An OFX 1.4 host doesn't know the property: its status is ignored, and the
 plug-in renders on the CPU there.

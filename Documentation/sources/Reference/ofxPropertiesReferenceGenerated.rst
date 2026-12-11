@@ -1394,7 +1394,6 @@ Enumeration Properties
 - **Valid Values**:
   - ``false``
   - ``true``
-  - ``needed``
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropCudaRenderSupported`.
 
 .. _prop_OfxImageEffectPropCudaStreamSupported:
@@ -1408,7 +1407,6 @@ Enumeration Properties
 - **Valid Values**:
   - ``false``
   - ``true``
-  - ``needed``
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropCudaStreamSupported`.
 
 .. _prop_OfxImageEffectPropFieldToRender:
@@ -1437,7 +1435,6 @@ Enumeration Properties
 - **Valid Values**:
   - ``false``
   - ``true``
-  - ``needed``
 - **Introduced in**: version 1.5
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropMetalRenderSupported`.
 
@@ -1480,7 +1477,6 @@ Enumeration Properties
 - **Valid Values**:
   - ``false``
   - ``true``
-  - ``needed``
 - **Introduced in**: version 1.5
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropOpenCLRenderSupported`.
 

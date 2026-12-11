@@ -2284,6 +2284,8 @@ typedef struct OfxImageEffectSuiteV1 {
 
 If clipGetImage is called twice with the same parameters, then two separate image handles will be returned, each of which must be release. The underlying implementation could share image data pointers and use reference counting to maintain them.
 
+Outside the render actions, for example in ::kOfxActionInstanceChanged, the image data is in CPU memory, also for a plug-in that sets ::kOfxImageEffectPropCPURenderSupported to "false": see ::kOfxImagePropData.
+
 \pre
  - clip was returned by clipGetHandle
 
