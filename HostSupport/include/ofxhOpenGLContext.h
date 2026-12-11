@@ -282,9 +282,12 @@ namespace OFX {
       /// makes it current for a render nested on the thread, and a scope on another context
       /// doesn't wait: it fails if another thread holds that context.
       /// A thread that holds or reserves a context never waits for another one, so contexts
-      /// can't deadlock (the lock order idea of CP.21, for contexts). A thread must not end while it
-      /// holds or reserves a context: its scopes end before the thread (on WGL, the context would be
-      /// left current on the hidden window of an ended thread).
+      /// can't deadlock among themselves (the lock order idea of CP.21, for contexts). The other
+      /// waits (the host's, and an Attachment's for an instance) can't deadlock only if a thread
+      /// that holds or reserves a context waits for nothing that may wait for a context (see
+      /// ContextPool::acquire()). A thread must not end while it holds or reserves a context: its
+      /// scopes end before the thread (on WGL, the context would be left current on the hidden
+      /// window of an ended thread).
       class CurrentContext {
       public:
         explicit CurrentContext(Context &context);
@@ -320,7 +323,13 @@ namespace OFX {
         bool resume();
 
       private:
-        bool claim(int depth, bool wait);
+        friend class Attachment;
+        /// Attachment's scope on the context an instance leaves (Detached): as the public
+        /// constructor, but if !waitIfReserved, it doesn't wait for a context that a suspended
+        /// render of another thread reserves (ok() false at once, or as soon as it is reserved):
+        /// that render may be waiting for the caller (a fetch's tile renders)
+        CurrentContext(Context &context, bool waitIfReserved);
+        bool claim(int depth, bool wait, bool waitIfReserved = true);
         bool reservedHere() const;
         bool makeCurrent();
         void doneCurrent();
@@ -364,7 +373,10 @@ namespace OFX {
         /// in progress (the tiles of an input that a fetch renders on demand), which must not
         /// wait for the context that render reserves. With a key of its own, it gets an idle or
         /// a new context (up to the maximum); nullptr instead of waiting, then the host renders
-        /// on the CPU if the plug-in can (chooseRenderMode()), else fails that render.
+        /// on the CPU if the plug-in can (chooseRenderMode()), else fails that render. Such a
+        /// render runs inside a FetchRenderScope (ofxhOpenGLRender.h), so that its RenderSession
+        /// doesn't wait for the context that render reserves either. (A host may also use
+        /// tryAcquire() for other renders, e.g. to prefer a free context: they are not marked.)
         Context *tryAcquire(Key key);
         /// gives back a context acquired for key
         void release(Key key);

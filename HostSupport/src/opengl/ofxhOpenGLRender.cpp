@@ -48,6 +48,16 @@ namespace OFX {
       }
 
       ////////////////////////////////////////////////////////////////////////////////
+      // FetchRenderScope
+
+      /// the FetchRenderScopes open on this thread
+      static thread_local int tFetchRenders = 0;
+
+      FetchRenderScope::FetchRenderScope() { ++tFetchRenders; }
+      FetchRenderScope::~FetchRenderScope() { --tFetchRenders; }
+      bool FetchRenderScope::active() { return tFetchRenders > 0; }
+
+      ////////////////////////////////////////////////////////////////////////////////
       // Attachment
 
       static OfxStatus attachedAction(ImageEffect::Instance &effect, void *&contextData)
@@ -129,7 +139,10 @@ namespace OFX {
         // The caller's context is released (with its enclosing scopes) while waiting for that
         // one: no thread holds a context while it waits for another, so two threads that swap
         // instances between the same two contexts don't deadlock (like the lock order of CP.21,
-        // for contexts).
+        // for contexts). A render that a fetch waits for (FetchRenderScope) doesn't wait for a
+        // context that a suspended render of another thread reserves: that may be the fetching
+        // render, so this one fails instead, still attached there (the host renders on the CPU if
+        // the plug-in can, see RenderSession()). The other renders, and detach(), wait.
         void *data = find(context)->data;
         lock.unlock();
         if (current) {
@@ -143,7 +156,7 @@ namespace OFX {
             CurrentContext *c;
             ~Reacquire() { if (c) c->reacquire(); }
           } reacquire = { current };
-          CurrentContext other(*context);
+          CurrentContext other(*context, /*waitIfReserved=*/!current || !FetchRenderScope::active());
           if (other.ok()) {
             st = detachedAction(_effect, data);
             sent = true;
@@ -161,16 +174,23 @@ namespace OFX {
         return st;
       }
 
-      /// sets _switching (and _attachOnly for a concurrent attach) for its lifetime, and resets
-      /// them (with the lock) and notifies the waiters at its end, also when an action throws (E.6)
+      /// sets _switching (and _attachOnly for a concurrent attach, _unmarkedDetach for the
+      /// detach phase of an unmarked switch or of detach()) for its lifetime, and resets them
+      /// (with the lock) and notifies the waiters at its end, also when an action throws (E.6)
       class Attachment::Switch {
       public:
-        Switch(Attachment &a, std::unique_lock<std::mutex> &lock, bool attachOnly)
+        Switch(Attachment &a, std::unique_lock<std::mutex> &lock, bool attachOnly, bool unmarkedDetach)
           : _a(a), _lock(lock)
         {
           _a._switching = true;
           _a._attachOnly = attachOnly;
+          _a._unmarkedDetach = unmarkedDetach;
+          // a marked render (FetchRenderScope) waiting in beginRender() gives up on an unmarked
+          // detach, which may wait for the context its fetch reserves
+          _a._changed.notify_all();
         }
+        /// the detach phase is over (the Attached phase waits for no context)
+        void detached() { _a._unmarkedDetach = false; }
         ~Switch()
         {
           if (!_lock.owns_lock()) {
@@ -178,6 +198,7 @@ namespace OFX {
           }
           _a._switching = false;
           _a._attachOnly = false;
+          _a._unmarkedDetach = false;
           _a._changed.notify_all();
         }
       private:
@@ -211,7 +232,7 @@ namespace OFX {
         if (_attached.empty()) {
           return kOfxStatReplyDefault;
         }
-        Switch guard(*this, lock, /*attachOnly=*/false);
+        Switch guard(*this, lock, /*attachOnly=*/false, /*unmarkedDetach=*/true);
         return detachAll(lock, nullptr);
       }
 
@@ -291,14 +312,23 @@ namespace OFX {
           }
           return false;
         };
+        // A render that a fetch waits for (FetchRenderScope) doesn't wait for the detach phase of
+        // another thread's unmarked switch of the instance, or of detach(): it may wait for the
+        // context the fetch reserves (detachLocked()). It waits for the rest: marked switches,
+        // first attaches and Attached phases wait for no reserved context.
+        const bool marked = FetchRenderScope::active();
+        const auto unmarkedDetach = [&] { return marked && _unmarkedDetach; };
         while (!_failed && mustWait()) {
-          if (reservedContext()) {
-            return kOfxStatFailed; // a render of this thread reserves a context: no waiting
+          if (reservedContext() || unmarkedDetach()) {
+            // a render of this thread reserves a context, or a fetch waits for this render: no
+            // waiting
+            return kOfxStatFailed;
           }
           lock.unlock();
           current.release();
           lock.lock();
-          _changed.wait(lock, [&] { return _failed || !mustWait(); });
+          // (unmarkedDetach(): fails at the next turn, with current made current again)
+          _changed.wait(lock, [&] { return _failed || !mustWait() || unmarkedDetach(); });
           lock.unlock();
           const bool ok = current.reacquire();
           lock.lock();
@@ -321,7 +351,8 @@ namespace OFX {
         // next context." (kOfxActionOpenGLContextAttached): detached from every other context
         // first, unless all of them have context data
         const bool attachOnly = concurrent();
-        Switch guard(*this, lock, attachOnly);
+        const bool detaching = !attachOnly && _attached.size() > (find(target) ? 1u : 0u);
+        Switch guard(*this, lock, attachOnly, /*unmarkedDetach=*/detaching && !marked);
         OfxStatus st = kOfxStatOK;
         if (!attachOnly) {
           st = detachAll(lock, &current, target);
@@ -329,6 +360,7 @@ namespace OFX {
             // Detached wasn't sent, or must be sent again, or this context is lost
             return st == kOfxStatOK || st == kOfxStatReplyDefault ? kOfxStatFailed : st;
           }
+          guard.detached();
         }
         if (_failed) {
           return kOfxStatFailed;
@@ -543,10 +575,14 @@ namespace OFX {
           // interleaved with passes performed on the CPU." (ofxGPURender.h), and the context is
           // current for the whole render action: the plug-in's GL state must persist across
           // clipLoadTexture. So the context stays reserved to this render (suspend()): renders
-          // on other threads get another context (ContextPool::tryAcquire()) or the CPU, and
-          // nothing waits for it while this thread waits for them (it holds no current context
-          // meanwhile). A render nested on this thread may use it (the thread is serial): it
-          // binds its own framebuffer and viewport, which are restored after, also on a throw.
+          // on other threads that this thread waits for get another context
+          // (ContextPool::tryAcquire()) or the CPU, and don't wait for it (it holds no current
+          // context meanwhile): in their FetchRenderScope, a switch of an instance away from it,
+          // or one that would wait for another thread's unmarked detach, fails instead
+          // (Attachment). That needs the host's renders on those threads to wait for nothing that
+          // may wait for this render (host locks this thread holds, unmarked renders). A render
+          // nested on this thread may use it (the thread is serial): it binds its own framebuffer
+          // and viewport, which are restored after, also on a throw.
           Detail::GLint framebuffer = 0, viewport[4] = { 0, 0, 0, 0 };
           context().driverCall([&] {
             context().gl().GetIntegerv(Detail::kGLFramebufferBinding, &framebuffer);

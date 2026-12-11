@@ -22,8 +22,9 @@
     didn't free, and reads the output back.
 
   A host's render with OpenGL, one context per render tree and one render action at a time per
-  context (renders on other threads that a fetch starts on demand use tryAcquire() with a key of
-  their own, and the CPU if it gives nothing):
+  context (renders on other threads that a fetch starts on demand and waits for use tryAcquire()
+  with a key of their own, and the CPU if it gives nothing, inside a FetchRenderScope:
+  `OpenGL::FetchRenderScope marked;` on the tile thread, in the task, before tryAcquire()):
 
     ContextPool::Lease lease(pool, tree);
     CurrentContext current(*lease.context());
@@ -73,6 +74,31 @@ namespace OFX {
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostHasOpenGL);
 
       class RenderSession;
+
+      /// Marks the renders of the calling thread, for the lifetime of the scope, as renders that a
+      /// fetch on another thread waits for: the tiles or thread work that a
+      /// ClipInstance::getImage() of an OpenGL render starts on other threads. A host opens one
+      /// around such work (scopes nest; a render nested in it is marked too), as a named local
+      /// destroyed on the thread that made it (`FetchRenderScope marked;`: a temporary marks
+      /// nothing). A pool whose threads steal tasks opens it inside each task, else the tasks a
+      /// waiting thread runs meanwhile are marked too. A tile rendered nested on the fetching
+      /// thread needs none. A marked RenderSession fails at once where it would wait for the
+      /// fetching render: when it would switch its instance away from a context that another
+      /// thread reserves, or while another thread's unmarked switch of the instance, or
+      /// detach(), is detaching (see RenderSession()). It still waits for the instance's
+      /// renders on other contexts, for another marked switch, and for a context that another
+      /// thread holds without reserving it. Without the scope, a tile render could wait for the
+      /// context the fetch reserves, or for a switch that waits for that context, while the
+      /// fetch waits for it: a deadlock.
+      class FetchRenderScope {
+      public:
+        FetchRenderScope();
+        ~FetchRenderScope();
+        FetchRenderScope(const FetchRenderScope &) = delete;
+        FetchRenderScope &operator=(const FetchRenderScope &) = delete;
+        /// a FetchRenderScope is open on the calling thread
+        static bool active();
+      };
 
       /// After an OpenGL action of session that returned st: whether OpenGL failed, in a way after
       /// which the host may render on the CPU: an input texture failed (RenderSession::inputFailed());
@@ -152,6 +178,9 @@ namespace OFX {
         bool _switching = false;   ///< a thread is detaching or attaching
         bool _attachOnly = false;  ///< ... only attaching, every attached context having context
                                    ///< data: renders on those contexts join (none during a detach)
+        bool _unmarkedDetach = false; ///< ... an unmarked switch, or detach(), is detaching: it may
+                                      ///< wait for a context another thread reserves, so the
+                                      ///< renders in a FetchRenderScope don't wait for it
         bool _failed = false;      ///< see failed()
       };
 
@@ -163,7 +192,20 @@ namespace OFX {
         /// after kOfxActionOpenGLContextDetached on its previous context). An instance renders on
         /// one context at a time: this waits for its renders on another context. While it waits
         /// or detaches, current is released (with its enclosing scopes on this thread), then
-        /// made current again.
+        /// made current again. It also waits for a context that a render of another thread
+        /// reserves (in a fetch, see loadTexture()), until that render ends: a fetch must not wait
+        /// for such a render. A render that a fetch waits for (in a FetchRenderScope) doesn't
+        /// wait for that: if it would switch the instance away from a context another thread
+        /// reserves, or while another thread's unmarked switch of the instance, or detach(), is
+        /// detaching, it fails at once (status() kOfxStatFailed, the instance still attached
+        /// there, failed() unchanged), and the host renders that tile on the CPU if the plug-in
+        /// can (chooseRenderMode(effect, false)). If it can't, the host must not just return no
+        /// image from the fetch: clipLoadTexture would give the plug-in kOfxStatFailed, "the
+        /// plug-in should continue operation, but assume the image was black and transparent"
+        /// (ofxGPURender.h), so the fetching render would succeed with wrong pixels. It either
+        /// renders that tile nested on the fetching thread instead (there the session uses the
+        /// reserved context, so the instance doesn't switch), or fails the fetching render itself
+        /// and discards its output, whatever its render action returns.
         RenderSession(Attachment &attachment, CurrentContext &current);
         /// deletes the textures the plug-in didn't free, ends the render
         ~RenderSession();
@@ -199,8 +241,14 @@ namespace OFX {
         /// One render action at a time per context: during clip.getImage() the context is
         /// suspended but stays reserved to this render (CurrentContext::suspend(): the session's
         /// scope must be the innermost one of the thread), so the plug-in's GL state persists
-        /// across its render action. Renders on other threads during the fetch take another
-        /// context (ContextPool::tryAcquire()) or render on the CPU, and never wait for this one.
+        /// across its render action. Renders on other threads that the fetch waits for take
+        /// another context (ContextPool::tryAcquire()) or render on the CPU, inside a
+        /// FetchRenderScope, and never wait for this one (a RenderSession that would switch an
+        /// instance away from it fails instead); they must wait for nothing that may wait for this
+        /// render: no host lock this thread holds, and no pixels or locks of unmarked renders,
+        /// which may wait for this context. This thread holds no other context while it waits
+        /// for them: a context it takes inside the fetch is released (or suspended, by a render
+        /// of its own that fetches) before it waits.
         /// A render nested on this thread may use this context (a new scope on it): its GL
         /// state changes (bound textures, program, enables, matrices) are the nested plug-in's,
         /// and only the framebuffer and the viewport are restored after it.
