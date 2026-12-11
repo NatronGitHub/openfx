@@ -342,7 +342,6 @@ namespace OFX {
         getPixelScale(pixelScale[0], pixelScale[1]);  
         props.setDoublePropertyN(kOfxInteractPropPixelScale, pixelScale, 2);
         props.setPointerProperty(kOfxPropEffectInstance, _effectInstance);
-        props.setPointerProperty(kOfxPropInstanceData, _properties.getPointerProperty(kOfxPropInstanceData));
         props.setDoubleProperty(kOfxPropTime,time);
         props.setDoublePropertyN(kOfxImageEffectPropRenderScale, &renderScale.x, 2);
 #ifdef OFX_EXTENSIONS_NUKE
