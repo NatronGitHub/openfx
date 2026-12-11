@@ -10,7 +10,7 @@ This is version NEXT of the OpenFX API.
 
 ## Key Features of OpenFX Version NEXT:
 
-- **Upstream OpenFX merged** (NatronGitHub/openfx#263, then again in December): the fork's merge base with upstream is now upstream `main` of 2026-12-10 (`bca35c49`; it was `f6c60f92`, from 2020, then `OFX_Release_1.5.1`, then `main` of 2026-11-11, `4249fe1b`), with no API change; the files that came from upstream carry upstream's SPDX copyright header.
+- **Upstream OpenFX merged** (NatronGitHub/openfx#263 on 2026-11-24, then once more): the fork's merge base with upstream is now upstream `main` of 2026-12-10 (`bca35c49`; it was `f6c60f92`, from 2020, then `OFX_Release_1.5.1`, then `main` of 2026-11-11, `4249fe1b`), with no API change; the files that came from upstream carry upstream's SPDX copyright header.
 - **Unlicensed-render behaviour**: Added `kOfxImageEffectPropBehaviourWhenUnlicensed` so a host can tell plugins whether to fail a render or render anyway (e.g. watermarked) when unlicensed (issue AcademySoftwareFoundation/openfx#202).
 - **Parameter interpolation types**: Added `kOfxParamInterpType` and related definitions documenting standard keyframe interpolation modes (issue AcademySoftwareFoundation/openfx#116).
 - **Obsolete plugins**: Added `kOfxImageEffectPluginPropObsolete` so a plugin bundle can mark a plugin as obsolete: available for use in old projects but not offered to users for new use (issue AcademySoftwareFoundation/openfx#221).
@@ -102,7 +102,7 @@ Changes that existing hosts, plugins or SDK users may need to act on:
 - Upstream fixed its ColourSpace example to compile under spdlog's `FMT_ENFORCE_COMPILE_STRING`, with a CI job for it (issue AcademySoftwareFoundation/openfx#236). Neither applies to the fork, whose ColourSpace example uses no spdlog.
 - CMake: use `target_compile_features(cxx_std_17)` instead of forcing `CMAKE_CXX_STANDARD`, so consumers can build with a later C++ standard (AcademySoftwareFoundation/openfx#234).
 - `scripts/build-cmake.sh` builds the example plugins again. It never asked Conan for their dependencies, which have been behind the `build_examples` option since AcademySoftwareFoundation/openfx#253.
-- CMake: the `-Wall -Wextra` warning flags now apply on compilers other than MSVC. A typo, `if(!MSVC)` for `if(NOT MSVC)`, had kept them off everywhere. (The fork's `CMakeLists.txt` already used `if(MSVC)` ... `else()`.)
+- Upstream fixed its CMake build so that the `-Wall -Wextra` warning flags apply on compilers other than MSVC: a typo, `if(!MSVC)` for `if(NOT MSVC)`, had kept them off (AcademySoftwareFoundation/openfx#278). The fork's `CMakeLists.txt` already applied them.
 - `OfxExport` now marks a symbol visible on GCC and Clang as well as exporting it on Windows. The entry points in `ofxCore.h` are declared with it, so plugins built with hidden visibility export `OfxGetPlugin`, `OfxGetNumberOfPlugins` and `OfxSetHost` definitions properly.  The examples no longer need to define `EXPORT` macros.
 - Fixed the ColourSpace example's `OfxSetHost` to have the proper signature so it actually gets called.
 - Property-set metadata: `kOfxParamPropDefaultCoordinateSystem` is listed on the double parameter sets (it applies to any spatial double parameter), and `kOfxImageEffectInstancePropSequentialRender` on the effect descriptor, which is where a plugin declares its need for sequential rendering.
