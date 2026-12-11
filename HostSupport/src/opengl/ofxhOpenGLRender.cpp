@@ -29,7 +29,8 @@ namespace OFX {
         // an plug-in has to have OpenGL support, without which it cannot work."
         // kOfxImageEffectPropCPURenderSupported: "false" - "the host or plug-in does not support CPU
         // rendering" (ofxGPURender.h, OFX 1.5.1): ImageEffect::canRenderOnCPU(), the rule of the
-        // four GPU components ("needed" refuses the CPU unless the plug-in set the CPU to "true")
+        // four GPU components (OpenGL "needed" refuses the CPU unless the plug-in set the CPU to
+        // "true")
         const std::string &gl = effect.getProps().getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
         if (hostHasOpenGL && (gl == "needed" || gl == "true")) {
           return RenderMode::OpenGL;

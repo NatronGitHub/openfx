@@ -504,7 +504,7 @@ static Json effectFlagsJson(const OFX::Host::Property::Set& p)
   j["renderThreadSafety"] = propJson(p, kOfxImageEffectPluginRenderThreadSafety);
   j["sequentialRender"] = propJson(p, kOfxImageEffectInstancePropSequentialRender);
   j["clipPreferencesSlaveParams"] = propJson(p, kOfxImageEffectPropClipPreferencesSlaveParam, true);
-  // GPU rendering: "false", "true" or "needed"
+  // GPU rendering: "false" or "true" (and "needed" for OpenGL), as the plug-in set them
   j["openGLRenderSupported"] = propJson(p, kOfxImageEffectPropOpenGLRenderSupported);
   j["openCLRenderSupported"] = propJson(p, kOfxImageEffectPropOpenCLRenderSupported);
   j["openCLSupported"] = propJson(p, kOfxImageEffectPropOpenCLSupported);
@@ -1651,7 +1651,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
   const bool gpuDone = gpuApi != NULL;
   if (gpuNone) {
     std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
-                 "or a GPU render \"needed\"), "
+                 "or OpenGL \"needed\"), "
                  "and hostDemo has no " << gpuApi << " device it can use" << std::endl;
     stat = kOfxStatFailed;
   } else if (gpuDone) {
@@ -1695,7 +1695,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     }
   } else if (mode == GL::RenderMode::None) {
     std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
-                 "or a GPU render \"needed\"), and hostDemo has no OpenGL context it can use" << std::endl;
+                 "or OpenGL \"needed\"), and hostDemo has no OpenGL context it can use" << std::endl;
     stat = kOfxStatFailed;
   } else
 #else
@@ -1705,9 +1705,9 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
 #endif
   if (!OFX::Host::ImageEffect::canRenderOnCPU(*instance)) {
     // on the CPU (--gpu=cpu, the default; the --gpu modes refuse such a plug-in above): not for a
-    // plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or that "needs" a GPU render (#426)
+    // plug-in whose kOfxImageEffectPropCPURenderSupported is "false", or whose OpenGL is "needed" (#426)
     std::cerr << "Error: the plug-in can't render on the CPU (kOfxImageEffectPropCPURenderSupported \"false\", "
-                 "or a GPU render \"needed\"), and hostDemo renders on the CPU (--gpu=cpu, the default)" << std::endl;
+                 "or OpenGL \"needed\"), and hostDemo renders on the CPU (--gpu=cpu, the default)" << std::endl;
     stat = kOfxStatFailed;
   } else {
     stat = render(false, NULL);

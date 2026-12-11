@@ -2165,11 +2165,12 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
        "the host's OpenGL context if opengl (unless Attached or Detached failed), else as without one.")
     .def("can_render_on_cpu", [](InstanceBase &s) { return OHIE::canRenderOnCPU(*s.get()); },
        "Whether the plug-in can render on the CPU (HostSupport's ImageEffect::canRenderOnCPU(): its\n"
-       "kOfxImageEffectPropCPURenderSupported isn't \"false\", and none of its OpenGL, CUDA, Metal and\n"
-       "OpenCL Buffers render support properties is \"needed\", unless the plug-in set\n"
+       "kOfxImageEffectPropCPURenderSupported isn't \"false\", and its\n"
+       "kOfxImageEffectPropOpenGLRenderSupported isn't \"needed\", unless the plug-in set\n"
        "kOfxImageEffectPropCPURenderSupported to \"true\" itself (PropertySet.set_as_plugin()), which\n"
        "warns once per plug-in through HostSupport's log, stderr by default), the rule of\n"
-       "render_mode()'s \"cpu\" and of the CPU retry after a GPU render that wasn't sent or failed.")
+       "render_mode()'s \"cpu\" and of the CPU retry after a GPU render that wasn't sent or failed. The\n"
+       "other render support properties have no \"needed\": a stray one is \"true\" (with a warning).")
 #ifdef OFXH_CUDA
     .def_prop_ro("cuda_error", [](InstanceBase &s) { return s.get()->_cuError; },
        "The error that stopped the last action with cuda (an exception, as hostDemo's \"Error: CUDA\n"

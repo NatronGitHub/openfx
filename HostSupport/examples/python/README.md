@@ -290,12 +290,12 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   openfx::HostSupportOpenCL (the first GPU, else the first device; builds with `OFX_HOSTSUPPORT_OPENCL`):
   the host then sets kOfxImageEffectPropOpenCLRenderSupported (Buffers) to "true", and
   kOfxImageEffectPropOpenCLSupported (Images) too if the device has images. A plug-in that supports
-  Buffers ("true" or "needed") gets OpenCL buffers; one with Images only gets OpenCL images if its clips
+  Buffers ("true"; a stray "needed" is "true" too, with a warning) gets OpenCL buffers; one with Images only gets OpenCL images if its clips
   are RGBA; the others render on the CPU if they can (else the render fails). Without a device it warns and
   renders on the CPU if the plug-in can. After an
   OpenCL failure (an image that couldn't be copied, kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory,
   kOfxStatErrMemory), the frame is rendered again on the CPU if the plug-in can (ofxh's
-  `can_render_on_cpu()`: kOfxImageEffectPropCPURenderSupported isn't "false", and no GPU render is "needed"
+  `can_render_on_cpu()`: kOfxImageEffectPropCPURenderSupported isn't "false", and OpenGL isn't "needed"
   unless the plug-in set the CPU to "true" itself). Not with `--ofx14`. In Python: `extra_args=["--gpu=opencl"]`; the ofxh module's
   `opencl_devices()`, `init(opencl=True, opencl_device=(platform, device))`, `opencl_device()`,
   `render_mode(opencl=True, prefer_images=...)` ("opencl-buffers", "opencl-images", "cpu" or "none"),
@@ -303,8 +303,8 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   `opencl_result` and `opencl_error` are what ofxhost uses.
 - `--gpu=metal` (macOS, builds with `OFX_HOSTSUPPORT_METAL`) does the same with Metal, on the system default
   Metal device of openfx::HostSupportMetal: the host sets kOfxImageEffectPropMetalRenderSupported (buffers) and
-  kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true" or
-  "needed") gets Metal buffers; one with textures only gets Metal textures if its clips are RGBA or Alpha; the
+  kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true", or
+  a stray "needed") gets Metal buffers; one with textures only gets Metal textures if its clips are RGBA or Alpha; the
   others render on the CPU if they can (else the render fails). Not with `--ofx14`. In Python: `extra_args=["--gpu=metal"]`; the ofxh module's
   `metal_devices()`, `init(metal=True, metal_device=index)`, `metal_device()`, `render_mode(metal=True,
   prefer_textures=...)` ("metal-buffers", "metal-textures", "cpu" or "none"), `metal="buffers"` or `"textures"`
@@ -312,7 +312,7 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - `--gpu=cuda` (builds with `OFX_HOSTSUPPORT_CUDA`; the CUDA driver is loaded at run time, Linux and Windows)
   does the same with CUDA device memory, on the first CUDA device of openfx::HostSupportCUDA: the host sets
   kOfxImageEffectPropCudaRenderSupported and kOfxImageEffectPropCudaStreamSupported to "true", a plug-in that
-  supports CUDA ("true" or "needed") gets CUDA memory, and a CUDA stream if it supports streams. Not with
+  supports CUDA ("true", or a stray "needed") gets CUDA memory, and a CUDA stream if it supports streams. Not with
   `--ofx14`. In Python: `extra_args=["--gpu=cuda"]`; the ofxh module's `cuda_devices()`, `init(cuda=True,
   cuda_device=index)`, `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the
   render actions, `cuda_result` and `cuda_error`.

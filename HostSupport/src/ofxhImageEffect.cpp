@@ -79,6 +79,49 @@ namespace OFX {
 
   namespace Host {
 
+    /// the identifier and version of plugin, for the warnings that are once per plug-in
+    static std::string pluginName(const Plugin *plugin)
+    {
+      return plugin ? plugin->getIdentifier() + " " + std::to_string(plugin->getVersionMajor()) + "." +
+        std::to_string(plugin->getVersionMinor()) : std::string("(no plug-in)");
+    }
+
+    namespace GPU {
+
+      void warnStrayNeeded(const Property::Set &props, const Plugin *plugin)
+      {
+        // "needed" is a value of kOfxImageEffectPropOpenGLRenderSupported only: "A host treats a
+        // plug-in's "needed" as "true"" for the others (ofxGPURender.h)
+        std::string stray;
+        for (const char *p : { kOfxImageEffectPropCudaRenderSupported, kOfxImageEffectPropCudaStreamSupported,
+                               kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported }) {
+          if (props.getStringProperty(p) == "needed") {
+            stray += (stray.empty() ? "k" : ", k") + std::string(p);
+          }
+        }
+        if (stray.empty()) {
+          return;
+        }
+        static std::mutex mutex;
+        static std::set<std::string> warned;
+        const std::string id = pluginName(plugin);
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          if (!warned.insert(id).second) {
+            return;
+          }
+        }
+        logMessage(LogLevel::Warning, "OFX: warning: " + id + ": " + stray + " \"needed\", a value of "
+                   "kOfxImageEffectPropOpenGLRenderSupported only: treated as \"true\"");
+      }
+
+      void warnStrayNeeded(const ImageEffect::Instance &effect)
+      {
+        warnStrayNeeded(effect.getProps(), effect.getPlugin());
+      }
+
+    } // GPU
+
     namespace ImageEffect {
 
       // The per-clip properties of the action arguments are named by a prefix followed by the clip
@@ -706,9 +749,7 @@ namespace OFX {
       {
         static std::mutex mutex;
         static std::set<std::string> warned;
-        const ImageEffectPlugin *plugin = effect.getPlugin();
-        const std::string id = plugin ? plugin->getIdentifier() + " " + std::to_string(plugin->getVersionMajor()) + "." +
-          std::to_string(plugin->getVersionMinor()) : std::string("(no plug-in)");
+        const std::string id = pluginName(effect.getPlugin());
         bool first;
         {
           std::lock_guard<std::mutex> lock(mutex);
@@ -723,31 +764,61 @@ namespace OFX {
       bool canRenderOnCPU(const Instance &effect)
       {
         // kOfxImageEffectPropOpenGLRenderSupported "needed": "this means that an plug-in has to have
-        // OpenGL support, without which it cannot work" (ofxGPURender.h), and the same for the
-        // CUDA, Metal and OpenCL Buffers properties (#418)
+        // OpenGL support, without which it cannot work" (ofxGPURender.h). The other render support
+        // properties have no "needed": a host treats it as "true" (#529)
         const Property::Set &props = effect.getProps();
         const std::string &cpu = props.getStringProperty(kOfxImageEffectPropCPURenderSupported);
         if (cpu == "false") {
           return false;
         }
-        const char *const gpuProps[] = { kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
-                                         kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported };
-        const char *needed = nullptr;
-        for (const char *p : gpuProps) {
-          if (props.getStringProperty(p) == "needed") {
-            needed = p;
-            break;
-          }
-        }
-        if (!needed) {
+        if (props.getStringProperty(kOfxImageEffectPropOpenGLRenderSupported) != "needed") {
           return true;
         }
         const Property::Property *explicitCPU = props.fetchProperty(kOfxImageEffectPropCPURenderSupported, true);
         if (cpu != "true" || !explicitCPU || !explicitCPU->isSetByPlugin()) {
           return false;
         }
-        warnNeededAndCPU(effect, needed);
+        warnNeededAndCPU(effect, kOfxImageEffectPropOpenGLRenderSupported);
         return true;
+      }
+
+      bool canRenderOnHost(const Descriptor &descriptor, std::string &reason)
+      {
+        const Property::Set &props = descriptor.getProps();
+        GPU::warnStrayNeeded(props, descriptor.getPlugin());
+        // OpenGL "needed": "this means that an plug-in has to have OpenGL support, without which it
+        // cannot work" (ofxGPURender.h): not offered by a host whose OpenGL isn't "true", whatever
+        // its kOfxImageEffectPropCPURenderSupported (as canRenderOnCPU() but without its exception
+        // for the plug-in's own CPU "true": a descriptor read from the plug-in cache doesn't keep
+        // Property::isSetByPlugin(), and a fresh and a cached scan must agree)
+        if (props.getStringProperty(kOfxImageEffectPropOpenGLRenderSupported) == "needed" &&
+            !GPU::hostSupports(kOfxImageEffectPropOpenGLRenderSupported)) {
+          reason = "its kOfxImageEffectPropOpenGLRenderSupported is \"needed\", and the host's isn't \"true\"";
+          return false;
+        }
+        if (props.getStringProperty(kOfxImageEffectPropCPURenderSupported) != "false") {
+          return true;
+        }
+        // "A host SHOULD NOT offer a plug-in that sets this property to "false" if none of these
+        // GPU APIs is supported by both the host (on its descriptor) and the plug-in"
+        // (kOfxImageEffectPropCPURenderSupported, ofxGPURender.h): OpenGL "true" or "needed" (then
+        // the host's is "true", above), the others "true" (and the stray "needed" of CUDA, Metal
+        // buffers and OpenCL Buffers)
+        struct API { const char *prop; bool needed; };
+        const API apis[] = { { kOfxImageEffectPropOpenGLRenderSupported, true },
+                             { kOfxImageEffectPropCudaRenderSupported, true },
+                             { kOfxImageEffectPropMetalRenderSupported, true },
+                             { kOfxImageEffectPropMetalTextureSupported, false },
+                             { kOfxImageEffectPropOpenCLRenderSupported, true },
+                             { kOfxImageEffectPropOpenCLSupported, false } };
+        for (const API &api : apis) {
+          const std::string &v = props.getStringProperty(api.prop);
+          if ((v == "true" || (api.needed && v == "needed")) && GPU::hostSupports(api.prop)) {
+            return true;
+          }
+        }
+        reason = "its kOfxImageEffectPropCPURenderSupported is \"false\", and the host supports none of its GPU APIs";
+        return false;
       }
 
       bool cudaStreamsSupported(const Instance &effect)

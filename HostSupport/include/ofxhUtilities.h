@@ -69,8 +69,9 @@ namespace OFX {
     typedef void (*LogHook)(LogLevel level, const std::string &message, void *user);
 
     /// Where core HostSupport's messages go (the plug-in scan and cache, Load and Describe
-    /// failures, a plug-in's write of a read-only property, a "needed" plug-in that set
-    /// kOfxImageEffectPropCPURenderSupported to "true", ImageEffect::canRenderOnCPU()): hook, or
+    /// failures, a plug-in's write of a read-only property, an OpenGL "needed" plug-in that set
+    /// kOfxImageEffectPropCPURenderSupported to "true", ImageEffect::canRenderOnCPU(), a stray
+    /// "needed" or a plug-in the scan doesn't offer, ImageEffect::canRenderOnHost()): hook, or
     /// std::cerr (the default, and with hook nullptr). Process-wide. Messages logged before the
     /// call go to std::cerr: install the hook before the plug-in scan. The hook may be called
     /// from any thread, render threads included: it must be thread-safe, must not throw, must not

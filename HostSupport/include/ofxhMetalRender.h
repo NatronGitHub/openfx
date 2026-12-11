@@ -79,16 +79,15 @@ namespace OFX {
       /// The mode of the next render of effect, for a host that can pass its images now as Metal
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropMetalRenderSupported is
       /// "true") and textures (hostTextures: likewise with kOfxImageEffectPropMetalTextureSupported).
-      /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true", or
-      /// "needed": it renders with Metal buffers, and can't render on the CPU, "a plug-in has to
-      /// have Metal buffer render support, without which it cannot work", ofxGPURender.h);
+      /// Buffers if the plug-in can too (its kOfxImageEffectPropMetalRenderSupported is "true"; a
+      /// stray "needed", which the property doesn't have, is "true" too, with a warning: "A host
+      /// treats a plug-in's "needed" as "true"", ofxGPURender.h);
       /// Textures if its
       /// kOfxImageEffectPropMetalTextureSupported is "true" and the output and the connected inputs
       /// are RGBA or Alpha ("a host MUST NOT pass ::kOfxImageComponentRGB images as textures"); if
       /// both, Textures if preferTextures ("both: the host chooses one of the two per action");
       /// else the CPU if ImageEffect::canRenderOnCPU() (its kOfxImageEffectPropCPURenderSupported
-      /// isn't "false", and no render support property is "needed" unless the plug-in set
-      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); else None.
+      /// isn't "false", and its OpenGL isn't "needed"); else None.
       /// After a failed Metal render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostTextures,
@@ -119,7 +118,7 @@ namespace OFX {
         /// mode: Buffers or Textures (chooseRenderMode()). The session is ok() only if the plug-in
         /// and the host descriptor (ImageEffect::gImageEffectHost) both support it: "If a plug-in and
         /// host have both set kOfxImageEffectPropMetalRenderSupported="true" then the host MAY set
-        /// this property" (kOfxImageEffectPropMetalEnabled; the plug-in's "needed" counts as "true"),
+        /// this property" (kOfxImageEffectPropMetalEnabled; the plug-in's stray "needed" counts as "true"),
         /// and "only for a path that both host and plug-in declared as supported" (textures).
         /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged) the
         /// actions get kOfxImageEffectPropMetalEnabled and kOfxImageEffectPropMetalTextureEnabled 0

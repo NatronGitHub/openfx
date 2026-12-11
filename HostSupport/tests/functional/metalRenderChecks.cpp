@@ -12,7 +12,7 @@
 ///   with Metal compared with the expected pixels, with kOfxImageEffectPropMetalEnabled 1 and the
 ///   queue in the inArgs of BeginSequenceRender, Render and EndSequenceRender, and
 ///   kOfxImageEffectPropOpenCLEnabled and kOfxImageEffectPropMetalTextureEnabled 0 (and all 0 and NULL
-///   on the CPU, and when the plug-in or the host descriptor doesn't support Metal); "needed"; the
+///   on the CPU, and when the plug-in or the host descriptor doesn't support Metal); a stray "needed" ("true"); the
 ///   images the plug-in released; and the CPU retry after kOfxStatGPURenderFailed (GPUGain without
 ///   a source).
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
@@ -598,9 +598,9 @@ namespace {
 
     // the session's precondition, kOfxImageEffectPropMetalEnabled only "If a plug-in and host have
     // both set kOfxImageEffectPropMetalRenderSupported="true"": a session that one of them doesn't
-    // support isn't ok(), and the actions get 0 and no queue; "needed" (ofxGPURender.h, of
-    // kOfxImageEffectPropMetalRenderSupported): Metal, and no CPU render or retry unless the
-    // plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (#418); and
+    // support isn't ok(), and the actions get 0 and no queue; a stray "needed" of
+    // kOfxImageEffectPropMetalRenderSupported, which "A host treats [...] as "true""
+    // (ofxGPURender.h, #529): Metal, and the CPU render and retry as with "true"; and
     // GPUGain without a source: kOfxStatGPURenderFailed with Metal ("the GPU kernels need a source
     // image: let the host render on the CPU"), then the CPU retry, unless the plug-in can't render
     // on the CPU
@@ -611,19 +611,16 @@ namespace {
       { "a session while the host's kOfxImageEffectPropMetalRenderSupported is \"false\": not Metal",
         { { &hostProps, metal, "false" } },
         [&] { render(in, device, MTL::RenderMode::Buffers, "ramp"); return in.args == expectedArgs(0, nullptr); } },
-      { "chooseRenderMode(plug-in \"needed\") = Buffers", { { &props, metal, "needed" } },
+      { "chooseRenderMode(plug-in \"needed\", a stray value: \"true\") = Buffers", { { &props, metal, "needed" } },
         [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
-      { "chooseRenderMode(plug-in \"needed\", no Metal) = None (the default CPU \"true\" doesn't count)",
+      { "chooseRenderMode(plug-in \"needed\", no Metal) = CPU (as \"true\")",
         { { &props, metal, "needed" } },
-        [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::None; } },
-      { "chooseRenderMode(plug-in \"needed\" and the plug-in's CPU \"true\", no Metal) = CPU (a warning)",
-        { { &props, metal, "needed" }, { &props, cpu, "true", true } },
         [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::CPU; } },
-      // "needed" and no CPU render: Metal when the host can, else nothing (no CPU fallback, #376)
-      { "chooseRenderMode(plug-in \"needed\", kOfxImageEffectPropCPURenderSupported \"false\") = Buffers",
-        { { &props, metal, "needed" }, { &props, cpu, "false" } },
+      // no CPU render: Metal when the host can, else nothing (no CPU fallback, #376)
+      { "chooseRenderMode(plug-in \"true\", kOfxImageEffectPropCPURenderSupported \"false\") = Buffers",
+        { { &props, cpu, "false" } },
         [&] { return MTL::chooseRenderMode(in, true, false) == MTL::RenderMode::Buffers; } },
-      { "the same without Metal = None (no CPU fallback)", { { &props, metal, "needed" }, { &props, cpu, "false" } },
+      { "the same without Metal = None (no CPU fallback)", { { &props, cpu, "false" } },
         [&] { return MTL::chooseRenderMode(in, false, false) == MTL::RenderMode::None; } },
       { "a Metal render of a plug-in that says \"needed\": Metal, the expected pixels", { { &props, metal, "needed" } },
         [&] {
@@ -640,13 +637,7 @@ namespace {
           const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
           return n.failed && !n.cpuRetry;
         } },
-      { "the same, with \"needed\": no CPU retry", { { &props, metal, "needed" } },
-        [&] {
-          const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
-          return n.failed && !n.cpuRetry;
-        } },
-      { "the same, with \"needed\" and the plug-in's CPU \"true\": the CPU retry allowed",
-        { { &props, metal, "needed" }, { &props, cpu, "true", true } },
+      { "the same, with \"needed\" (\"true\"): the CPU retry allowed", { { &props, metal, "needed" } },
         [&] {
           const RenderResult n = render(in, device, MTL::RenderMode::Buffers, "none");
           return n.failed && n.cpuRetry;

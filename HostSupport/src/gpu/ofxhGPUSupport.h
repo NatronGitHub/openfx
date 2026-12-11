@@ -8,14 +8,17 @@
 // openfx::HostSupportOpenGL, openfx::HostSupportOpenCL, openfx::HostSupportMetal and
 // openfx::HostSupportCUDA), not installed:
 // - pluginSupports(), hostSupports(), sessionRefusal(), connectedClipsAre(): the GPU renders the
-//   plug-in, the host descriptor and the clips allow;
+//   plug-in, the host descriptor and the clips allow; warnStrayNeeded(): the warning about a
+//   "needed" that only OpenGL has;
 // - driverCall(): a call into a driver through the host's Hooks::driverCall;
 // - intersect(): the intersection of two pixel rectangles.
 
 #include "ofxCore.h"
+#include "ofxGPURender.h" // kOfxImageEffectPropOpenGLRenderSupported
 #include "ofxhImageEffect.h"
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <string>
@@ -24,16 +27,28 @@ namespace OFX {
   namespace Host {
     namespace GPU {
 
+      /// A Warning (logMessage()), once per plug-in (identifier and version) in the process, if
+      /// one of the plug-in's kOfxImageEffectPropCudaRenderSupported,
+      /// kOfxImageEffectPropCudaStreamSupported, kOfxImageEffectPropMetalRenderSupported and
+      /// kOfxImageEffectPropOpenCLRenderSupported (props) is "needed": these properties have no
+      /// "needed", and "A host treats a plug-in's "needed" as "true"" (ofxGPURender.h, #529).
+      /// Called by the plug-in scan (ImageEffect::canRenderOnHost()) and pluginSupports().
+      void warnStrayNeeded(const Property::Set &props, const Plugin *plugin);
+      /// the same, for the properties and the plug-in of effect
+      void warnStrayNeeded(const ImageEffect::Instance &effect);
+
       /// the plug-in's prop (a render support property of ofxGPURender.h) is "true", or "needed".
-      /// "needed": "this means that a plug-in has to have [OpenGL, CUDA render, Metal buffer render,
-      /// OpenCL Buffers render] support, without which it cannot work" (ofxGPURender.h; #376,
-      /// #418): the plug-in renders with the API, as with "true", and it can't render on the CPU
-      /// (ImageEffect::canRenderOnCPU(): unless it set kOfxImageEffectPropCPURenderSupported to
-      /// "true" itself, with a warning); for CUDA streams, "the host treats it as "true""
-      /// (cudaStreamsSupported())
+      /// "needed" is a value of kOfxImageEffectPropOpenGLRenderSupported only ("this means that an
+      /// plug-in has to have OpenGL support, without which it cannot work", ofxGPURender.h): the
+      /// plug-in renders with OpenGL, as with "true", and it can't render on the CPU
+      /// (ImageEffect::canRenderOnCPU()). The other properties have no "needed": "A host treats a
+      /// plug-in's "needed" as "true"", with a warning (warnStrayNeeded(); #529)
       inline bool pluginSupports(const ImageEffect::Instance &effect, const char *prop)
       {
         const std::string &v = effect.getProps().getStringProperty(prop);
+        if (v == "needed" && std::strcmp(prop, kOfxImageEffectPropOpenGLRenderSupported) != 0) {
+          warnStrayNeeded(effect);
+        }
         return v == "true" || v == "needed";
       }
 

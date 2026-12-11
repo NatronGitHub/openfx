@@ -65,9 +65,9 @@ namespace OFX {
 
       /// The mode of the next render of effect, with an OpenGL context (hostHasOpenGL) or not:
       /// OpenGL if both can; else the CPU if the plug-in can (ImageEffect::canRenderOnCPU(): its
-      /// kOfxImageEffectPropCPURenderSupported isn't "false", and no render support property is
-      /// "needed" unless the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself, with
-      /// a warning); else None. Also the retry
+      /// kOfxImageEffectPropCPURenderSupported isn't "false", and its
+      /// kOfxImageEffectPropOpenGLRenderSupported isn't "needed" unless the plug-in set
+      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); else None. Also the retry
       /// after a failed OpenGL render: chooseRenderMode(effect, false).
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       /// Pass hostHasOpenGL false for an instance whose Attachment::failed().

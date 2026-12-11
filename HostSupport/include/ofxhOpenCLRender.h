@@ -71,15 +71,14 @@ namespace OFX {
       /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropOpenCLRenderSupported is
       /// "true") and Images (hostImages: likewise with kOfxImageEffectPropOpenCLSupported, and the
       /// device's DeviceInfo::imageSupport). Buffers or Images if the plug-in can too (its property
-      /// is "true"; for Buffers also "needed": it renders with OpenCL Buffers, and can't render
-      /// on the CPU, "a plug-in has to have OpenCL Buffers render support, without which it
-      /// cannot work", ofxGPURender.h), Images only if
+      /// is "true"; for Buffers, a stray "needed", which the property doesn't have, is "true" too,
+      /// with a warning: "A host treats a plug-in's "needed" as "true"", ofxGPURender.h), Images
+      /// only if
       /// the output and the connected inputs are RGBA (the clips' components: the session's
       /// OpenCL Images are CL_RGBA); if both, Images if preferImages ("If both host and plug-in
       /// support both, it is up to the host which it uses"); else the CPU if
       /// ImageEffect::canRenderOnCPU() (its kOfxImageEffectPropCPURenderSupported isn't "false", and
-      /// no render support property is "needed" unless the plug-in set
-      /// kOfxImageEffectPropCPURenderSupported to "true" itself, with a warning); else None.
+      /// its OpenGL isn't "needed"); else None.
       /// After a failed OpenCL render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostImages,
@@ -119,7 +118,7 @@ namespace OFX {
         /// and the host descriptor (ImageEffect::gImageEffectHost) both support it: "If a plug-in
         /// and host have both set kOfxImageEffectPropOpenCLRenderSupported="true" or have both set
         /// kOfxImageEffectPropOpenCLSupported="true" then the host MAY set this property"
-        /// (kOfxImageEffectPropOpenCLEnabled; for Buffers, the plug-in's "needed" counts as "true").
+        /// (kOfxImageEffectPropOpenCLEnabled; for Buffers, the plug-in's stray "needed" counts as "true").
         /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged)
         /// the actions get kOfxImageEffectPropOpenCLEnabled 0 and no queue, and nothing is copied.
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
