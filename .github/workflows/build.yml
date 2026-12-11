@@ -6,8 +6,9 @@ name: Build
 # Windows pass, and isn't required for merging (macOS arm64 runners are scarce).
 #   - Linux: the header and property metadata checks, the generated files, cmake-build-test.sh and
 #     the Python tests (ofxhost, hostDemo against it, and the ofxh module) with the extensions off and on
-#     (OpenGL on EGL, and GLX under Xvfb, on Mesa llvmpipe), and a tree of its own with OpenCL for
-#     openfx::HostSupportOpenCL and GPUGain's OpenCL renders on PoCL's CPU device
+#     (OpenGL on EGL, and GLX under Xvfb, on Mesa llvmpipe), the audit of HostSupport's property sets
+#     against the metadata (scripts/audit-propsets.py --strict, both trees), and a tree of its own
+#     with OpenCL for openfx::HostSupportOpenCL and GPUGain's OpenCL renders on PoCL's CPU device
 #   - macOS 15 arm64: Xcode clang and MacPorts (no Homebrew), cmake-build-test.sh, the Python tests,
 #     and openfx::HostSupportMetal on the runner's Metal device
 #   - Windows: MSYS2 UCRT64 with the extensions on, the plug-in and host projects, the ofxh module
@@ -285,6 +286,14 @@ jobs:
           ctest --test-dir build-ci-natron -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' || st=$?
           ctest --test-dir build-ci-natron -V --no-tests=error -L glx || st=$?
           exit $st
+      - name: HostSupport's property sets match the metadata (propsetDump, audit-propsets.py --strict)
+        run: |
+          # the property sets HostSupport creates for the Invert sample, with the extensions off
+          # (build-ci) and on (build-ci-natron), against the @propset/@actiondef metadata of include/
+          for b in build-ci build-ci-natron; do
+            OFX_PLUGIN_PATH="$PWD/$b/Plugins" "$b/HostSupport/examples/propsetDump" net.sf.openfx.invertPlugin "$b/propsets.json"
+          done
+          python scripts/audit-propsets.py --strict build-ci/propsets.json build-ci-natron/propsets.json
       - name: openfx::HostSupportOpenCL on PoCL (openclRenderChecks and the opencl Python tests, OFXH_REQUIRE=1)
         run: |
           # GPUGain with its OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER, linked to libOpenCL: a
