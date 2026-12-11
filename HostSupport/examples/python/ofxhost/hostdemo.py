@@ -10,8 +10,8 @@ A drop-in for the hostDemo binary in test scripts.
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
 files, the same --report and --describe JSON, prints the plug-ins' messages as hostDemo does, and
 exits with the same status. As hostDemo, it reads the whole command line before it imports ofxh
-(but at --multiplane, --views and --view-params, which need the Nuke extension, at --transform-edges,
-which needs the Natron extension, and at --parametric, which needs the example parametric suite),
+(but at --multiplane, --views and --view-params, which need the Nuke extension, at --transform-edges and
+--strchoice, which need the Natron extension, and at --parametric, which needs the example parametric suite),
 runs one command line per process, and unloads the plug-ins at the end. README.md lists the few
 differences; the batch mode (ofxhost._batch) runs many command lines in one Python.
 """
@@ -134,6 +134,13 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      the plug-ins' regions of interest may not include the edge strip, so a
                      render of a --window can differ from a host that folds transforms. The
                      images of a GPU render don't get the two properties
+  --strchoice        a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the
+                     host restores a saved Choice param as a StrChoice param and animates
+                     StrChoice params (kNatronOfxParamHostPropRestoresChoiceAsStrChoice and
+                     kOfxParamHostPropSupportsStrChoiceAnimation 1), so that the Support
+                     library's choice params identified by option ID are StrChoice params, whose
+                     values are option IDs (-s name=id, or a key: -s name@t=id; an index or a
+                     label gives the default, with a warning)
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
   --keep-components=WHICH  be a host that ignores the components the plug-in requests in
@@ -459,7 +466,8 @@ def _parse(argv: list[str], prog: str) -> dict:
          "normalised_defaults": True, "allow_unwritten": False, "format": "ppm", "frames": None, "scale": (1., 1.),
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
-         "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None}
+         "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None,
+         "strchoice": False}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -486,6 +494,9 @@ def _parse(argv: list[str], prog: str) -> dict:
             if arg[len("--transform-edges="):] not in ("0", "1", "2"):
                 _fail(f"Error: invalid {arg}, expected --transform-edges=0, 1 or 2")
             o["transform_edges"] = int(arg[len("--transform-edges="):])
+        elif arg == "--strchoice":
+            _check_extension(arg, "OFX_EXTENSIONS_NATRON")
+            o["strchoice"] = True
         elif arg.startswith("--views="):
             _check_extension("--views", "OFX_EXTENSIONS_NUKE")
             o["views"] = specs.parse_views(arg[len("--views="):])
@@ -538,6 +549,8 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --views can't be used with --ofx14 or --ofx11 (they have one view: views are an extension)")
     if o["transform_edges"] is not None and (o["ofx14"] or o["ofx11"]):
         _fail("Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are an extension)")
+    if o["strchoice"] and (o["ofx14"] or o["ofx11"]):
+        _fail(specs.STRCHOICE_CONFLICT)
     # "%x1,y1,x2,y2" sets kOfxImageClipPropFormat, a Natron extension: an OFX 1.4 or 1.1 host has none
     if any(spec.format is not None for _, spec in o["inputs"]):
         _check_extension("a file input's %x1,y1,x2,y2 format", "OFX_EXTENSIONS_NATRON")
@@ -553,7 +566,7 @@ def _parse(argv: list[str], prog: str) -> dict:
 
 def _check_extension(option: str, macro: str) -> None:
     """Refuses option without the extension of macro (OFX_EXTENSIONS_NUKE: --multiplane, --views and --view-params;
-    OFX_EXTENSIONS_NATRON: --transform-edges, a file input's %x1,y1,x2,y2).
+    OFX_EXTENSIONS_NATRON: --transform-edges, --strchoice, a file input's %x1,y1,x2,y2).
 
     Checked at the option, as hostDemo checks it (this imports ofxh).
     """
@@ -640,7 +653,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
-                           transform_edges=o["transform_edges"] is not None)
+                           transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -653,7 +666,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
-                           transform_edges=o["transform_edges"] is not None)
+                           transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], ofx11=o["ofx11"],
@@ -663,7 +676,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      multiplane=o["multiplane"], planes=o["planes"], components=o["components"], gpu=o["gpu"],
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
-                     parametric=o["parametric"], transform_edges=o["transform_edges"])
+                     parametric=o["parametric"], transform_edges=o["transform_edges"],
+                     strchoice=o["strchoice"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1
@@ -685,7 +699,7 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
                    components=o["components"], gpu=o["gpu"], gpu_renderer=o["gpu_renderer"],
                    gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"],
                    view_params=o["view_params"], parametric=o["parametric"],
-                   transform_edges=o["transform_edges"] is not None)
+                   transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

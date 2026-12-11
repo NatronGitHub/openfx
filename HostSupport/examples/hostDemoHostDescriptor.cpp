@@ -297,6 +297,17 @@ namespace MyHost
     // does the last part, with an identity matrix
     _properties.setIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges, 1);
   }
+
+  void Host::enableStrChoice()
+  {
+    // "1 the host loads a Choice param saved in a project into a StrChoice param
+    // (kOfxParamTypeStrChoice) of the same name, keeping its value and keyframes by option ID"
+    // (ofxNatron.h): hostDemo loads no project, and sets the values by option ID (-s)
+    _properties.setIntProperty(kNatronOfxParamHostPropRestoresChoiceAsStrChoice, 1);
+    // "Indicates if the host supports animation of string choice params" (ofxParam.h, OFX 1.5): a
+    // MyStrChoiceInstance that animates keeps keys, by option ID, held until the next key
+    _properties.setIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation, 1);
+  }
 #endif
   
   /// Override this to create a descriptor, this makes the 'root' descriptor

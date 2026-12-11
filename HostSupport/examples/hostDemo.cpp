@@ -663,6 +663,14 @@ static Json paramValueJson(OFX::Host::Param::Instance* param)
   return Json();
 }
 
+// the StrChoice parameter, if it animates (only when the host animates string choices, --strchoice:
+// its keys are reported as option IDs), else null
+static const MyHost::MyStrChoiceInstance* animatingStrChoiceOf(OFX::Host::Param::Instance* param)
+{
+  const MyHost::MyStrChoiceInstance* p = dynamic_cast<MyHost::MyStrChoiceInstance*>(param);
+  return p && p->getCurve().getAnimates() ? p : nullptr;
+}
+
 // the curve (keys) of a numeric parameter instance of hostDemo, or NULL
 static const MyHost::MyCurve* curveOf(OFX::Host::Param::Instance* param)
 {
@@ -710,6 +718,12 @@ static Json keyedParamValuesJson(MyHost::MyEffectInstance* instance, OfxTime tim
       double v[4];
       c->get(time, v);
       j[(*it)->getName()] = curveValueJson((*it)->getType(), v, c->getDimension());
+    } else if (const MyHost::MyStrChoiceInstance* sc = animatingStrChoiceOf(*it)) {
+      if (!sc->getCurve().getKeys().empty()) {
+        double v;
+        sc->getCurve().get(time, &v);
+        j[(*it)->getName()] = Json(sc->idOf(v));
+      }
     }
   }
   return j;
@@ -859,6 +873,13 @@ static void usage(const char* prog)
     "                     the plug-ins' regions of interest may not include the edge strip, so a\n"
     "                     render of a --window can differ from a host that folds transforms. The\n"
     "                     images of a GPU render don't get the two properties\n"
+    "  --strchoice        a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the\n"
+    "                     host restores a saved Choice param as a StrChoice param and animates\n"
+    "                     StrChoice params (kNatronOfxParamHostPropRestoresChoiceAsStrChoice and\n"
+    "                     kOfxParamHostPropSupportsStrChoiceAnimation 1), so that the Support\n"
+    "                     library's choice params identified by option ID are StrChoice params, whose\n"
+    "                     values are option IDs (-s name=id, or a key: -s name@t=id; an index or a\n"
+    "                     label gives the default, with a warning)\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
     "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
@@ -1026,8 +1047,11 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
   const std::string& type = param->getType();
   const bool numeric = !(type == kOfxParamTypeString || type == kOfxParamTypeCustom || type == kOfxParamTypeStrChoice ||
                          type == kOfxParamTypeBytes || button);
+  // a StrChoice param has keys only where the host animates StrChoice params (--strchoice)
+  const MyHost::MyStrChoiceInstance* keyedStrChoice = dynamic_cast<MyHost::MyStrChoiceInstance*>(param);
+  const bool keyable = numeric || (keyedStrChoice && keyedStrChoice->getCurve().getAnimates());
   // (a push button may be pressed at a time: -s name@t)
-  if (hasTime && !button && (!numeric || param->getProperties().getIntProperty(kOfxParamPropAnimates) == 0)) {
+  if (hasTime && !button && (!keyable || param->getProperties().getIntProperty(kOfxParamPropAnimates) == 0)) {
     std::cerr << "Error: parameter \"" << name << "\" doesn't animate (" << type << "): no key at a time" << std::endl;
     return false;
   }
@@ -1056,7 +1080,7 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
       if (!warning.empty()) {
         std::cerr << "Warning: " << warning << std::endl;
       }
-      stat = c->set(v.c_str());
+      stat = hasTime ? c->set(time, v.c_str()) : c->set(v.c_str());
       value = v; // (the log below shows the value stored)
     }
   } else if (type == kOfxParamTypeBytes) {
@@ -1811,6 +1835,7 @@ static int run(int argc, char **argv)
 #endif
   bool parametric = false;     ///< --parametric
   int transformEdges = -1;     ///< --transform-edges=N (-1: none)
+  bool strChoice = false;      ///< --strchoice
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -1906,6 +1931,13 @@ static int run(int argc, char **argv)
       transformEdges = edges[0] - '0';
 #else
       std::cerr << "Error: --transform-edges needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
+      return 1;
+#endif
+    } else if (arg == "--strchoice") {
+#ifdef OFX_EXTENSIONS_NATRON
+      strChoice = true;
+#else
+      std::cerr << "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2249,6 +2281,11 @@ static int run(int argc, char **argv)
               << "extension)" << std::endl;
     return 1;
   }
+  // (an OFX 1.4 or 1.1 host has no StrChoice params, and no Natron extension)
+  if (strChoice && profile != MyHost::Profile::eDefault) {
+    std::cerr << "Error: --strchoice can't be used with --ofx14 or --ofx11 (StrChoice params are OFX 1.5)" << std::endl;
+    return 1;
+  }
   // "%x1,y1,x2,y2" sets kOfxImageClipPropFormat, a Natron extension (ofxNatron.h): an OFX 1.4 or
   // 1.1 host has none
   for (const auto& in : inputs) {
@@ -2380,8 +2417,9 @@ static int run(int argc, char **argv)
 #endif
   // set the version label in the global cache
   // (the plug-ins may describe themselves differently to an OFX 1.4 host, to a host with
-  // OpenGL render, to a multi-plane host, to a host with other components, or to one that folds
-  // the edge handling of transforms: another cache)
+  // OpenGL render, to a multi-plane host, to a host with other components, to one that folds
+  // the edge handling of transforms, or to one that restores Choice params as StrChoice params:
+  // another cache)
   std::string componentsSuffix;
   if (!hostComponentNames.empty() &&
       hostComponentNames != std::vector<std::string>{"rgba", "alpha"}) {
@@ -2394,7 +2432,8 @@ static int run(int argc, char **argv)
     (profile == MyHost::Profile::eDefault ? std::string() : std::string("-") + MyHost::profileName(profile)) +
     (openglDescribe || hostOpenGL ? "-opengl" : "") + (hostOpenCL ? (hostOpenCLImages ? "-opencl-images" : "-opencl") : "") +
     (hostMetal ? "-metal" : "") + (hostCUDA ? "-cuda" : "") +
-    (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "");
+    (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "") +
+    (strChoice ? "-strchoice" : "");
   OFX::Host::PluginCache::getPluginCache()->setCacheVersion("hostDemoV1" + cacheSuffix);
   const std::string cachePath = "hostDemoPluginCache" + cacheSuffix + ".xml";
 
@@ -2474,6 +2513,9 @@ static int run(int argc, char **argv)
 #ifdef OFX_EXTENSIONS_NATRON
   if (transformEdges >= 0) {
     myHost.setTransformEdges(transformEdges);
+  }
+  if (strChoice) {
+    myHost.enableStrChoice();
   }
 #endif
   if (!normalisedDefaults) {
@@ -3047,6 +3089,15 @@ static int run(int argc, char **argv)
             Json& key = keys.push(Json::array());
             key.push(k->first);
             key.push(curveValueJson((*it)->getType(), &k->second[0], c->getDimension()));
+          }
+        } else if (const MyHost::MyStrChoiceInstance* sc = animatingStrChoiceOf(*it)) {
+          // a StrChoice parameter that animates (--strchoice): [[time, id]...]
+          Json& keys = p["keys"] = Json::array();
+          const MyHost::MyCurve::Keys& ks = sc->getCurve().getKeys();
+          for (MyHost::MyCurve::Keys::const_iterator k = ks.begin(); k != ks.end(); ++k) {
+            Json& key = keys.push(Json::array());
+            key.push(k->first);
+            key.push(Json(sc->idOf(k->second[0])));
           }
         }
         p["enabled"] = (*it)->getEnabled();

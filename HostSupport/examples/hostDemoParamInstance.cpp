@@ -52,9 +52,11 @@ namespace MyHost {
   // All the param instances belong to the effect's parameter set (so that HostSupport sends
   // kOfxActionInstanceChanged, kOfxChangePluginEdited, when the plug-in sets a value), and store
   // their value, initialised from the default
-  // value of the descriptor (kOfxParamPropDefault). The numeric ones may have keys (MyCurve);
-  // the string, custom, string choice and bytes ones don't animate: get(time, ...) returns the
-  // stored value and set(time, ...) sets it.
+  // value of the descriptor (kOfxParamPropDefault). The numeric ones may have keys (MyCurve), and
+  // so may the string choice ones when the host advertises string choice animation
+  // (kOfxParamHostPropSupportsStrChoiceAnimation, --strchoice); the string, custom and bytes ones,
+  // and the string choice ones otherwise, don't animate: get(time, ...) returns the stored value
+  // and set(time, ...) sets it.
 
   //
   // MyStringInstance
@@ -170,11 +172,12 @@ namespace MyHost {
   static const double kKeyTimeEpsilon = 1e-4;
 
   MyCurve::MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
-                   OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue)
+                   OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue,
+                   bool hostAnimates)
     : _effect(effect)
     , _dimension(static_cast<std::size_t>(dimension))
     , _interpolation(interpolation)
-    , _animates(descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
+    , _animates(hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
     , _value(defaultValue, defaultValue + dimension)
   {
   }
@@ -524,23 +527,51 @@ namespace MyHost {
   // MyStrChoiceInstance
   //
 
+  /// the host descriptor's kOfxParamHostPropSupportsStrChoiceAnimation (none, e.g. with --ofx14: 0)
+  static bool hostAnimatesStrChoices()
+  {
+    OFX::Host::ImageEffect::Host* host = OFX::Host::ImageEffect::gImageEffectHost;
+    const OFX::Host::Property::Int* p =
+      host ? host->getProperties().fetchIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation) : NULL;
+    return p && p->getValue() != 0;
+  }
+
+  static const double kStrChoiceDefaultIndex = 0.; ///< (_ids[0], the default enum)
+
   MyStrChoiceInstance::MyStrChoiceInstance(MyEffectInstance* effect,
                                      const std::string& /*name*/,
                                      OFX::Host::Param::Descriptor& descriptor)
-    : OFX::Host::Param::StrChoiceInstance(descriptor, effect), _effect(effect), _descriptor(descriptor)
+    : OFX::Host::Param::StrChoiceInstance(descriptor, effect)
+    , _curve(effect, descriptor, 1, OFX::Host::CurveExample::eConstant, &kStrChoiceDefaultIndex, hostAnimatesStrChoices())
+    , _effect(effect), _descriptor(descriptor)
   {
-      _choice = getDefaultEnum();
+    _ids.push_back(getDefaultEnum());
+  }
+
+  double MyStrChoiceInstance::idIndex(const std::string& id)
+  {
+    const std::vector<std::string>::const_iterator it = std::find(_ids.begin(), _ids.end(), id);
+    if (it != _ids.end()) {
+      return static_cast<double>(it - _ids.begin());
+    }
+    _ids.push_back(id);
+    return static_cast<double>(_ids.size() - 1);
   }
 
   OfxStatus MyStrChoiceInstance::get(std::string& choice)
   {
-    choice = _choice;
+    double d;
+    _curve.getCurrent(&d);
+    choice = idOf(d);
     return kOfxStatOK;
   }
 
-  OfxStatus MyStrChoiceInstance::get(OfxTime, std::string& choice)
+  OfxStatus MyStrChoiceInstance::get(OfxTime time, std::string& choice)
   {
-    return get(choice);
+    double d;
+    _curve.get(time, &d);
+    choice = idOf(d);
+    return kOfxStatOK;
   }
 
   // a value that isn't one of the enums is kOfxStatErrValue, as in ofxh: a plug-in's paramSetValue
@@ -552,13 +583,18 @@ namespace MyHost {
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    _choice = s;
-    return kOfxStatOK;
+    const double d = idIndex(s);
+    return _curve.set(&d);
   }
 
-  OfxStatus MyStrChoiceInstance::set(OfxTime, const char* choice)
+  OfxStatus MyStrChoiceInstance::set(OfxTime time, const char* choice)
   {
-    return set(choice);
+    const std::string s = choice ? choice : "";
+    if (!isEnum(s)) {
+      return kOfxStatErrValue;
+    }
+    const double d = idIndex(s);
+    return _curve.set(time, &d);
   }
 
   //

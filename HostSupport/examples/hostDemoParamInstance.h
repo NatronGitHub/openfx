@@ -22,8 +22,10 @@ namespace MyHost {
 
   // All the param instances below store their value, initialised from the
   // default value of the descriptor (kOfxParamPropDefault). The numeric ones (MyCurve) may have
-  // keys; the string, custom, string choice and bytes ones don't animate: get(time, ...) returns
-  // the stored value, and set(time, ...) sets it.
+  // keys, and so may the string choice ones when the host advertises string choice animation
+  // (kOfxParamHostPropSupportsStrChoiceAnimation, --strchoice); the string, custom and bytes ones,
+  // and the string choice ones otherwise, don't animate: get(time, ...) returns the stored value,
+  // and set(time, ...) sets it.
 
   class MyPushbuttonInstance : public OFX::Host::Param::PushbuttonInstance {
   protected:
@@ -84,8 +86,11 @@ namespace MyHost {
   class MyCurve {
   public:
     typedef OFX::Host::CurveExample::Keys<std::vector<double> > Keys; ///< by increasing time
+    /// hostAnimates: false if the host doesn't animate this type of parameter (no keys, whatever
+    /// kOfxParamPropAnimates)
     MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
-            OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue);
+            OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue,
+            bool hostAnimates = true);
     void getCurrent(double* v) const;
     void get(OfxTime time, double* v) const;
     OfxStatus set(const double* v); ///< kOfxStatErrValue if a value is not finite
@@ -179,8 +184,13 @@ namespace MyHost {
     MYHOST_CURVE_METHODS
   };
 
+  /// keys held until the next key, as a choice's, if the host animates string choices
+  /// (kOfxParamHostPropSupportsStrChoiceAnimation, --strchoice) and the parameter animates; else one
+  /// value. The curve's values are indices in _ids, the option IDs the parameter has had.
   class MyStrChoiceInstance : public OFX::Host::Param::StrChoiceInstance {
-    std::string _choice;
+    std::vector<std::string> _ids;
+    MyCurve _curve;
+    double idIndex(const std::string& id);
   protected:
     MyEffectInstance*   _effect;
     OFX::Host::Param::Descriptor& _descriptor;
@@ -190,6 +200,9 @@ namespace MyHost {
     OfxStatus get(OfxTime time, std::string&);
     OfxStatus set(const char*);
     OfxStatus set(OfxTime time, const char*);
+    /// the option ID of a value of the curve (an index into the IDs the param has had)
+    const std::string& idOf(double index) const { return _ids[static_cast<std::size_t>(index)]; }
+    MYHOST_CURVE_METHODS
   };
 
   class MyRGBAInstance : public OFX::Host::Param::RGBAInstance {
