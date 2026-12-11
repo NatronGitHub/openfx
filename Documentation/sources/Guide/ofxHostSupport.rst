@@ -946,7 +946,12 @@ time, unless the host gives its own loader.
    (``cuMemAllocAsync``, ``cuMemFreeAsync``) when the driver and the device
    support it (``Device::streamOrderedMemory()``): ``cuMemFree`` would wait
    for the work of every stream of the device, and serialize renders that
-   run in parallel on separate streams.
+   run in parallel on separate streams. Without a stream, on drivers without
+   the stream-ordered allocator (before CUDA 11.2), or on devices without
+   memory pools, the session uses ``cuMemAlloc`` and ``cuMemFree``, so its
+   free waits for the device's other streams. The line HostSupport logs at
+   Info level when it creates the device says whether the device supports
+   it: ``stream-ordered memory: yes`` or ``no``.
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``), also after a stream
 or a copy failed. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the
