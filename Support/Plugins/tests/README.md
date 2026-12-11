@@ -19,7 +19,7 @@ back):
 | functional/test_transition.py | two inputs and a transition value |
 | functional/test_field.py | unfielded rendering; the plug-in's stdout |
 | functional/test_gpugain.py | the CPU path of a plug-in with Metal, CUDA, OpenCL and OpenGL render: rounding and clamping at byte and short depth; RGB and Alpha inputs (`components=`); an identity |
-| functional/test_choiceparams.py | Choice values are indices whatever the option order; a StrChoice value is its enum |
+| functional/test_choiceparams.py | Choice values are indices whatever the option order; a StrChoice value is its enum; params identified by option ID, StrChoice or Choice params by host (`--strchoice`) |
 | functional/test_describe.py | contexts, clips, parameters and flags, from `describe()` |
 | functional/test_ofx14.py | an OFX 1.4 host (hostDemo `--ofx14`): the plug-in's fallbacks for the OFX 1.5 features |
 | regression/test_tester.py | the host's report: the progress calls that reached the host |

@@ -99,11 +99,10 @@ for out in r.outputs.values():
     crash. The crash's last output (an assert message, for example) is then lost with the captured stdout and
     stderr, which are unlinked temporary files: `OFXHOST_CAPTURE=0` leaves the file descriptors 1 and 2 alone
     (then `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
-  - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `-m MAJOR` and `-s ASSIGNMENT` (as
-    hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`, `--gpu=MODE`,
-    `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below),
-    `--format ppm|pfm`, `-o PREFIX` and `--report FILE` (and the no-ops
-    `--quiet`, `--no-cache`, `--no-std-paths`);
+  - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `--strchoice`, `-m MAJOR` and
+    `-s ASSIGNMENT` (as hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`,
+    `--gpu=MODE`, `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below), `--format ppm|pfm`,
+    `-o PREFIX` and `--report FILE` (and the no-ops `--quiet`, `--no-cache`, `--no-std-paths`);
     anything else raises `ValueError`. With `--format` or `-o`, the outputs are also written as
     hostDemo writes them (`<prefix>.<t>[l|r].ppm`, PPM by default as hostDemo's; or `.pfm` and
     `.alpha.pfm`; `-o` defaults to `Output`), relative to the caller's current directory, and the
@@ -116,7 +115,7 @@ for out in r.outputs.values():
     relative to the temporary directory. `render()`, `describe()` and `shutdown()` calls from several
     threads run one at a time;
   - ofxh has one host per process. ofxhost keeps its host between the renders with the same
-    plug-in directories, profile (`--ofx14`) and options (`--no-normalised-defaults`), so the
+    plug-in directories, profile (`--ofx14`) and options (`--no-normalised-defaults`, `--strchoice`), so the
     plug-ins stay loaded (hostDemo loads them in each run); other directories, another profile or
     other options make a new host. It refuses to run
     while another ofxh host is initialized (RuntimeError). `ofxhost.inprocess.shutdown()` releases
@@ -249,8 +248,9 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   within 1e-4 of a time match it), paramDeleteKey, paramDeleteAllKeys, and paramGetDerivative
   and paramGetIntegral of a Double (exact, piecewise linear). paramSetValue on a parameter with
   keys sets the key at the current time: the timeline (timeLineGetTime) is at the time of the
-  current action (the render's time, or the time of the instanceChanged). String, Custom,
-  StrChoice and Bytes parameters don't animate. paramEditBegin and paramEditEnd succeed.
+  current action (the render's time, or the time of the instanceChanged). String, Custom and
+  Bytes parameters don't animate, and StrChoice parameters only with `--strchoice` (below).
+  paramEditBegin and paramEditEnd succeed.
 - `--ofx14` makes hostDemo an OFX 1.4 host, to check that a plug-in still works in hosts
   without OFX 1.5 and the extensions: the host descriptor has only the OFX 1.4 host properties
   (reading another one, e.g. kOfxParamHostPropSupportsStrChoice, kOfxImageEffectPropCPURenderSupported,
@@ -414,6 +414,19 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   hostDemoPluginCache-transform-edges.xml (the plug-ins read the host property when they describe themselves).
   `python -m ofxhost.hostdemo` takes it too (the images' `ofxh.ImageData(transform=..., transform_edges=N)`;
   `ofxhost.render()` doesn't take it in `extra_args`).
+- `--strchoice` (hostDemo built with the Natron extension, `OFX_EXTENSIONS_NATRON`; not with `--ofx14` or `--ofx11`,
+  which have no StrChoice params) is a test hook for the plug-ins' choice params identified by option ID (the Support
+  library's `defineChoiceParamByID()`): the host descriptor's kNatronOfxParamHostPropRestoresChoiceAsStrChoice and
+  kOfxParamHostPropSupportsStrChoiceAnimation are 1, as in Natron, so these params are StrChoice params instead of
+  Choice params (kOfxParamHostPropSupportsStrChoice is 1 without the option too). Their values are option IDs:
+  `-s NAME=ID` sets one, and `--report` and `--describe` give its value and default as option IDs. An index or a
+  label isn't an option ID: it gives the default, with a warning on stderr, so a command line that sets these params
+  by index needs their IDs with the option. A StrChoice param that animates keeps keys, by option ID, held until the
+  next key, as a Choice param's: `-s NAME@T=ID` sets one, and so can the plug-in. The report gives its keys as
+  `[[time, ID]...]` and its value in each render, as for a Choice param. Without the option, StrChoice params don't
+  animate and have no keys in the report, as before. hostDemo loads no project. The plug-in cache file is
+  hostDemoPluginCache-strchoice.xml. `python -m ofxhost.hostdemo` takes it too, and so do `ofxhost.render()` and
+  `ofxhost.describe()` in `extra_args`.
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
@@ -825,8 +838,8 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
 behave the same where `ofxh` isn't built. Only `--multiplane`, `--views` and `--view-params` import it at the
-option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, `--transform-edges`, when it has no
-Natron extension, and `--parametric`, when it has no example parametric suite.
+option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, `--transform-edges` and
+`--strchoice`, when it has no Natron extension, and `--parametric`, when it has no example parametric suite.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:

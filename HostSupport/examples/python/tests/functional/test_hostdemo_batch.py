@@ -247,6 +247,13 @@ def test_host_key_gpu(ofxh_dir, args, expected):
     assert (options.gpu, options.gpu_renderer) == expected
 
 
+@pytest.mark.parametrize("args", [[], ["--strchoice"]], ids=["choice", "strchoice"])
+def test_host_key_strchoice(ofxh_dir, args):
+    """--strchoice is a host option (its host descriptor's properties): a kept host without it can't run a command
+    with it, nor the reverse (#530)."""
+    assert _batch._host_key(scan_options(args)[1], args)[2].strchoice == bool(args)
+
+
 def test_hook_not_inherited(tmp_path, env):
     """The test hook only works from the command's own --env: inherited from the batch's environment, it does
     nothing (#215)."""

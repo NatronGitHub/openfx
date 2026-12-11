@@ -344,6 +344,39 @@ host property when they describe themselves). ``python -m
 ofxhost.hostdemo`` takes the same option (``ofxh.ImageData``'s
 ``transform`` and ``transform_edges``).
 
+Choice Params as StrChoice Params: ``--strchoice``
+--------------------------------------------------
+
+The Support library's ``defineChoiceParamByID()`` defines a
+:c:macro:`kOfxParamTypeStrChoice` parameter only on a host that has
+StrChoice parameters (:c:macro:`kOfxParamHostPropSupportsStrChoice`) and
+restores a Choice parameter saved in a project as a StrChoice parameter
+of the same name (``kNatronOfxParamHostPropRestoresChoiceAsStrChoice``,
+``ofxNatron.h``); a parameter that animates also needs
+:c:macro:`kOfxParamHostPropSupportsStrChoiceAnimation`. Elsewhere it is
+a Choice parameter. hostDemo has StrChoice parameters, but by default
+not the two other properties, so these parameters are Choice parameters.
+``--strchoice`` (builds with ``OFX_EXTENSIONS_NATRON``) is a test hook
+that sets both to 1, as Natron does: these parameters are then StrChoice
+parameters, whose values are option IDs: ``-s NAME=ID`` sets one, and
+``--describe`` and the report give its value and default as option IDs.
+An index or a label isn't an option ID: like any value that isn't one of
+its option IDs, it gives the default, with a warning on stderr, so a
+command line that sets these parameters by index needs their IDs with
+the option. A StrChoice parameter that animates keeps keys, by option
+ID, held until the next key, as a Choice parameter's: ``-s NAME@T=ID``
+sets one, and so can the plug-in. The report gives its keys as
+``[[time, ID]...]`` and its value in each render, as for a Choice
+parameter. Without the option, StrChoice parameters don't animate and
+have no keys in the report, as before.
+hostDemo loads no project. The option is refused with
+``--ofx14`` and ``--ofx11`` (hosts without StrChoice parameters), and
+has its own plug-in cache file (``hostDemoPluginCache-strchoice.xml``:
+the plug-ins can read the host properties when they describe
+themselves). ``python -m ofxhost.hostdemo`` takes the same option, and
+``ofxhost.render()`` and ``ofxhost.describe()`` take it in
+``extra_args``.
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

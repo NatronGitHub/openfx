@@ -300,7 +300,7 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]"):
+                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice"):
         assert opt in s.stdout and opt in i.stdout
 
 
@@ -348,6 +348,90 @@ def test_transform_edges(tmp_path, hosts):
         (s, _), (i, _) = both(tmp_path / "usage" / "_".join(args).strip("-"), hosts, [*Q, *args])
         assert s.returncode == i.returncode == 1
         assert errors(s)[:1] == errors(i)[:1] == [msg]
+
+
+STRCHOICE_CONFLICT = "Error: --strchoice can't be used with --ofx14 or --ofx11 (StrChoice params are OFX 1.5)"
+# ChoiceParams' params of defineChoiceParamByID(): their option IDs (byid_animated animates)
+BYID = {"byid_static": ["alpha_1", "alpha_0", "alpha: half"], "byid_animated": ["red_1", "red_0.5"]}
+
+
+def test_strchoice(tmp_path, hosts):
+    """--strchoice, the test hook of the plug-ins' choice params identified by option ID (#530), in both hosts:
+    ChoiceParams' defineChoiceParamByID() params are StrChoice params with it (byid_animated, which animates, too) and
+    Choice params without it, with the same describe JSON in both hosts. Set by option ID, they render the same files
+    as the Choice params set by index, with the same report in both hosts, which gives their values as option IDs.
+    byid_animated's keys (-s NAME@T=ID) render as the Choice param's keys by index, the report gives them (and the
+    keyed values of each render) as option IDs, and the plug-in's own keys (byid_keys_test) are read back the same in
+    both types (#513); byid_static, which doesn't animate, takes no key.
+    hostDemo has its own plug-in cache file. --ofx14, --ofx11 and a build without the Natron extension refuse the
+    option, with the same errors in both."""
+    (s, _), (i, _) = both(tmp_path / "probe", hosts, [*Q, "--strchoice", "-p", CHOICES, "--query"])
+    if s.returncode:
+        assert errors(s)[:1] == errors(i)[:1] == [
+            "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON"]
+        return
+    assert i.returncode == 0, i.stderr
+    for flag, type_ in (([], "OfxParamTypeChoice"), (["--strchoice"], "OfxParamTypeStrChoice")):
+        (s, sd), (i, idir) = both(tmp_path / ("describe" + "".join(flag)), hosts,
+                                  [*Q, *flag, "-p", CHOICES, "--describe", "d.json"])
+        assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+        d = strict_json((sd / "d.json").read_text())
+        same_json(d, strict_json((idir / "d.json").read_text()))
+        params = {p["name"]: p for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]}
+        for name, ids in BYID.items():
+            assert params[name]["type"] == type_, params[name]
+            assert params[name]["choiceEnums"] == ids, params[name]
+    args = [*Q, "-p", CHOICES, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0",
+            "-i", "Source=checker:8", "-s", "red_choice=2"]
+    s, _, cd, _ = compare(tmp_path / "choice", hosts, [*args, "-s", "byid_static=2", "-s", "byid_animated=1"])
+    assert s.returncode == 0, s.stderr
+    s, _, sd, _ = compare(tmp_path / "strchoice", hosts,
+                          ["--strchoice", *args, "-s", "byid_static=alpha: half", "-s", "byid_animated=red_0.5"])
+    assert s.returncode == 0, s.stderr
+    assert output_files(sd) == output_files(cd)
+    report = strict_json((sd / "r.json").read_text())["params"]
+    assert {n: (report[n]["type"], report[n]["value"]) for n in BYID} == {
+        "byid_static": ("OfxParamTypeStrChoice", "alpha: half"), "byid_animated": ("OfxParamTypeStrChoice", "red_0.5")}
+    # keys at 0 and 1 (frames 0 and 1): the same files as the Choice param's keys, by index
+    keys = [*args, "--frames", "0,1"]
+    s, _, cd, _ = compare(tmp_path / "choice-keys", hosts,
+                          [*keys, "-s", "byid_animated@0=1", "-s", "byid_animated@1=0"])
+    assert s.returncode == 0, s.stderr
+    s, _, sd, _ = compare(tmp_path / "strchoice-keys", hosts,
+                          ["--strchoice", *keys, "-s", "byid_animated@0=red_0.5", "-s", "byid_animated@1=red_1"])
+    assert s.returncode == 0, s.stderr
+    files = output_files(sd)
+    assert files == output_files(cd)
+    frame = {t: {f[len(f"out.{t}"):]: b for f, b in files.items() if f.startswith(f"out.{t}")} for t in (0, 1)}
+    assert frame[0].keys() == frame[1].keys() and frame[0] != frame[1]  # (red half at 0, unchanged at 1)
+    # the report (the same in both hosts, compare()) lists the keys as option IDs, where the Choice param's are
+    # indices, and the keyed values of each render; byid_static, which doesn't animate, has no keys
+    choice, strchoice = (strict_json((d / "r.json").read_text()) for d in (cd, sd))
+    assert choice["params"]["byid_animated"]["keys"] == [[0, 1], [1, 0]]
+    assert strchoice["params"]["byid_animated"]["keys"] == [[0, "red_0.5"], [1, "red_1"]]
+    assert "keys" not in strchoice["params"]["byid_static"]
+    assert {r["time"]: r["params"]["byid_animated"] for r in choice["renders"]} == {0: 1, 1: 0}
+    assert {r["time"]: r["params"]["byid_animated"] for r in strchoice["renders"]} == {0: "red_0.5", 1: "red_1"}
+    # the plug-in's keys (byid_keys_test), read back through the parameter suite: the same in both types
+    for flag in ([], ["--strchoice"]):
+        s, *_ = compare(tmp_path / ("plugin-keys" + "".join(flag)), hosts, [*flag, *args, "-s", "byid_keys_test"])
+        assert s.returncode == 0, s.stderr
+        assert "byid_animated: 2 keys; at -1, 0, 1, 2: 1, 1, 1, 0" in s.stdout
+    # a StrChoice param that doesn't animate takes no key
+    (s, _), (i, _) = both(tmp_path / "key", hosts, ["--strchoice", *args, "-s", "byid_static@0=alpha_0"])
+    assert s.returncode == i.returncode == 1
+    assert errors(s)[:1] == errors(i)[:1] == [
+        'Error: parameter "byid_static" doesn\'t animate (OfxParamTypeStrChoice): no key at a time']
+    d = tmp_path / "cache"
+    d.mkdir()
+    p = run([str(hosts.hostdemo), "--no-std-paths", "--quiet", "--strchoice", "-p", CHOICES, "--describe", "d.json"],
+            d, hosts.env())
+    assert p.returncode == 0, p.stderr
+    assert sorted(x.name for x in d.glob("hostDemoPluginCache*.xml")) == ["hostDemoPluginCache-strchoice.xml"]
+    for usage in (["--ofx14", "--strchoice"], ["--strchoice", "--ofx11"]):
+        (s, _), (i, _) = both(tmp_path / "usage" / "_".join(usage).strip("-"), hosts, [*Q, *usage])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [STRCHOICE_CONFLICT]
 
 
 FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip format "

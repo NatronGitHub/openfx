@@ -37,20 +37,22 @@ from . import (DEPTHS, OUTPUT_PREFIX, Image, RenderError, RenderResult, _format_
 from . import plugin_dirs, split_components, status, stdio
 from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComponentsPresent,
                         kFnOfxImageEffectPropMultiPlanar,
-                        kNatronOfxImageEffectHostPropSupportsTransformEdges, kOfxBitDepthByte, kOfxBitDepthFloat,
+                        kNatronOfxImageEffectHostPropSupportsTransformEdges,
+                        kNatronOfxParamHostPropRestoresChoiceAsStrChoice, kOfxBitDepthByte, kOfxBitDepthFloat,
                         kOfxBitDepthNone, kOfxBitDepthShort,
                         kOfxImageComponentAlpha, kOfxImageComponentNone, kOfxImageComponentRGB,
                         kOfxImageClipPropFormat, kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
                         kOfxImageEffectOutputClipName, kOfxImageEffectPropOpenGLRenderSupported,
                         kOfxImageEffectPropSupportedComponents, kOfxImageEffectPropSupportedPixelDepths,
                         kOfxParamPropAnimates,
-                        kOfxParamPropChoiceOption, kOfxParamPropEnabled, kOfxParamPropSecret, kOfxPluginPropFilePath,
-                        kOfxPropName)
+                        kOfxParamHostPropSupportsStrChoiceAnimation, kOfxParamPropChoiceOption, kOfxParamPropEnabled,
+                        kOfxParamPropSecret, kOfxPluginPropFilePath, kOfxPropName)
 from .pfm import alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, FORMAT_CONFLICT,
-                    FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED, WINDOW_EXPECTED, Spec,
+                    FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED, STRCHOICE_CONFLICT,
+                    STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec,
                     SpecError, View, check_extra_args,
                     frame_named_twice,
                     from_components,
@@ -150,12 +152,13 @@ class _Host(ofxh.Host):
     """hostDemo's Host (hostDemoHostDescriptor.cpp): its messages go to stdout, questions are answered yes."""
 
     def __init__(self, opengl_render: bool = False, multiplane: bool = False,
-                 components: tuple = HOST_COMPONENTS, transform_edges: bool = False):
+                 components: tuple = HOST_COMPONENTS, transform_edges: bool = False, strchoice: bool = False):
         super().__init__()
         self.opengl_render = opengl_render
         self.multiplane = multiplane
         self.components = components
         self.transform_edges = transform_edges
+        self.strchoice = strchoice
 
     def init_properties(self, props):
         # hostDemo --opengl-describe (an OFX 1.4 host property: kept by profile="ofx14", removed by "ofx11")
@@ -171,6 +174,12 @@ class _Host(ofxh.Host):
         # (_Clip.get_image())
         if self.transform_edges:
             props[kNatronOfxImageEffectHostPropSupportsTransformEdges] = 1
+        # hostDemo --strchoice (Natron extension builds): "1 the host loads a Choice param saved in a project into
+        # a StrChoice param (kOfxParamTypeStrChoice) of the same name" (ofxNatron.h), and StrChoice params
+        # animate (ofxh's keep keys, by option ID); this host loads no project
+        if self.strchoice:
+            props[kNatronOfxParamHostPropRestoresChoiceAsStrChoice] = 1
+            props[kOfxParamHostPropSupportsStrChoiceAnimation] = 1
         # hostDemo's depths (BYTES, DEPTHS): byte, short and float. ofxh's PyHost also lists half
         # (its images make float16 arrays), which this host's image code doesn't make. (Before the
         # OFX 1.4 restriction: it is an OFX 1.4 host property, kept by profile="ofx14"; profile="ofx11" sets
@@ -452,6 +461,7 @@ class HostOptions(NamedTuple):
     view_params: bool = False
     parametric: bool = True
     transform_edges: bool = False
+    strchoice: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -499,7 +509,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                 opengl_render: bool = False, normalised_defaults: bool = True, multiplane: bool = False,
                 components: Sequence[str] = HOST_COMPONENTS, gpu: str = "", gpu_renderer: str = "",
                 gpu_accept_software: bool = True, keep_components: str = "", view_params: bool = False,
-                parametric: bool = True, transform_edges: bool = False) -> None:
+                parametric: bool = True, transform_edges: bool = False, strchoice: bool = False) -> None:
     """Make sure this module's ofxh host is initialized with these settings.
 
     ofxh has one host per process: a new one replaces this module's own, but not another one.
@@ -537,6 +547,10 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
         transform_edges: the host's kNatronOfxImageEffectHostPropSupportsTransformEdges is 1 (hostDemo's
             --transform-edges; Natron extension builds, the default profile). Job.transform_edges gives the
             input images' value.
+        strchoice: the host's kNatronOfxParamHostPropRestoresChoiceAsStrChoice and
+            kOfxParamHostPropSupportsStrChoiceAnimation are 1 (hostDemo's --strchoice; Natron extension builds, the
+            default profile): the Support library's defineChoiceParamByID() params are StrChoice params, which
+            animate (keys by option ID).
 
     Raises:
         RuntimeError: another ofxh host is initialized.
@@ -549,7 +563,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                           multiplane=bool(multiplane), components=tuple(components), gpu=str(gpu),
                           gpu_renderer=str(gpu_renderer), gpu_accept_software=bool(gpu_accept_software),
                           keep_components=str(keep_components), view_params=bool(view_params),
-                          parametric=bool(parametric), transform_edges=bool(transform_edges))
+                          parametric=bool(parametric), transform_edges=bool(transform_edges),
+                          strchoice=bool(strchoice))
     gl_choice = gpu == "opengl" and bool(gpu_renderer)  # (gpu_renderer is ignored with another gpu)
     if gl_choice and parse_gpu_renderer(gpu_renderer) is None:
         raise ValueError(gpu_renderer_error(gpu_renderer))
@@ -565,7 +580,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                                "isolate=True")
         ofxh.shutdown()
         _session = None
-    host = _Host(opengl_render, multiplane, options.components, options.transform_edges)
+    host = _Host(opengl_render, multiplane, options.components, options.transform_edges, options.strchoice)
     try:
         ofxh.init(host, list(dirs), use_std_paths=use_std_paths, use_env_path=False, profile=profile,
                   keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, **gpu_options,
@@ -628,12 +643,13 @@ class _Extra:
     gpu: str = ""  # --gpu=opengl, opencl, metal or cuda ("": none, or --gpu=cpu), as Job.gpu
     gpu_renderer: str = ""  # --gpu-renderer=BACKEND:ID
     gpu_accept_software: bool = True  # (--gpu-no-software: False)
+    strchoice: bool = False  # --strchoice
 
 
 def _extra(extra_args: Sequence[str]) -> _Extra:
     """The hostDemo options that ofxhost takes in extra_args (specs.check_extra_args(), ValueError for another one).
 
-    --ofx14, --no-normalised-defaults, --allow-unwritten, -m MAJOR, -s ASSIGNMENT (before the params'),
+    --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, -s ASSIGNMENT (before the params'),
     --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE and --gpu-renderer=BACKEND:ID
     (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
     --gpu-no-software (with --gpu=opengl or --gpu=opencl).
@@ -650,6 +666,10 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
             x.normalised_defaults = False
         elif a == "--allow-unwritten":
             x.allow_unwritten = True
+        elif a == "--strchoice":
+            if not ofxh.build_config.get("OFX_EXTENSIONS_NATRON"):
+                raise _Usage(STRCHOICE_NEEDS_NATRON)
+            x.strchoice = True
         elif a in ("--quiet", "--no-cache", "--no-std-paths"):
             pass
         elif parse_gpu_flag(a) is not None:
@@ -681,6 +701,8 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
             else:
                 x.report = v
         i += 1
+    if x.strchoice and x.ofx14:
+        raise _Usage(STRCHOICE_CONFLICT)
     error = gpu_option_error(x.gpu, x.gpu_renderer, x.ofx14, x.gpu_accept_software) or \
         gpu_build_error(x.gpu, ofxh.build_config)
     if error:
@@ -707,7 +729,7 @@ class Job:
     parametric: the parametric parameter suite (see ensure_host(); False: as hostDemo without --parametric).
     transform_edges: hostDemo's --transform-edges=N, N (0, 1 or 2): the host says it folds the edge handling of
     transforms (see ensure_host()), and every input image whose clip accepts a transform gets an identity
-    transform with N; None: neither.
+    transform with N; None: neither. strchoice: hostDemo's --strchoice (see ensure_host()).
     """
     plugin_id: str
     context: str
@@ -739,6 +761,7 @@ class Job:
     ofx11: bool = False  # hostDemo's --ofx11
     parametric: bool = True  # False: hostDemo without --parametric
     transform_edges: int | None = None  # hostDemo's --transform-edges=N
+    strchoice: bool = False  # hostDemo's --strchoice
 
 
 class _Run:
@@ -815,7 +838,9 @@ def _set_param(run: _Run, inst, assignment: str):
     props = inst.param_props(name)
     ofx_type = _ofx("param_type", type_)
     numeric = type_ not in ("string", "custom", "strchoice", "bytes", "pushbutton")
-    if has_time and not button and (not numeric or not props.get(kOfxParamPropAnimates, (0,))[0]):
+    # a StrChoice param has keys only where the host animates StrChoice params (--strchoice), as hostDemo's
+    keyable = numeric or (type_ == "strchoice" and _host_animates_strchoices())
+    if has_time and not button and (not keyable or not props.get(kOfxParamPropAnimates, (0,))[0]):
         run.err(f'Error: parameter "{name}" doesn\'t animate ({ofx_type}): no key at a time')
         return None
     if button:
@@ -841,6 +866,14 @@ def _set_param(run: _Run, inst, assignment: str):
         run.err(f'Error: could not set parameter "{name}" (status {st})')
         return None
     return name, time
+
+
+def _host_animates_strchoices() -> bool:
+    """The host descriptor's kOfxParamHostPropSupportsStrChoiceAnimation (none, e.g. with --ofx14: False)."""
+    try:
+        return bool(ofxh.host().props[kOfxParamHostPropSupportsStrChoiceAnimation][0])
+    except KeyError:
+        return False
 
 
 _NOT_SETTABLE = object()
@@ -902,11 +935,20 @@ def _param_value(inst, name: str, type_: str, time=None):
         return None
 
 
+def _has_keys(inst, name: str, type_: str) -> bool:
+    """Whether the report lists the keys of a param: a numeric param, or a StrChoice param that animates (only
+    where the host animates StrChoice params, --strchoice: its keys are option IDs), as hostDemo's."""
+    if type_ in _NUMERIC:
+        return True
+    return (type_ == "strchoice" and _host_animates_strchoices()
+            and bool(inst.param_props(name).get(kOfxParamPropAnimates, (0,))[0]))
+
+
 def _keyed_params(inst, t: float) -> dict:
     """keyedParamValuesJson: the values at t of the parameters with keys"""
     j = {}
     for name in inst.param_names:
-        if inst.param_type(name) in _NUMERIC and inst.param_keys(name):
+        if _has_keys(inst, name, inst.param_type(name)) and inst.param_keys(name):
             j[name] = _param_value(inst, name, inst.param_type(name), t)
     return j
 
@@ -1242,7 +1284,7 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
                 multiplane=job.multiplane, components=job.components, gpu=job.gpu, gpu_renderer=job.gpu_renderer,
                 gpu_accept_software=job.gpu_accept_software, keep_components=job.keep_components,
                 view_params=job.view_params, parametric=job.parametric,
-                transform_edges=job.transform_edges is not None)
+                transform_edges=job.transform_edges is not None, strchoice=job.strchoice)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
     if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
         made = gpu_made(ofxh, job.gpu)
@@ -1499,7 +1541,7 @@ def _final_report(inst, report: dict) -> None:
         type_ = inst.param_type(name)
         props = inst.param_props(name)
         p = params[name] = {"type": _ofx("param_type", type_), "value": _param_value(inst, name, type_)}
-        if type_ in _NUMERIC:
+        if _has_keys(inst, name, type_):
             p["keys"] = [[k, _param_value(inst, name, type_, k)] for k in inst.param_keys(name)]
         p["enabled"] = bool(props.get(kOfxParamPropEnabled, (1,))[0])
         p["secret"] = bool(props.get(kOfxParamPropSecret, (0,))[0])
@@ -1649,7 +1691,8 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
                       major=x.major, components=x.components,
                       fmt=x.format or ("ppm" if x.prefix is not None else None),
                       prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir, gpu=x.gpu,
-                      gpu_renderer=x.gpu_renderer, gpu_accept_software=x.gpu_accept_software)
+                      gpu_renderer=x.gpu_renderer, gpu_accept_software=x.gpu_accept_software,
+                      strchoice=x.strchoice)
             ret, report, outputs = run_job(dirs, job)
             if x.report is not None:
                 ret = _write_report(os.path.join(out_dir, x.report), report, ret)
@@ -1697,7 +1740,7 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
                 _context(context)
             ensure_host(dirs, "ofx14" if x.ofx14 else "default", normalised_defaults=x.normalised_defaults,
                         components=x.components, gpu=x.gpu, gpu_renderer=x.gpu_renderer,
-                        gpu_accept_software=x.gpu_accept_software)
+                        gpu_accept_software=x.gpu_accept_software, strchoice=x.strchoice)
             plugin = ofxh.get_plugin(plugin_id, x.major)
             if plugin is None:
                 stdio.write(2, not_found(plugin_id) + "\n")

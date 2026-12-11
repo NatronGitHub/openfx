@@ -108,6 +108,13 @@ namespace MyHost {
     /// Call it before the plug-in scan.
     void setTransformEdges(int edges);
 
+    /// --strchoice, a test hook for the plug-ins' choice params identified by option ID (the
+    /// Support library's defineChoiceParamByID()): kNatronOfxParamHostPropRestoresChoiceAsStrChoice
+    /// and kOfxParamHostPropSupportsStrChoiceAnimation are 1, so that they are StrChoice params,
+    /// which animate (MyStrChoiceInstance's keys). hostDemo loads no project. Call it before the
+    /// plug-in scan.
+    void enableStrChoice();
+
     /// kOfxParamPropChoiceEnum on Choice params (a Natron extension); false with restrictToOFX14()
     /// or restrictToOFX11(), as in an OFX 1.4 or 1.1 host
     virtual bool supportsChoiceParamEnum() const { return _profile == Profile::eDefault; }

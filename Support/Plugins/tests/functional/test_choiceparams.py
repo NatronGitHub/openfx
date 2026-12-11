@@ -9,13 +9,14 @@ scale is 1. byid_static (alpha) and byid_animated (a factor on red) are StrChoic
 host that restores a saved Choice param as a StrChoice (kNatronOfxParamHostPropRestoresChoiceAsStrChoice;
 byid_animated also needs kOfxParamHostPropSupportsStrChoiceAnimation), Choice params elsewhere; the
 plug-in reads both by index, and their defaults leave the image unchanged. Those tests run ofxh with
-host properties of their own (a Host whose init_properties() sets them), instead of ofxhost's host.
+host properties of their own (a Host whose init_properties() sets them), instead of ofxhost's host, but for the
+--strchoice ones: ofxhost's host with hostDemo's --strchoice, which sets both properties.
 """
 
 import numpy as np
 import pytest
 
-from ofxhost import inprocess, minimal
+from ofxhost import RenderError, inprocess, minimal
 from ofxhost.testing import assert_close
 
 PLUGIN = "org.openeffects.support.choiceParamsPlugin"
@@ -221,3 +222,46 @@ def test_byid_keys(host_with, mode):
         static = BYID_ENUMS["byid_static"] if types[0] == STRCHOICE else range(3)
         _check("set_param(byid_static)", inst.set_param("byid_static", static[2], time=3.))
         assert inst.param_keys("byid_static") == [] and inst.get_param("byid_static", 0.) == static[2]
+
+
+STRCHOICE_HOOK = ["--strchoice"]  # hostDemo's and ofxhost's test hook: the host restores Choice params as StrChoice
+
+
+@pytest.mark.parametrize("extra_args", [[], STRCHOICE_HOOK], ids=["choice", "strchoice"])
+def test_byid_strchoice_hook(describe, render, extra_args):
+    """ofxhost with --strchoice (extra_args; #530): byid_static and byid_animated are StrChoice params, set by option
+    ID, and Choice params without it, set by index; the same option renders the same in both. The CLI hosts' check:
+    HostSupport/examples/tests/functional/test_hostdemo_cli.py's test_strchoice."""
+    ofxh = pytest.importorskip("ofxh")
+    if not ofxh.build_config["OFX_EXTENSIONS_NATRON"]:
+        pytest.skip("--strchoice needs OFX_EXTENSIONS_NATRON")
+    type_ = STRCHOICE if extra_args else CHOICE
+    params = {p["name"]: p for p in describe(PLUGIN, extra_args=extra_args)["contexts"][FILTER]["params"]}
+    for name, enums in BYID_ENUMS.items():
+        assert params[name]["type"] == type_, name
+        assert params[name]["default"] == (enums[0] if extra_args else 0), name
+    si, ai = 2, 1  # (alpha half, red half)
+    values = ({"byid_static": BYID_ENUMS["byid_static"][si], "byid_animated": BYID_ENUMS["byid_animated"][ai]}
+              if extra_args else {"byid_static": si, "byid_animated": ai})
+    r = render(PLUGIN, inputs={"Source": SRC}, depth="float", params={"red_choice": 2, **values},
+               extra_args=extra_args)
+    assert {n: r.report["params"][n]["value"] for n in BYID_ENUMS} == values
+    assert_close(r.output, SRC * np.array([RED[2] * RED_FACTOR[ai], GREEN[0], 0.0, ALPHA[si]], np.float32),
+                 atol=1e-6)
+
+
+def test_strchoice_hook_refusals(describe, render):
+    """ofxhost refuses --strchoice in extra_args as hostDemo refuses it: with --ofx14 (an OFX 1.4 host has no
+    StrChoice params), and in an ofxh built without the Natron extension (#530)."""
+    ofxh = pytest.importorskip("ofxh")
+    natron = ofxh.build_config["OFX_EXTENSIONS_NATRON"]
+    for extra_args in (["--ofx14", "--strchoice"], ["--strchoice"]):
+        if natron and len(extra_args) == 1:
+            continue  # (accepted: test_byid_strchoice_hook)
+        message = ("Error: --strchoice can't be used with --ofx14 or --ofx11 (StrChoice params are OFX 1.5)" if natron
+                   else "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON")
+        for call in (lambda: describe(PLUGIN, extra_args=extra_args),
+                     lambda: render(PLUGIN, inputs={"Source": SRC}, extra_args=extra_args)):
+            with pytest.raises(RenderError) as e:
+                call()
+            assert message in e.value.stderr, e.value.stderr
