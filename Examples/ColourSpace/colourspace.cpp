@@ -1096,7 +1096,7 @@ template<ColourManagementStyle STYLE>
 static OfxStatus
 pluginMain(const char *action, const void *handle, OfxPropertySetHandle inArgs,  OfxPropertySetHandle outArgs)
 {
-  OfxStatus stat = kOfxStatOK;
+  OfxStatus stat = kOfxStatReplyDefault;
 
   if (silentActions.find(action) == silentActions.end())
     LOG_INFO(">>> pluginMain(%s)", action);

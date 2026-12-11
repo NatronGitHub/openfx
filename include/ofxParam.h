@@ -1143,7 +1143,7 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
 */
 
 
-/** @propset ParamsByte
+/** @propset ParamsInt1D
     write: plugin
     props:
       - OfxParamInterpType
@@ -1151,6 +1151,32 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF
       - ParamsNumeric_REF
+*/
+
+
+/** @propset ParamsBoolean
+    write: plugin
+    props:
+      - ParamsCommon_REF
+      - ParamsAllButGroupPage_REF
+      - ParamsValue_REF
+*/
+
+
+/** @propset ParamsBytes
+    write: plugin
+    props:
+      - ParamsCommon_REF
+      - ParamsAllButGroupPage_REF
+      - ParamsValue_REF
+*/
+
+
+/** @propset ParamsPushButton
+    write: plugin
+    props:
+      - ParamsCommon_REF
+      - ParamsAllButGroupPage_REF
 */
 
 
@@ -1162,7 +1188,6 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
       - ParamsCommon_REF
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF
-      - ParamsNumeric_REF
 */
 
 
@@ -1177,23 +1202,12 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
 */
 
 
-/** @propset ParamsNormalizedSpatial
-    write: plugin
-    props:
-      - OfxParamPropDefaultCoordinateSystem
-      - ParamsCommon_REF
-      - ParamsAllButGroupPage_REF
-      - ParamsValue_REF
-      - ParamsNumeric_REF
-      - ParamsDouble_REF
-*/
-
-
 /** @propset ParamsDouble2D3D
     write: plugin
     props:
       - OfxParamPropDoubleType
       - OfxParamPropDefaultCoordinateSystem
+      - OfxParamPropDimensionLabel
       - ParamsCommon_REF
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF

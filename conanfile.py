@@ -29,6 +29,7 @@ class openfx(ConanFile):
 
 	exports_sources = (
 		"cmake/*",
+		"contrib/*",
 		"Examples/*",
 		"HostSupport/*",
 		"include/*",
@@ -107,9 +108,9 @@ class openfx(ConanFile):
 	def package(self):
 		cmake = CMake(self)
 		cmake.install()
-		# install() puts headers in include/ (C API), include/HostSupport, include/Support
-		# and include/Support/Plugins, the libraries in lib/, and OpenFX.cmake (add_ofx_plugin)
-		# with its Info.plist template in lib/cmake/openfx.
+		# install() puts headers in include/ (C API), include/HostSupport, include/Support,
+		# include/Support/Plugins and include/contrib/colour, the libraries in lib/, and
+		# OpenFX.cmake (add_ofx_plugin) with its Info.plist template in lib/cmake/openfx.
 
 	def package_info(self):
 		defines = self._defines()
@@ -140,3 +141,9 @@ class openfx(ConanFile):
 		support.includedirs = ["include/Support", "include/Support/Plugins"]
 		support.requires = ["Api"]
 		support.defines = defines
+
+		# the header-only colour-conversion library (contrib/colour)
+		colour = self.cpp_info.components["ColourConvert"]
+		colour.includedirs = ["include/contrib/colour"]
+		colour.libdirs = []
+		colour.bindirs = []
