@@ -57,7 +57,7 @@ Valid values:
         - 0 the host restores a saved Choice param only into a Choice param
         - 1 the host loads a Choice param saved in a project into a StrChoice param (::kOfxParamTypeStrChoice) of the same name, keeping its value and keyframes by option ID
 
- The option ID of a saved Choice value is the ::kOfxParamPropChoiceEnum of that option where the Choice param had one, else its label (::kOfxParamPropChoiceOption). The host selects the StrChoice option whose ::kOfxParamPropChoiceEnum equals that ID, with no fallback on the labels; a saved ID that is none of the enums is handled as any unknown StrChoice value ("it is recommended that the host use the default value in that case", OFX 1.5, String-Valued Choice Parameters).
+ The option ID of a saved Choice value is the ::kOfxParamPropChoiceEnum of that option where the Choice param had one, else its label (::kOfxParamPropChoiceOption). The host selects the StrChoice option whose ::kOfxParamPropChoiceEnum equals that ID. Hosts that predate option IDs saved the label (Natron before 2.3 ignored ::kOfxParamPropChoiceEnum), so when no enum equals the saved string, the host may select the option whose label (::kOfxParamPropChoiceOption) equals it exactly, if exactly one option has that label. A saved string that matches neither is handled as any unknown StrChoice value ("it is recommended that the host use the default value in that case", OFX 1.5, String-Valued Choice Parameters).
 
  A plug-in may then turn a Choice param into a StrChoice param of the same name, whose enums are the old option IDs, and keep loading old projects. Hosts that predate it don't set it: a plug-in must treat a missing property as 0 (an OFX 1.4 host has no StrChoice either), and keep a Choice param there.
 

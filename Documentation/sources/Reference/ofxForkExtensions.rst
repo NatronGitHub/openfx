@@ -76,9 +76,12 @@ Natron-specific extensions, among them:
   descriptor): the host loads a Choice parameter saved in a project into a
   StrChoice parameter of the same name, keeping its value and keyframes by
   option ID, the option's ``kOfxParamPropChoiceEnum`` where the Choice
-  parameter had one, else its label, with no fallback on the labels. A
-  plug-in can then turn a Choice parameter into a StrChoice parameter whose
-  enums are those IDs, and keep loading old projects. With the Support
+  parameter had one, else its label. Hosts that predate option IDs saved the
+  label (Natron before 2.3 ignored ``kOfxParamPropChoiceEnum``), so when no
+  enum equals the saved string, the host may select the option whose label
+  equals it exactly, if exactly one option has that label. A plug-in can then
+  turn a Choice parameter into a StrChoice parameter whose enums are those
+  IDs, and keep loading old projects. With the Support
   library, ``ParamSetDescriptor::defineChoiceParamByID()`` makes such a
   StrChoice parameter on these hosts (and, for an animated one, only where
   the host animates StrChoice parameters), and the usual Choice parameter
