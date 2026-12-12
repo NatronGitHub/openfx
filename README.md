@@ -135,11 +135,12 @@ with their pytest tests in `Support/Plugins/tests`. GPU paths are built only whe
 ### CI
 
 `.github/workflows/build.yml` runs one build per OS for each pull request (Linux, Windows, then macOS, which isn't
-required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand, with the ctest labels of build.yml's job of
-their platform (opencl in one Linux job only; cpp only on MSVC). The tests
-of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists them,
-and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them). Docs-only changes run no CI. See the release
-notes for the checks.
+required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand, with the
+ctest labels of build.yml's job of their platform (opencl in one Linux job only; cpp only on MSVC), and contrib/colour's
+tests against OpenColorIO in one Linux job (a pull request that changes `contrib/` dispatches `extended.yml` by hand).
+The tests of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists
+them, and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them).
+Docs-only changes run no CI. See the release notes for the checks.
 
 Pull requests come in two tiers. The local tier (docs, the hostDemo and ofxhost test hooks, tests, and small fixes in
 `Examples/` or `Support/Plugins/`) is tested locally and on Linux before review, and carries the `ci:skip` label:

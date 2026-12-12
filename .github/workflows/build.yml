@@ -228,7 +228,7 @@ jobs:
               done
             done
           done
-          # contrib/colour's header-only library (no macro of its own; its tests are off in CI)
+          # contrib/colour's header-only library (no macro of its own; its tests are in extended.yml)
           for std in c++17 c++20; do
             echo "== contrib/colour $std"
             printf '#include "ofxColourConvert.h"\n' | g++ -x c++ -std=$std -fsyntax-only -Wall -Wextra -Werror -Icontrib/colour - \
