@@ -9,7 +9,17 @@ name: ci:skip label
 on:
   pull_request:
     types: [labeled, unlabeled]
-    paths-ignore: ['Documentation/**', '**.md']
+    # (build.yml's list: the files that no job of it builds, installs or reads)
+    paths-ignore:
+      - 'Documentation/**'
+      - '**.md'
+      - 'include/ofx.doxy'
+      - 'include/DocSrc/**'
+      - '.readthedocs.yaml'
+      - 'logos/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.dir-locals.el'
+      - '.gitignore'
 
 permissions:
   contents: read
