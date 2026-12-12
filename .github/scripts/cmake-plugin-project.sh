@@ -43,6 +43,10 @@ run() { # mode: package | subdirectory
   if [ "$mode" = subdirectory ]; then cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL} --target hostDemo; fi
   cmake --install "$w/build" 2>&1 | tee "$w/install.log"
   if [ "$os" = Darwin ]; then
+    # every installed bundle is validly signed after the first install (the second one signs again)
+    for b in "$w/install/OFX/Plugins"/*.ofx.bundle; do
+      codesign --verify --strict "$b" || fail "codesign --verify --strict $b (first install)"
+    done
     # installing again: the plug-in binaries are copied again (not "Up-to-date"), so that the
     # install rpaths aren't added twice (install_name_tool: "would duplicate path"). The race
     # (signed within the second of the link: the same mtime as the built file) is forced here.
@@ -90,6 +94,26 @@ run() { # mode: package | subdirectory
   fi
 }
 fail() { echo "plugin-project: FAILED: $*"; exit 1; }
+# check_libomp CONTENTS (macOS): the bundle's plug-in references @rpath/libomp.dylib, the first of
+# its rpaths that has a libomp.dylib is the bundle's Libraries, whose copy has the id
+# @rpath/libomp.dylib, and both, and the bundle, are validly signed
+check_libomp() {
+  local c=$1 bin lib p first=""
+  lib="$c/Libraries/libomp.dylib"
+  bin=$(ls "$c"/MacOS/*.ofx)
+  [ -f "$lib" ] || fail "$c: no Libraries/libomp.dylib"
+  [ "$(otool -D "$lib" | sed -n 2p)" = @rpath/libomp.dylib ] || fail "$lib: id $(otool -D "$lib" | sed -n 2p)"
+  otool -L "$bin" | grep -q '^[[:space:]]*@rpath/libomp.dylib ' || fail "$bin doesn't reference @rpath/libomp.dylib"
+  ! otool -L "$bin" | grep -E '^[[:space:]]+/[^ ]*/libomp[^/ ]*\.dylib ' || fail "$bin references libomp by absolute path"
+  while IFS= read -r p; do
+    p=${p/#@loader_path/$c/MacOS}
+    if [ -f "$p/libomp.dylib" ]; then first=$p; break; fi
+  done < <(otool -l "$bin" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p')
+  [ "$first" = "$c/MacOS/../Libraries" ] || fail "$bin loads libomp from '$first'"
+  codesign --verify --strict "$lib" || fail "codesign --verify --strict $lib"
+  codesign --verify --strict "$bin" || fail "codesign --verify --strict $bin"
+  codesign --verify --strict "$c/.." || fail "codesign --verify --strict $c/.."
+}
 check() {
 built=$1 installed=$2
 case $os in
@@ -142,8 +166,8 @@ tp="$installed/TestPlist.ofx.bundle/Contents/$arch/TestPlist.ofx"
 case $os in
   Darwin) otool -l "$tp" | grep -q ' path /opt/ofx-test-rpath ' || fail "TestPlist: no RPATH /opt/ofx-test-rpath"
           # a non-deployed plug-in with OpenMP and an @rpath library of an SDK prefix: Makefile.master's
-          # two, the SDK's lib and its explicit RPATH (no libomp directory: MacPorts libraries have
-          # absolute install names)
+          # two, the SDK's lib and its explicit RPATH (no libomp directory: the bundle has its own
+          # copy of libomp, see check_libomp)
           # (one per line: the work directory may contain spaces)
           op=$(otool -l "$installed/TestOmpNoDeploy.ofx.bundle/Contents/MacOS/TestOmpNoDeploy.ofx" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p' | LC_ALL=C sort)
           [ "$op" = "$(printf '%s\n' "$work/sdk/lib" @loader_path/../Frameworks @loader_path/../Libraries /usr/local/ofx-test-keep | LC_ALL=C sort)" ] || fail "TestOmpNoDeploy rpath: '$op'" ;;
@@ -152,6 +176,13 @@ esac
 if [ "$os" = Darwin ]; then
   # a bundle that isn't deployed, with resources: its signature is valid too
   codesign --verify --strict "$installed/TestPlist.ofx.bundle" || fail "codesign --verify --strict TestPlist (not deployed)"
+  # libomp (MacPorts, OFX_TEST_REQUIRE_OPENMP) is in the build-tree bundles, and in the installed
+  # non-deployed one: the plug-in loads that copy, so that a host has one OpenMP runtime with
+  # deployed bundles (NatronGitHub/openfx-gmic#369)
+  for c in "$built/InvertBundle.ofx.bundle/Contents" "$built/TestOmpNoDeploy.ofx.bundle/Contents" \
+           "$installed/TestOmpNoDeploy.ofx.bundle/Contents"; do
+    check_libomp "$c"
+  done
 fi
 if [ "$deploy" = ON ]; then
   b="$installed/InvertBundle.ofx.bundle"
