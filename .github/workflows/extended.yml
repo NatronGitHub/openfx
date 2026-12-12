@@ -3,8 +3,9 @@ name: Extended builds
 # Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
 # Linux/macOS, MSVC, debug builds (Linux: with UndefinedBehaviorSanitizer), extension flags OFF,
 # C++20 and C++23, the Makefile builds, and the ofxhost wheel installed with pip on macOS (MacPorts
-# Python; with the ofxhost tests, and hostDemo against ofxhost). The CMake jobs run the ctest labels of
-# build.yml's job of their platform (see the cmake job for the exceptions). Runs weekly (Saturday
+# Python; with the ofxhost tests, and hostDemo against ofxhost), and contrib/colour's tests against
+# OpenColorIO. The CMake jobs run the ctest labels of build.yml's job of their platform (see the
+# cmake job for the exceptions). Runs weekly (Saturday
 # 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs rolling
 # toolchains (MacPorts, apt and MSVC on the runner images), so a week without commits still tests
 # toolchain drift.
@@ -61,6 +62,9 @@ jobs:
   #     cmake-host-project.sh): the Debug and C++20/23 jobs test openfx's own tree, not a consumer
   #     built that way. The opencl label (PoCL, a tree of its own) runs in the Linux Debug job only.
   #     The Linux Debug job is built with UndefinedBehaviorSanitizer (see the env below).
+  #     contrib/colour's tests (OFX_BUILD_COLOUR_TESTS, against OpenColorIO) run in the Linux
+  #     Release job with the extensions on (default C++ standard) only; a pull request that
+  #     changes contrib/ dispatches this workflow by hand.
   #   - macOS on macos-15, the image of build.yml's macOS job (macos-latest may be a newer macOS).
   #   - cuda: no job has a CUDA device, so the checks on one run only by hand, on a machine that
   #     has one (cmake/OpenFXTests.cmake). No CI tree builds GPUGain with CUDA, so no py-*-cuda
@@ -91,6 +95,8 @@ jobs:
             opencl: true   # the opencl label on PoCL, in this job only
             ubsan: true    # UndefinedBehaviorSanitizer (#433), in this job only (see the env below)
             debug_print: true   # HostSupport's OFX_DEBUG_* code, compiled only, in this job only
+          # contrib/colour's tests, in this job only (adds colour to the existing combination)
+          - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '', colour: true}
           # newer C++ standards (the libraries need C++17)
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '20'}
           - {os: ubuntu-latest, config: Release, extensions: 'ON', cxx: '23'}
@@ -239,6 +245,24 @@ jobs:
             -DBUILD_EXAMPLE_HOSTS=OFF -DCMAKE_CXX_FLAGS="$CXXFLAGS -DOFX_DEBUG_ACTIONS -DOFX_DEBUG_PARAMETERS -DOFX_DEBUG_PROPERTIES" \
             $OFX_CXX_ARGS > /dev/null
           cmake --build build-ci-debug-print --parallel 4 --target OfxHost
+      - name: contrib/colour against OpenColorIO (OFX_BUILD_COLOUR_TESTS)
+        id: colour
+        if: matrix.colour && (success() || failure())
+        timeout-minutes: 20
+        env:
+          # pcons picks clang first; use the compiler of the other steps
+          CC: gcc
+          CXX: g++
+        run: |
+          # colour_convert_build builds the test program with pcons (through uvx), which fetches
+          # OpenColorIO and GoogleTest with Conan and builds them (about 5 minutes);
+          # colour_convert_vs_ocio runs it. A tree of its own, without HostSupport, the examples
+          # or the install: the tests build nothing of openfx but the header
+          pip install uv "conan>=2,<3"
+          cmake -S . -B build-ci-colour -G Ninja -DOFX_BUILD_COLOUR_TESTS=ON -DOFX_BUILD_HOSTSUPPORT=OFF \
+            -DOFX_INSTALL=OFF > /dev/null
+          ctest --test-dir build-ci-colour --output-on-failure --no-tests=error -R '^colour_convert_' \
+            -O build-ci-colour/Testing/ctest-colour.log
       - name: UBSan reports (fails if a program of this job reported undefined behaviour)
         id: ubsan-reports
         if: matrix.ubsan && always()
@@ -296,7 +320,7 @@ jobs:
         if: failure()
         env:
           CI_STEPS: ${{ toJSON(steps) }}
-        run: .github/scripts/ci-failure-summary.sh build-ci build-ci-natron build-ci-opencl build
+        run: .github/scripts/ci-failure-summary.sh build-ci build-ci-natron build-ci-opencl build-ci-colour build
       - name: Upload the failure logs
         if: failure()
         uses: actions/upload-artifact@v4

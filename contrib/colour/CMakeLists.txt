@@ -27,14 +27,18 @@ target_include_directories(OfxColourConvert INTERFACE
 option(OFX_BUILD_COLOUR_TESTS
        "Enable the contrib/colour OpenColorIO validation tests (run via pcons)" OFF)
 if(OFX_BUILD_COLOUR_TESTS)
+  # NatronGitHub fork: pcons 0.31 deprecated Toolchain.configure(), which
+  # tests/pcons-build.py calls, and 0.32 removed it; a bare `uvx pcons` runs
+  # the latest pcons (it ignores the script's own `pcons>=0.20.1` requirement)
+  set(_ofx_pcons uvx --from "pcons>=0.20.1,<0.31" pcons)
   # A fixture builds the test with pcons (which fetches OpenColorIO + GoogleTest
   # via Conan); the test itself then just runs it. CTest runs the setup first.
   add_test(NAME colour_convert_build
-           COMMAND uvx pcons
+           COMMAND ${_ofx_pcons}
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   set_tests_properties(colour_convert_build PROPERTIES FIXTURES_SETUP colour_convert)
   add_test(NAME colour_convert_vs_ocio
-           COMMAND uvx pcons test
+           COMMAND ${_ofx_pcons} test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   set_tests_properties(colour_convert_vs_ocio PROPERTIES FIXTURES_REQUIRED colour_convert)
 endif()
