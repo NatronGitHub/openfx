@@ -280,7 +280,12 @@ unset(_ofx_check_bundle)
 #   units (as Makefile.master). The MinGW runtime DLLs are bundled by the installers, as with the
 #   Makefiles.
 # - macOS: the installed binary is signed ad hoc again, since install_name_tool (which adds the
-#   install rpath) invalidates the signature that Xcode builds have.
+#   install rpath) invalidates the signature that Xcode builds have. The build-tree bundle is
+#   sealed (signed ad hoc with its resources and Info.plist) by a target <target>_resign, which
+#   runs after <target> in the default build (not with `--target <target>`) and signs the bundle
+#   ad hoc only when its seal doesn't verify. A target of yours that writes into the bundle
+#   after the link must be a dependency of it: `add_dependencies(<target>_resign <yours>)`, under
+#   `if(APPLE)` (the target exists only on macOS).
 # Link the plug-in with openfx::Support (C++ Support library) or openfx::Api (C API only).
 function(add_ofx_plugin TARGET)
   cmake_parse_arguments(PARSE_ARGV 1 OFX "" "DIR;BUNDLE_NAME;INFO_PLIST;IDENTIFIER;VERSION"
@@ -415,6 +420,15 @@ function(add_ofx_plugin TARGET)
     target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
   elseif((MINGW OR CYGWIN) AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${TARGET} PRIVATE -Wa,-mbig-obj) # (clang's assembler has no -mbig-obj)
+  endif()
+
+  if(APPLE)
+    # the build-tree bundle, sealed after each default build (see above): a build that only copies
+    # an edited resource or Info.plist doesn't relink the plug-in
+    add_custom_target(${TARGET}_resign ALL
+      COMMAND sh -c "codesign --verify --strict \"$1\" 2>/dev/null || codesign -f -s - \"$1\"" sh "${_bundle}"
+      VERBATIM)
+    add_dependencies(${TARGET}_resign ${TARGET})
   endif()
 
   # To install plugins: cmake --install Build
@@ -587,10 +601,9 @@ endfunction()
 # @rpath/libomp.dylib for both. After each link, the copy gets the id @rpath/libomp.dylib, the
 # plug-in references it, found through the build rpath @loader_path/../Libraries (so not with
 # CMAKE_SKIP_BUILD_RPATH or SKIP_BUILD_RPATH), and both are signed ad hoc again. The copy is
-# installed into the bundle too, which is signed again. A build that only copies an edited resource
-# or Info.plist doesn't relink: <target>_resign signs the build-tree bundle again after it. Not for
-# a target without a bundle (not made by add_ofx_plugin), nor for a system libomp (/usr/lib,
-# /System). Only libomp: a second copy of
+# installed into the bundle too, which is signed again (and the build-tree bundle is sealed by
+# <target>_resign, see add_ofx_plugin). Not for a target without a bundle (not made by
+# add_ofx_plugin), nor for a system libomp (/usr/lib, /System). Only libomp: a second copy of
 # another library (the build tree's absolute path, next to a deployed bundle's) keeps its own
 # state, two OpenMP runtimes don't. Two runtimes remain when another image of the process links
 # libomp by its absolute path (a dependency or a host built with MacPorts' libomp, or a local
@@ -622,14 +635,6 @@ function(_ofx_bundle_libomp TARGET LIB)
     COMMAND install_name_tool -change "${_id}" @rpath/libomp.dylib "$<TARGET_FILE:${TARGET}>"
     COMMAND codesign -f -s - "$<TARGET_FILE:${TARGET}>"
     VERBATIM)
-  # a build that only copies an edited resource or Info.plist into the bundle doesn't relink, so
-  # the POST_BUILD above doesn't seal the bundle again: sign it after the plug-in if its seal no
-  # longer verifies (the plug-in still loads, but codesign --verify --strict fails). Part of the
-  # default build only, not of `--target <target>`
-  add_custom_target(${TARGET}_resign ALL
-    COMMAND sh -c "codesign --verify --strict \"$1\" 2>/dev/null || codesign -f -s - \"$1\"" sh "${_bundle}"
-    VERBATIM)
-  add_dependencies(${TARGET}_resign ${TARGET})
   get_target_property(_name ${TARGET} OFX_BUNDLE_NAME)
   install(PROGRAMS "${_copy}" DESTINATION "${PLUGIN_INSTALLDIR}/${_name}.ofx.bundle/Contents/Libraries"
           COMPONENT ${TARGET})
@@ -651,10 +656,7 @@ endfunction()
 # /System (e.g. MacPorts'): libomp is copied into the bundle in the build tree,
 # Contents/Libraries/libomp.dylib, with the id @rpath/libomp.dylib, which the plug-in references
 # (as ofx_deploy_bundle() does for the installed bundle), and the copy is installed with the bundle
-# (see _ofx_bundle_libomp for the limits). Its build-tree bundle is then signed again by a target
-# <target>_resign that runs after <target> in the default build: a target of yours that writes into
-# the bundle after the link must be a dependency of it, `add_dependencies(<target>_resign <yours>)`
-# if `TARGET <target>_resign`. On a plug-in, call it before ofx_deploy_bundle()
+# (see _ofx_bundle_libomp for the limits). On a plug-in, call it before ofx_deploy_bundle()
 # (checked on every platform). A static library that calls it gets the link directory only: the
 # plug-in that links it calls ofx_target_openmp() too.
 # MSYS2: OpenMP needs the mingw-w64-ucrt-x86_64-libgomp package, and the plug-in then depends on

@@ -39,6 +39,7 @@ Status: plan v1, implemented: openfx's `cmake/OpenFX.cmake` and `openfx::HostSup
   - MinGW: `-static-libgcc -static-libstdc++`;
   - `CXX_STANDARD ${OFX_CXX_STANDARD}`.
 - The bundle `<BUNDLE_NAME>.ofx.bundle/Contents/{Info.plist,Resources/,<ARCHDIR>/<BUNDLE_NAME>.ofx}` is assembled in `${OFX_PLUGIN_BUILD_DIR}`, so it's usable with `OFX_PLUGIN_PATH`, and is installed to `PLUGIN_INSTALLDIR`. A project may define several bundles.
+- macOS: after each default build, `<target>_resign` signs the build-tree bundle ad hoc when its seal doesn't verify, so that it passes `codesign --verify --strict` after a build that only copied a resource or the Info.plist. A target that writes into the bundle after the link must be a dependency of it: `add_dependencies(<target>_resign <yours>)`, under `if(APPLE)` (the target exists only on macOS).
 
 `ofx_plugin_resources(<target> [DESTINATION <subdir>] <files...>)`
 - Copies the files to `Contents/Resources[/<subdir>]`, at build and install time. A directory is copied with its contents, as `cp -r` in Makefile.master (Shadertoy presets).
