@@ -13,6 +13,9 @@
 
 #include "ofxColourConvert.h"
 
+// NatronGitHub fork: OpenColorIO 2.3's header uses uint8_t without including
+// <cstdint> (GCC 15's libstdc++ no longer pulls it in through other headers).
+#include <cstdint>
 #include <OpenColorIO/OpenColorIO.h>
 #include <gtest/gtest.h>
 

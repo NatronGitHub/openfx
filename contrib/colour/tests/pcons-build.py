@@ -47,6 +47,13 @@ if not config.get("configured") or os.environ.get("PCONS_RECONFIGURE"):
 project = Project("ofx_colour_convert_tests", root_dir=project_dir, build_dir=build_dir)
 
 # --- Conan dependencies (OpenColorIO + GoogleTest) -------------------------
+# NatronGitHub fork: OpenColorIO 2.3's OpenColorIO.h uses uint8_t without
+# including <cstdint>, which GCC 15's libstdc++ no longer pulls in through
+# other headers. Force it into every C++ package Conan builds from source:
+# CMake and autotools read CXXFLAGS from the environment.
+if os.name != "nt":
+    cxxflags = [os.environ.get("CXXFLAGS"), "-include cstdint"]
+    os.environ["CXXFLAGS"] = " ".join(filter(None, cxxflags))
 conan = ConanFinder(
     config,
     conanfile=project_dir / "conanfile.txt",
