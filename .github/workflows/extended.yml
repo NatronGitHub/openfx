@@ -261,8 +261,9 @@ jobs:
           pip install uv "conan>=2,<3"
           cmake -S . -B build-ci-colour -G Ninja -DOFX_BUILD_COLOUR_TESTS=ON -DOFX_BUILD_HOSTSUPPORT=OFF \
             -DOFX_INSTALL=OFF > /dev/null
+          # the error of a failed Conan install is at the end of its output: keep the end
           ctest --test-dir build-ci-colour --output-on-failure --no-tests=error -R '^colour_convert_' \
-            -O build-ci-colour/Testing/ctest-colour.log
+            --test-output-truncation head -O build-ci-colour/Testing/ctest-colour.log
       - name: UBSan reports (fails if a program of this job reported undefined behaviour)
         id: ubsan-reports
         if: matrix.ubsan && always()
