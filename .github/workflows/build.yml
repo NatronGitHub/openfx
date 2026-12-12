@@ -99,15 +99,16 @@ jobs:
           # changes what Windows builds or runs: a C or C++ source or header (the MinGW headers define
           # macros such as near), a CMake file or template, a CI script, or the ofxhost Python host
           # (Windows imports it and runs hostdemo-inprocess). CI-tier files (include/, openfx-cpp/,
-          # cmake/, the workflows, the Support and HostSupport public headers, the GPU backends, the
-          # bindings, CMakeLists.txt, pyproject.toml) override the label.
+          # cmake/, contrib/ (only Linux compiles its header), the workflows, the Support and
+          # HostSupport public headers, the GPU backends, the bindings, CMakeLists.txt,
+          # pyproject.toml) override the label.
           if [ "$CI_SKIP" != true ]; then
             echo "full=true" >> "$GITHUB_OUTPUT"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only HEAD^1 HEAD)
-          ci=$(grep -E '^(include/|openfx-cpp/|cmake/|\.github/workflows/|(Support|HostSupport)/include/|HostSupport/src/(cuda|gpu|metal|opencl|opengl)/|HostSupport/python/src/)|(^|/)(CMakeLists\.txt|pyproject\.toml)$' <<< "$files" || true)
+          ci=$(grep -E '^(include/|openfx-cpp/|cmake/|contrib/|\.github/workflows/|(Support|HostSupport)/include/|HostSupport/src/(cuda|gpu|metal|opencl|opengl)/|HostSupport/python/src/)|(^|/)(CMakeLists\.txt|pyproject\.toml)$' <<< "$files" || true)
           if [ -n "$ci" ]; then
             echo "::warning::ci:skip ignored, CI-tier files changed: ${ci//$'\n'/ }"
             echo "full=true" >> "$GITHUB_OUTPUT"
@@ -228,7 +229,7 @@ jobs:
               done
             done
           done
-          # contrib/colour's header-only library (no macro of its own; its tests are off in CI)
+          # contrib/colour's header-only library (no macro of its own; its tests are in extended.yml)
           for std in c++17 c++20; do
             echo "== contrib/colour $std"
             printf '#include "ofxColourConvert.h"\n' | g++ -x c++ -std=$std -fsyntax-only -Wall -Wextra -Werror -Icontrib/colour - \

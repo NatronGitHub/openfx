@@ -135,26 +135,28 @@ with their pytest tests in `Support/Plugins/tests`. GPU paths are built only whe
 ### CI
 
 `.github/workflows/build.yml` runs one build per OS for each pull request (Linux, Windows, then macOS, which isn't
-required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand, with the ctest labels of build.yml's job of
-their platform (opencl in one Linux job only; cpp only on MSVC). The tests
-of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists them,
-and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them). Docs-only changes run no CI. See the release
-notes for the checks.
+required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand, with the
+ctest labels of build.yml's job of their platform (opencl in one Linux job only; cpp only on MSVC), and contrib/colour's
+tests against OpenColorIO in one Linux job (a pull request that changes `contrib/` dispatches `extended.yml` by hand).
+The tests of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists
+them, and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them).
+Docs-only changes run no CI. See the release notes for the checks.
 
 Pull requests come in two tiers. The local tier (docs, the hostDemo and ofxhost test hooks, tests, and small fixes in
 `Examples/` or `Support/Plugins/`) is tested locally and on Linux before review, and carries the `ci:skip` label:
 `build.yml` then skips Linux and macOS, and runs Windows only if the pull request changes a C, C++ or CMake file or
 template, a script of `.github/scripts/`, or the `ofxhost` Python host (`HostSupport/examples/python/ofxhost/` and
-`hostdemo-inprocess`): the MinGW headers define macros such as `near`, and Windows runs those scripts and that host.
-The CI tier runs the full CI: changes to `include/`, `openfx-cpp/`, `cmake/`, the workflows, the public headers of
-`Support/include/` and `HostSupport/include/`, the GPU backends (`HostSupport/src/{cuda,gpu,metal,opencl,opengl}/`),
-`HostSupport/python/src`, a `CMakeLists.txt` or `pyproject.toml`, which run the full CI even with the label, and pull
-requests from external contributors unless the maintainer allows otherwise. Put `ci:skip` on while the pull request is
-still a draft: draft pull requests run no CI, and their skipped runs cancel no other run, so the run that starts when
-the pull request is marked ready reads the label. On a pull request that is ready, adding or removing the label starts
-a new run (`ci-skip.yml`, which calls `build.yml`) that cancels a `Build` run still in progress, so removing it runs
-the full CI; other labels start no build. After a label change, the run that counts is the newest of the `Build` and
-`ci:skip label` workflows on the pull request's head (the `ci:skip label` run's jobs are named `Build / …`).
+`hostdemo-inprocess`): the MinGW headers define macros such as `near`, and Windows runs those scripts and that host. The
+CI tier runs the full CI: changes to `include/`, `openfx-cpp/`, `cmake/`, `contrib/` (only Linux compiles its header),
+the workflows, the public headers of `Support/include/` and `HostSupport/include/`, the GPU backends
+(`HostSupport/src/{cuda,gpu,metal,opencl,opengl}/`), `HostSupport/python/src`, a `CMakeLists.txt` or `pyproject.toml`,
+which run the full CI even with the label, and pull requests from external contributors unless the maintainer allows
+otherwise. Put `ci:skip` on while the pull request is still a draft: draft pull requests run no CI, and their skipped
+runs cancel no other run, so the run that starts when the pull request is marked ready reads the label. On a pull
+request that is ready, adding or removing the label starts a new run (`ci-skip.yml`, which calls `build.yml`) that
+cancels a `Build` run still in progress, so removing it runs the full CI; other labels start no build. After a label
+change, the run that counts is the newest of the `Build` and `ci:skip label` workflows on the pull request's head (the
+`ci:skip label` run's jobs are named `Build / …`).
 
 ### Releasing ofxhost to PyPI
 
