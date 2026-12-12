@@ -39,6 +39,15 @@ run() { # mode: package | subdirectory
     -DCMAKE_PREFIX_PATH="$prefix" -DOFX_SOURCE_DIR="$src" -DOFX_VIA_SUBDIRECTORY=$via "${hosts[@]}" -DOFX_TEST_REQUIRE_OPENMP=$openmp \
     -DCMAKE_INSTALL_PREFIX="$w/install" -DOFX_DEPLOY_BUNDLES=$deploy $osxtarget "${sdkopt[@]}" -G "${CMAKE_GENERATOR:-Ninja}"
   cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
+  if [ "$os" = Darwin ]; then
+    # a build that only copies an edited Info.plist into a build-tree bundle with libomp, sealed by
+    # the previous build, doesn't relink: the bundle is signed again, so that it still verifies
+    printf '\n' >> "$w/build/TestOmpNoDeploy.Info.plist"
+    cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
+    b="$w/build/Plugins/TestOmpNoDeploy.ofx.bundle"
+    cmp -s "$w/build/TestOmpNoDeploy.Info.plist" "$b/Contents/Info.plist" || fail "$b: Info.plist not copied"
+    codesign --verify --strict "$b" || fail "codesign --verify --strict $b (after an Info.plist-only build)"
+  fi
   # with add_subdirectory(openfx), BUILD_EXAMPLE_HOSTS=ON still gives the hostDemo target
   if [ "$mode" = subdirectory ]; then cmake --build "$w/build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL} --target hostDemo; fi
   cmake --install "$w/build" 2>&1 | tee "$w/install.log"
