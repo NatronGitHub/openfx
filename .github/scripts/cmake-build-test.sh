@@ -56,7 +56,8 @@ cmake --build "$build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
 # labels: python (in its own steps), glx (the extensions-on tree), opencl (a tree of its own, on
 # PoCL) and metal (the macOS job). extended.yml's Linux and macOS CMake jobs run this script and the
 # same steps (opencl in its Linux Debug job only).
-# (-O: this run's log, which extended.yml's failure summary reads and uploads)
+# (-O: this run's log, which extended.yml's failure summary reads and uploads; CTEST_PARALLEL_LEVEL,
+# which ctest reads, runs that many tests at a time: build.yml's jobs set it)
 ctest --test-dir "$build" -V --no-tests=error -L 'cpp|script' -LE 'opencl|metal|glx' -O "$build/Testing/ctest-cpp-script.log"
 cmake --install "$build" --prefix "$build/install"
 # Linux: linuxCheckBundle.sh on the installed examples. They need only system libraries, so the

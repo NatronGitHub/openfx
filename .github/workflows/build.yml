@@ -32,14 +32,27 @@ name: Build
 # Superseded runs are cancelled, except for tags. Jobs time out. The ofxhost-v* tags run pypi.yml
 # only: their commit is on master, which has run this workflow.
 
+# paths-ignore: the files that no job here builds, installs or reads (the same list in ci-skip.yml):
+# the documentation (its Doxygen configuration and templates in include/ are read only by
+# Documentation/build.sh and Read the Docs), the logos, the issue templates and the editor and Git
+# settings that change no build
 on:
   push:
     branches: [master]
     tags: ['*', '!ofxhost-v*']
-    paths-ignore: ['Documentation/**', '**.md']
+    paths-ignore: &docs-only
+      - 'Documentation/**'
+      - '**.md'
+      - 'include/ofx.doxy'
+      - 'include/DocSrc/**'
+      - '.readthedocs.yaml'
+      - 'logos/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.dir-locals.el'
+      - '.gitignore'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ['Documentation/**', '**.md']
+    paths-ignore: *docs-only
   workflow_dispatch:
   workflow_call:
 
@@ -126,8 +139,23 @@ jobs:
     if: needs.tier.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # ccache for every compilation of the job's CMake trees (CMake reads the launchers from the
+      # environment): the cache of the latest push to master is restored, and saved on pushes to
+      # master only, so that pull requests don't evict each other's (one entry per commit; ccache
+      # itself checks the compiler and the flags)
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_KEY: ccache-linux-gcc-
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ env.CCACHE_KEY }}${{ github.sha }}
+          restore-keys: ${{ env.CCACHE_KEY }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -137,10 +165,12 @@ jobs:
         run: |
           # (libegl1, libegl-mesa0, libgl1-mesa-dri: EGL and llvmpipe for openglRenderChecks;
           # libglx-mesa0 and xvfb: its GLX run; the OpenCL ICD loader and headers, and PoCL's CPU
-          # device, for openclRenderChecks; ninja-build: the CMake builds' generator)
+          # device, for openclRenderChecks; ninja-build: the CMake builds' generator; ccache)
           sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev libegl1 libegl-mesa0 libgl1-mesa-dri \
-            libglx-mesa0 xvfb ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd ninja-build
+            libglx-mesa0 xvfb ocl-icd-libopencl1 ocl-icd-opencl-dev opencl-c-headers pocl-opencl-icd ninja-build ccache
           pip install pyyaml "nanobind>=2.0,<4" numpy pytest "ruff~=0.17.0"
+          # (this run's statistics only, for the last steps)
+          ccache -z
       - name: Python lint (ruff, with the rules of HostSupport/python/pyproject.toml)
         run: |
           ruff check --config HostSupport/python/pyproject.toml \
@@ -257,11 +287,13 @@ jobs:
         # (with the HostSupport Python bindings, the ofxh module: nanobind from pip)
         env:
           OFX_CMAKE_EXTRA_ARGS: -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE=${{ env.pythonLocation }}/bin/python
+          CTEST_PARALLEL_LEVEL: '4'
         run: .github/scripts/cmake-build-test.sh
       - name: The extensions on (Natron, Nuke, Vegas, TuttleOFX, Resolve) - cmake-build-test.sh and the Python tests
         env:
           OFX_CI_EXTENSIONS: 'on'
           CMAKE_BUILD_PARALLEL_LEVEL: '4'
+          CTEST_PARALLEL_LEVEL: '4'
           OFX_CMAKE_EXTRA_ARGS: -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE=${{ env.pythonLocation }}/bin/python
         run: |
           # cmake-build-test.sh again, with the extensions on, in build-ci-natron: the Support
@@ -282,10 +314,11 @@ jobs:
           .github/scripts/cmake-build-test.sh
           # (glx in a ctest run of its own: the GLX tests are registered only if configure found
           # xvfb-run, and --no-tests=error then fails this run instead of letting the step pass
-          # without them; both runs' statuses are kept, so one failure doesn't hide the other)
+          # without them; both runs' statuses are kept, so one failure doesn't hide the other. The glx
+          # tests run one at a time: xvfb-run -a picks its display number racily)
           st=0
           ctest --test-dir build-ci-natron -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx' || st=$?
-          ctest --test-dir build-ci-natron -V --no-tests=error -L glx || st=$?
+          ctest --test-dir build-ci-natron -V --no-tests=error -j1 -L glx || st=$?
           exit $st
       - name: HostSupport's property sets match the metadata (propsetDump, audit-propsets.py --strict)
         run: |
@@ -316,7 +349,15 @@ jobs:
       - name: Python tests (ofxh, ofxhost and the sample plug-ins, and hostDemo against ofxhost)
         if: success() || failure()
         # the python label of build-ci, without the GPU APIs and GLX (the other steps' labels)
-        run: ctest --test-dir build-ci -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx'
+        run: ctest --test-dir build-ci -V --no-tests=error -j4 -L python -LE 'opencl|metal|cuda|glx'
+      - name: ccache statistics
+        if: ${{ !cancelled() }}
+        run: ccache -s
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ env.CCACHE_KEY }}${{ github.sha }}
 
   macos:
     name: macOS 15 arm64 (CMake, Xcode clang, MacPorts)
@@ -364,6 +405,7 @@ jobs:
         # (with the HostSupport Python bindings, the ofxh module: MacPorts' Python 3.11 and nanobind)
         env:
           OFX_CMAKE_EXTRA_ARGS: -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE=/opt/local/bin/python3.11
+          CTEST_PARALLEL_LEVEL: '3'
         run: .github/scripts/cmake-build-test.sh
       - name: openfx::HostSupportMetal (metalRenderChecks and the metal Python tests, OFXH_REQUIRE=1)
         if: success() || failure()
@@ -388,8 +430,8 @@ jobs:
       - name: Python tests (ofxh, ofxhost and the sample plug-ins, and hostDemo against ofxhost)
         if: success() || failure()
         # the python label of build-ci, without the GPU APIs (opencl: macOS builds the OpenCL examples,
-        # but CI runs them on PoCL, in the Linux job; metal: the step above)
-        run: ctest --test-dir build-ci -V --no-tests=error -L python -LE 'opencl|metal|cuda|glx'
+        # but CI runs them on PoCL, in the Linux job; metal: the step above, one test at a time)
+        run: ctest --test-dir build-ci -V --no-tests=error -j3 -L python -LE 'opencl|metal|cuda|glx'
 
   windows:
     name: Windows (MSYS2 UCRT64, CMake)
@@ -400,8 +442,20 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+    env:
+      # ccache, as in the Linux job (MSYS2's ccache.exe reads the Windows path)
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_KEY: ccache-windows-ucrt64-gcc-
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ env.CCACHE_KEY }}${{ github.sha }}
+          restore-keys: ${{ env.CCACHE_KEY }}
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -417,6 +471,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python-numpy
             mingw-w64-ucrt-x86_64-nanobind
             mingw-w64-ucrt-x86_64-mesa
+            mingw-w64-ucrt-x86_64-ccache
       - name: Move Mesa's DLLs out of the MSYS2 bin folder (only openglRenderChecks loads them)
         run: |
           set -eo pipefail
@@ -430,6 +485,8 @@ jobs:
       - name: Configure
         run: |
           set -eo pipefail
+          # (this run's ccache statistics only, for the last steps)
+          ccache -z
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON -DOFX_HOSTSUPPORT_OPENGL=ON $OFX_EXT_CMAKE \
             -DOFX_HOSTSUPPORT_OPENCL=ON -DOFX_HOSTSUPPORT_CUDA=ON -DPLUGIN_INSTALLDIR="$PWD/install/OFX/Plugins" \
@@ -460,7 +517,7 @@ jobs:
           # renders with the checks' "kernel"; the runner has no CUDA device: the checks on one are
           # skipped), and windows-hostdemo-smoke.sh (hostDemo's command line in-process,
           # ofxhost.hostdemo, against hostDemo.exe). The python label isn't run: MSYS2 has no pytest here
-          ctest --test-dir build -V --no-tests=error -L 'cpp|script' -E '^cpp-openglRenderChecks$'
+          ctest --test-dir build -V --no-tests=error -j4 -L 'cpp|script' -E '^cpp-openglRenderChecks$'
       - name: openfx::HostSupportOpenGL with WGL on Mesa llvmpipe (openglRenderChecks, OFXH_REQUIRE=1)
         # (not through ctest: the program runs from a copy in Mesa's folder, which is this runner's)
         run: |
@@ -499,3 +556,11 @@ jobs:
             if [ "$(objdump -p "$f" | grep -c 'OfxGetPlugin')" -gt 0 ]; then echo "ok: $f"; else echo "NO OfxGetPlugin export: $f"; fail=1; fi
           done
           exit $fail
+      - name: ccache statistics
+        if: ${{ !cancelled() }}
+        run: ccache -s
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ env.CCACHE_KEY }}${{ github.sha }}
