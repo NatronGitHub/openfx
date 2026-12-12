@@ -446,10 +446,12 @@ function(add_ofx_plugin TARGET)
     # the LC_RPATHs into MacPorts, /usr/local and Homebrew are deleted, as in Makefile.master (its
     # bundles only have the @loader_path ones): their libraries have absolute install names.
     # Kept: the RPATH and OFX_PLUGIN_RPATH entries, and a directory where an @rpath dependency of
-    # the plug-in is (e.g. a library installed into /usr/local with CMake's defaults)
+    # the plug-in is (e.g. a library installed into /usr/local with CMake's defaults), unless the
+    # bundle has its own copy in Contents/Libraries (libomp, see _ofx_bundle_libomp)
     set(_keep ${OFX_RPATH} ${OFX_PLUGIN_RPATH})
     install(CODE "
       set(_keep \"${_keep}\")
+      set(_own \"${_bundle}/Contents/Libraries\")
       execute_process(COMMAND otool -l \"\$ENV{DESTDIR}${_bin}\" OUTPUT_VARIABLE _cmds ERROR_QUIET)
       execute_process(COMMAND otool -L \"\$ENV{DESTDIR}${_bin}\" OUTPUT_VARIABLE _deps ERROR_QUIET)
       string(REGEX MATCHALL \"@rpath/[^ \\t\\n]+\" _rdeps \"\${_deps}\")
@@ -463,7 +465,8 @@ function(add_ofx_plugin TARGET)
         set(_used FALSE)
         foreach(_d \${_rdeps})
           string(REPLACE \"@rpath/\" \"\${_p}/\" _f \"\${_d}\")
-          if(EXISTS \"\${_f}\")
+          string(REPLACE \"@rpath/\" \"\${_own}/\" _o \"\${_d}\")
+          if(EXISTS \"\${_f}\" AND NOT EXISTS \"\${_o}\")
             set(_used TRUE)
           endif()
         endforeach()
@@ -568,9 +571,58 @@ function(_ofx_libomp_link_directory TARGET)
       else()
         target_link_directories(${TARGET} PRIVATE "${_dir}")
       endif()
+      if(_l MATCHES "\\.dylib$")
+        _ofx_bundle_libomp(${TARGET} "${_l}")
+      endif()
       break()
     endif()
   endforeach()
+endfunction()
+
+# macOS with Apple clang: copy the libomp (LIB) that a plug-in links into its bundle in the build
+# tree, Contents/Libraries/libomp.dylib, as ofx_deploy_bundle() does for the installed bundle: a
+# host that loads this bundle and a deployed one (with its own @rpath/libomp.dylib) would otherwise
+# get two OpenMP runtimes, and crash in libomp (NatronGitHub/openfx-gmic#369). dyld loads one
+# @rpath/libomp.dylib for both. After each link, the copy gets the id @rpath/libomp.dylib, the
+# plug-in references it, found through the build rpath @loader_path/../Libraries (so not with
+# CMAKE_SKIP_BUILD_RPATH or SKIP_BUILD_RPATH), and both are signed ad hoc again. The copy is
+# installed into the bundle too, which is signed again. Not for a target without a bundle (not made
+# by add_ofx_plugin), nor for a system libomp (/usr/lib, /System). Only libomp: a second copy of
+# another library (the build tree's absolute path, next to a deployed bundle's) keeps its own
+# state, two OpenMP runtimes don't. Two runtimes remain when another image of the process links
+# libomp by its absolute path (a dependency or a host built with MacPorts' libomp, or a local
+# bundle built before this change: rebuild them).
+function(_ofx_bundle_libomp TARGET LIB)
+  get_target_property(_bundle ${TARGET} OFX_BUNDLE_DIR)
+  get_target_property(_done ${TARGET} _OFX_LIBOMP_BUNDLED)
+  get_filename_component(_real "${LIB}" REALPATH)
+  if(NOT _bundle OR _done OR _real MATCHES "^(/usr/lib|/System)/")
+    return()
+  endif()
+  set_target_properties(${TARGET} PROPERTIES _OFX_LIBOMP_BUNDLED TRUE)
+  # the install name that the plug-in references (otool -D prints the file, then its id; a
+  # universal file, the file and id of each architecture)
+  execute_process(COMMAND otool -D "${_real}" OUTPUT_VARIABLE _out RESULT_VARIABLE _r)
+  string(REGEX MATCH "\n([^\n]+)" _id "${_out}")
+  set(_id "${CMAKE_MATCH_1}")
+  if(_r OR _id STREQUAL "")
+    message(FATAL_ERROR "ofx_target_openmp(${TARGET}): no install name in ${_real}")
+  endif()
+  set(_copy "${_bundle}/Contents/Libraries/libomp.dylib")
+  # (the build rpath comes before the linked libraries' directories, e.g. /opt/local/lib/libomp)
+  set_property(TARGET ${TARGET} APPEND PROPERTY BUILD_RPATH "@loader_path/../Libraries")
+  add_custom_command(TARGET ${TARGET} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_bundle}/Contents/Libraries"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${_real}" "${_copy}"
+    COMMAND install_name_tool -id @rpath/libomp.dylib "${_copy}"
+    COMMAND codesign -f -s - "${_copy}"
+    COMMAND install_name_tool -change "${_id}" @rpath/libomp.dylib "$<TARGET_FILE:${TARGET}>"
+    COMMAND codesign -f -s - "$<TARGET_FILE:${TARGET}>"
+    VERBATIM)
+  get_target_property(_name ${TARGET} OFX_BUNDLE_NAME)
+  install(PROGRAMS "${_copy}" DESTINATION "${PLUGIN_INSTALLDIR}/${_name}.ofx.bundle/Contents/Libraries"
+          COMPONENT ${TARGET})
+  _ofx_install_sign(${TARGET}) # (the bundle sealed by an earlier ofx_plugin_resources)
 endfunction()
 
 # Compile and link a target with OpenMP, if OFX_USE_OPENMP is ON:
@@ -584,10 +636,23 @@ endfunction()
 # names: -DOpenMP_CXX_FLAGS=... is ignored there. Use OFX_LIBOMP_ROOT to choose another libomp.
 # The directory of libomp is also added to the target's link directories (Apple clang), for its
 # dependencies that link -lomp.
+# macOS with Apple clang, on a plug-in (add_ofx_plugin) that links a libomp outside /usr/lib and
+# /System (e.g. MacPorts'): libomp is copied into the bundle in the build tree,
+# Contents/Libraries/libomp.dylib, with the id @rpath/libomp.dylib, which the plug-in references
+# (as ofx_deploy_bundle() does for the installed bundle), and the copy is installed with the bundle
+# (see _ofx_bundle_libomp for the limits). On a plug-in, call it before ofx_deploy_bundle()
+# (checked on every platform). A static library that calls it gets the link directory only: the
+# plug-in that links it calls ofx_target_openmp() too.
 # MSYS2: OpenMP needs the mingw-w64-ucrt-x86_64-libgomp package, and the plug-in then depends on
 # libgomp-1.dll (also with -static-libgcc -static-libstdc++).
 function(ofx_target_openmp TARGET)
   cmake_parse_arguments(PARSE_ARGV 1 OFX "REQUIRED" "" "")
+  # (on every platform, so that a wrong order of calls shows on every build)
+  get_target_property(_bundle ${TARGET} OFX_BUNDLE_DIR)
+  get_target_property(_deployed ${TARGET} OFX_DEPLOYED)
+  if(_bundle AND _deployed)
+    message(FATAL_ERROR "ofx_target_openmp(${TARGET}): call it before ofx_deploy_bundle(${TARGET}), which signs the installed bundle")
+  endif()
   if(NOT OFX_USE_OPENMP)
     return()
   endif()

@@ -77,13 +77,16 @@ add_subdirectory(filter-b)
 target_link_libraries(TestPlist openfx::Support OpenGL::GL Test::MissingInc) # the plain form works too
 ofx_plugin_resources(TestPlist icon.txt) # not deployed: the installed bundle's signature must still be valid
 
-# not deployed, with OpenMP: on macOS its install rpath has no libomp (MacPorts) directory, but
-# keeps that of a library with an @rpath install name in an SDK prefix (OFX_TEST_SDK_LIBRARY,
-# built by cmake-plugin-project.sh)
+# not deployed, with OpenMP: on macOS its bundle has its own copy of libomp, in the build tree and
+# installed, so its install rpath has no libomp (MacPorts) directory, but keeps that of a library
+# with an @rpath install name in an SDK prefix (OFX_TEST_SDK_LIBRARY, built by
+# cmake-plugin-project.sh)
 add_ofx_plugin(TestOmpNoDeploy
   RPATH /usr/local/ofx-test-keep # explicit: kept, although it is in /usr/local
   SOURCES "${OFX_SOURCE_DIR}/Support/Plugins/Basic/basic.cpp")
 target_link_libraries(TestOmpNoDeploy PRIVATE openfx::Support OpenGL::GL)
+# a resource before OpenMP: the installed bundle, sealed with it, is signed again with libomp
+ofx_plugin_resources(TestOmpNoDeploy icon.txt)
 ofx_target_openmp(TestOmpNoDeploy)
 if(OFX_TEST_SDK_LIBRARY)
   add_library(TestSdkDep SHARED IMPORTED)
