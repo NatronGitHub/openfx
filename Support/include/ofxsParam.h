@@ -1328,8 +1328,9 @@ namespace OFX {
          kOfxParamPropChoiceEnum, and ChoiceParam maps the StrChoice value to its index. So that the
          projects saved with the Choice param, or with an earlier version of the plug-in, load:
          - each option's ID must be the old Choice param's kOfxParamPropChoiceEnum of that option, or
-           its old label where it had none (the host restores values and keyframes by ID, with no
-           fallback on the labels);
+           its old label where it had none (the host restores values and keyframes by ID; for
+           projects saved before option IDs existed, it may also match an option's exact label
+           when no ID matches, but don't rely on it);
          - options are only appended, never removed nor moved in the list: the index stays the
            value of a Choice param, saved as is in the projects of the hosts without StrChoice. Give
            the UI order with appendOption()'s order (kOfxParamPropChoiceOrder);
