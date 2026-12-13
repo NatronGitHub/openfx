@@ -907,6 +907,11 @@ namespace OFX {
         , _paramSetInstance(paramSet)
         , _parentInstance(NULL)
       {
+        // the descriptor's kOfxPropType (kOfxTypeParameter) was copied with its properties: an
+        // instance handle is kOfxTypeParameterInstance ("string value on the ::kOfxPropType
+        // property for all parameter instances", ofxParam.h), as an effect instance is
+        // kOfxTypeImageEffectInstance (ImageEffect::Instance)
+        _properties.setStringProperty(kOfxPropType, kOfxTypeParameterInstance);
         for (int i = 0; gInstanceReadOnlyProps[i]; ++i) {
           if (Property::Property *prop = _properties.fetchProperty(gInstanceReadOnlyProps[i])) {
             prop->setPluginReadOnly(true);

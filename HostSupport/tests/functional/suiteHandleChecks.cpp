@@ -2196,6 +2196,7 @@ int main()
 #endif
     checkLinkedProperties(propSuite, setDesc, setInst);
     Regression::propGetDimension(propSuite, intDesc->getPropHandle());
+    Regression::paramInstanceType(ps, propSuite, descParam, instParam);
   }
 
   Regression::bytesDefault(propSuite, setDesc, setInst);

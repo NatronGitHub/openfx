@@ -972,5 +972,34 @@ namespace Regression {
     ImageEffect::gImageEffectHost = &host;
   }
 
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): kOfxPropType of a param
+  /// instance is kOfxTypeParameterInstance ("string value on the ::kOfxPropType property for all
+  /// parameter instances", ofxParam.h; a valid value of kOfxPropType, ofxCore.h), and of its
+  /// descriptor kOfxTypeParameter ("for all parameter definitions"). The instance copies the
+  /// descriptor's properties, which left kOfxTypeParameter on it. Read-only for the plug-in on both.
+  void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
+                         OfxParamHandle descParam, OfxParamHandle instParam)
+  {
+    RegressionSection section;
+    OfxPropertySetHandle dp = NULL, ip = NULL;
+    const bool ok = ps->paramGetPropertySet(descParam, &dp) == kOfxStatOK && ps->paramGetPropertySet(instParam, &ip) == kOfxStatOK;
+    check("paramInstanceType: the property sets of the param descriptor and instance", ok);
+    if (!ok) {
+      return;
+    }
+    const char *type = NULL;
+    check("param descriptor: kOfxPropType = kOfxTypeParameter",
+          propSuite->propGetString(dp, kOfxPropType, 0, &type) == kOfxStatOK && type && std::strcmp(type, kOfxTypeParameter) == 0);
+    type = NULL;
+    const bool instanceType = propSuite->propGetString(ip, kOfxPropType, 0, &type) == kOfxStatOK && type &&
+                              std::strcmp(type, kOfxTypeParameterInstance) == 0;
+    if (!instanceType) {
+      std::printf("suiteHandleChecks: param instance: kOfxPropType = %s\n", type ? type : "(none)");
+    }
+    check("param instance: kOfxPropType = kOfxTypeParameterInstance", instanceType);
+    check("param instance: propSetString(kOfxPropType) = kOfxStatErrValue",
+          propSuite->propSetString(ip, kOfxPropType, 0, kOfxTypeParameter) == kOfxStatErrValue);
+  }
+
 } // Regression
 } // SuiteHandleChecks
