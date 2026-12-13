@@ -111,6 +111,20 @@ def test_paint_output_has_the_source_components(plugin_dir, source, extra, outpu
     assert clips["Source"] == (source, "float") and clips["Brush"] == ("alpha", "float")
 
 
+@pytest.mark.parametrize("source, extra, output", [("alpha", "rgba", "alpha"), ("rgba", "alpha", "rgba")])
+def test_filter_support_default_has_the_source_components(plugin_dir, source, extra, output):
+    """Filter: "a plugin cannot change the component type of the *Output* clip, it will always be the same as the
+    *Source* clip", whatever the optional inputs (Tester's Extra), in the Support library's
+    getDefaultOutputClipComponents() (Tester's defaultOutputComponents, which HostSupport applies in this context);
+    before https://github.com/NatronGitHub/openfx/pull/565, it gave the union (RGBA for an Alpha Source).
+    HostSupport's default is checked by HostSupport/examples/tests/functional/test_hostdemo_cli.py::
+    test_filter_output_components. The paint, retimer and transition contexts ignore the plug-in's request, so
+    Support's value is checked there by Support/tests/functional/SupportLibraryTest.cpp."""
+    clips = _clip_preferences(plugin_dir, TESTER, "filter", {"Source": (source, "byte"), "Extra": (extra, "byte")},
+                              params={"defaultOutputComponents": True})
+    assert clips["Output"] == (output, "byte")
+
+
 @pytest.mark.parametrize("source, output", [("alpha", "alpha"), ("rgba", "rgba")])
 def test_paint_brush_does_not_change_the_output(plugin_dir, source, output):
     """Paint, Basic (Source and an Alpha Brush, no other input): the Output has the Source's components."""

@@ -294,8 +294,10 @@ public :
       clipPreferences.setPixelAspectRatio(*dstClip_, 2.);
     }
     // a test hook of the Support library: the Output gets getDefaultOutputClipComponents()
-    // (test_context_clip_preferences.py, the general context's masks)
+    // (test_context_clip_preferences.py: the general context's masks, the filter context's Source),
+    // which reads only the fetched clips: Extra too, which must not change it in the filter context
     if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
+      fetchClip("Extra");
       clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
     }
 #ifdef OFX_EXTENSIONS_NATRON
@@ -722,7 +724,7 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
     defineMask(desc, "Weight");
   }
 
-  // an optional input that the plug-in doesn't read: the host's default Output components are the
+  // an optional input that the plug-in fetches no images from: the host's default Output components are the
   // Source's, whatever this clip's (ofxImageEffectContexts.rst, the filter context: "a plugin cannot
   // change the component type of the *Output* clip, it will always be the same as the *Source*
   // clip"; the paint context: "the component type of *Source* and *Output* will always be the
