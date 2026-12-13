@@ -5,7 +5,6 @@
 #include <cstdlib> // getenv
 #include <cstring> // strcmp
 #include <fstream>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -13,15 +12,7 @@
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
 #include "ofxPixels.h"
-#include "ofxDialog.h"
-#include "ofxInteract.h"
-#include "ofxMemory.h"
 #include "ofxMessage.h"
-#include "ofxMultiThread.h"
-#include "ofxOpenGLRender.h"
-#include "ofxParametricParam.h"
-#include "ofxProgress.h"
-#include "ofxTimeLine.h"
 
 // ofx host
 #include "ofxhBinary.h"
@@ -34,6 +25,9 @@
 #include "ofxhPluginCache.h"
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
+
+// the OFX 1.4 and 1.1 profiles (--ofx14, --ofx11), shared with the Python host (ofxh)
+#include "../src/ofxhHostProfiles.h"
 
 // my host
 #include "hostDemoHostDescriptor.h"
@@ -98,99 +92,6 @@ namespace MyHost
     _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1 );
   }
   
-  // --ofx14: the host descriptor properties of OFX 1.4. These are the properties whose
-  // documentation says "Property Set - host descriptor" in the OFX 1.4 headers (tag
-  // OFX_Release_1_4_TAG), and the list of properties on the image effect host of the OFX 1.4
-  // reference (Documentation/ofxPropertiesByObject.xml), which adds kOfxPropType, kOfxPropName,
-  // kOfxPropLabel, kOfxImageEffectPropSupportedContexts, kOfxImageEffectPropRenderQualityDraft and
-  // kOfxImageEffectHostPropNativeOrigin. Everything else is an OFX 1.5+ or extension property
-  // (upstream's headers mark the OFX 1.5 ones as introduced or added in version 1.5): StrChoice,
-  // Bytes, CPU, OpenCL, CUDA and Metal render support, colour management, the Natron and Nuke
-  // host extensions.
-  static const char* const kOFX14HostProps[] = {
-    kOfxPropAPIVersion, kOfxPropType, kOfxPropName, kOfxPropLabel, kOfxPropVersion,
-    kOfxPropVersionLabel, kOfxPropHostOSHandle,
-    kOfxImageEffectHostPropIsBackground, kOfxImageEffectPropSupportsOverlays,
-    kOfxImageEffectPropSupportsMultiResolution, kOfxImageEffectPropSupportsTiles,
-    kOfxImageEffectPropTemporalClipAccess, kOfxImageEffectPropSupportedComponents,
-    kOfxImageEffectPropSupportedPixelDepths, kOfxImageEffectPropSupportedContexts,
-    kOfxImageEffectPropSupportsMultipleClipDepths, kOfxImageEffectPropSupportsMultipleClipPARs,
-    kOfxImageEffectPropSetableFrameRate, kOfxImageEffectPropSetableFielding,
-    kOfxImageEffectInstancePropSequentialRender, kOfxImageEffectPropOpenGLRenderSupported,
-    kOfxImageEffectPropRenderQualityDraft, kOfxImageEffectHostPropNativeOrigin,
-    kOfxParamHostPropSupportsCustomInteract, kOfxParamHostPropSupportsStringAnimation,
-    kOfxParamHostPropSupportsChoiceAnimation, kOfxParamHostPropSupportsBooleanAnimation,
-    kOfxParamHostPropSupportsCustomAnimation, kOfxParamHostPropSupportsParametricAnimation,
-    kOfxParamHostPropMaxParameters, kOfxParamHostPropMaxPages, kOfxParamHostPropPageRowColumnCount,
-    kOfxHostSupportHostPointer, // not an OFX property: HostSupport's fetchSuite needs it
-    NULL
-  };
-
-  // --ofx14: the suites of OFX 1.4 (the suite structs of the OFX 1.4 headers). Not the DrawSuite,
-  // the OpenCL program suite (OFX 1.5), or the Natron, Nuke and Vegas extension suites.
-  struct SuiteVersion { const char* name; int version; };
-  static const SuiteVersion kOFX14Suites[] = {
-    { kOfxPropertySuite, 1 }, { kOfxMemorySuite, 1 }, { kOfxImageEffectSuite, 1 },
-    { kOfxParameterSuite, 1 }, { kOfxParametricParameterSuite, 1 }, { kOfxInteractSuite, 1 },
-    { kOfxMessageSuite, 1 }, { kOfxMessageSuite, 2 }, { kOfxProgressSuite, 1 }, { kOfxProgressSuite, 2 },
-    { kOfxTimeLineSuite, 1 }, { kOfxMultiThreadSuite, 1 }, { kOfxOpenGLRenderSuite, 1 },
-    { kOfxDialogSuite, 1 },
-    { NULL, 0 }
-  };
-
-  // --ofx11 (Host::restrictToOFX11()): the host descriptor properties of OFX 1.1, found as for
-  // kOFX14HostProps in the OFX 1.1 headers (tag OFX_Release_1_1_TAG), plus kOfxPropAPIVersion: an
-  // OFX 1.2 property that VEGAS Pro reports (1.1). OFX 1.2 added kOfxPropVersion,
-  // kOfxPropVersionLabel, kOfxPropHostOSHandle, kOfxImageEffectInstancePropSequentialRender and
-  // kOfxParamHostPropSupportsParametricAnimation, 1.3 kOfxImageEffectPropOpenGLRenderSupported, 1.4
-  // kOfxImageEffectPropRenderQualityDraft and kOfxImageEffectHostPropNativeOrigin.
-  static const char* const kOFX11HostProps[] = {
-    kOfxPropAPIVersion, kOfxPropType, kOfxPropName, kOfxPropLabel,
-    kOfxImageEffectHostPropIsBackground, kOfxImageEffectPropSupportsOverlays,
-    kOfxImageEffectPropSupportsMultiResolution, kOfxImageEffectPropSupportsTiles,
-    kOfxImageEffectPropTemporalClipAccess, kOfxImageEffectPropSupportedComponents,
-    kOfxImageEffectPropSupportedPixelDepths, kOfxImageEffectPropSupportedContexts,
-    kOfxImageEffectPropSupportsMultipleClipDepths, kOfxImageEffectPropSupportsMultipleClipPARs,
-    kOfxImageEffectPropSetableFrameRate, kOfxImageEffectPropSetableFielding,
-    kOfxParamHostPropSupportsCustomInteract, kOfxParamHostPropSupportsStringAnimation,
-    kOfxParamHostPropSupportsChoiceAnimation, kOfxParamHostPropSupportsBooleanAnimation,
-    kOfxParamHostPropSupportsCustomAnimation,
-    kOfxParamHostPropMaxParameters, kOfxParamHostPropMaxPages, kOfxParamHostPropPageRowColumnCount,
-    kOfxHostSupportHostPointer, // not an OFX property: HostSupport's fetchSuite needs it
-    NULL
-  };
-
-  // --ofx11 (Host::restrictToOFX11()): the suites of OFX 1.1 but the interact suite, plus the
-  // message suite V2 (OFX 1.2), as VEGAS Pro 12 lists them
-  static const SuiteVersion kOFX11Suites[] = {
-    { kOfxPropertySuite, 1 }, { kOfxMemorySuite, 1 }, { kOfxImageEffectSuite, 1 },
-    { kOfxParameterSuite, 1 }, { kOfxMessageSuite, 1 }, { kOfxMessageSuite, 2 }, { kOfxProgressSuite, 1 },
-    { kOfxTimeLineSuite, 1 }, { kOfxMultiThreadSuite, 1 },
-    { NULL, 0 }
-  };
-
-  /// keep only the host properties of keepList
-  static void keepHostProperties(OFX::Host::Property::Set& properties, const char* const* keepList)
-  {
-    std::set<std::string> keep;
-    for (int i = 0; keepList[i]; ++i) {
-      keep.insert(keepList[i]);
-    }
-    std::vector<std::string> extra;
-    const OFX::Host::Property::PropertyMap& props = properties.getProperties();
-    for (OFX::Host::Property::PropertyMap::const_iterator it = props.begin(); it != props.end(); ++it) {
-      if (!keep.count(it->first)) {
-        extra.push_back(it->first);
-      }
-    }
-    // a plug-in reading one of them gets kOfxStatErrUnknown, and paramDefine() of a StrChoice
-    // or Bytes param (no kOfxParamHostPropSupportsStrChoice or kOfxHostSupportHostPropSupportsBytes)
-    // returns kOfxStatErrUnknown, as for an unknown type
-    for (size_t i = 0; i < extra.size(); ++i) {
-      properties.removeProperty(extra[i]);
-    }
-  }
-
   const char* profileName(Profile profile)
   {
     switch (profile) {
@@ -204,23 +105,9 @@ namespace MyHost
   void Host::restrictToOFX11()
   {
     _profile = Profile::eOFX11;
-    keepHostProperties(_properties, kOFX11HostProps);
-    // VEGAS Pro 12's host description (README-hosts.txt): API version 1.1, no tiles, no
-    // multi-resolution, no overlays, 8-bit and float depths only, a single clip PAR
-    _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
-    _properties.setIntProperty(kOfxPropAPIVersion, 1, 1);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
-    _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 0);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
-    _properties.removeProperty(kOfxImageEffectPropSupportedPixelDepths);
-    const OFX::Host::Property::PropSpec depths = { kOfxImageEffectPropSupportedPixelDepths, OFX::Host::Property::eString, 0, true, "" };
-    _properties.createProperty(depths);
-    static const char* const depths11[] = { kOfxBitDepthByte, kOfxBitDepthFloat };
-    for (int i = 0; i < 2; ++i) {
-      _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, depths11[i], i);
-    }
+    // kOFX11HostProps, with VEGAS Pro 12's host description (README-hosts.txt): API version 1.1,
+    // no tiles, no multi-resolution, no overlays, 8-bit and float depths only, a single clip PAR
+    OFX::Host::Profiles::restrictToOFX11(_properties);
     // kOfxParamPropDefaultCoordinateSystem is OFX 1.2: as --no-normalised-defaults
     _normalisedDefaults = false;
   }
@@ -236,19 +123,15 @@ namespace MyHost
   void Host::restrictToOFX14()
   {
     _profile = Profile::eOFX14;
-    keepHostProperties(_properties, kOFX14HostProps);
+    OFX::Host::Profiles::restrictToOFX14(_properties);
   }
 
   const void *Host::fetchSuite(const char *suiteName, int suiteVersion)
   {
     if (_profile != Profile::eDefault) {
-      const SuiteVersion* suites = _profile == Profile::eOFX14 ? kOFX14Suites : kOFX11Suites;
-      int i = 0;
-      while (suites[i].name &&
-             !(strcmp(suiteName, suites[i].name) == 0 && suiteVersion == suites[i].version)) {
-        ++i;
-      }
-      if (!suites[i].name) {
+      const OFX::Host::Profiles::SuiteVersion* suites =
+        _profile == Profile::eOFX14 ? OFX::Host::Profiles::kOFX14Suites : OFX::Host::Profiles::kOFX11Suites;
+      if (!OFX::Host::Profiles::hasSuite(suites, suiteName, suiteVersion)) {
         return NULL;
       }
     }
