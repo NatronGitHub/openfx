@@ -282,7 +282,10 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       /// base class to both effect descriptors and instances
       class Base {
-      protected:        
+        static constexpr int kMagic = 0x0fe1385e; ///< magic number for effect descriptors and instances
+        int _magic = kMagic; ///< to tell an effect handle from another pointer (first: the smallest offset)
+
+      protected:
         Property::Set   _properties;
 
       public:
@@ -290,8 +293,12 @@ namespace OFX {
         Base(const Property::PropSpec * propSpec);
         virtual ~Base();
 
-        /// is my magic number valid?
-        virtual bool verifyMagic() { return true; }
+        /// is this an effect descriptor or instance, or another pointer that a plug-in passed as an
+        /// effect handle? ("kOfxStatErrBadHandle - effectInstance was invalid", ofxProgress.h; "the
+        /// effect handle was invalid", ofxTimeLine.h). Not virtual: it is called on that pointer,
+        /// before anything is known of it, as Property::Set::verifyMagic()
+        /// (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR, ofxhPropertySuite.h). A deleted effect isn't detected.
+        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
 
         /// obtain a handle on this for passing to the C api
         OfxImageEffectHandle getHandle() const;
@@ -448,6 +455,17 @@ namespace OFX {
         void setSelectionRectangleState(double x1, double y1, double x2, double y2);
 #endif
       };
+
+      /// the effect descriptor or instance of a handle that a plug-in passed (an
+      /// OfxImageEffectHandle, Base::getHandle()), or NULL if the handle is NULL or not an effect
+      /// (its magic number): the suite functions then return kOfxStatErrBadHandle. As
+      /// Property::propertySetFromHandle().
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+      inline Base *effectBaseFromHandle(void *handle)
+      {
+        Base *base = reinterpret_cast<Base *>(handle);
+        return base && base->verifyMagic() ? base : NULL;
+      }
 
       /// an image effect plugin descriptor
       class Descriptor 

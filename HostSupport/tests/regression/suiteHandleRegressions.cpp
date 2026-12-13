@@ -22,6 +22,9 @@
 #include "suiteHandleChecks.h"
 
 #include "ofxMemory.h"
+#include "ofxMessage.h"
+#include "ofxProgress.h"
+#include "ofxTimeLine.h"
 #include "ofxhClip.h"
 #include "ofxhMemory.h"
 #include "ofxhPluginAPICache.h"
@@ -970,6 +973,209 @@ namespace Regression {
     check("a scan that throws closes the directories it opened", lowestFreeFd() == fd);
 #endif
     ImageEffect::gImageEffectHost = &host;
+  }
+
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): kOfxPropType of a param
+  /// instance is kOfxTypeParameterInstance ("string value on the ::kOfxPropType property for all
+  /// parameter instances", ofxParam.h; a valid value of kOfxPropType, ofxCore.h), and of its
+  /// descriptor kOfxTypeParameter ("for all parameter definitions"). The instance copies the
+  /// descriptor's properties, which left kOfxTypeParameter on it. Read-only for the plug-in on both.
+  void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
+                         OfxParamHandle descParam, OfxParamHandle instParam)
+  {
+    RegressionSection section;
+    OfxPropertySetHandle dp = NULL, ip = NULL;
+    const bool ok = ps->paramGetPropertySet(descParam, &dp) == kOfxStatOK && ps->paramGetPropertySet(instParam, &ip) == kOfxStatOK;
+    check("paramInstanceType: the property sets of the param descriptor and instance", ok);
+    if (!ok) {
+      return;
+    }
+    const char *type = NULL;
+    check("param descriptor: kOfxPropType = kOfxTypeParameter",
+          propSuite->propGetString(dp, kOfxPropType, 0, &type) == kOfxStatOK && type && std::strcmp(type, kOfxTypeParameter) == 0);
+    type = NULL;
+    const bool instanceType = propSuite->propGetString(ip, kOfxPropType, 0, &type) == kOfxStatOK && type &&
+                              std::strcmp(type, kOfxTypeParameterInstance) == 0;
+    if (!instanceType) {
+      std::printf("suiteHandleChecks: param instance: kOfxPropType = %s\n", type ? type : "(none)");
+    }
+    check("param instance: kOfxPropType = kOfxTypeParameterInstance", instanceType);
+    check("param instance: propSetString(kOfxPropType) = kOfxStatErrValue",
+          propSuite->propSetString(ip, kOfxPropType, 0, kOfxTypeParameter) == kOfxStatErrValue);
+  }
+
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): an effect handle that is
+  /// not an effect descriptor or instance (here zeroed memory) is rejected by every suite function
+  /// that takes one. ImageEffect::Base had no magic number, and its verifyMagic() (a virtual call
+  /// on that memory) always returned true. The statuses: "kOfxStatErrBadHandle - effectInstance
+  /// was invalid" (ofxProgress.h), "the effect handle was invalid" (ofxTimeLine.h),
+  /// "kOfxStatErrBadHandle if instanceHandle is not valid, memoryHandle is set to NULL"
+  /// (imageMemoryAlloc, ofxImageEffect.h), "the handle was rubbish" (setPersistentMessage and
+  /// clearPersistentMessage, ofxMessage.h). message() has no bad-handle status: the message goes
+  /// to the host, as for a NULL handle. abort() gives 1 (stop). A real descriptor still passes.
+  void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor)
+  {
+    RegressionSection section;
+    const OfxProgressSuiteV1 *progress1 = (const OfxProgressSuiteV1 *)host.fetchSuite(kOfxProgressSuite, 1);
+    const OfxProgressSuiteV2 *progress2 = (const OfxProgressSuiteV2 *)host.fetchSuite(kOfxProgressSuite, 2);
+    const OfxTimeLineSuiteV1 *timeline = (const OfxTimeLineSuiteV1 *)host.fetchSuite(kOfxTimeLineSuite, 1);
+    const OfxImageEffectSuiteV1 *effects = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    const OfxMessageSuiteV2 *messages = (const OfxMessageSuiteV2 *)host.fetchSuite(kOfxMessageSuite, 2);
+    check("effectHandleMagic: the progress, timeline, image effect and message suites",
+          progress1 && progress2 && timeline && effects && messages);
+    if (!progress1 || !progress2 || !timeline || !effects || !messages) {
+      return;
+    }
+    std::vector<unsigned char> notAnEffect(2 * sizeof(ImageEffect::Instance), 0);
+    void *h = &notAnEffect[0];
+    double t = 0., t1 = 0., t2 = 0.;
+    check("progress(not an effect) = kOfxStatErrBadHandle",
+          progress1->progressStart(h, "label") == kOfxStatErrBadHandle &&
+          progress2->progressStart(h, "message", NULL) == kOfxStatErrBadHandle &&
+          progress2->progressUpdate(h, 0.5) == kOfxStatErrBadHandle &&
+          progress2->progressEnd(h) == kOfxStatErrBadHandle);
+    check("timeline(not an effect) = kOfxStatErrBadHandle",
+          timeline->getTime(h, &t) == kOfxStatErrBadHandle &&
+          timeline->gotoTime(h, 1.) == kOfxStatErrBadHandle &&
+          timeline->getTimeBounds(h, &t1, &t2) == kOfxStatErrBadHandle);
+    OfxPropertySetHandle props = (OfxPropertySetHandle)&host; // (not NULL: the function sets it to NULL)
+    OfxParamSetHandle params = (OfxParamSetHandle)&host;
+    check("getPropertySet(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->getPropertySet((OfxImageEffectHandle)h, &props) == kOfxStatErrBadHandle && props == NULL);
+    check("getParamSet(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->getParamSet((OfxImageEffectHandle)h, &params) == kOfxStatErrBadHandle && params == NULL);
+    OfxImageClipHandle clip = (OfxImageClipHandle)&host;
+    props = (OfxPropertySetHandle)&host;
+    check("clipDefine(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->clipDefine((OfxImageEffectHandle)h, kOfxImageEffectSimpleSourceClipName, &props) == kOfxStatErrBadHandle && props == NULL);
+    props = (OfxPropertySetHandle)&host;
+    check("clipGetHandle(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->clipGetHandle((OfxImageEffectHandle)h, kOfxImageEffectSimpleSourceClipName, &clip, &props) == kOfxStatErrBadHandle &&
+          clip == NULL && props == NULL);
+    check("abort(not an effect) = 1", effects->abort((OfxImageEffectHandle)h) == 1);
+    OfxImageMemoryHandle memory = (OfxImageMemoryHandle)&host;
+    check("imageMemoryAlloc(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->imageMemoryAlloc((OfxImageEffectHandle)h, 16, &memory) == kOfxStatErrBadHandle && memory == NULL);
+    check("message(not an effect) is posted on the host, as for NULL",
+          messages->message(h, kOfxMessageLog, NULL, "effectHandleMagic\n") == messages->message(NULL, kOfxMessageLog, NULL, "effectHandleMagic\n"));
+    check("setPersistentMessage(not an effect) = kOfxStatErrBadHandle",
+          messages->setPersistentMessage(h, kOfxMessageError, NULL, "effectHandleMagic\n") == kOfxStatErrBadHandle);
+    check("clearPersistentMessage(not an effect) = kOfxStatErrBadHandle", messages->clearPersistentMessage(h) == kOfxStatErrBadHandle);
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+    check("effectHandleMagic: the Nuke plane suite V2", planes != NULL);
+    if (planes) {
+      int nViews = -1;
+      const char *viewName = "x";
+      check("getViewCount(not an effect) = kOfxStatErrBadHandle, 0",
+            planes->getViewCount((OfxImageEffectHandle)h, &nViews) == kOfxStatErrBadHandle && nViews == 0);
+      check("getViewName(not an effect) = kOfxStatErrBadHandle, NULL",
+            planes->getViewName((OfxImageEffectHandle)h, 0, &viewName) == kOfxStatErrBadHandle && viewName == NULL);
+    }
+#endif
+    check("getPropertySet(effect descriptor) = kOfxStatOK",
+          effects->getPropertySet(descriptor, &props) == kOfxStatOK && props != NULL);
+  }
+
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): of two plug-ins with the
+  /// same identifier and version (identifiers "should be unique among all plug-ins",
+  /// ofxPluginStruct.rst), the one in the earlier plug-in path entry wins (HostSupport's rule),
+  /// the entry that holds a bundle being the first one that is a directory above it, and the
+  /// three lookups (getPluginsByIDMajor(), getPluginsByID(), getPluginById(), which hostDemo and
+  /// ofxh use) agree. The last entry that was a string prefix of the bundle path was taken: "OFX",
+  /// listed last, took the bundle of "OFXPlugins", listed first (no separator check), and "n/OFX",
+  /// listed last, the bundle of "n/OFX/sub", listed first (the last match); and getPluginById()
+  /// and getPluginsByID() kept the copy confirmed first, which, from a plug-in cache written with
+  /// another path order (the third case), is not the first entry's. Each case copies the bundle
+  /// of the plug-in (bundlePath) into the first and the second entries, and checks that the
+  /// first copy wins. The entries go before those of OFX_PLUGIN_PATH (which holds the original).
+  void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId)
+  {
+    RegressionSection section;
+    namespace fs = std::filesystem;
+    const auto toUtf8 = [](const fs::path &p) {
+#if defined(WINDOWS)
+      return OFX::utf16_to_utf8(p.wstring());
+#else
+      return p.string();
+#endif
+    };
+#if defined(WINDOWS)
+    const fs::path bundle(OFX::utf8_to_utf16(bundlePath));
+#else
+    const fs::path bundle(bundlePath);
+#endif
+    struct Case {
+      const char *what;
+      const char *first, *second, *third; ///< the entries, in plug-in path order; the third holds no copy
+      bool reversedCache; ///< read a cache that a scan with the first two entries swapped wrote
+    };
+    const Case cases[] = {
+      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false },
+      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false },
+      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true },
+    };
+    std::error_code ec; // (a failure fails the checks below, without an exception)
+    // (unique: two builds may run their checks at the same time)
+    const fs::path root = fs::temp_directory_path(ec) / ("suiteHandleChecks-rank-" + std::to_string(std::random_device()()));
+    int n = 0;
+    for (const Case &c : cases) {
+      const fs::path dir = root / std::to_string(n++);
+      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / c.second, third = dir / fs::path(c.third).make_preferred();
+      bool copied = true;
+      for (const fs::path &d : { first, second, third }) {
+        fs::create_directories(d, ec);
+        copied = copied && !ec;
+      }
+      for (const fs::path &d : { first, second }) {
+        fs::copy(bundle, d / bundle.filename(), fs::copy_options::recursive, ec);
+        copied = copied && !ec;
+      }
+      check(std::string("plug-in path rank, ") + c.what + ": the copies of the bundle", copied);
+      if (!copied) {
+        continue;
+      }
+      std::string cacheXml;
+      if (c.reversedCache) {
+        ScratchCache writer(host);
+        writer.cache.prependFileToPath(toUtf8(third));
+        writer.cache.prependFileToPath(toUtf8(first));
+        writer.cache.prependFileToPath(toUtf8(second));
+        writer.cache.scanPluginFiles();
+        cacheXml = writer.written();
+      }
+      const std::string expected = toUtf8(first / bundle.filename());
+      std::string byMajor, byId, byIdMap;
+      {
+        ScratchCache other(host);
+        const bool read = !c.reversedCache || other.read(cacheXml);
+        check(std::string("plug-in path rank, ") + c.what + ": the cache is read", read);
+        other.cache.prependFileToPath(toUtf8(third));
+        other.cache.prependFileToPath(toUtf8(second));
+        other.cache.prependFileToPath(toUtf8(first));
+        other.cache.scanPluginFiles();
+        for (const auto &it : other.effects.getPluginsByIDMajor()) {
+          if (it.first.getId() == pluginId) {
+            byMajor += (byMajor.empty() ? "" : " ") + it.second->getBinary()->getBundlePath();
+          }
+        }
+        ImageEffect::ImageEffectPlugin *plugin = other.effects.getPluginById(pluginId);
+        byId = plugin ? plugin->getBinary()->getBundlePath() : "(none)";
+        const auto found = other.effects.getPluginsByID().find(pluginId);
+        byIdMap = found != other.effects.getPluginsByID().end() ? found->second->getBinary()->getBundlePath() : "(none)";
+      }
+      // (one major version: Invert has one plug-in with this identifier)
+      const struct { const char *lookup; const std::string &winner; } lookups[] = {
+        { "getPluginsByIDMajor()", byMajor }, { "getPluginById()", byId }, { "getPluginsByID()", byIdMap },
+      };
+      for (const auto &l : lookups) {
+        if (l.winner != expected) {
+          std::printf("suiteHandleChecks: plug-in path rank, %s: %s gives %s\n", c.what, l.lookup, l.winner.c_str());
+        }
+        check(std::string("plug-in path rank, ") + c.what + ": " + l.lookup + " gives the plug-in of the first entry", l.winner == expected);
+      }
+    }
+    fs::remove_all(root, ec);
   }
 
 } // Regression

@@ -457,8 +457,20 @@ namespace OFX {
 
       PluginCache::~PluginCache() {}       
 
+      /// is p the copy that pluginsByIDMajor holds for its identifier and major version? Of two
+      /// plug-ins with the same identifier and version, confirmPlugin() keeps there the one of
+      /// the earlier plug-in path entry (pluginPathRank()), or a static one: getPluginById() and
+      /// getPluginsByID() return the same copy (Natron#1385)
+      static bool isRankedCopy(const std::map<MajorPlugin, ImageEffectPlugin *> &pluginsByIDMajor, ImageEffectPlugin *p)
+      {
+        const std::map<MajorPlugin, ImageEffectPlugin *>::const_iterator it = pluginsByIDMajor.find(MajorPlugin(p));
+        return it != pluginsByIDMajor.end() && it->second == p;
+      }
+
       /// get the plugin by id.  vermaj and vermin can be specified.  if they are not it will
-      /// pick the highest found version.
+      /// pick the highest found version; of two copies of that version, the one
+      /// getPluginsByIDMajor() has. (With a vermin lower than that major's highest, two copies of
+      /// that version give the first one confirmed: getPluginsByIDMajor() holds only the highest.)
       ImageEffectPlugin *PluginCache::getPluginById(const std::string &id, int vermaj, int vermin)
       {
         // return the highest version one, which fits the pattern provided
@@ -479,7 +491,7 @@ namespace OFX {
             continue;
           }
 
-          if (!sofar || p->trumps(sofar)) {
+          if (!sofar || p->trumps(sofar) || (p->equals(sofar) && isRankedCopy(_pluginsByIDMajor, p))) {
             sofar = p;
           }
         }
@@ -520,7 +532,8 @@ namespace OFX {
             continue;
           }
 
-          if (!sofar || p->trumps(sofar)) {
+          if (!sofar || p->trumps(sofar) || (p->equals(sofar) && p->getIdentifier() == sofar->getIdentifier() &&
+                                                isRankedCopy(_pluginsByIDMajor, p))) {
             sofar = p;
           }
         }
@@ -663,21 +676,40 @@ namespace OFX {
         }
       }
 
+      /// the index of the first plug-in path entry that holds the bundle bundlePath (the
+      /// entry, then a directory separator, as PluginCache::scanDirectory() makes the bundle
+      /// paths; or the entry itself), or the number of entries if none does (last). Two
+      /// plug-ins with the same identifier and version: the one with the lower rank wins, the
+      /// plug-in path order (identifiers "should be unique among all plug-ins",
+      /// ofxPluginStruct.rst). Natron#1385: the last entry that was a string prefix of the
+      /// bundle path was taken, so "/a/OFX" held "/a/OFXPlugins/x.ofx.bundle", and a nested entry
+      /// listed after its parent took the bundles the parent had found first.
+      static int pluginPathRank(const std::string &bundlePath, const std::list<std::string> &pluginPath)
+      {
+        const auto isSeparator = [](char c) {
+#ifdef WINDOWS
+          return c == '/' || c == '\\';
+#else
+          return c == '/';
+#endif
+        };
+        int rank = 0;
+        for (const std::string &entry : pluginPath) {
+          if (!entry.empty() && bundlePath.compare(0, entry.size(), entry) == 0 &&
+              (bundlePath.size() == entry.size() || isSeparator(bundlePath[entry.size()]) || isSeparator(entry.back()))) {
+            return rank;
+          }
+          ++rank;
+        }
+        return rank;
+      }
+
       void PluginCache::confirmPlugin(Plugin *p, const std::list<std::string>& pluginPath) {
         ImageEffectPlugin *plugin = dynamic_cast<ImageEffectPlugin*>(p);
         if (!plugin) {
           return;
         }
         _plugins.push_back(plugin);
-
-        std::map<std::string, ImageEffectPlugin *>::iterator foundPlugin = _pluginsByID.find(plugin->getIdentifier());
-        if (foundPlugin != _pluginsByID.end()) {
-          if (plugin->trumps(foundPlugin->second)) {
-            foundPlugin->second = plugin;
-          }
-        } else {
-          _pluginsByID.insert(std::make_pair(plugin->getIdentifier(),plugin));
-        }
 
         MajorPlugin maj(plugin);
 
@@ -689,26 +721,10 @@ namespace OFX {
             // A static plug-in is considered prioritary
             if (plugin->getBinary()->isStaticallyLinkedPlugin()) {
               _pluginsByIDMajor[maj] = plugin;
-            } else {
-              // if the plugin *before* otherPlugin in the plugin path, insert it.
-              const std::string& thisPath = plugin->getBinary()->getBundlePath();
-              const std::string& otherPath = otherPlugin->getBinary()->getBundlePath();
-              int thisRank = -1;
-              int otherRank = -1;
-              int rank = 0;
-              for (std::list<std::string>::const_iterator paths= pluginPath.begin();
-                   paths != pluginPath.end();
-                   ++paths, ++rank) {
-                const std::string& p = *paths;
-                // check if the bundle path for each plugin starts with the current path item
-                if (!thisPath.compare(0, p.size(), p)) {
-                  thisRank = rank;
-                }
-                if (!otherPath.compare(0, p.size(), p)) {
-                  otherRank = rank;
-                }
-              }
-              assert(thisRank != -1 && otherRank != -1);
+            } else if (!otherPlugin->getBinary()->isStaticallyLinkedPlugin()) {
+              // the plug-in whose bundle is in the earlier plug-in path entry wins
+              const int thisRank = pluginPathRank(plugin->getBinary()->getBundlePath(), pluginPath);
+              const int otherRank = pluginPathRank(otherPlugin->getBinary()->getBundlePath(), pluginPath);
               if (thisRank < otherRank) {
                 _pluginsByIDMajor[maj] = plugin;
               }
@@ -716,6 +732,17 @@ namespace OFX {
           }
         } else {
           _pluginsByIDMajor[maj] = plugin;
+        }
+
+        // after _pluginsByIDMajor: of two copies of the same version, the one it holds
+        std::map<std::string, ImageEffectPlugin *>::iterator foundPlugin = _pluginsByID.find(plugin->getIdentifier());
+        if (foundPlugin != _pluginsByID.end()) {
+          if (plugin->trumps(foundPlugin->second) ||
+              (plugin->equals(foundPlugin->second) && isRankedCopy(_pluginsByIDMajor, plugin))) {
+            foundPlugin->second = plugin;
+          }
+        } else {
+          _pluginsByID.insert(std::make_pair(plugin->getIdentifier(),plugin));
         }
       }
 

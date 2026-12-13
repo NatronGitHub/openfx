@@ -325,6 +325,10 @@ namespace SuiteHandleChecks {
     void changedBinary(MyHost::Host &host, const CacheSnapshot &snapshot, const std::string &pluginId);
     void cachedInvalidBinary(MyHost::Host &host, const CacheSnapshot &snapshot);
     void scanThrows(MyHost::Host &host);
+    void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
+                           OfxParamHandle descParam, OfxParamHandle instParam);
+    void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor);
+    void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId);
   }
 
 } // SuiteHandleChecks
