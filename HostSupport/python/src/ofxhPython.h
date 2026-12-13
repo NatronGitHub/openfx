@@ -378,11 +378,11 @@ public:
   PyHost(nb::object py, RefPtr ref);
   ~PyHost() override;
 
-  /// the OFX 1.4 host profile, as hostDemo --ofx14 (hostDemoHostDescriptor.cpp): remove the host
-  /// properties that OFX 1.4 doesn't have; fetchSuite() then gives only the OFX 1.4 suites, and
-  /// OfxSetHost isn't called. Before the plug-in scan.
+  /// the OFX 1.4 host profile, as hostDemo --ofx14 (HostSupport/src/ofxhHostProfiles.h): remove
+  /// the host properties that OFX 1.4 doesn't have; fetchSuite() then gives only the OFX 1.4
+  /// suites, and OfxSetHost isn't called. Before the plug-in scan.
   void restrictToOFX14();
-  /// the OFX 1.1 host profile, as hostDemo --ofx11 (hostDemoHostDescriptor.cpp: VEGAS Pro 12, and
+  /// the OFX 1.1 host profile, as hostDemo --ofx11 (ofxhHostProfiles.h: VEGAS Pro 12, and
   /// the quirks of other old hosts): only the OFX 1.1 host properties, API version 1.1, no tiles,
   /// multi-resolution or overlays, byte and float depths, one clip PAR; fetchSuite() gives the OFX 1.1
   /// suites but the interact suite, plus the message suite V2; no OfxSetHost; no normalised defaults;

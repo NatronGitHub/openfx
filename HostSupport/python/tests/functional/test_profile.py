@@ -5,32 +5,18 @@ output PAR are regression tests: regression/test_host_descriptor.py, regression/
 
 import json
 import os
-import re
 
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import REPO_ROOT, hostdemo_describe  # noqa: E402
+from ofxh_helpers import hostdemo_describe  # noqa: E402
 from ofxhost import constants as k  # noqa: E402
 
 CHOICES = "org.openeffects.support.choiceParamsPlugin"
 BASIC = "net.sf.openfx.basicPlugin"
 NOISE = "net.sf.openfx.noisePlugin"
+TESTER = "net.sf.openfx.GenericTestPlugin"
 HOST_POINTER = "sf.openfx.net.OfxHostSupportHostPointer"  # kOfxHostSupportHostPointer (ofxhHost.h)
-
-
-def _hostdemo_lists(version="14"):
-    """kOFX<version>HostProps and kOFX<version>Suites of hostDemo (hostDemoHostDescriptor.cpp), resolved with
-    ofxhost.constants: ofxh's OFX 1.4 (1.1) profile must be the same."""
-    src = (REPO_ROOT / "HostSupport" / "examples" / "hostDemoHostDescriptor.cpp").read_text()
-    props_src = re.search(rf"kOFX{version}HostProps\[\] = \{{(.*?)\}};", src, re.S).group(1)
-    props = set()
-    for name in re.findall(r"\b(k\w+)\b", re.sub(r"//[^\n]*", "", props_src)):
-        props.add(HOST_POINTER if name == "kOfxHostSupportHostPointer" else getattr(k, name))
-    suites_src = re.search(rf"kOFX{version}Suites\[\] = \{{(.*?)\}};", src, re.S).group(1)
-    suites = {(getattr(k, n), int(v)) for n, v in re.findall(r"\{\s*(k\w+),\s*(\d+)\s*\}", suites_src)}
-    assert len(props) > 20 and len(suites) > 8
-    return props, suites
 
 
 def _suites():
@@ -50,37 +36,74 @@ def _host_state(plugin_dir, profile):
         ofxh.shutdown()
 
 
-def test_ofx14_profile_is_hostdemos(plugin_dir):
-    """ofxh's OFX 1.4 profile has exactly hostDemo --ofx14's host properties and suites (kOFX14HostProps and
-    kOFX14Suites, parsed from hostDemoHostDescriptor.cpp), among those of the default profile: no StrChoice support
-    property, no DrawSuite; the C++ and Python hosts must offer plug-ins the same OFX 1.4 host. (#207)"""
-    props14, suites14 = _hostdemo_lists()
+# The host properties that the default profile sets and that OFX 1.4 doesn't define: those of OFX 1.5.1
+# (OFX_Release_1.5.1, not in OFX_Release_1_4_TAG): ofxParam.h's StrChoice support ("\since Version 1.5"),
+# ofxGPURender.h's CPU, OpenCL, CUDA and Metal render support ("@version added in version 1.5.1", "CUDA rendering
+# was added in version 1.5") and ofxColour.h's colour management (a new header in 1.5)
+OFX15_HOST_PROPS = {
+    k.kOfxParamHostPropSupportsStrChoice, k.kOfxParamHostPropSupportsStrChoiceAnimation,
+    k.kOfxImageEffectPropCPURenderSupported, k.kOfxImageEffectPropOpenCLRenderSupported,
+    k.kOfxImageEffectPropOpenCLSupported, k.kOfxImageEffectPropCudaRenderSupported,
+    k.kOfxImageEffectPropCudaStreamSupported, k.kOfxImageEffectPropMetalRenderSupported,
+    k.kOfxImageEffectPropColourManagementStyle, k.kOfxImageEffectPropColourManagementAvailableConfigs,
+}
+# ... and those whose names start with "Ofx" but aren't in OFX 1.5.1 either: Metal texture support (upstream main,
+# after 1.5.1) and the cursors (a Natron extension: "extension: natron", ofxInteract.h). The other extensions'
+# names don't start with "Ofx" (Natron's, Nuke's, HostSupport's).
+LATER_OFX_HOST_PROPS = {k.kOfxImageEffectPropMetalTextureSupported, k.kOfxInteractHostPropSupportedCursors}
+# The suites of OFX 1.5: the DrawSuite ("@version Added in OpenFX 1.5", ofxDrawSuite.h) and the OpenCL program
+# suite (ofxGPURender.h of OFX_Release_1.5.1, not of 1.4)
+OFX15_SUITES = {(k.kOfxDrawSuite, 1), (k.kOfxOpenCLProgramSuite, 1)}
+# The host descriptor properties of OFX 1.4 that OFX 1.1 doesn't have: in OFX_Release_1_4_TAG and not in
+# OFX_Release_1_1_TAG, and kOfxImageEffectInstancePropSequentialRender, which OFX 1.1 defines on the plug-in
+# descriptor and instance only, and OFX 1.2 also on the host descriptor ("and host descriptor (read only)")
+OFX12_14_HOST_PROPS = {
+    k.kOfxPropVersion, k.kOfxPropVersionLabel, k.kOfxPropHostOSHandle, k.kOfxImageEffectInstancePropSequentialRender,
+    k.kOfxParamHostPropSupportsParametricAnimation, k.kOfxImageEffectPropOpenGLRenderSupported,
+    k.kOfxImageEffectPropRenderQualityDraft, k.kOfxImageEffectHostPropNativeOrigin,
+}
+
+
+def test_ofx14_profile(plugin_dir):
+    """ofxh's OFX 1.4 profile (the tables of HostSupport/src/ofxhHostProfiles.h, which hostDemo --ofx14 uses too:
+    #562) keeps some of the default profile's host properties and suites, and none of the OFX 1.5 ones: no StrChoice,
+    CPU, OpenCL, CUDA or Metal render support or colour management property, no later or extension property (but
+    HostSupport's host pointer, which it needs), no DrawSuite or OpenCL program suite. (#207)"""
     names, suites = _host_state(plugin_dir, "default")
     names14, s14 = _host_state(plugin_dir, "ofx14")
     assert ofxh.profile() is None  # (not initialized)
-    # only the OFX 1.4 host properties remain (and those the default host has)
-    assert names14 == names & props14
-    assert k.kOfxParamHostPropSupportsStrChoice in names and k.kOfxParamHostPropSupportsStrChoice not in names14
-    assert k.kOfxImageEffectPropSupportedContexts in names14
-    # only the OFX 1.4 suites
-    for s, ok in s14.items():
-        assert ok == (suites[s] and s in suites14), s
-    # (the DrawSuite, for one, is there with the extensions that build it, and hidden in OFX 1.4)
-    assert not s14[(k.kOfxDrawSuite, 1)]
-    assert s14[(k.kOfxParameterSuite, 1)] and s14[(k.kOfxMessageSuite, 2)]
+    assert names14 < names
+    # (what the check below removes; HostSupport sets the cursors only with OFX_EXTENSIONS_NATRON)
+    later = LATER_OFX_HOST_PROPS
+    if not ofxh.build_config["OFX_EXTENSIONS_NATRON"]:
+        later = later - {k.kOfxInteractHostPropSupportedCursors}
+    assert OFX15_HOST_PROPS | later <= names
+    assert not (OFX15_HOST_PROPS | LATER_OFX_HOST_PROPS) & names14
+    assert {p for p in names14 if not p.startswith("Ofx")} == {HOST_POINTER}
+    assert {k.kOfxImageEffectPropSupportedContexts} | OFX12_14_HOST_PROPS <= names14
+    # only some of the default profile's suites: the OFX 1.4 ones. ofxh offers no DrawSuite (its host has no draw
+    # hooks) and the OpenCL program suite only with init(opencl=True), so with the extensions off both profiles
+    # have the same suites; with OFX_EXTENSIONS_VEGAS, OFX 1.4 hides the Vegas ones.
+    assert {s for s, ok in s14.items() if ok} <= {s for s, ok in suites.items() if ok}
+    assert not {s for s in OFX15_SUITES if s14[s]}
+    if ofxh.build_config["OFX_EXTENSIONS_VEGAS"]:
+        vegas = ("OfxVegasProgressSuite", 1)  # kOfxVegasProgressSuite (ofxSonyVegas.h)
+        assert suites[vegas] and not s14[vegas]
+    assert {(k.kOfxParameterSuite, 1), (k.kOfxMessageSuite, 2), (k.kOfxInteractSuite, 1)} <= {
+        s for s, ok in s14.items() if ok}
 
 
-def test_ofx11_profile_is_hostdemos(plugin_dir):
-    """ofxh's OFX 1.1 profile has exactly hostDemo --ofx11's host properties and suites (kOFX11HostProps and
-    kOFX11Suites), among those of the default profile, and VEGAS Pro 12's values: API version 1.1, no tiles, no
-    multi-resolution, no overlays, no custom interacts, one clip PAR, byte and float depths. (The renders:
-    HostSupport/examples/tests/functional/test_ofx11.py.)"""
-    props11, suites11 = _hostdemo_lists("11")
-    names, suites = _host_state(plugin_dir, "default")
+def test_ofx11_profile(plugin_dir):
+    """ofxh's OFX 1.1 profile (ofxhHostProfiles.h, as hostDemo --ofx11) has the OFX 1.4 profile's host properties
+    but the eight that OFX 1.2 to 1.4 added to the host descriptor, the OFX 1.4 profile's suites but the interact
+    suite, and VEGAS Pro 12's values: API version 1.1, no tiles, no multi-resolution, no overlays, no custom
+    interacts, one clip PAR, byte and float depths. (The renders: HostSupport/examples/tests/functional/test_ofx11.py.)
+    """
+    names14, s14 = _host_state(plugin_dir, "ofx14")
     names11, s11 = _host_state(plugin_dir, "ofx11")
-    assert names11 == names & props11
-    for s, ok in s11.items():
-        assert ok == (suites[s] and s in suites11), s
+    assert names14 - names11 == OFX12_14_HOST_PROPS and names11 < names14
+    assert {k.kOfxImageEffectPropSupportedContexts, HOST_POINTER} <= names11
+    assert {s for s, ok in s11.items() if ok} < {s for s, ok in s14.items() if ok}
     assert not s11[(k.kOfxInteractSuite, 1)] and s11[(k.kOfxMessageSuite, 2)]
     ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile="ofx11")
     try:
@@ -96,24 +119,29 @@ def test_ofx11_profile_is_hostdemos(plugin_dir):
         ofxh.shutdown()
 
 
-def test_ofx14_describe_equals_hostdemo(plugin_dir, hostdemo, tmp_path):
-    """The ChoiceParams sample doesn't define its StrChoice parameter in an OFX 1.4 host (paramDefine
-    fails), as in hostDemo --ofx14. (#207)"""
-    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile="ofx14")
-    d = ofxh.describe(ofxh.get_plugin(CHOICES))
-    params = [p["name"] for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]]
-    assert "blue_choice" not in params and "red_choice" in params
+def _normalized(d):
+    """A describe JSON, with the plug-in's real path (hostDemo's and ofxh's paths may differ by a symlink)."""
+    d = json.loads(json.dumps(d))
+    d["plugin"]["filePath"] = os.path.realpath(d["plugin"]["filePath"])
+    return d
 
-    def normalized(d):
-        d = json.loads(json.dumps(d))
-        d["plugin"]["filePath"] = os.path.realpath(d["plugin"]["filePath"])
-        return d
 
-    assert normalized(d) == normalized(hostdemo_describe(hostdemo, plugin_dir, CHOICES, tmp_path, "--ofx14"))
-    ofxh.shutdown()
-    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False)
-    d = ofxh.describe(ofxh.get_plugin(CHOICES))
-    assert "blue_choice" in [p["name"] for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]]
+@pytest.mark.parametrize("profile", ["default", "ofx14", "ofx11"])
+@pytest.mark.parametrize("plugin", [CHOICES, BASIC, TESTER], ids=["choices", "basic", "tester"])
+def test_describe_equals_hostdemo(plugin_dir, hostdemo, tmp_path, profile, plugin):
+    """ofxh describes a plug-in as hostDemo does in each profile (hostDemo --ofx14, --ofx11): both hosts offer
+    plug-ins the same host, from the same tables (ofxhHostProfiles.h, #562). In an OFX 1.4 or 1.1 host the
+    ChoiceParams sample doesn't define its StrChoice parameter (paramDefine fails). (#207)"""
+    extra = [] if profile == "default" else [f"--{profile}"]
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile=profile)
+    try:
+        d = ofxh.describe(ofxh.get_plugin(plugin))
+    finally:
+        ofxh.shutdown()
+    assert _normalized(d) == _normalized(hostdemo_describe(hostdemo, plugin_dir, plugin, tmp_path, *extra))
+    if plugin == CHOICES:
+        params = [p["name"] for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]]
+        assert "red_choice" in params and ("blue_choice" in params) == (profile == "default")
 
 
 @pytest.mark.parametrize("profile", ["default", "ofx14", "ofx11"])
@@ -122,7 +150,7 @@ def test_choice_enums(plugin_dir, profile):
     ("Set a enumeration string in a StrChoice (string-valued choice) parameter", ofxParam.h). The ChoiceParams
     sample's Choice params have it, on their descriptors and instances, in the default profile of a build with the
     extension, and nowhere else: not in the "ofx14" and "ofx11" profiles, as an OFX 1.4 or 1.1 host (hostDemo
-    --ofx14 and --ofx11, whose describe is the same: test_ofx14_describe_equals_hostdemo). Its StrChoice param, in
+    --ofx14 and --ofx11, whose describe is the same: test_describe_equals_hostdemo). Its StrChoice param, in
     the default profile only, has its enums. (#511)"""
     enums = bool(ofxh.build_config["OFX_EXTENSIONS_NATRON"]) and profile == "default"
     ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile=profile)
