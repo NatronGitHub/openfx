@@ -6,17 +6,23 @@ name: Bindings sync
 # seconds, no build; it runs again when the description is edited, without the build workflow. It
 # also runs on drafts (unlike build.yml): a few seconds, and the author can fix the description
 # before review.
+# Its check is required on master, so it also runs on merge groups (master's merge queue), or the
+# queue would wait for it: there it runs the self-test only, since each queued pull request passed
+# the check against its own description, and a group has no description.
 
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
+# (a merge group has its own ref, one per queue entry, and is never cancelled by another run)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -30,6 +36,7 @@ jobs:
       - name: Self-test of the check
         run: .github/scripts/check-bindings-sync-test.sh
       - name: Check
+        if: github.event_name == 'pull_request'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: .github/scripts/check-bindings-sync.sh HEAD^1 HEAD

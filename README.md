@@ -140,7 +140,10 @@ ctest labels of build.yml's job of their platform (opencl in one Linux job only;
 tests against OpenColorIO in one Linux job (a pull request that changes `contrib/` dispatches `extended.yml` by hand).
 The tests of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists
 them, and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them).
-Docs-only changes run no CI. See the release notes for the checks.
+Docs-only changes build nothing: a push runs no CI, and a pull request or merge group skips every build job. A merge
+group (master's merge queue) runs Linux and Windows, never macOS, and ignores the `ci:skip` label. The gate jobs
+`Linux (required)` and `Windows (required)`, meant as the required checks, pass when their build passed or was skipped
+on purpose. See the release notes for the checks.
 
 Pull requests come in two tiers. The local tier (docs, the hostDemo and ofxhost test hooks, tests, and small fixes in
 `Examples/` or `Support/Plugins/`) is tested locally and on Linux before review, and carries the `ci:skip` label:
@@ -152,11 +155,9 @@ the workflows, the public headers of `Support/include/` and `HostSupport/include
 (`HostSupport/src/{cuda,gpu,metal,opencl,opengl}/`), `HostSupport/python/src`, a `CMakeLists.txt` or `pyproject.toml`,
 which run the full CI even with the label, and pull requests from external contributors unless the maintainer allows
 otherwise. Put `ci:skip` on while the pull request is still a draft: draft pull requests run no CI, and their skipped
-runs cancel no other run, so the run that starts when the pull request is marked ready reads the label. On a pull
-request that is ready, adding or removing the label starts a new run (`ci-skip.yml`, which calls `build.yml`) that
-cancels a `Build` run still in progress, so removing it runs the full CI; other labels start no build. After a label
-change, the run that counts is the newest of the `Build` and `ci:skip label` workflows on the pull request's head (the
-`ci:skip label` run's jobs are named `Build / …`).
+runs cancel no other run, so the run that starts when the pull request is marked ready reads the label. A label
+change starts no run, and a re-run keeps the labels its run started with: on a pull request that is ready, the label
+takes effect on the next push, reopen or ready event (`gh pr ready --undo`, then `gh pr ready`).
 
 ### Releasing ofxhost to PyPI
 
