@@ -392,7 +392,7 @@ jobs:
       - name: Toolchain
         run: |
           echo "PATH=$PATH"
-          ! command -v brew
+          if command -v brew; then echo "::error::Homebrew is on PATH"; exit 1; fi
           test "$(command -v c++)" = /usr/bin/c++
           c++ --version
           gsed --version | head -1
