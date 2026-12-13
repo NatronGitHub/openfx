@@ -16,7 +16,7 @@ import pytest
 
 ofxh = pytest.importorskip("ofxh")
 from ofxhost import minimal as minimal_host  # noqa: E402
-from ofxhost.testing import _skip_or_fail  # noqa: E402
+from ofxh_helpers import skip_or_fail  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"  # kOfxImageEffectPropOpenGLRenderSupported "false"
 
@@ -26,7 +26,7 @@ BUILT = bool(ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"))
 
 def _need_built():
     if not BUILT:
-        _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENGL (test_not_built covers it)", "OFXH_REQUIRE_OPENGL")
+        skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENGL (test_not_built covers it)", "OFXH_REQUIRE_OPENGL")
 
 
 @pytest.mark.skipif(BUILT, reason="ofxh was built with OFX_HOSTSUPPORT_OPENGL")
@@ -46,7 +46,7 @@ def test_opengl_refused_for_a_cpu_plugin(plugin_dir):
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True)
     gl = ofxh.opengl_context()
     if not gl or "error" in gl:
-        _skip_or_fail(f"no OpenGL context: {(gl or {}).get('error')}")
+        skip_or_fail(f"no OpenGL context: {(gl or {}).get('error')}")
     assert ofxh.host().props["OfxImageEffectPropOpenGLRenderSupported"][0] == "true"
     source = np.zeros((8, 8, 4), np.float32)
     inst = ofxh.create_instance(ofxh.get_plugin(INVERT), "filter", minimal_host.Instance({"Source": source}))
@@ -78,7 +78,7 @@ def _renderers():
     _need_built()
     renderers = ofxh.opengl_renderers(BACKENDS)
     if not renderers:
-        _skip_or_fail(f"no OpenGL renderer (backends: {BACKENDS or 'the default ones'})")
+        skip_or_fail(f"no OpenGL renderer (backends: {BACKENDS or 'the default ones'})")
     return renderers
 
 
@@ -88,7 +88,7 @@ def _gpugain(opengl):
     source[::2, ::2] = (1., 0.5, 0.25, 1.)
     plugin = ofxh.get_plugin(GPUGAIN)
     if plugin is None:
-        _skip_or_fail(f"{GPUGAIN} is not built (example-GPUGain-support)")
+        skip_or_fail(f"{GPUGAIN} is not built (example-GPUGain-support)")
     inst = ofxh.create_instance(plugin, "filter", minimal_host.Instance({"Source": source}))
     with inst:
         assert inst.create_instance_action() in OK
@@ -180,7 +180,7 @@ def test_renderers_in_default_order():
     assert all(b in order for b in backends), backends
     assert backends == sorted(backends, key=order.index), backends
     if not renderers:
-        _skip_or_fail("no OpenGL renderer on the default backends")
+        skip_or_fail("no OpenGL renderer on the default backends")
     # the default context: on the first listed backend, a hardware renderer of it if it lists one (the default
     # EGL device: the first hardware one, e.g. NVIDIA's before Mesa's llvmpipe)
     first = [r for r in renderers if r["backend"] == backends[0]]
@@ -232,7 +232,7 @@ def test_software_refused_renders_on_the_cpu(plugin_dir):
     _need_built()
     renderers = ofxh.opengl_renderers()  # (the default backends, as init() below)
     if not renderers:
-        _skip_or_fail("no OpenGL renderer on the default backends")
+        skip_or_fail("no OpenGL renderer on the default backends")
     hardware = [r for r in renderers if not r["software"]]
     source = np.zeros((48, 64, 4), np.float32)
     source[::2, ::2] = (1., 0.5, 0.25, 1.)
@@ -248,7 +248,7 @@ def test_software_refused_renders_on_the_cpu(plugin_dir):
             assert ofxh.host().props["OfxImageEffectPropOpenGLRenderSupported"][0] == "false"
             plugin = ofxh.get_plugin(GPUGAIN)
             if plugin is None:
-                _skip_or_fail(f"{GPUGAIN} is not built (example-GPUGain-support)")
+                skip_or_fail(f"{GPUGAIN} is not built (example-GPUGain-support)")
             inst = ofxh.create_instance(plugin, "filter", minimal_host.Instance({"Source": source}))
             with inst:
                 assert inst.create_instance_action() in OK and inst.get_clip_preferences_action() in OK

@@ -14,8 +14,8 @@ import pytest
 import ofxhost
 from ofxhost import sequences
 from ofxhost.graph import FilePath, Files, Graph, Keys, Node, Project, load, loads
-from ofxhost.testing import _skip_or_fail, assert_close, require_ofxh
-from ofxhost_helpers import gradient_rgba, graph_output, run_graph, write_sequence
+from ofxhost.testing import assert_close, require_ofxh
+from ofxhost_helpers import gradient_rgba, graph_output, run_graph, skip_or_fail, write_sequence
 
 require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 import ofxh  # noqa: E402
@@ -53,7 +53,7 @@ def test_parametric_curves(sample_plugins):
     (ofxh's example suite, build_config OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE): Lookup maps red through 2x, green to
     0.5 and blue through the identity (no control points), and the report's params give the curves back."""
     if not ofxh.build_config["OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE"]:
-        _skip_or_fail("ofxh is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+        skip_or_fail("ofxh is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
     curves = [[[0., 0.], [1., 2.]], [[0., 0.5]], []]
     node = Node(LOOKUP, params={"lookup": curves}, inputs={"Source": "solid:0.25,0.5,0.75,1"}, name="lut")
     g = loads(Graph.of(node, frames=[0]).dumps())

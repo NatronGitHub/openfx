@@ -438,13 +438,13 @@ FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with
                    "is an extension)")
 
 
-def test_file_format(tmp_path, hosts):
+def test_file_format(tmp_path, hosts, facts):
     """file:in.pfm%x1,y1,x2,y2, the test hook that sets a file input's kOfxImageClipPropFormat (openfx-misc's tests
     of inputs whose format isn't their bounds), in both hosts: the same files, report (the spec as given) and stdout
     as each other, and the same files as without it (Invert doesn't read the format). The option with --ofx14 or
     --ofx11, an empty or out-of-range format, a "%..." before "@x1,y1" (then part of the file name) and a format on a
-    plane are the same errors in both; a build without the Natron extension refuses it, in both (and the ofxh module's
-    build options, not the hosts' answers, say which). That the Python host's value reaches HostSupport:
+    plane are the same errors in both; a build without the Natron extension refuses it, in both (and the facts
+    fixture, from --strchoice, not this option's answers, says which). That the Python host's value reaches HostSupport:
     HostSupport/python/tests/functional/test_image_transform.py; the output's, which follows it (#519), in both:
     test_hostdemo_renders.py's test_output_format."""
     files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
@@ -452,10 +452,7 @@ def test_file_format(tmp_path, hosts):
             "--scale", "0.5"]
     (s, _), (i, _) = both(tmp_path / "probe", hosts, [*Q, "-p", INVERT, "--query", "-i", "Source=file:in.pfm%0,0,8,8"],
                           files)
-    natron = run([sys.executable, "-c", "import ofxh; print(int(bool(ofxh.build_config['OFX_EXTENSIONS_NATRON'])))"],
-                 tmp_path, hosts.env(), wrap=False)
-    assert natron.returncode == 0, natron.stderr
-    assert bool(s.returncode) == (natron.stdout.strip() == "0"), (s.stderr, natron.stdout)
+    assert bool(s.returncode) == (not facts.natron), (s.stderr, facts)
     if s.returncode:
         assert errors(s)[:1] == errors(i)[:1] == [
             "Error: a file input's %x1,y1,x2,y2 format needs a hostDemo built with OFX_EXTENSIONS_NATRON"]

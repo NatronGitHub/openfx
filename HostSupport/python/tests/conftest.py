@@ -20,8 +20,8 @@ from pathlib import Path
 import pytest
 
 # (pytest puts this directory on sys.path: the shared helpers; they put the ofxhost package on it)
-from ofxh_helpers import ofxh
-from ofxhost.testing import _skip_or_fail, pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda)
+from ofxh_helpers import ofxh, skip_or_fail
+from ofxhost.testing import pytest_configure  # noqa: F401  (the markers: opencl, metal, cuda)
 
 # OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
 if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
@@ -30,7 +30,7 @@ if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
 
 def _build_dir():
     if ofxh is None:
-        _skip_or_fail("the ofxh module is not built or not on PYTHONPATH (-DOFX_PYTHON_BINDINGS=ON)")
+        skip_or_fail("the ofxh module is not built or not on PYTHONPATH (-DOFX_PYTHON_BINDINGS=ON)")
     # <build>/HostSupport/python/ofxh.*.so, possibly in a configuration directory
     here = Path(ofxh.__file__).resolve().parent
     for d in (here, *here.parents):
@@ -47,7 +47,7 @@ def plugin_dir():
     for d in cands:
         if (d / "example-Invert-support.ofx.bundle").is_dir():
             return str(d)
-    _skip_or_fail("the sample plug-ins are not built (cmake -DBUILD_EXAMPLE_PLUGINS=ON), or set OFX_TEST_PLUGIN_PATH")
+    skip_or_fail("the sample plug-ins are not built (cmake -DBUILD_EXAMPLE_PLUGINS=ON), or set OFX_TEST_PLUGIN_PATH")
 
 
 @pytest.fixture(scope="session")
@@ -58,13 +58,13 @@ def hostdemo():
     if env:
         if os.path.isfile(env) and os.access(env, os.X_OK):
             return Path(env)
-        _skip_or_fail(f"OFX_TEST_HOSTDEMO={env}: no such program")
+        skip_or_fail(f"OFX_TEST_HOSTDEMO={env}: no such program")
     exe = "hostDemo.exe" if sys.platform == "win32" else "hostDemo"
     examples = _build_dir() / "HostSupport" / "examples"
     for p in [examples / exe, *sorted(examples.glob(f"*/{exe}"))]:
         if p.is_file() and os.access(p, os.X_OK):
             return p
-    _skip_or_fail("hostDemo is not built in the module's build directory (cmake -DBUILD_EXAMPLE_HOSTS=ON)")
+    skip_or_fail("hostDemo is not built in the module's build directory (cmake -DBUILD_EXAMPLE_HOSTS=ON)")
 
 
 @pytest.fixture(autouse=True)

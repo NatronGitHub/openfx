@@ -20,12 +20,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # the ofxhost package (and its minimal host, ofxhost.minimal)
 sys.path.insert(0, str(REPO_ROOT / "HostSupport" / "examples" / "python"))
 
-# the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
+# the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported: the OFXH_REQUIRE
+# rule and $OFX_TEST_CHILD_WRAPPER, which the test modules use too, and the lists of hostDemo's host descriptor
 sys.path.append(str(REPO_ROOT / "HostSupport" / "examples" / "tests"))
-from common_helpers import host_descriptor  # noqa: E402,F401
-
-# (internal to openfx's suites: the OFXH_REQUIRE rule, and $OFX_TEST_CHILD_WRAPPER, which the test modules use too)
-from ofxhost.testing import _child_cmd, _skip_or_fail  # noqa: E402
+from common_helpers import child_cmd, host_descriptor, skip_or_fail  # noqa: E402,F401
 
 # OFXH_REQUIRE=1 (CI): fail instead of skipping when the module, the plug-ins or hostDemo are missing
 REQUIRE = os.environ.get("OFXH_REQUIRE") == "1"
@@ -88,14 +86,14 @@ def gpu_device(api, plugin_dir):
     """ofxh initialized with a device of api (init(<name>=True)); gives <name>_device(). Skips (fails with
     api.require=1) if ofxh was built without the API or there is no device; shuts down after."""
     if not ofxh.build_config.get(f"OFX_HOSTSUPPORT_{api.name.upper()}"):
-        _skip_or_fail(f"ofxh was built without OFX_HOSTSUPPORT_{api.name.upper()}", api.require)
+        skip_or_fail(f"ofxh was built without OFX_HOSTSUPPORT_{api.name.upper()}", api.require)
     from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, **{api.name: True})
     try:
         d = getattr(ofxh, f"{api.name}_device")()
         if not d or "error" in d:
-            _skip_or_fail(f"no {api.label} device: {(d or {}).get('error')}", api.require)
+            skip_or_fail(f"no {api.label} device: {(d or {}).get('error')}", api.require)
         yield d
     finally:
         ofxh.shutdown()
@@ -108,7 +106,7 @@ def instance(plugin_id, inputs):
 
     plugin = ofxh.get_plugin(plugin_id)
     if plugin is None:
-        _skip_or_fail(f"plug-in {plugin_id} not found")
+        skip_or_fail(f"plug-in {plugin_id} not found")
     inst = ofxh.create_instance(plugin, "filter", minimal_host.Instance(inputs))
     assert inst.create_instance_action() in OK
     assert inst.get_clip_preferences_action() in OK
@@ -122,7 +120,7 @@ def gpu_instance(api, inputs):
     inst = instance(GPUGAIN, inputs)
     if inst.props[api.support][0] != "true":
         inst.close()
-        _skip_or_fail(f"GPUGain was built without {api.label} ({api.plugin_flag})", api.require)
+        skip_or_fail(f"GPUGain was built without {api.label} ({api.plugin_flag})", api.require)
     return inst
 
 
@@ -142,7 +140,7 @@ def run_hostdemo(hostdemo, plugin_dir, args, cwd: Path) -> None:
     """Run hostDemo with args on the plug-ins of plugin_dir only (no standard paths, no plug-in cache), in cwd;
     it must succeed."""
     env = dict(os.environ, OFX_PLUGIN_PATH=str(plugin_dir))
-    p = subprocess.run(_child_cmd([str(hostdemo), "--no-std-paths", "--no-cache", "--quiet", *args]), cwd=cwd,
+    p = subprocess.run(child_cmd([str(hostdemo), "--no-std-paths", "--no-cache", "--quiet", *args]), cwd=cwd,
                        env=env, capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
     assert p.returncode == 0, f"hostDemo {args}: exit status {p.returncode}\n{p.stderr}"
 

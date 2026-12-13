@@ -11,7 +11,7 @@ import pytest
 import ofxhost
 from ofxhost.graph import Files, Graph, Node, load
 from ofxhost.testing import assert_close, require_ofxh, views
-from ofxhost_helpers import hostdemo_ramp
+from ofxhost_helpers import hostdemo_ramp, skip_or_fail
 
 require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
 from ofxhost import graphhost  # noqa: E402
@@ -234,23 +234,22 @@ def test_gpu_no_software_extra_args(sample_plugins, api):
     HostSupport/examples/tests/functional/test_hostdemo_cli.py::
     test_gpu_no_software.)"""
     import ofxh
-    from ofxhost.testing import _skip_or_fail
     if api == "opengl":
         if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENGL"):
-            _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENGL", "OFXH_REQUIRE_OPENGL")
+            skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENGL", "OFXH_REQUIRE_OPENGL")
         renderers = ofxh.opengl_renderers()
         if not renderers:
-            _skip_or_fail("no OpenGL renderer")
+            skip_or_fail("no OpenGL renderer")
         hardware = any(not r["software"] for r in renderers)
         flag = "openGL"
     else:
         if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENCL"):
-            _skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENCL")
+            skip_or_fail("ofxh was built without OFX_HOSTSUPPORT_OPENCL")
         devices = ofxh.opencl_devices()
         flags = ofxhost.describe(sample_plugins, GPUGAIN, extra_args=["--gpu=opencl"])[
             "contexts"]["OfxImageEffectContextFilter"]["flags"]
         if not devices or flags.get("openCLRenderSupported") != "true":
-            _skip_or_fail("no OpenCL device, or GPUGain was built without OpenCL (OFX_SUPPORTS_OPENCLRENDER)")
+            skip_or_fail("no OpenCL device, or GPUGain was built without OpenCL (OFX_SUPPORTS_OPENCLRENDER)")
         hardware = any(d["gpu"] for d in devices)
         flag = "openCL"
     kw = dict(inputs={"Source": "checker:5"}, params={"scale": 0.5}, depth="float", frames=[0], window=(0, 0, 64, 48))

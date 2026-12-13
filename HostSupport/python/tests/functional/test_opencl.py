@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import EXPECTED, GPU_APIS, GPUGAIN, OK, SOURCE, gpu_device, gpu_instance, instance, render  # noqa: E402
-from ofxhost.testing import _skip_or_fail  # noqa: E402
+from ofxh_helpers import (EXPECTED, GPU_APIS, GPUGAIN, OK, SOURCE, gpu_device, gpu_instance, instance,  # noqa: E402
+                          render, skip_or_fail)
 
 pytestmark = pytest.mark.opencl
 
@@ -47,7 +47,7 @@ def test_gpugain_formats_match_cpu(device, mode, comps, dtype):
     most 0.6 of a step (OpenCL 1.1 section 8.3.1.2). With both Buffers and Images, render_mode() gives Buffers
     unless prefer_images (the host's choice). (#370, #371)"""
     if mode == "images" and not device["images"]:
-        _skip_or_fail("the OpenCL device has no image support")
+        skip_or_fail("the OpenCL device has no image support")
     m = {"uint8": 255, "uint16": 65535, "float32": 1}[dtype]
     src = np.random.default_rng(2).random((16, 24, comps), dtype=np.float32) * 1.25
     src = src if m == 1 else np.round(np.clip(src, 0, 1) * m).astype(dtype)

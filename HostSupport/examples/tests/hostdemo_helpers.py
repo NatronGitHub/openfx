@@ -1,10 +1,11 @@
 """Helpers of the hostDemo tests (HostSupport/examples/tests): not a test module (the fixtures are in conftest.py).
 
-The suite runs hostDemo and its drop-in, python -m ofxhost.hostdemo, as subprocesses, and imports neither ofxhost
-nor ofxh: what both hosts can do is learned from their own output (learn_facts()). conftest.py puts this directory
-on sys.path, so the test modules import it as hostdemo_helpers. It has the two hosts and their runs, the comparison
-of two runs, hostDemo's runs alone (and cacheDemo's), PPM and PFM files; and it re-exports the helpers of
-common_helpers.py (the JSON comparisons, the random image, the lists of hostDemo's host descriptor).
+The suite runs hostDemo and its drop-in, python -m ofxhost.hostdemo, as subprocesses, and imports neither ofxh nor the
+hosts (only ofxhost.testing's helpers, through common_helpers.py): what both hosts can do is learned from their own
+output (learn_facts()). conftest.py puts this directory on sys.path, so the test modules import it as hostdemo_helpers.
+It has the two hosts and their runs, the comparison of two runs, hostDemo's runs alone (and cacheDemo's), PPM and PFM
+files; and it re-exports the helpers of common_helpers.py (the OFXH_REQUIRE rule, the OFX_TEST_CHILD_WRAPPER hook, the
+JSON comparisons, the random image, the lists of hostDemo's host descriptor).
 """
 
 import dataclasses
@@ -15,10 +16,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 # (conftest.py puts this directory on sys.path) the helpers of the three host suites, re-exported
-from common_helpers import HOST_DESCRIPTOR, random_rgba, same_json, strict_json  # noqa: F401
+from common_helpers import (HOST_DESCRIPTOR, child_cmd, random_rgba, same_json, skip_or_fail,  # noqa: F401
+                            strict_json)
 
 ROOT = Path(__file__).resolve().parents[3]  # the openfx checkout (this file is HostSupport/examples/tests/...)
 PYDIR = ROOT / "HostSupport" / "examples" / "python"  # the ofxhost package (python -m ofxhost.hostdemo)
@@ -38,14 +39,6 @@ LOOKUP = "org.openeffects.support.lookupPlugin"  # a parametric param (the examp
 # progress output
 Q = ["--no-std-paths", "--no-cache", "--quiet"]
 GPU_API_NAMES = ("opengl", "opencl", "metal", "cuda")
-
-
-def skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
-    """Skip the test, or fail it if $var is 1: OFXH_REQUIRE in CI (a missing build fails the tests), or
-    OFXH_REQUIRE_CUDA for a CUDA device (CI has none), OFXH_REQUIRE_OPENGL for an OpenGL build."""
-    if os.environ.get(var) == "1":
-        pytest.fail(f"{why} ({var}=1)")
-    pytest.skip(why)
 
 
 # --- the two hosts ----------------------------------------------------------------------------------
@@ -78,14 +71,6 @@ class Hosts:
 _SUPPORT_DEBUG = re.compile(r'INFO: OFX Log is "[^\n]*", working directory is "[^\n]*"\n'
                             r'|(Throwing suite exception! [^\n]*\n)(?:(?:\d+ +[^\n]* 0x[0-9a-f]+ [^\n]*'
                             r'|[^\n]*\[0x[0-9a-f]+\])\n)+')
-
-
-def child_cmd(cmd: list[str]) -> list[str]:
-    """cmd prefixed with $OFX_TEST_CHILD_WRAPPER if it is set: a local hook (CI leaves it unset), e.g. a debugger
-    wrapper; it must pass the stdin, stdout, stderr and exit status through (README.md, #472). As
-    ofxhost.testing._child_cmd(), which this suite doesn't import."""
-    wrapper = os.environ.get("OFX_TEST_CHILD_WRAPPER")
-    return [wrapper, *cmd] if wrapper else list(cmd)
 
 
 def run(cmd, cwd, env, timeout=300, wrap=True):
@@ -258,12 +243,14 @@ class Facts:
     """What a host was built with, as it says itself (learn_facts()).
 
     views: the number of views it renders per frame (2 with the Nuke or Vegas extension, else 1). gpu: the GPU APIs
-    it was built with (opengl, opencl, metal, cuda). nuke: it has the Nuke extension (--multiplane).
+    it was built with (opengl, opencl, metal, cuda). nuke: it has the Nuke extension (--multiplane). natron: it has
+    the Natron extension (--strchoice).
     """
 
     views: int
     gpu: frozenset
     nuke: bool
+    natron: bool
 
     def stems(self, prefix: str, t: int = 0) -> list:
         """The output file names of frame t (an integer) without their extension, one per view: x.0, or x.0l and
@@ -274,10 +261,11 @@ class Facts:
 def learn_facts(cmd, env, directory: Path) -> Facts:
     """What the host of command cmd was built with, from its own output, in directory: the views of its report's
     renders, the GPU APIs that --gpu=API doesn't refuse with "... was built without OFX_HOSTSUPPORT_<API>" (hostDemo
-    says "hostDemo was built without", the Python host "ofxh was built without"), and the Nuke extension unless
-    --multiplane is refused ("--multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE", from both). Each probe
-    must succeed or fail with that message (an assertion error otherwise: a probe that fails for another reason
-    says nothing about the build)."""
+    says "hostDemo was built without", the Python host "ofxh was built without"), the Nuke extension unless
+    --multiplane is refused ("--multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE", from both), and the
+    Natron extension unless --strchoice is refused ("--strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON",
+    from both). Each probe must succeed or fail with that message (an assertion error otherwise: a probe that fails for
+    another reason says nothing about the build)."""
     directory.mkdir(parents=True, exist_ok=True)
     query = [*Q, "-p", INVERT, "--frames", "0", "--query"]
     p = run(cmd + query + ["--report", "views.json"], directory, env)
@@ -293,7 +281,8 @@ def learn_facts(cmd, env, directory: Path) -> Facts:
     gpu = frozenset(api for api in GPU_API_NAMES
                     if built(f"--gpu={api}", f"was built without OFX_HOSTSUPPORT_{api.upper()}"))
     nuke = built("--multiplane", "--multiplane needs a hostDemo built with OFX_EXTENSIONS_NUKE")
-    return Facts(views, gpu, nuke)
+    natron = built("--strchoice", "--strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON")
+    return Facts(views, gpu, nuke, natron)
 
 
 # --- PFM files ----------------------------------------------------------------------------------------

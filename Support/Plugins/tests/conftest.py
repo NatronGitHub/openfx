@@ -30,7 +30,7 @@ BUNDLE_DIRS = ([Path(d) for d in os.environ["OFX_TEST_PLUGIN_PATH"].split(os.pat
 sys.path.insert(0, str(OPENFX / "HostSupport" / "examples" / "python"))
 
 import ofxhost  # noqa: E402
-from ofxhost.testing import pytest_configure, require_ofxh  # noqa: E402,F401  (the markers)
+from ofxhost.testing import skip_or_fail, pytest_configure, require_ofxh  # noqa: E402,F401  (the markers)
 
 # OFX_TEST_CHILD_WRAPPER (#472, README.md): natron-lldb.sh passes the children's stdin, stdout and stderr through
 if os.environ.get("OFX_TEST_CHILD_WRAPPER"):
@@ -46,9 +46,7 @@ def bundles():
     if not dirs:
         why = (f"no .ofx.bundle in {REPO}/Support/Plugins/*/*-release or {REPO}/build*/Plugins: "
                "build them with make -C Support/Plugins CONFIG=release, or CMake, or set OFX_TEST_PLUGIN_PATH")
-        if os.environ.get("OFXH_REQUIRE") == "1":  # (CI: a missing build fails the tests)
-            pytest.fail(why + " (OFXH_REQUIRE=1)")
-        pytest.skip(why)
+        skip_or_fail(why)
     return dirs
 
 

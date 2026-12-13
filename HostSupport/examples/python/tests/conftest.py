@@ -69,8 +69,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _find_ofxh()
 
-from ofxhost.testing import _skip_or_fail, pytest_configure, require_ofxh  # noqa: E402,F401
-from ofxhost_helpers import HOOK, PYDIR  # noqa: E402
+from ofxhost.testing import pytest_configure, require_ofxh  # noqa: E402,F401
+from ofxhost_helpers import HOOK, PYDIR, skip_or_fail  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -79,7 +79,7 @@ def sample_plugins():
     or fails with OFXH_REQUIRE=1 (CI), as Support/Plugins/tests' bundles fixture."""
     dirs = [p for p in sample_plugin_dirs() if any(p.glob("*.ofx.bundle"))]
     if not dirs:
-        _skip_or_fail("Support/Plugins samples not built (make -C Support/Plugins CONFIG=release)")
+        skip_or_fail("Support/Plugins samples not built (make -C Support/Plugins CONFIG=release)")
     return dirs
 
 
