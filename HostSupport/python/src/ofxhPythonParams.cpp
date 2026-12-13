@@ -104,9 +104,6 @@ static std::vector<double> numericDefault(const P::Descriptor &d, const PyEffect
 
 namespace CE = OFX::Host::CurveExample;
 
-// two key times closer than this are the same key ("some small delta", paramGetKeyIndex)
-static const double kKeyTimeEpsilon = 1e-4;
-
 // (bit tests, which -ffast-math doesn't remove, as hostDemo)
 static bool isFinite(double v) { return !OFX::IsNaN(v) && !OFX::IsInfinite(v); }
 
@@ -171,11 +168,7 @@ public:
       _value.assign(v, v + _dimension);
       return kOfxStatOK;
     }
-    auto key = _keys.begin() + (findKey(time) - _keys.cbegin());  // (findKey() is const)
-    if (key == _keys.end()) {
-      key = _keys.insert(CE::keyAfter(_keys, time), std::make_pair(time, std::vector<double>()));  // a new key
-    }
-    key->second.assign(v, v + _dimension);
+    CE::setKey(_keys, time, std::vector<double>(v, v + _dimension));
     return kOfxStatOK;
   }
 
@@ -214,38 +207,18 @@ public:
     return kOfxStatOK;
   }
 
-  // direction == 0: the key at time (within kKeyTimeEpsilon); > 0: the next key after time;
+  // direction == 0: the key at time (within CE::kKeyTimeEpsilon); > 0: the next key after time;
   // < 0: the previous key before time
   OfxStatus getKeyIndex(OfxTime time, int direction, int &index) const
   {
-    index = -1;  // "set to -1 if no key was found"
-    Keys::const_iterator it;
-    if (direction == 0) {
-      it = findKey(time);
-    } else if (direction > 0) {
-      it = CE::keyAfter(_keys, time + kKeyTimeEpsilon);
-    } else {
-      it = keyAtOrAfter(time - kKeyTimeEpsilon);
-      it = it == _keys.begin() ? _keys.end() : --it;
-    }
-    if (it == _keys.end()) {
-      return kOfxStatFailed;  // "the search failed to find a key"
-    }
-    index = static_cast<int>(std::distance(_keys.begin(), it));
-    return kOfxStatOK;
+    index = CE::keyIndex(_keys, time, direction);  // "set to -1 if no key was found"
+    return index < 0 ? kOfxStatFailed : kOfxStatOK;  // kOfxStatFailed: "the search failed to find a key"
   }
 
   OfxStatus deleteKey(OfxTime time)
   {
-    Keys::const_iterator it = findKey(time);
-    if (it == _keys.end()) {
-      return kOfxStatErrBadIndex;  // "no key at the given time"
-    }
-    if (_keys.size() == 1) {
-      _value = it->second;  // the last key: its value stays
-    }
-    _keys.erase(it);
-    return kOfxStatOK;
+    // the last key: its value stays
+    return CE::deleteKey(_keys, time, _value) ? kOfxStatOK : kOfxStatErrBadIndex;  // "no key at the given time"
   }
 
   OfxStatus deleteAllKeys()
@@ -258,24 +231,6 @@ public:
   }
 
 private:
-  // the first key at or after time (std::lower_bound)
-  Keys::const_iterator keyAtOrAfter(OfxTime time) const
-  {
-    return std::lower_bound(_keys.begin(), _keys.end(), time,
-                            [](const Keys::value_type &key, OfxTime t) { return key.first < t; });
-  }
-  // the key nearest to time, if within kKeyTimeEpsilon
-  Keys::const_iterator findKey(OfxTime time) const
-  {
-    Keys::const_iterator best = _keys.end();
-    for (Keys::const_iterator it = keyAtOrAfter(time - kKeyTimeEpsilon);
-         it != _keys.end() && it->first <= time + kKeyTimeEpsilon; ++it) {
-      if (best == _keys.end() || std::fabs(it->first - time) < std::fabs(best->first - time)) {
-        best = it;
-      }
-    }
-    return best;
-  }
   OfxTime currentTime() const { return _effect ? _effect->timeLineGetTime() : 0.; }
 
   PyEffectInstance *_effect;
@@ -372,22 +327,13 @@ static bool hostAnimatesStrChoices()
 /// choices (and the parameter animates); else one value. The curve's values are indices in _ids,
 /// the option IDs it has had (an option ID stays the same when the options change)
 class StoredStrChoice : public CurveParam<P::StrChoiceInstance> {
-  std::vector<std::string> _ids;
-  double idIndex(const std::string &v)
-  {
-    const auto it = std::find(_ids.begin(), _ids.end(), v);
-    if (it == _ids.end()) {
-      _ids.push_back(v);
-      return static_cast<double>(_ids.size() - 1);
-    }
-    return static_cast<double>(it - _ids.begin());
-  }
-  std::string id(double d) const { return _ids[static_cast<std::size_t>(d)]; }
+  CE::OptionIDs _ids;
+  const std::string &id(double d) const { return _ids.id(d); }
 public:
   StoredStrChoice(PyEffectInstance *e, P::Descriptor &d)
     : CurveParam(e, d, CE::eConstant, std::vector<double>(1, 0.), hostAnimatesStrChoices())
+    , _ids(getDefaultEnum())  // (index 0, the curve's default)
   {
-    _ids.push_back(getDefaultEnum());  // (index 0, the curve's default)
   }
   OfxStatus get(std::string &v) override { double d = 0.; _curve.getCurrent(&d); v = id(d); return kOfxStatOK; }
   OfxStatus get(OfxTime t, std::string &v) override { double d = 0.; _curve.get(t, &d); v = id(d); return kOfxStatOK; }
@@ -400,7 +346,7 @@ public:
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    const double d = idIndex(s);
+    const double d = _ids.index(s);
     return _curve.set(&d);
   }
   OfxStatus set(OfxTime t, const char *v) override
@@ -409,7 +355,7 @@ public:
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    const double d = idIndex(s);
+    const double d = _ids.index(s);
     return _curve.set(t, &d);
   }
 };

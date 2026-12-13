@@ -6,7 +6,9 @@
 
 /// The curve math of HostSupport's examples, header-only: a curve is a list of keys (time, value)
 /// in time order, interpolated between two keys and constant before the first key and after the
-/// last one. It is the sample implementation of
+/// last one, with the key bookkeeping of the KeyframeParam functions (find, set and delete a key
+/// within kKeyTimeEpsilon) and the option-ID table of string choices. It is the sample
+/// implementation of
 /// - animated parameters (paramGetValueAtTime, paramGetDerivative, paramGetIntegral of
 ///   ofxParam.h): hostDemo's parameters (MyCurve) and the Python host's (ofxh) use it, with
 ///   one value per dimension;
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -46,6 +49,93 @@ namespace OFX {
         return std::upper_bound(keys.begin(), keys.end(), t,
           [](double time, const std::pair<double, Value> &key) { return time < key.first; });
       }
+
+      /// two key times closer than this are the same key ("some small delta", paramGetKeyIndex)
+      constexpr double kKeyTimeEpsilon = 1e-4;
+
+      /// the first key at or after t (std::lower_bound)
+      template <class Value> auto keyAtOrAfter(const Keys<Value> &keys, double t)
+      {
+        return std::lower_bound(keys.begin(), keys.end(), t,
+          [](const std::pair<double, Value> &key, double time) { return key.first < time; });
+      }
+
+      /// the key nearest to t, if within kKeyTimeEpsilon; else keys.end()
+      template <class Value> auto findKey(const Keys<Value> &keys, double t)
+      {
+        auto best = keys.end();
+        for (auto it = keyAtOrAfter(keys, t - kKeyTimeEpsilon);
+             it != keys.end() && it->first <= t + kKeyTimeEpsilon; ++it) {
+          if (best == keys.end() || std::fabs(it->first - t) < std::fabs(best->first - t)) {
+            best = it;
+          }
+        }
+        return best;
+      }
+
+      /// the index of a key, as paramGetKeyIndex: direction == 0, the key at t (within
+      /// kKeyTimeEpsilon); > 0, the next key after t; < 0, the previous key before t. -1 if there
+      /// is none.
+      template <class Value> int keyIndex(const Keys<Value> &keys, double t, int direction)
+      {
+        auto it = keys.end();
+        if (direction == 0) {
+          it = findKey(keys, t);
+        } else if (direction > 0) {
+          it = keyAfter(keys, t + kKeyTimeEpsilon);
+        } else {
+          it = keyAtOrAfter(keys, t - kKeyTimeEpsilon);
+          it = it == keys.begin() ? keys.end() : std::prev(it);
+        }
+        return it == keys.end() ? -1 : static_cast<int>(std::distance(keys.begin(), it));
+      }
+
+      /// sets the key at t (within kKeyTimeEpsilon), or inserts a new key in time order
+      template <class Value> void setKey(Keys<Value> &keys, double t, Value value)
+      {
+        auto key = keys.begin() + (findKey(keys, t) - keys.cbegin());
+        if (key == keys.end()) {
+          key = keys.insert(keyAfter(keys, t), std::make_pair(t, Value()));
+        }
+        key->second = std::move(value);
+      }
+
+      /// deletes the key at t (within kKeyTimeEpsilon): false if there is none. When it deletes the
+      /// last key, its value goes to lastValue (the value of the curve without keys).
+      template <class Value> bool deleteKey(Keys<Value> &keys, double t, Value &lastValue)
+      {
+        const auto it = findKey(keys, t);
+        if (it == keys.end()) {
+          return false;
+        }
+        if (keys.size() == 1) {
+          lastValue = it->second;
+        }
+        keys.erase(it);
+        return true;
+      }
+
+      /// the option IDs that a string choice parameter has had, so that its curve holds their
+      /// indices (an option ID stays the same when the options change); index 0 is the default
+      class OptionIDs {
+      public:
+        explicit OptionIDs(std::string defaultID) : _ids(1, std::move(defaultID)) {}
+        /// the index of an ID, added if it is new
+        double index(const std::string &id)
+        {
+          const auto it = std::find(_ids.begin(), _ids.end(), id);
+          if (it != _ids.end()) {
+            return static_cast<double>(it - _ids.begin());
+          }
+          _ids.push_back(id);
+          return static_cast<double>(_ids.size() - 1);
+        }
+        /// the ID of a value of the curve
+        const std::string &id(double index) const { return _ids[static_cast<std::size_t>(index)]; }
+
+      private:
+        std::vector<std::string> _ids;
+      };
 
       /// dimension k of the value at t of a curve with keys (not empty): interpolated between the
       /// key at or before t and the first key after it; before the first key, the first key's
