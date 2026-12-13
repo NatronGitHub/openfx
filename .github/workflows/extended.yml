@@ -13,8 +13,8 @@ name: Extended builds
 # key). No job is pinned (each says so): each installs a rolling toolchain at run time, so each
 # rebuilds every Saturday, and the key's "unchanged" output is not used. A failed job names its
 # failed steps and ctest tests in its job summary, and uploads its failure logs as an artifact
-# (ci-failure-summary.sh). No automatic re-runs; macOS is never re-run; a Windows job with no runner
-# counts as green when Linux passed.
+# (ci-failure-summary.sh). A job of the weekly run that got no runner is re-run on the guide's
+# bounded schedule (CI and packages, Runner shortages); no other re-runs.
 
 on:
   schedule:
