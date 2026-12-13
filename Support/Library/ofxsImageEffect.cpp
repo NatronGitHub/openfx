@@ -3802,11 +3802,13 @@ namespace OFX {
       mostComponents = contextComponents;
     }
 
-    if (!outputClip) {
-      return mapStrToPixelComponentEnum(mostComponents);
-    }
+    // no connected input (the Output not fetched included): RGBA ("otherwise RGBA if there are no
+    // inputs", ofxClipPreferences.rst), as HostSupport
     if (!hasSetComps) {
       mostComponents = kOfxImageComponentRGBA;
+    }
+    if (!outputClip) {
+      return mapStrToPixelComponentEnum(mostComponents);
     }
 
     // "Optional input clips can always have their component types remapped"

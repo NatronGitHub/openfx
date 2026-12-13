@@ -2499,7 +2499,8 @@ namespace OFX {
      and the union of the components of SourceFrom and SourceTo in the transition context. In the other contexts, or
      when these mandated clips are not fetched (fetchClip()) or not connected: the union of the components of the
      connected input clips that the plug-in has fetched, except the masks (kOfxImageClipPropIsMask), which count only
-     as the most chromatic, after the union (they still count for getDefaultBitdepth())
+     as the most chromatic, after the union (they still count for getDefaultBitdepth()); RGBA if none of them is
+     connected
      */
     PixelComponentEnum getDefaultOutputClipComponents();
     BitDepthEnum getDefaultBitdepth();

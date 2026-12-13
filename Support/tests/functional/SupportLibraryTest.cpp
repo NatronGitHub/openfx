@@ -38,7 +38,8 @@
     default clip preferences: the Source's components in the filter, paint and retimer contexts,
     the union of SourceFrom's and SourceTo's in the transition context, whatever the optional
     inputs; else the union of the connected inputs but the masks
-    (https://github.com/NatronGitHub/openfx/pull/565);
+    (https://github.com/NatronGitHub/openfx/pull/565); RGBA with no connected input, the Output
+    fetched or not (https://github.com/NatronGitHub/openfx/issues/568);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
   - with OFXS_SUPPORT_HAS_VIEW_PARAMS (defined exactly with OFX_EXTENSIONS_NUKE: checked at compile
@@ -845,7 +846,9 @@ namespace {
   // union of the connected inputs but the masks. Each clip's components are mapped to those it
   // supports, the Output's last, as HostSupport's ClipInstance::findSupportedComp() does (an RGB
   // input of a clip without RGB is RGBA, else Alpha; a clip that supports a single component of
-  // none of these gets it).
+  // none of these gets it). With no connected input, RGBA ("otherwise RGBA if there are no inputs",
+  // ofxClipPreferences.rst), as HostSupport, even if the plug-in hasn't fetched the Output (before
+  // https://github.com/NatronGitHub/openfx/issues/568, none).
   void testDefaultOutputClipComponents()
   {
     OfxPropertySuiteV1 propSuite = fakePropertySuite();
@@ -873,6 +876,7 @@ namespace {
       std::vector<ClipCase> inputs; // fetched, in this order
       std::vector<std::string> outputSupported; // empty: all
       OFX::PixelComponentEnum expected;
+      bool fetchOutput = true; // false: the plug-in hasn't fetched the Output clip
     };
     const Case cases[] = {
       { "filter, an RGB Source and an RGBA optional input", kOfxImageEffectContextFilter,
@@ -906,6 +910,10 @@ namespace {
         { { "Source", RGB, {}, false }, { "Mask", A, {}, true } }, {}, OFX::ePixelComponentRGB },
       { "general, nothing connected", kOfxImageEffectContextGeneral,
         { { "Source", nullptr, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "general, nothing connected, the Output not fetched", kOfxImageEffectContextGeneral,
+        { { "Source", nullptr, {}, false } }, {}, OFX::ePixelComponentRGBA, false },
+      { "generator, no input, the Output not fetched", kOfxImageEffectContextGenerator,
+        {}, {}, OFX::ePixelComponentRGBA, false },
       { "general, an RGBA Source, an Output that supports a single custom component", kOfxImageEffectContextGeneral,
         { { "Source", RGBA, {}, false } }, { "com.example.CustomComponent" }, OFX::ePixelComponentCustom },
     };
@@ -927,7 +935,9 @@ namespace {
       bool caught = false;
       try {
         DefaultComponentsEffect effect(fakeEffect(effectProps));
-        effect.fetchClip(kOfxImageEffectOutputClipName);
+        if (c.fetchOutput) {
+          effect.fetchClip(kOfxImageEffectOutputClipName);
+        }
         for (const ClipCase& in : c.inputs) {
           effect.fetchClip(in.name);
         }
