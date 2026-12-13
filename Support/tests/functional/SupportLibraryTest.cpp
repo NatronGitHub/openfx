@@ -34,6 +34,11 @@
   - OFX::EndSequenceRenderArguments' frameRange and frameStep, from the inArgs of
     kOfxImageEffectActionEndSequenceRender through a plug-in's entry point, or 0 if the host
     omits them (#443);
+  - ImageEffect::getDefaultOutputClipComponents() follows each context's rules, as HostSupport's
+    default clip preferences: the Source's components in the filter, paint and retimer contexts,
+    the union of SourceFrom's and SourceTo's in the transition context, whatever the optional
+    inputs; else the union of the connected inputs but the masks
+    (https://github.com/NatronGitHub/openfx/pull/565);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
   - with OFXS_SUPPORT_HAS_VIEW_PARAMS (defined exactly with OFX_EXTENSIONS_NUKE: checked at compile
@@ -803,6 +808,139 @@ namespace {
                __LINE__, std::string(c.what) + ": frameRange and frameStep");
       }
     }
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+
+  // the clips of the fake effect instance of testDefaultOutputClipComponents(), by name: a clip's
+  // handle is its property set
+  std::map<std::string, FakePropSet>* gFakeClips = nullptr;
+  OfxStatus fakeClipGetHandle(OfxImageEffectHandle, const char* name, OfxImageClipHandle* clip, OfxPropertySetHandle* props)
+  {
+    auto it = gFakeClips->find(name);
+    if (it == gFakeClips->end()) {
+      return kOfxStatErrBadIndex;
+    }
+    *props = fakeHandle(it->second);
+    *clip = reinterpret_cast<OfxImageClipHandle>(*props);
+    return kOfxStatOK;
+  }
+
+  // an effect instance that fetches clips and gives its default output components
+  class DefaultComponentsEffect : public OFX::ImageEffect {
+  public:
+    explicit DefaultComponentsEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {}
+    void render(const OFX::RenderArguments&) override {}
+    using OFX::ImageEffect::getDefaultOutputClipComponents;
+  };
+
+  // https://github.com/NatronGitHub/openfx/pull/565: ImageEffect::getDefaultOutputClipComponents() follows the context rules
+  // of ofxImageEffectContexts.rst, as HostSupport's default clip preferences do (0b0d874d): filter,
+  // "a plugin cannot change the component type of the *Output* clip, it will always be the same as
+  // the *Source* clip"; paint and retimer, "the component type of *Source* and *Output* will always
+  // be the same"; transition, "the component types of the "SourceFrom", "SourceTo" and *Output*
+  // clips will always be the same" (their union). An optional input doesn't change the Output's
+  // components there; the general context, a mandated input not connected or not fetched keep the
+  // union of the connected inputs but the masks. Each clip's components are mapped to those it
+  // supports, the Output's last, as HostSupport's ClipInstance::findSupportedComp() does (an RGB
+  // input of a clip without RGB is RGBA, else Alpha; a clip that supports a single component of
+  // none of these gets it).
+  void testDefaultOutputClipComponents()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    effectSuite.clipGetHandle = fakeClipGetHandle;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+
+    const char* const A = kOfxImageComponentAlpha;
+    const char* const RGB = kOfxImageComponentRGB;
+    const char* const RGBA = kOfxImageComponentRGBA;
+    const std::vector<std::string> all = { RGBA, RGB, A };
+    // a clip: its name, its unmapped components (nullptr: not connected), the components it
+    // supports (empty: all) and whether it is a mask
+    struct ClipCase { const char* name; const char* comps; std::vector<std::string> supported; bool isMask; };
+    struct Case {
+      const char* what;
+      const char* context;
+      std::vector<ClipCase> inputs; // fetched, in this order
+      std::vector<std::string> outputSupported; // empty: all
+      OFX::PixelComponentEnum expected;
+    };
+    const Case cases[] = {
+      { "filter, an RGB Source and an RGBA optional input", kOfxImageEffectContextFilter,
+        { { "Source", RGB, {}, false }, { "Extra", RGBA, {}, false } }, {}, OFX::ePixelComponentRGB },
+      { "filter, an Alpha Source and an RGB optional input", kOfxImageEffectContextFilter,
+        { { "Source", A, {}, false }, { "Extra", RGB, {}, false } }, {}, OFX::ePixelComponentAlpha },
+      { "filter, an RGB Source that supports only RGBA", kOfxImageEffectContextFilter,
+        { { "Source", RGB, { RGBA, A }, false }, { "Extra", A, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "filter, an RGB Source, an Output that supports only RGBA and Alpha", kOfxImageEffectContextFilter,
+        { { "Source", RGB, {}, false } }, { RGBA, A }, OFX::ePixelComponentRGBA },
+      { "filter, the Source not connected: the union", kOfxImageEffectContextFilter,
+        { { "Source", nullptr, {}, false }, { "Extra", RGB, {}, false } }, {}, OFX::ePixelComponentRGB },
+      { "filter, the Source not fetched: the union", kOfxImageEffectContextFilter,
+        { { "A", A, {}, false }, { "B", RGB, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "paint, an RGB Source, an Alpha Brush and an RGBA optional input", kOfxImageEffectContextPaint,
+        { { "Source", RGB, {}, false }, { "Brush", A, { A }, false }, { "Extra", RGBA, {}, false } }, {},
+        OFX::ePixelComponentRGB },
+      { "retimer, an Alpha Source and an RGBA optional input", kOfxImageEffectContextRetimer,
+        { { "Source", A, {}, false }, { "Extra", RGBA, {}, false } }, {}, OFX::ePixelComponentAlpha },
+      { "transition, an RGB SourceFrom and SourceTo and an Alpha optional input", kOfxImageEffectContextTransition,
+        { { "SourceFrom", RGB, {}, false }, { "SourceTo", RGB, {}, false }, { "Extra", A, {}, false } }, {},
+        OFX::ePixelComponentRGB },
+      { "transition, an Alpha SourceFrom and an RGB SourceTo: their union", kOfxImageEffectContextTransition,
+        { { "SourceFrom", A, {}, false }, { "SourceTo", RGB, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "transition, only an Alpha SourceTo connected", kOfxImageEffectContextTransition,
+        { { "SourceFrom", nullptr, {}, false }, { "SourceTo", A, {}, false }, { "Extra", RGB, {}, false } }, {},
+        OFX::ePixelComponentAlpha },
+      { "general, an RGB Source and an Alpha optional input: the union", kOfxImageEffectContextGeneral,
+        { { "Source", RGB, {}, false }, { "Extra", A, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "general, an RGB Source and an Alpha mask", kOfxImageEffectContextGeneral,
+        { { "Source", RGB, {}, false }, { "Mask", A, {}, true } }, {}, OFX::ePixelComponentRGB },
+      { "general, nothing connected", kOfxImageEffectContextGeneral,
+        { { "Source", nullptr, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "general, an RGBA Source, an Output that supports a single custom component", kOfxImageEffectContextGeneral,
+        { { "Source", RGBA, {}, false } }, { "com.example.CustomComponent" }, OFX::ePixelComponentCustom },
+    };
+    for (const Case& c : cases) {
+      std::map<std::string, FakePropSet> clips;
+      gFakeClips = &clips;
+      for (const ClipCase& in : c.inputs) {
+        FakePropSet& p = clips[in.name];
+        p.ints[kOfxImageClipPropConnected] = { in.comps ? 1 : 0 };
+        p.strings[kOfxImageClipPropUnmappedComponents] = { in.comps ? in.comps : kOfxImageComponentNone };
+        p.strings[kOfxImageEffectPropSupportedComponents] = in.supported.empty() ? all : in.supported;
+        p.ints[kOfxImageClipPropIsMask] = { in.isMask ? 1 : 0 };
+      }
+      clips[kOfxImageEffectOutputClipName].strings[kOfxImageEffectPropSupportedComponents] =
+        c.outputSupported.empty() ? all : c.outputSupported;
+      FakePropSet effectProps;
+      effectProps.strings[kOfxImageEffectPropContext] = { c.context };
+      OFX::PixelComponentEnum got = OFX::ePixelComponentNone;
+      bool caught = false;
+      try {
+        DefaultComponentsEffect effect(fakeEffect(effectProps));
+        effect.fetchClip(kOfxImageEffectOutputClipName);
+        for (const ClipCase& in : c.inputs) {
+          effect.fetchClip(in.name);
+        }
+        got = effect.getDefaultOutputClipComponents();
+      } catch (...) {
+        caught = true;
+      }
+      report(!caught && got == c.expected, __FILE__, __LINE__,
+             std::string(c.what) + ": " + std::to_string(static_cast<int>(got)) + ", expected " +
+             std::to_string(static_cast<int>(c.expected)));
+    }
+    gFakeClips = nullptr;
+
     OFX::gHostDescriptionHasInit = savedHostInit;
     OFX::Private::gPropSuite = savedProp;
     OFX::Private::gEffectSuite = savedEffect;
@@ -2061,6 +2199,7 @@ int main()
   testEditBlock();
   testLazyRegistration();
   testEndSequenceRenderArguments(); // (after testLazyRegistration: its plug-in)
+  testDefaultOutputClipComponents();
   testPropertyDefaults();
   testUseHostNativeOverlayHandle();
   testDefaultCoordinateSystem();

@@ -3619,10 +3619,18 @@ namespace OFX {
         return rgba;
       if(isSupportedComponent(supportedComponents, rgb))
         return rgb;
+    } else if(s == rgb) {
+      // an RGB input of a clip that doesn't support RGB (HostSupport's ClipInstance::findSupportedComp())
+      if(isSupportedComponent(supportedComponents, rgba))
+        return rgba;
+      if(isSupportedComponent(supportedComponents, alpha))
+        return alpha;
     }
 
     /// wierd, must be some custom bit , if only one, choose that, otherwise no idea
     /// how to map, you need to derive to do so.
+    if(supportedComponents.size() == 1)
+      return *supportedComponents.begin();
     return none;
   }
 
@@ -3705,6 +3713,31 @@ namespace OFX {
     return none;
   }
 
+  // the components of a connected input clip, as the plug-in supports them on that clip, if they are
+  // chromatic; else kOfxImageComponentNone (HostSupport's connectedComponents)
+  static std::string connectedChromaticComponents(const Clip &clip)
+  {
+    if (!clip.isConnected()) {
+      return kOfxImageComponentNone;
+    }
+    std::set<std::string> supportedComponents;
+    getSupportedComponents(clip.getPropertySet(), &supportedComponents);
+    // turn that into a comp the plugin expects on that clip
+    const std::string comp = findBestSupportedComponent(supportedComponents, clip.getUnmappedPixelComponentsProperty());
+    return isChromaticComponent(comp) ? comp : std::string(kOfxImageComponentNone);
+  }
+
+  // the union of two chromatic components (or kOfxImageComponentNone, none yet): if one is Alpha and
+  // the other anything else than just Alpha, RGBA; else the most chromatic (HostSupport's joinComponents)
+  static std::string joinComponents(const std::string &a, const std::string &b)
+  {
+    if (a != kOfxImageComponentNone && b != kOfxImageComponentNone &&
+        (a == kOfxImageComponentAlpha) != (b == kOfxImageComponentAlpha)) {
+      return kOfxImageComponentRGBA;
+    }
+    return findMostChromaticComponents(a, b);
+  }
+
   PixelComponentEnum ImageEffect::getDefaultOutputClipComponents()
   {
     bool hasSetComps = false;
@@ -3718,32 +3751,17 @@ namespace OFX {
       if(clip->getName() == kOfxImageEffectOutputClipName) {
         outputClip = clip;
       } else {
-        bool connected = clip->isConnected();
-
-        if(connected) {
-          std::string rawComp  = it->second->getUnmappedPixelComponentsProperty();
-          std::set<std::string> supportedComponents;
-          getSupportedComponents(clip->getPropertySet(), &supportedComponents);
-          rawComp = findBestSupportedComponent(supportedComponents, rawComp); // turn that into a comp the plugin expects on that clip
-
-          if(isChromaticComponent(rawComp)) {
-            //Update deepest bitdepth and most components only if the infos are relevant, i.e: only if the clip is connected
-            hasSetComps = true;
-            // a mask ("will only ever have single channel alpha images fetched from it",
-            // kOfxImageClipPropIsMask) stays out of the union, whatever the clips' order: an RGB
-            // Source with a mask keeps an RGB default (Alpha and RGB would make RGBA), as
-            // HostSupport and https://github.com/NatronGitHub/Natron/pull/2529 do
-            if (clip->getPropertySet().propGetInt(kOfxImageClipPropIsMask, false) != 0) {
-              maskComponents = findMostChromaticComponents(maskComponents, rawComp);
-            } else {
-              bool mostIsAlpha = (mostComponents == kOfxImageComponentAlpha);
-              bool rawIsAlpha = (rawComp == kOfxImageComponentAlpha);
-              if (mostIsAlpha != rawIsAlpha && mostComponents != kOfxImageComponentNone) {
-                // one is alpha, the other is anything else than just alpha: the union is RGBA
-                mostComponents = kOfxImageComponentRGBA;
-              }
-              mostComponents  = findMostChromaticComponents(mostComponents, rawComp);
-            }
+        const std::string rawComp = connectedChromaticComponents(*clip);
+        if (rawComp != kOfxImageComponentNone) {
+          hasSetComps = true;
+          // a mask ("will only ever have single channel alpha images fetched from it",
+          // kOfxImageClipPropIsMask) stays out of the union, whatever the clips' order: an RGB
+          // Source with a mask keeps an RGB default (Alpha and RGB would make RGBA), as
+          // HostSupport and https://github.com/NatronGitHub/Natron/pull/2529 do
+          if (clip->getPropertySet().propGetInt(kOfxImageClipPropIsMask, false) != 0) {
+            maskComponents = findMostChromaticComponents(maskComponents, rawComp);
+          } else {
+            mostComponents = joinComponents(mostComponents, rawComp);
           }
         }
       }
@@ -3751,6 +3769,39 @@ namespace OFX {
     // the masks only count as the most chromatic, after the union: with only masks connected,
     // Alpha ("otherwise A if the effect has any inputs", ofxClipPreferences.rst)
     mostComponents = findMostChromaticComponents(mostComponents, maskComponents);
+
+    // the output's components follow the context's rules (ofxImageEffectContexts.rst), as in
+    // HostSupport's default clip preferences, whatever the other inputs (which "must all be
+    // optional"):
+    // - filter: "a plugin cannot change the component type of the *Output* clip, it will always be
+    //   the same as the *Source* clip";
+    // - paint and retimer: "the component type of *Source* and *Output* will always be the same";
+    // - transition: "the component types of the "SourceFrom", "SourceTo" and *Output* clips will
+    //   always be the same": the union of the two sources' components.
+    // A mandated input that the plug-in hasn't fetched, or that isn't connected, leaves the union.
+    // The general context has "no constraints": the union of the inputs but the masks (see above).
+    std::string contextComponents = kOfxImageComponentNone;
+    const auto fetchedComponents = [this](const char *name) -> std::string {
+      const std::map<std::string, Clip *>::const_iterator it = _fetchedClips.find(name);
+      return it == _fetchedClips.end() ? std::string(kOfxImageComponentNone) : connectedChromaticComponents(*it->second);
+    };
+    switch (getContext()) {
+      case eContextFilter:
+      case eContextPaint:
+      case eContextRetimer:
+        contextComponents = fetchedComponents(kOfxImageEffectSimpleSourceClipName);
+        break;
+      case eContextTransition:
+        contextComponents = joinComponents(fetchedComponents(kOfxImageEffectTransitionSourceFromClipName),
+                                           fetchedComponents(kOfxImageEffectTransitionSourceToClipName));
+        break;
+      default:
+        break;
+    }
+    if (contextComponents != kOfxImageComponentNone) {
+      mostComponents = contextComponents;
+    }
+
     if (!outputClip) {
       return mapStrToPixelComponentEnum(mostComponents);
     }
