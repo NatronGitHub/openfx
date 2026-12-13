@@ -787,7 +787,7 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   defaultOutputComps->setIsSecret(true);
 
 #ifdef OFX_EXTENSIONS_NATRON
-  // test_output_format.py, test_hostdemo_renders.py, test_graphhost.py, hostdemo-checks.sh: 1
+  // test_output_format.py, test_hostdemo_renders.py, test_graphhost.py, test_hostdemo_alone.py: 1
   // sends the output clip's format (kOfxImageClipPropFormat) as a message at each render; 2 also
   // sets it to -10,-20,300,200 in the clip preferences
   IntParamDescriptor* outputFormatTest = desc.defineIntParam("outputFormatTest");

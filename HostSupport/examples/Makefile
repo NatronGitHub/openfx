@@ -100,7 +100,7 @@ $(DST_DIR)/propsetDump : $(PROPSET_DUMP_FILES) $(OFXSLIB)
 	mkdir -p $(DST_DIR)
 	$(CXX) $(CXXFLAGS) $(PROPSET_DUMP_FILES) -o $(DST_DIR)/propsetDump -L../$(DST_DIR) -lofxHost $(EXPAT_LIBS) -ldl $(THREAD_LIBS)
 
-# suiteHandleChecks: the unit checks of HostSupport (run by .github/scripts/hostdemo-checks.sh),
+# suiteHandleChecks: the unit checks of HostSupport (run by .github/scripts/make-build-test.sh),
 # from HostSupport/tests: the functional checks of functional/, and the regression checks of
 # regression/, on these host classes (built here, next to hostDemo, as the CMake build has them
 # in HostSupport/tests)

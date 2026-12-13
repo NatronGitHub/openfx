@@ -300,12 +300,12 @@ jobs:
           # self-tests with OFX_EXTENSIONS_NATRON (no GL context here: the property reading and the
           # backend state, the drawing with the fake OpenGL table, the native overlay decoding),
           # openglRenderChecks with the Natron context data (EGL, Mesa llvmpipe; OFXH_REQUIRE=1),
-          # cudaRenderChecks on its fake CUDA driver, the plug-in unload test, the hostDemo checks (two
-          # views per frame), the install, and the plug-in project against the installed package (its
-          # add_subdirectory mode and the host project give openfx its default options: they run in
-          # the step above only; see cmake-build-test.sh).
+          # cudaRenderChecks on its fake CUDA driver, the plug-in unload test, the install, and the
+          # plug-in project against the installed package (its add_subdirectory mode and the host
+          # project give openfx its default options: they run in the step above only; see
+          # cmake-build-test.sh).
           # Then the Python tests: the ofxh module's, the ofxhost and sample plug-in tests, and hostDemo
-          # against ofxhost (two views per frame with Nuke or Vegas), so that the code for the extensions
+          # alone and against ofxhost (two views per frame with Nuke or Vegas), so that the code for the extensions
           # compiles and runs; and the glx label, on an X server of their own (xvfb-run; Mesa
           # llvmpipe): openglRenderChecks, ofxh's renderers of OFXH_OPENGL_BACKENDS (test_opengl.py),
           # and hostDemo's --gpu tests (HostSupport/examples/tests/functional/test_hostdemo_cli.py -k gpu:

@@ -302,7 +302,7 @@ endif()
 
 ## How openfx tests it
 
-- `.github/scripts/cmake-build-test.sh` (the per-PR Linux and macOS jobs): builds openfx with CMake, runs its C++ checks and the hostDemo checks (`hostdemo-checks.sh`, shared with the Makefile build) with ctest on the CMake-built plug-ins, then installs it.
+- `.github/scripts/cmake-build-test.sh` (the per-PR Linux and macOS jobs): builds openfx with CMake, runs its C++ checks with ctest on the CMake-built plug-ins, then installs it (the hostDemo tests are pytest tests, `HostSupport/examples/tests`, which the jobs' Python steps run; the Makefile build runs those of hostDemo alone).
 - It then runs `cmake-plugin-project.sh`, which builds `cmake/tests/plugin-project` against the installed package (`find_package(openfx)`), as a plug-in repository would. It checks:
   - the bundle name, identifier, version and executable in the Info.plist;
   - an Info.plist used as-is;

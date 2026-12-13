@@ -156,19 +156,12 @@ if(BUILD_EXAMPLE_PLUGINS)
 endif()
 
 # --- shell scripts -----------------------------------------------------------------------------
-if(TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS)
-  if(NOT WIN32)
-    # hostDemo's and cacheDemo's command lines on the example plug-ins (also run by the Makefile build,
-    # make-build-test.sh); the outputs are in <build>/checks
-    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
-    _ofx_test(script-hostdemo-checks LABELS script functional
-      COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/.github/scripts/hostdemo-checks.sh" $<TARGET_FILE_DIR:hostDemo> "${_ofx_plugins}"
-      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
-  elseif(TARGET ofxh)
-    # Windows (MSYS2's bash): ofxhost.hostdemo against hostDemo.exe; the outputs are in <build>/smoke
-    _ofx_test(script-windows-hostdemo-smoke LABELS script functional
-      COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/.github/scripts/windows-hostdemo-smoke.sh" "${CMAKE_BINARY_DIR}")
-  endif()
+# (hostDemo's and cacheDemo's own answers on the example plug-ins are pytest tests of the hostdemo suite,
+# HostSupport/examples/tests/*/test_hostdemo_alone*.py, below)
+if(TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS AND WIN32 AND TARGET ofxh)
+  # Windows (MSYS2's bash): ofxhost.hostdemo against hostDemo.exe; the outputs are in <build>/smoke
+  _ofx_test(script-windows-hostdemo-smoke LABELS script functional
+    COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/.github/scripts/windows-hostdemo-smoke.sh" "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- pytest suites -----------------------------------------------------------------------------
@@ -187,6 +180,11 @@ if(OFX_TEST_OFXH_PYTHON)
       "the pytest tests registered with it will fail")
   endif()
 endif()
+# the hostdemo suite's tests of hostDemo and cacheDemo alone, which need neither the ofxh module nor
+# ofxhost (py-hostdemo-alone, below: with the module's Python, or without the module any Python 3 with
+# pytest and NumPy)
+set(_ofx_hostdemo_alone HostSupport/examples/tests/functional/test_hostdemo_alone.py
+  HostSupport/examples/tests/regression/test_hostdemo_alone_regressions.py)
 if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
   # _ofx_pytest(NAME LABELS ... ENVIRONMENT ... ARGS <pytest arguments> [XVFB])
   function(_ofx_pytest name)
@@ -229,17 +227,25 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
       ARGS -m "${_ofx_cpu_marker}" HostSupport/python/tests/${dir})
   endforeach()
   if(TARGET hostDemo)
-    # hostDemo's functional tests are two ctest tests, test_hostdemo_cli.py (py-hostdemo-cli) and the
-    # others: with OFX_TEST_CHILD_WRAPPER (a debugger wrapper, local runs) the whole directory took
-    # about 890 s, at the 900 s TIMEOUT; on a Mac, py-hostdemo-cli takes 396 s and
-    # py-hostdemo-functional 469 s with it. (The TIMEOUT can't depend on the wrapper: it is set at
-    # configure time, and the wrapper comes from ctest's environment.)
+    # hostDemo's tests are four ctest tests: test_hostdemo_cli.py (py-hostdemo-cli), the *_alone
+    # files of both directories (py-hostdemo-alone: hostDemo and cacheDemo alone, which the Makefile
+    # build also runs), and the other functional and regression tests. With OFX_TEST_CHILD_WRAPPER (a
+    # debugger wrapper, local runs) the whole functional directory took about 890 s, at the 900 s
+    # TIMEOUT, before the *_alone files; on a Mac, py-hostdemo-cli takes 396 s, py-hostdemo-functional
+    # 469 s and py-hostdemo-alone 250 s with it (22 s without). (The TIMEOUT can't depend on the
+    # wrapper: it is set at configure time, and the wrapper comes from ctest's environment.)
     _ofx_pytest(py-hostdemo-cli LABELS functional ENVIRONMENT ${_hostdemo_env}
       ARGS -m "${_ofx_cpu_marker}" ${_cli})
+    _ofx_pytest(py-hostdemo-alone LABELS functional regression ENVIRONMENT ${_hostdemo_env}
+      ARGS -m "${_ofx_cpu_marker}" ${_ofx_hostdemo_alone})
+    set(_ignore "")
+    foreach(f IN LISTS _cli _ofx_hostdemo_alone)
+      list(APPEND _ignore --ignore=${f})
+    endforeach()
     _ofx_pytest(py-hostdemo-functional LABELS functional ENVIRONMENT ${_hostdemo_env}
-      ARGS -m "${_ofx_cpu_marker}" --ignore=${_cli} HostSupport/examples/tests/functional)
+      ARGS -m "${_ofx_cpu_marker}" ${_ignore} HostSupport/examples/tests/functional)
     _ofx_pytest(py-hostdemo-regression LABELS regression ENVIRONMENT ${_hostdemo_env}
-      ARGS -m "${_ofx_cpu_marker}" HostSupport/examples/tests/regression)
+      ARGS -m "${_ofx_cpu_marker}" ${_ignore} HostSupport/examples/tests/regression)
   endif()
   # the tests marked with a GPU API, where the plug-ins are built with it: the ofxh module's renders,
   # ofxhost's (the sample host's GPU renders, test_graphhost_gpu.py, and --gpu-no-software,
@@ -274,5 +280,29 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
       _ofx_pytest(py-hostdemo-cli-gpu-glx XVFB LABELS functional opengl glx ENVIRONMENT ${_hostdemo_env}
         ARGS -m "${_ofx_cpu_marker}" ${_cli} -k gpu)
     endif()
+  endif()
+endif()
+
+# Without the ofxh module, py-hostdemo-alone only, with a Python 3 that has pytest and NumPy (found at
+# configure time), so that a build without OFX_PYTHON_BINDINGS still tests hostDemo's and cacheDemo's
+# own answers. Not on Windows (its CI jobs run only the cpp and script labels).
+if(NOT (TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND TARGET hostDemo AND BUILD_EXAMPLE_PLUGINS AND NOT WIN32)
+  find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+  set(_ofx_alone_python "")
+  if(Python3_Interpreter_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy, pytest"
+      RESULT_VARIABLE _ofx_alone_status OUTPUT_QUIET ERROR_QUIET)
+    if(_ofx_alone_status EQUAL 0)
+      set(_ofx_alone_python "${Python3_EXECUTABLE}")
+    endif()
+  endif()
+  if(_ofx_alone_python)
+    _ofx_test(py-hostdemo-alone LABELS python functional regression
+      ENVIRONMENT "OFX_TEST_HOSTDEMO=$<TARGET_FILE:hostDemo>" "OFX_TEST_PLUGIN_PATH=${_ofx_plugins_native}"
+      COMMAND "${_ofx_alone_python}" -m pytest -m "${_ofx_cpu_marker}" ${_ofx_hostdemo_alone}
+      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+  else()
+    message(STATUS "py-hostdemo-alone (hostDemo's own tests) is not registered: no Python 3 with pytest and NumPy "
+      "was found (Python3_EXECUTABLE selects one)")
   endif()
 endif()
