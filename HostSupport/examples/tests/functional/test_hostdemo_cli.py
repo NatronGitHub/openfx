@@ -301,7 +301,8 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice"):
+                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice",
+                "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 
 

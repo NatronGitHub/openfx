@@ -296,3 +296,48 @@ def test_parametric_ofx11_usage(tmp_path, hosts):
         skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
     assert errors(s)[:1] == errors(i)[:1] == [
         "Error: --parametric and --ofx11 can't be used together (OFX 1.1 has no parametric parameter suite)"]
+
+
+def test_parametric_set_curves(tmp_path, hosts, facts):
+    """-s name:c=x0,y0,... with --parametric sets the control points of curve c of a parametric param, in both hosts,
+    with the same files, report and stdout: Lookup's red curve smooth through (0, 0), (0.5, 0.8), (1, 1) (0.45625 at
+    0.25 and 0.95625 at 0.75, see HostSupport/python/tests/functional/test_parametric.py), green without points (the
+    identity), blue one point (constant 0.25); alpha copied. Each assignment is followed by instanceChanged, whose
+    report value is the points as given."""
+    x = np.array([0., 0.25, 0.5, 0.75, 1.], np.float32)
+    src = np.ones((2, len(x), 4), np.float32)
+    src[..., :3] = x[None, :, None]
+    sets = ["lookup:0=0.5,0.8,0,0,1,1", "lookup:1=", "lookup:2=0.3,0.25"]
+    probe = both(tmp_path / "probe", hosts, [*Q, "--parametric", "-p", LOOKUP, "--query"])
+    if "needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE" in probe[0][0].stderr:
+        skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+    p, report, outputs = compared_render(tmp_path / "render", hosts,
+                                         ["-p", LOOKUP, "-d", "float", "--frames", "0", "--parametric",
+                                          *[a for v in sets for a in ("-s", v)]], {"Source": src})
+    assert p.returncode == 0, p.stderr
+    out = outputs[facts.stems("out")[0]]
+    np.testing.assert_allclose(out[..., 0], np.broadcast_to([0., 0.45625, 0.8, 0.95625, 1.], (2, len(x))), atol=1e-6)
+    np.testing.assert_array_equal(out[..., 1], src[..., 1])
+    np.testing.assert_array_equal(out[..., 2], np.float32(0.25))
+    np.testing.assert_array_equal(out[..., 3], src[..., 3])
+    changed = [a for a in report["actions"] if a["action"] == "instanceChanged"]
+    assert [(a["param"], a["value"]) for a in changed] == [("lookup", v.partition("=")[2]) for v in sets]
+
+
+@pytest.mark.parametrize("assignment, message", [
+    ("lookup=0,0,1,1", 'Error: parameter "lookup" has 3 curves: set one with lookup:CURVE=key,value,... (CURVE from 0 '
+                       "to 2)"),
+    ("lookup:3=0,0", 'Error: invalid curve in "lookup:3=0,0": parameter "lookup" has curves 0 to 2'),
+    ("lookup:x=0,0", 'Error: invalid curve in "lookup:x=0,0": parameter "lookup" has curves 0 to 2'),
+    ("lookup:0=0,0,1", 'Error: invalid value "0,0,1" for parameter "lookup" of type OfxParamTypeParametric'),
+    ("lookup:0=0,nan", 'Error: invalid value "0,nan" for parameter "lookup" of type OfxParamTypeParametric'),
+    ("lookup:0@1=0,0", 'Error: parameter "lookup" doesn\'t animate (OfxParamTypeParametric): no key at a time'),
+], ids=["no-curve", "curve-out-of-range", "curve-not-a-number", "odd-values", "nan", "time"])
+def test_parametric_set_curves_errors(tmp_path, hosts, assignment, message):
+    """The errors of -s on a parametric param are the same in both hosts: a param of several curves needs one, the
+    curve is an index from 0, the values are (x, y) pairs of finite decimals, and the curves don't animate."""
+    (s, _), (i, _) = both(tmp_path, hosts, [*Q, "--parametric", "-p", LOOKUP, "--query", "-s", assignment])
+    if "needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE" in s.stderr:
+        skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+    assert s.returncode == i.returncode == 1, (s.stderr, i.stderr)
+    assert errors(s)[:1] == errors(i)[:1] == [message]

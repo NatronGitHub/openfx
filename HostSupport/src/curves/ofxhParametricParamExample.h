@@ -11,10 +11,16 @@
 ///
 /// What it does:
 /// - each curve of a parametric param (kOfxParamPropParametricDimension of them) is a list of
-///   control points (key, value), by increasing key. It is linear between two control points, and
-///   constant before the first one and after the last one: the curve math of ofxhCurveExample.h,
-///   which is also hostDemo's and the Python host's sample implementation of animated
-///   parameters. A curve without control points is the identity, the default that
+///   control points (key, value), by increasing key. It is smooth between two control points: a
+///   cubic Hermite curve with Natron's smooth slopes (the Catmull-Rom slopes, horizontal at a
+///   local extremum as kOfxHostParametricInterpolationSmooth of this fork's version 2 extension
+///   says, and shortened so that the curve never overshoots its control points; the line between
+///   two control points when there are only two). Version 1 of the suite leaves the
+///   interpolation to the host ("A host would probably represent this to a user as a cubic
+///   curve", ofxParametricParam.h). It is constant before the first control point and
+///   after the last one: the curve math of ofxhCurveExample.h (CurveExample::eSmooth), which is
+///   also hostDemo's and the Python host's sample implementation of animated parameters
+///   (linear). A curve without control points is the identity, the default that
 ///   ofxParametricParam.h gives ("The default default value of a parametric curve is to be an
 ///   identity lookup").
 /// - the suite works on a param descriptor as on an instance: the control points of a curve are a

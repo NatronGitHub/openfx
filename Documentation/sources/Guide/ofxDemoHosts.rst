@@ -307,10 +307,35 @@ plug-in that tests ``kOfxParametricParameterSuite`` first defines its
 fallback, or none. With ``--parametric`` (the CMake build, with
 ``OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE``; the Makefile build refuses the
 option), hostDemo offers HostSupport's example suite (version 1, curves
-linear between their control points, that don't animate). An instance
+smooth between their control points, that don't animate). An instance
 starts with the curves the plug-in set on the descriptor, and the renders
 use them; ``--describe`` lists the parameter, and the report gives it with
-a null value (hostDemo can't set or report curves). The option works with
+a null value (hostDemo doesn't report curves).
+
+``-s NAME:C=X0,Y0,X1,Y1,...`` sets the control points (X, Y) of curve C
+of a parametric parameter, from 0 to its
+``kOfxParamPropParametricDimension`` minus 1, replacing that curve's
+points, and is followed by an instance changed action like any ``-s``,
+whose entry in the report names the parameter and gives the points, not
+the curve (the action itself names only the parameter). ``-s
+NAME=X0,Y0,...``, without the curve, sets the only curve of a
+parametric parameter with one curve, and is an error for one with
+several. No points (``-s NAME:C=``) leave the curve without control
+points, which makes it the identity. The points are sorted by X; the
+values are finite decimals, as everywhere on the command line. The
+curves don't animate, so ``-s NAME@T=...`` is an error.
+
+Between two control points the curve is smooth, as Natron's smooth
+curves: a cubic curve whose slope at each control point is the
+Catmull-Rom slope (the slope between the previous and the next control
+points), zero at a local minimum or maximum (as
+``kOfxHostParametricInterpolationSmooth`` of this fork's version 2
+extension of ``ofxParametricParam.h`` says), and shortened, as Natron
+does, where the curve would otherwise go beyond the values of the two
+control points around it. At the first
+and the last control point the second derivative is zero. A curve with
+two control points is the line between them. Before the first control
+point and after the last one the curve is constant. The option works with
 ``--ofx14`` (OFX 1.4 has the suite), not with ``--ofx11`` (OFX 1.1 has no
 parametric parameters: a usage error). It is not the default, because the
 renders of plug-ins with an optional parametric parameter change with it

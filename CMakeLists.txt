@@ -116,7 +116,7 @@ if((BUILD_EXAMPLE_HOSTS OR OFX_PYTHON_BINDINGS OR OFX_HOSTSUPPORT_OPENGL OR OFX_
   set(OFX_BUILD_HOSTSUPPORT ON CACHE BOOL "Build the HostSupport library (needs expat)" FORCE)
 endif()
 # HostSupport's example parametric parameter suite (HostSupport/src/curves/ofxhParametricParamExample.h):
-# version 1, piecewise-linear curves that don't animate, with the curve math that is also hostDemo's
+# version 1, smooth curves that don't animate, with the curve math that is also hostDemo's
 # and the Python host's sample implementation of animated parameters (ofxhCurveExample.h). ON adds
 # it to OfxHost, as a host adds its own (above), and turns OFX_SUPPORTS_PARAMETRIC on; the Python
 # bindings then offer the suite, and hostDemo offers it with --parametric. The option exists only
