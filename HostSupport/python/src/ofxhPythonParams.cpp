@@ -314,8 +314,8 @@ protected:
 class StoredInteger : public CurveParam<P::IntegerInstance> {
 public:
   StoredInteger(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eLinearRounded, 1, false) {}
-  OfxStatus get(int &v) override { double d; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
-  OfxStatus get(OfxTime t, int &v) override { double d; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
+  OfxStatus get(int &v) override { double d = 0.; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
+  OfxStatus get(OfxTime t, int &v) override { double d = 0.; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus set(int v) override { const double d = v; return _curve.set(&d); }
   OfxStatus set(OfxTime t, int v) override { const double d = v; return _curve.set(t, &d); }
 };
@@ -334,8 +334,8 @@ public:
 class StoredBoolean : public CurveParam<P::BooleanInstance> {
 public:
   StoredBoolean(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eConstant, 1, false) {}
-  OfxStatus get(bool &v) override { double d; _curve.getCurrent(&d); v = d != 0.; return kOfxStatOK; }
-  OfxStatus get(OfxTime t, bool &v) override { double d; _curve.get(t, &d); v = d != 0.; return kOfxStatOK; }
+  OfxStatus get(bool &v) override { double d = 0.; _curve.getCurrent(&d); v = d != 0.; return kOfxStatOK; }
+  OfxStatus get(OfxTime t, bool &v) override { double d = 0.; _curve.get(t, &d); v = d != 0.; return kOfxStatOK; }
   OfxStatus set(bool v) override { const double d = v ? 1. : 0.; return _curve.set(&d); }
   OfxStatus set(OfxTime t, bool v) override { const double d = v ? 1. : 0.; return _curve.set(t, &d); }
 };
@@ -344,8 +344,8 @@ class StoredChoice : public CurveParam<P::ChoiceInstance> {
   bool valid(int v) { return v >= 0 && v < getProperties().getDimension(kOfxParamPropChoiceOption); }
 public:
   StoredChoice(PyEffectInstance *e, P::Descriptor &d) : CurveParam(e, d, CE::eConstant, 1, false) {}
-  OfxStatus get(int &v) override { double d; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
-  OfxStatus get(OfxTime t, int &v) override { double d; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
+  OfxStatus get(int &v) override { double d = 0.; _curve.getCurrent(&d); v = static_cast<int>(d); return kOfxStatOK; }
+  OfxStatus get(OfxTime t, int &v) override { double d = 0.; _curve.get(t, &d); v = static_cast<int>(d); return kOfxStatOK; }
   OfxStatus set(int v) override
   {
     const double d = v;
@@ -389,8 +389,8 @@ public:
   {
     _ids.push_back(getDefaultEnum());  // (index 0, the curve's default)
   }
-  OfxStatus get(std::string &v) override { double d; _curve.getCurrent(&d); v = id(d); return kOfxStatOK; }
-  OfxStatus get(OfxTime t, std::string &v) override { double d; _curve.get(t, &d); v = id(d); return kOfxStatOK; }
+  OfxStatus get(std::string &v) override { double d = 0.; _curve.getCurrent(&d); v = id(d); return kOfxStatOK; }
+  OfxStatus get(OfxTime t, std::string &v) override { double d = 0.; _curve.get(t, &d); v = id(d); return kOfxStatOK; }
   /// a value that isn't one of the enums is kOfxStatErrValue: a plug-in's paramSetValue (the
   /// spec doesn't say; hostDemo's MyStrChoiceInstance too; set_param() gives the host's value,
   /// StrChoiceInstance::hostValue())
@@ -464,7 +464,7 @@ public:
 protected:
   OfxStatus getAt(const OfxTime *t, T *v)
   {
-    double d[N];
+    double d[N] = {};
     if (t) {
       this->_curve.get(*t, d);
     } else {
@@ -477,7 +477,7 @@ protected:
   }
   OfxStatus setAt(const OfxTime *t, const T *v)
   {
-    double d[N];
+    double d[N] = {};
     for (int k = 0; k < N; ++k) {
       d[k] = static_cast<double>(v[k]);
     }
@@ -513,14 +513,14 @@ protected:
   OfxStatus set(OfxTime t, T x, T y, T z, T w) override { const T v[4] = {x, y, z, w}; return setAt(&t, v); }
 
 #define OFXH_DERIVE_2                                                                                  \
-  OfxStatus derive(OfxTime t, double &x, double &y) override { double v[2]; _curve.derive(t, v); x = v[0]; y = v[1]; return kOfxStatOK; } \
-  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y) override { double v[2]; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; return s; }
+  OfxStatus derive(OfxTime t, double &x, double &y) override { double v[2] = {}; _curve.derive(t, v); x = v[0]; y = v[1]; return kOfxStatOK; } \
+  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y) override { double v[2] = {}; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; return s; }
 #define OFXH_DERIVE_3                                                                                  \
-  OfxStatus derive(OfxTime t, double &x, double &y, double &z) override { double v[3]; _curve.derive(t, v); x = v[0]; y = v[1]; z = v[2]; return kOfxStatOK; } \
-  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y, double &z) override { double v[3]; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; z = v[2]; return s; }
+  OfxStatus derive(OfxTime t, double &x, double &y, double &z) override { double v[3] = {}; _curve.derive(t, v); x = v[0]; y = v[1]; z = v[2]; return kOfxStatOK; } \
+  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y, double &z) override { double v[3] = {}; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; z = v[2]; return s; }
 #define OFXH_DERIVE_4                                                                                  \
-  OfxStatus derive(OfxTime t, double &x, double &y, double &z, double &w) override { double v[4]; _curve.derive(t, v); x = v[0]; y = v[1]; z = v[2]; w = v[3]; return kOfxStatOK; } \
-  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y, double &z, double &w) override { double v[4]; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; z = v[2]; w = v[3]; return s; }
+  OfxStatus derive(OfxTime t, double &x, double &y, double &z, double &w) override { double v[4] = {}; _curve.derive(t, v); x = v[0]; y = v[1]; z = v[2]; w = v[3]; return kOfxStatOK; } \
+  OfxStatus integrate(OfxTime t1, OfxTime t2, double &x, double &y, double &z, double &w) override { double v[4] = {}; OfxStatus s = _curve.integrate(t1, t2, v); x = v[0]; y = v[1]; z = v[2]; w = v[3]; return s; }
 #define OFXH_NO_DERIVE
 
 OFXH_STORED_N(StoredRGBA, P::RGBAInstance, double, 4, CE::eLinear, OFXH_DERIVE_4)
