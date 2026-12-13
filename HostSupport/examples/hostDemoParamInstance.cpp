@@ -408,7 +408,7 @@ namespace MyHost {
 
   OfxStatus MyIntegerInstance::get(int& v)
   {
-    double d;
+    double d = 0.;
     _curve.getCurrent(&d);
     v = (int)d;
     return kOfxStatOK;
@@ -416,7 +416,7 @@ namespace MyHost {
 
   OfxStatus MyIntegerInstance::get(OfxTime time, int& v)
   {
-    double d;
+    double d = 0.;
     _curve.get(time, &d);
     v = (int)d;
     return kOfxStatOK;
@@ -447,7 +447,7 @@ namespace MyHost {
 
   OfxStatus MyDoubleInstance::get(double& v)
   {
-    double d;
+    double d = 0.;
     _curve.getCurrent(&d);
     v = d;
     return kOfxStatOK;
@@ -455,7 +455,7 @@ namespace MyHost {
 
   OfxStatus MyDoubleInstance::get(OfxTime time, double& v)
   {
-    double d;
+    double d = 0.;
     _curve.get(time, &d);
     v = d;
     return kOfxStatOK;
@@ -497,7 +497,7 @@ namespace MyHost {
 
   OfxStatus MyBooleanInstance::get(bool& v)
   {
-    double d;
+    double d = 0.;
     _curve.getCurrent(&d);
     v = d != 0.;
     return kOfxStatOK;
@@ -505,7 +505,7 @@ namespace MyHost {
 
   OfxStatus MyBooleanInstance::get(OfxTime time, bool& v)
   {
-    double d;
+    double d = 0.;
     _curve.get(time, &d);
     v = d != 0.;
     return kOfxStatOK;
@@ -560,7 +560,7 @@ namespace MyHost {
 
   OfxStatus MyStrChoiceInstance::get(std::string& choice)
   {
-    double d;
+    double d = 0.;
     _curve.getCurrent(&d);
     choice = idOf(d);
     return kOfxStatOK;
@@ -568,7 +568,7 @@ namespace MyHost {
 
   OfxStatus MyStrChoiceInstance::get(OfxTime time, std::string& choice)
   {
-    double d;
+    double d = 0.;
     _curve.get(time, &d);
     choice = idOf(d);
     return kOfxStatOK;
@@ -610,7 +610,7 @@ namespace MyHost {
 
   OfxStatus MyChoiceInstance::get(int& v)
   {
-    double d;
+    double d = 0.;
     _curve.getCurrent(&d);
     v = (int)d;
     return kOfxStatOK;
@@ -618,7 +618,7 @@ namespace MyHost {
 
   OfxStatus MyChoiceInstance::get(OfxTime time, int& v)
   {
-    double d;
+    double d = 0.;
     _curve.get(time, &d);
     v = (int)d;
     return kOfxStatOK;
@@ -655,7 +655,7 @@ namespace MyHost {
 
   OfxStatus MyRGBAInstance::get(double& r,double& g,double& b,double& a)
   {
-    double d[4];
+    double d[4] = {};
     _curve.getCurrent(d);
     r = d[0];
     g = d[1];
@@ -666,7 +666,7 @@ namespace MyHost {
 
   OfxStatus MyRGBAInstance::get(OfxTime time, double& r,double& g,double& b,double& a)
   {
-    double d[4];
+    double d[4] = {};
     _curve.get(time, d);
     r = d[0];
     g = d[1];
@@ -690,7 +690,7 @@ namespace MyHost {
   // ("Only double and colour params can have their derivatives found", "can be integrated")
   OfxStatus MyRGBAInstance::derive(OfxTime time, double& r, double& g, double& b, double& a)
   {
-    double d[4];
+    double d[4] = {};
     _curve.derive(time, d);
     r = d[0];
     g = d[1];
@@ -701,7 +701,7 @@ namespace MyHost {
 
   OfxStatus MyRGBAInstance::integrate(OfxTime time1, OfxTime time2, double& r, double& g, double& b, double& a)
   {
-    double d[4];
+    double d[4] = {};
     const OfxStatus st = _curve.integrate(time1, time2, d);
     if (st != kOfxStatOK) {
       return st;
@@ -726,7 +726,7 @@ namespace MyHost {
 
   OfxStatus MyRGBInstance::get(double& r,double& g,double& b)
   {
-    double d[3];
+    double d[3] = {};
     _curve.getCurrent(d);
     r = d[0];
     g = d[1];
@@ -736,7 +736,7 @@ namespace MyHost {
 
   OfxStatus MyRGBInstance::get(OfxTime time, double& r,double& g,double& b)
   {
-    double d[3];
+    double d[3] = {};
     _curve.get(time, d);
     r = d[0];
     g = d[1];
@@ -759,7 +759,7 @@ namespace MyHost {
   // ("Only double and colour params can have their derivatives found", "can be integrated")
   OfxStatus MyRGBInstance::derive(OfxTime time, double& r, double& g, double& b)
   {
-    double d[3];
+    double d[3] = {};
     _curve.derive(time, d);
     r = d[0];
     g = d[1];
@@ -769,7 +769,7 @@ namespace MyHost {
 
   OfxStatus MyRGBInstance::integrate(OfxTime time1, OfxTime time2, double& r, double& g, double& b)
   {
-    double d[3];
+    double d[3] = {};
     const OfxStatus st = _curve.integrate(time1, time2, d);
     if (st != kOfxStatOK) {
       return st;
@@ -793,7 +793,7 @@ namespace MyHost {
 
   OfxStatus MyDouble2DInstance::get(double& x,double& y)
   {
-    double d[2];
+    double d[2] = {};
     _curve.getCurrent(d);
     x = d[0];
     y = d[1];
@@ -802,7 +802,7 @@ namespace MyHost {
 
   OfxStatus MyDouble2DInstance::get(OfxTime time, double& x,double& y)
   {
-    double d[2];
+    double d[2] = {};
     _curve.get(time, d);
     x = d[0];
     y = d[1];
@@ -824,7 +824,7 @@ namespace MyHost {
   // ("Only double and colour params can have their derivatives found", "can be integrated")
   OfxStatus MyDouble2DInstance::derive(OfxTime time, double& x, double& y)
   {
-    double d[2];
+    double d[2] = {};
     _curve.derive(time, d);
     x = d[0];
     y = d[1];
@@ -833,7 +833,7 @@ namespace MyHost {
 
   OfxStatus MyDouble2DInstance::integrate(OfxTime time1, OfxTime time2, double& x, double& y)
   {
-    double d[2];
+    double d[2] = {};
     const OfxStatus st = _curve.integrate(time1, time2, d);
     if (st != kOfxStatOK) {
       return st;
@@ -856,7 +856,7 @@ namespace MyHost {
 
   OfxStatus MyInteger2DInstance::get(int& x,int& y)
   {
-    double d[2];
+    double d[2] = {};
     _curve.getCurrent(d);
     x = (int)d[0];
     y = (int)d[1];
@@ -865,7 +865,7 @@ namespace MyHost {
 
   OfxStatus MyInteger2DInstance::get(OfxTime time, int& x,int& y)
   {
-    double d[2];
+    double d[2] = {};
     _curve.get(time, d);
     x = (int)d[0];
     y = (int)d[1];
@@ -897,7 +897,7 @@ namespace MyHost {
 
   OfxStatus MyDouble3DInstance::get(double& x,double& y,double& z)
   {
-    double d[3];
+    double d[3] = {};
     _curve.getCurrent(d);
     x = d[0];
     y = d[1];
@@ -907,7 +907,7 @@ namespace MyHost {
 
   OfxStatus MyDouble3DInstance::get(OfxTime time, double& x,double& y,double& z)
   {
-    double d[3];
+    double d[3] = {};
     _curve.get(time, d);
     x = d[0];
     y = d[1];
@@ -930,7 +930,7 @@ namespace MyHost {
   // ("Only double and colour params can have their derivatives found", "can be integrated")
   OfxStatus MyDouble3DInstance::derive(OfxTime time, double& x, double& y, double& z)
   {
-    double d[3];
+    double d[3] = {};
     _curve.derive(time, d);
     x = d[0];
     y = d[1];
@@ -940,7 +940,7 @@ namespace MyHost {
 
   OfxStatus MyDouble3DInstance::integrate(OfxTime time1, OfxTime time2, double& x, double& y, double& z)
   {
-    double d[3];
+    double d[3] = {};
     const OfxStatus st = _curve.integrate(time1, time2, d);
     if (st != kOfxStatOK) {
       return st;
@@ -964,7 +964,7 @@ namespace MyHost {
 
   OfxStatus MyInteger3DInstance::get(int& x,int& y,int& z)
   {
-    double d[3];
+    double d[3] = {};
     _curve.getCurrent(d);
     x = (int)d[0];
     y = (int)d[1];
@@ -974,7 +974,7 @@ namespace MyHost {
 
   OfxStatus MyInteger3DInstance::get(OfxTime time, int& x,int& y,int& z)
   {
-    double d[3];
+    double d[3] = {};
     _curve.get(time, d);
     x = (int)d[0];
     y = (int)d[1];

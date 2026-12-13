@@ -715,12 +715,12 @@ static Json keyedParamValuesJson(MyHost::MyEffectInstance* instance, OfxTime tim
   for (std::list<OFX::Host::Param::Instance*>::const_iterator it = pl.begin(); it != pl.end(); ++it) {
     const MyHost::MyCurve* c = curveOf(*it);
     if (c && !c->getKeys().empty()) {
-      double v[4];
+      double v[4] = {};
       c->get(time, v);
       j[(*it)->getName()] = curveValueJson((*it)->getType(), v, c->getDimension());
     } else if (const MyHost::MyStrChoiceInstance* sc = animatingStrChoiceOf(*it)) {
       if (!sc->getCurve().getKeys().empty()) {
-        double v;
+        double v = 0.;
         sc->getCurve().get(time, &v);
         j[(*it)->getName()] = Json(sc->idOf(v));
       }
