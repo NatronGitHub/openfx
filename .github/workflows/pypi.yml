@@ -131,7 +131,7 @@ jobs:
           python -m pip install cibuildwheel==4.3.5 ${{ runner.os == 'macOS' && '"cmake>=3.21" ninja' || '' }}
       - name: MSVC environment (Windows, x64; cl, link and the SDK for the Ninja generator)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0 (Node 20: no Node 24 release yet)
       - name: MSVC tools (VS's bundled CMake and Ninja come first on PATH)
         if: runner.os == 'Windows'
         run: |
@@ -165,7 +165,7 @@ jobs:
           # the tree: the wheel's module and package, not the checkout's)
           CIBW_TEST_COMMAND: python {project}/.github/scripts/wheel-smoke-test.py {project}/build-wheel-plugins/Plugins
         run: python -m cibuildwheel --output-dir wheelhouse HostSupport/python
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
@@ -198,7 +198,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           path: dist
@@ -227,7 +227,7 @@ jobs:
       # Trusted Publishing (OIDC), and the attestations of the action
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           path: dist
