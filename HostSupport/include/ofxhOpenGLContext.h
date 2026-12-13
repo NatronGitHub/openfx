@@ -281,13 +281,11 @@ namespace OFX {
       /// current). While a render of the thread is suspended (suspend()), a scope on its context
       /// makes it current for a render nested on the thread, and a scope on another context
       /// doesn't wait: it fails if another thread holds that context.
-      /// A thread that holds or reserves a context never waits for another one, so contexts
-      /// can't deadlock among themselves (the lock order idea of CP.21, for contexts). The other
-      /// waits (the host's, and an Attachment's for an instance) can't deadlock only if a thread
-      /// that holds or reserves a context waits for nothing that may wait for a context (see
-      /// ContextPool::acquire()). A thread must not end while it holds or reserves a context: its
-      /// scopes end before the thread (on WGL, the context would be left current on the hidden
-      /// window of an ended thread).
+      /// A thread that holds or reserves a context never waits for another one; the rule that the
+      /// other waits follow (the host's, and an Attachment's for an instance) is
+      /// ContextPool::acquire()'s lock order (the lock order idea of CP.21, for contexts). A thread
+      /// must not end while it holds or reserves a context: its scopes end before the thread (on
+      /// WGL, the context would be left current on the hidden window of an ended thread).
       class CurrentContext {
       public:
         explicit CurrentContext(Context &context);
@@ -369,7 +367,8 @@ namespace OFX {
         /// fetch's tile renders): it may wait forever for the context that render reserves (such a
         /// thread can't tell, reservedContext() being per thread); use tryAcquire().
         ///
-        /// Lock order. Contexts can't deadlock among themselves: a thread that holds or reserves a
+        /// Lock order (the one statement of the rule; the other OpenGL comments refer to it).
+        /// Contexts can't deadlock among themselves: a thread that holds or reserves a
         /// context never waits for another context. This needs one rule from the host as well. A
         /// thread that holds or reserves a context must not wait for anything that may itself
         /// wait for a context, whether it is inside a render action, inside a getImage() fetch, or
