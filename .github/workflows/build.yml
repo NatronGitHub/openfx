@@ -27,20 +27,32 @@ name: Build
 # (all skipped) have a concurrency group of their own: they cancel no run.
 # A pull request labelled ci:skip (the local tier, README.md's "CI") skips Linux and macOS, and
 # runs Windows only if it changes a C, C++ or CMake file or a CI script; CI-tier files override
-# the label. Adding or removing it runs this workflow through ci-skip.yml (workflow_call), so
-# that other labels start no run here.
-# Superseded runs are cancelled, except for tags. Jobs time out. The ofxhost-v* tags run pypi.yml
-# only: their commit is on master, which has run this workflow.
+# the label. A label change starts no run, and a re-run keeps the labels its run started with:
+# label the PR before "gh pr ready", or the label takes effect on the next push, reopen or
+# ready_for_review (gh pr ready --undo, then gh pr ready).
+# Superseded runs are cancelled, except for tags and merge groups. Jobs time out. The ofxhost-v*
+# tags run pypi.yml only: their commit is on master, which has run this workflow.
+#
+# Merge queue (merge_group): a pull request queued on master is tested on top of master and of the
+# pull requests ahead of it (a gh-readonly-queue/master/... branch), and merged when its required
+# checks pass. A merge group runs Linux and Windows unless it changes only the docs-only files
+# below, never macOS, and never reads the ci:skip label (a group can hold several pull requests).
+# The two gate jobs at the end, "Linux (required)" and "Windows (required)", are meant as the
+# required checks: they pass when their build passed or was skipped on purpose, whereas a build job
+# skipped by its if: reports success even when the tier job broke.
 
-# paths-ignore: the files that no job here builds, installs or reads (the same list in ci-skip.yml):
-# the documentation (its Doxygen configuration and templates in include/ are read only by
-# Documentation/build.sh and Read the Docs), the logos, the issue templates and the editor and Git
-# settings that change no build
+# paths-ignore: the files that no job here builds, installs or reads (the same list as a regular
+# expression, DOCS_ONLY, in the tier job): the documentation (its Doxygen
+# configuration and templates in include/ are read only by Documentation/build.sh and Read the
+# Docs), the logos, the issue templates and the editor and Git settings that change no build. Only
+# pushes use it: a workflow skipped by a path filter reports no check, and a required check that is
+# never reported blocks the pull request and the merge queue, so pull requests and merge groups run,
+# and the tier job skips their builds instead
 on:
   push:
     branches: [master]
     tags: ['*', '!ofxhost-v*']
-    paths-ignore: &docs-only
+    paths-ignore:
       - 'Documentation/**'
       - '**.md'
       - 'include/ofx.doxy'
@@ -52,20 +64,20 @@ on:
       - '.gitignore'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: *docs-only
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
-# ("Build", not github.workflow, which is the caller's name in a run from ci-skip.yml: both share
-# the group of the pull request; a draft run, all skipped, has a group of its own)
+# (a draft run, all skipped, has a group of its own; a merge group has its own ref, one per queue
+# entry, and is never cancelled by another run)
 concurrency:
   group: >-
     Build-${{ github.event.pull_request.number || github.ref }}${{
     github.event.pull_request.draft && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'merge_group' }}
 
 defaults:
   run:
@@ -92,7 +104,9 @@ env:
 jobs:
   tier:
     name: CI tier (ci:skip label)
-    # no CI for draft pull requests
+    # Which build jobs run (outputs full: every job; windows: the Windows job). Pushes and manual runs:
+    # all. Pull requests (no CI for drafts) and merge groups: from their changed files (the step). The
+    # build jobs run only on 'true'; the gate jobs accept a skipped build only when this job passed.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -100,38 +114,75 @@ jobs:
       full: ${{ steps.tier.outputs.full }}
       windows: ${{ steps.tier.outputs.windows }}
     env:
-      CI_SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+      EVENT: ${{ github.event_name }}
+      # (a merge group has no labels, and can hold several pull requests)
+      CI_SKIP: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+      BASE_SHA: ${{ github.event.merge_group.base_sha }}
+      HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+      # the push trigger's paths-ignore (keep in sync), as one extended regular expression on the path
+      DOCS_ONLY: '^(Documentation/.*|.*\.md|include/ofx\.doxy|include/DocSrc/.*|\.readthedocs\.yaml|logos/.*|\.github/ISSUE_TEMPLATE/.*|\.dir-locals\.el|\.gitignore)$'
     steps:
       - uses: actions/checkout@v5
-        if: env.CI_SKIP == 'true'
+        if: env.EVENT == 'pull_request' || env.EVENT == 'merge_group'
         with:
           fetch-depth: 2  # the merge commit and its first parent, the base branch
       - id: tier
         run: |
-          # full: every job; windows: the Windows job, which a ci:skip pull request still runs if it
-          # changes what Windows builds or runs: a C or C++ source or header (the MinGW headers define
-          # macros such as near), a CMake file or template, a CI script, or the ofxhost Python host
-          # (Windows imports it and runs hostdemo-inprocess). CI-tier files (include/, openfx-cpp/,
-          # cmake/, contrib/ (only Linux compiles its header), the workflows, the Support and
-          # HostSupport public headers, the GPU backends, the bindings, CMakeLists.txt,
-          # pyproject.toml) override the label.
-          if [ "$CI_SKIP" != true ]; then
-            echo "full=true" >> "$GITHUB_OUTPUT"
-            echo "windows=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          # Every job runs on any doubt (the merge group's base can't be fetched, git or grep fails,
+          # no changed file). Otherwise: only docs-only files changed, no build job runs; a pull
+          # request labelled ci:skip skips Linux and macOS, and runs Windows if it changes what
+          # Windows builds or runs: a C or C++ source or header (the MinGW headers define macros such
+          # as near), a CMake file or template, a CI script, or the ofxhost Python host (Windows
+          # imports it and runs hostdemo-inprocess). CI-tier files (include/, openfx-cpp/, cmake/,
+          # contrib/ (only Linux compiles its header), the workflows, the Support and HostSupport
+          # public headers, the GPU backends, the bindings, CMakeLists.txt, pyproject.toml) override
+          # the label.
+          out() { echo "full=$1" >> "$GITHUB_OUTPUT"; echo "windows=$2" >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then out true true; fi
+          if [ "$EVENT" = merge_group ]; then
+            # the group's head against its base (merge_group.base_sha, the group's parent commit:
+            # master's head, or the group ahead in the queue), which the checkout may not hold
+            range=("$BASE_SHA" "$HEAD_SHA")
+            if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || ! git fetch -q --no-tags --depth=1 origin "$BASE_SHA"; then
+              echo "::warning::the merge group's base could not be fetched: every job runs"
+              out true true
+            fi
+          else
+            # the merge commit that the jobs build (refs/pull/N/merge) against the base branch
+            range=(HEAD^1 HEAD)
           fi
-          files=$(git diff --name-only HEAD^1 HEAD)
-          ci=$(grep -E '^(include/|openfx-cpp/|cmake/|contrib/|\.github/workflows/|(Support|HostSupport)/include/|HostSupport/src/(cuda|gpu|metal|opencl|opengl)/|HostSupport/python/src/)|(^|/)(CMakeLists\.txt|pyproject\.toml)$' <<< "$files" || true)
-          if [ -n "$ci" ]; then
-            echo "::warning::ci:skip ignored, CI-tier files changed: ${ci//$'\n'/ }"
-            echo "full=true" >> "$GITHUB_OUTPUT"
-            echo "windows=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          files="$RUNNER_TEMP/changed-files"
+          if [ -z "$DOCS_ONLY" ] || ! git diff --name-only --no-renames -z "${range[@]}" > "$files" || [ ! -s "$files" ]; then
+            echo "::warning::the changed files are unknown: every job runs"
+            out true true
           fi
-          win=$(grep -E '\.(c|cc|cpp|cxx|cu|h|hh|hpp|hxx|H|inl|ipp|cmake|in)$|^\.github/scripts/|^HostSupport/examples/python/(ofxhost/|hostdemo-inprocess$)' <<< "$files" || true)
-          echo "ci:skip: Linux and macOS skipped; files Windows builds or runs: ${win:-none}"
-          echo "full=false" >> "$GITHUB_OUTPUT"
-          echo "windows=$([ -n "$win" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          tr '\0' '\n' < "$files"
+          # grep -z on the NUL-separated list (any file name), on a file (not a pipe: pipefail), with
+          # its status checked: 0 a match, 1 none, more an error, and every job runs
+          match() {
+            local rc=0
+            grep -qzE "$@" "$files" || rc=$?
+            if [ "$rc" -gt 1 ]; then echo "::warning::grep failed: every job runs"; out true true; fi
+            return "$rc"
+          }
+          # (the Linux job compares the two licence files: never docs-only)
+          if match '^(HostSupport/python/)?LICENSE\.md$'; then out true true; fi
+          if ! match -v "$DOCS_ONLY"; then
+            echo "only docs-only files changed: no build job runs"
+            out false false
+          fi
+          if [ "$CI_SKIP" != true ]; then out true true; fi
+          ci_re='^(include/|openfx-cpp/|cmake/|contrib/|\.github/workflows/|(Support|HostSupport)/include/|HostSupport/src/(cuda|gpu|metal|opencl|opengl)/|HostSupport/python/src/)|(^|/)(CMakeLists\.txt|pyproject\.toml)$'
+          if match "$ci_re"; then
+            echo "::warning::ci:skip ignored, CI-tier files changed: $(grep -zE "$ci_re" "$files" | tr '\0' ' ')"
+            out true true
+          fi
+          win=false
+          if match '\.(c|cc|cpp|cxx|cu|h|hh|hpp|hxx|H|inl|ipp|cmake|in)$|^\.github/scripts/|^HostSupport/examples/python/(ofxhost/|hostdemo-inprocess$)'; then
+            win=true
+          fi
+          echo "ci:skip: Linux and macOS skipped; Windows runs: $win"
+          out false "$win"
 
   linux:
     name: Linux (ubuntu-24.04, CMake)
@@ -364,7 +415,8 @@ jobs:
     # macOS arm64 runners are scarce: start only once Linux and Windows have passed. Merging only
     # requires Linux and Windows; macOS is also built weekly (extended.yml).
     needs: [tier, linux, windows]
-    if: needs.tier.outputs.full == 'true'
+    # (never on merge groups: informative, and its runners are the scarcest)
+    if: needs.tier.outputs.full == 'true' && github.event_name != 'merge_group'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -564,3 +616,43 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ env.CCACHE_KEY }}${{ github.sha }}
+
+  # The required checks of master's merge queue, with stable names: "Linux (required)" and "Windows
+  # (required)". A build job skipped by its if: reports success, also when the tier job failed, so it
+  # can't be required itself. Each gate passes when its build passed, or was skipped by a tier job
+  # that passed and said so (docs-only files, or the ci:skip label); anything else fails (a failed,
+  # cancelled or wrongly skipped build). always(): a cancelled run reports a failure here, not a
+  # skipped job (a pass). Skipped on drafts, which can't be queued, and on pushes and manual runs,
+  # which no ruleset checks.
+  linux-required:
+    name: Linux (required)
+    needs: [tier, linux]
+    if: always() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The Linux job passed or was skipped on purpose
+        env:
+          TIER: ${{ needs.tier.result }}
+          RUN: ${{ needs.tier.outputs.full }}
+          RESULT: ${{ needs.linux.result }}
+        run: &gate |
+          echo "tier job: $TIER (run: ${RUN:-unknown}); build job: $RESULT"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$TIER" = success ] && [ "$RUN" = false ]; then exit 0; fi
+          echo "::error::the build job did not pass: $RESULT"
+          exit 1
+
+  windows-required:
+    name: Windows (required)
+    needs: [tier, windows]
+    if: always() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The Windows job passed or was skipped on purpose
+        env:
+          TIER: ${{ needs.tier.result }}
+          RUN: ${{ needs.tier.outputs.windows }}
+          RESULT: ${{ needs.windows.result }}
+        run: *gate
