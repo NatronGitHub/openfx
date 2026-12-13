@@ -41,6 +41,7 @@
 #include "ofxImageEffect.h"
 #include "ofxPixels.h"
 #include "ofxGPURender.h" // kOfxImageEffectPropCudaRenderSupported...
+#include "ofxParametricParam.h" // kOfxParamTypeParametric (-s name:curve=...)
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h" // kFnOfxImagePlaneColour
 #endif
@@ -809,6 +810,9 @@ static void usage(const char* prog)
     "                     interpolation, rounded for integers, stepped for booleans and choices),\n"
     "                     with instanceChanged at time t\n"
     "  -s button[@t]      press a push button (instanceChanged, at time t)\n"
+    "  -s name[:c]=x0,y0,x1,y1,...  with --parametric: set the control points (x, y) of curve c\n"
+    "                     (from 0) of a parametric parameter (no c: its only curve); no points: none\n"
+    "                     (the identity)\n"
     "  --report file.json write a JSON report of the run (even if it failed)\n"
     "  --describe file.json  describe the plug-in as JSON (no instance, no render)\n"
     "  --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,\n"
@@ -858,7 +862,7 @@ static void usage(const char* prog)
     "                     kFnOfxParamTypeViewPair, integer params whose values are views); without it\n"
     "                     paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only\n"
     "  --parametric       offer the parametric parameter suite (HostSupport's example suite, version 1:\n"
-    "                     curves linear between their control points, that don't animate), with the\n"
+    "                     curves smooth between their control points, that don't animate), with the\n"
     "                     curves the plug-in set on the descriptor; without it paramDefine refuses\n"
     "                     parametric params (kOfxStatErrUnsupported, kOfxStatErrUnknown with --ofx11).\n"
     "                     Also with --ofx14, not with --ofx11 (OFX 1.1 has no parametric parameters);\n"
@@ -1007,9 +1011,28 @@ static bool parseInts(const std::string& s, int n, int* d)
 // the largest key time of -s name@t=value (a finite time far from double overflow)
 static const double kMaxKeyTime = 1e15;
 
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+// -s name[:curve]=key,value,...: set the control points of a curve of a parametric parameter (the
+// only curve without ":curve"); no value: no control points (the identity)
+static OfxStatus setParametricCurve(OFX::Host::Param::Instance* param, int curve, const std::string& value,
+                                    bool& parsed)
+{
+  OFX::Host::ParametricParamExample::ControlPoints points;
+  const std::vector<std::string> v = value.empty() ? std::vector<std::string>() : splitValues(value);
+  parsed = v.size() % 2 == 0;
+  for (size_t k = 0; parsed && k < v.size(); k += 2) {
+    double key = 0., y = 0.;
+    parsed = parseDouble(v[k], key) && parseDouble(v[k + 1], y);
+    points.push_back(std::make_pair(key, y));
+  }
+  return parsed ? OFX::Host::ParametricParamExample::setControlPoints(*param, curve, points) : kOfxStatErrValue;
+}
+#endif
+
 // set the parameter value from the string "name=value[,value...]", or a key from
 // "name@time=value[,value...]" (numeric parameters that animate), or press a push button ("name", or
-// "name=" anything), and return its name in paramName, and the time in time (0 without one).
+// "name=" anything), or set the control points of a curve of a parametric parameter from
+// "name[:curve]=key,value,...", and return its name in paramName, and the time in time (0 without one).
 // Returns false and prints an error on failure.
 static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const std::string& assignment, bool quiet,
                                std::string& paramName, double& time)
@@ -1027,6 +1050,19 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
     }
     hasTime = true;
     name = name.substr(0, at);
+  }
+  // name:curve, a curve of a parametric parameter (-1: none given)
+  int curve = -1;
+  const std::string::size_type colon = name.rfind(':');
+  OFX::Host::Param::Instance* parametric = colon == std::string::npos ? 0 : instance->getParam(name.substr(0, colon));
+  if (parametric && parametric->getType() == kOfxParamTypeParametric) {
+    const int n = parametric->getProperties().getIntProperty(kOfxParamPropParametricDimension);
+    if (!parseInt(name.substr(colon + 1), curve) || curve < 0 || curve >= n) {
+      std::cerr << "Error: invalid curve in \"" << assignment << "\": parameter \"" << name.substr(0, colon)
+                << "\" has curves 0 to " << n - 1 << std::endl;
+      return false;
+    }
+    name = name.substr(0, colon);
   }
   OFX::Host::Param::Instance* param = name.empty() ? 0 : instance->getParam(name);
   const bool button = param && param->getType() == kOfxParamTypePushButton;
@@ -1046,7 +1082,7 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
   }
   const std::string& type = param->getType();
   const bool numeric = !(type == kOfxParamTypeString || type == kOfxParamTypeCustom || type == kOfxParamTypeStrChoice ||
-                         type == kOfxParamTypeBytes || button);
+                         type == kOfxParamTypeBytes || type == kOfxParamTypeParametric || button);
   // a StrChoice param has keys only where the host animates StrChoice params (--strchoice)
   const MyHost::MyStrChoiceInstance* keyedStrChoice = dynamic_cast<MyHost::MyStrChoiceInstance*>(param);
   const bool keyable = numeric || (keyedStrChoice && keyedStrChoice->getCurve().getAnimates());
@@ -1083,6 +1119,16 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
       stat = hasTime ? c->set(time, v.c_str()) : c->set(v.c_str());
       value = v; // (the log below shows the value stored)
     }
+#ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
+  } else if (type == kOfxParamTypeParametric) {
+    const int n = param->getProperties().getIntProperty(kOfxParamPropParametricDimension);
+    if (curve < 0 && n != 1) {
+      std::cerr << "Error: parameter \"" << name << "\" has " << n << " curves: set one with " << name
+                << ":CURVE=key,value,... (CURVE from 0 to " << n - 1 << ")" << std::endl;
+      return false;
+    }
+    stat = setParametricCurve(param, curve < 0 ? 0 : curve, value, parsed);
+#endif
   } else if (type == kOfxParamTypeBytes) {
     OFX::Host::Param::BytesInstance* p = dynamic_cast<OFX::Host::Param::BytesInstance*>(param);
     parsed = true;
@@ -1177,6 +1223,8 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
   if (!quiet) {
     if (hasTime) {
       std::cerr << "Set a key of parameter " << name << " at " << time << " = " << value << std::endl;
+    } else if (curve >= 0) {
+      std::cerr << "Set curve " << curve << " of parameter " << name << " = " << value << std::endl;
     } else {
       std::cerr << "Set parameter " << name << " = " << value << std::endl;
     }

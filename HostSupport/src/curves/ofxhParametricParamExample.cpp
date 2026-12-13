@@ -35,7 +35,7 @@ namespace OFX {
           return curve >= 0 && curve < param.getProperties().getIntProperty(kOfxParamPropParametricDimension);
         }
 
-        /// the value of a curve at x: linear between the control points (the curve math of
+        /// the value of a curve at x: smooth between the control points (the curve math of
         /// ofxhCurveExample.h), constant outside them, the identity without any
         double evaluate(const ControlPoints &points, double x)
         {
@@ -45,7 +45,7 @@ namespace OFX {
           if (!(x > points.front().first)) { // (and a NaN x; at a step on the first key, its first value)
             return points.front().second;
           }
-          return CurveExample::value(points, x, CurveExample::eLinear);
+          return CurveExample::value(points, x, CurveExample::eSmooth);
         }
 
         /// run f(param, control points of the curve) for a suite function: kOfxStatErrBadHandle for a

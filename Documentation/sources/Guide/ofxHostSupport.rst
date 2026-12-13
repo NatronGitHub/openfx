@@ -379,7 +379,12 @@ default, unless the host sets ``OFX_SUPPORTS_PARAMETRIC`` or
 ``OFX_SUPPORTS_PARAMETRIC_V2`` itself. hostDemo (its CMake build, with
 ``--parametric``; the Makefile build has no suite) and the Python host use
 it. It implements version 1 of the suite on descriptors and instances:
-each curve is a list of control points, linear between them, constant
+each curve is a list of control points, smooth between them (Natron's
+smooth curves: Catmull-Rom slopes, horizontal at a local extremum as
+``kOfxHostParametricInterpolationSmooth`` of this fork's version 2
+extension says, and shortened so that the curve never overshoots the
+control points; the line between two control points when there are only
+two), constant
 outside them, and the identity without any (the default the specification
 gives); an instance starts with its descriptor's curves.
 It leaves out animation (``kOfxParamHostPropSupportsParametricAnimation``
@@ -397,7 +402,8 @@ reads and sets the curves with ``getControlPoints()`` and
 The curve math of the example, in the header-only ``ofxhCurveExample.h``
 of the same directory, is also the sample implementation of animated
 parameters: hostDemo's and the Python host's parameters use it for their
-keys (linear, rounded for integers, held for booleans and choices),
+keys (linear, rounded for integers, held for booleans and choices;
+only the parametric curves are smooth),
 derivatives and integrals, also when the option is off. A host with its
 own implementation leaves the option off and the directory out: no other
 file of the HostSupport library uses it.

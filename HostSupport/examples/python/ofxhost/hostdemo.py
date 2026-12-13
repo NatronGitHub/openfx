@@ -67,6 +67,9 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      interpolation, rounded for integers, stepped for booleans and choices),
                      with instanceChanged at time t
   -s button[@t]      press a push button (instanceChanged, at time t)
+  -s name[:c]=x0,y0,x1,y1,...  with --parametric: set the control points (x, y) of curve c
+                     (from 0) of a parametric parameter (no c: its only curve); no points: none
+                     (the identity)
   --report file.json write a JSON report of the run (even if it failed)
   --describe file.json  describe the plug-in as JSON (no instance, no render)
   --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,
@@ -119,7 +122,7 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      kFnOfxParamTypeViewPair, integer params whose values are views); without it
                      paramDefine refuses them (kOfxStatErrUnknown); Nuke-extension builds only
   --parametric       offer the parametric parameter suite (HostSupport's example suite, version 1:
-                     curves linear between their control points, that don't animate), with the
+                     curves smooth between their control points, that don't animate), with the
                      curves the plug-in set on the descriptor; without it paramDefine refuses
                      parametric params (kOfxStatErrUnsupported, kOfxStatErrUnknown with --ofx11).
                      Also with --ofx14, not with --ofx11 (OFX 1.1 has no parametric parameters);

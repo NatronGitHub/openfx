@@ -15,6 +15,7 @@
 /// (.github/scripts/make-build-test.sh); exits with 1 if a check fails.
 
 #include <climits>
+#include <cmath> // std::fabs
 #include <cstdio>
 #include <cstring>
 #include <list>
@@ -2017,8 +2018,8 @@ namespace {
   /// host enables it, version 1 only; the same curves on a descriptor and on an instance, which starts
   /// with its descriptor's ("When a new instance is made, it will have these curve values as a
   /// default", ofxParametricParam.h) and changes on its own; the identity without control points ("The
-  /// default default value of a parametric curve is to be an identity lookup"), linear between them,
-  /// constant outside them; addControlPoint() on a key "sufficiently close" moves that point; the
+  /// default default value of a parametric curve is to be an identity lookup"), smooth between them
+  /// (the line between two), constant outside them; addControlPoint() on a key "sufficiently close" moves that point; the
   /// statuses of bad handles, curves and indexes.
   void checkParametricExample(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc, OfxParamHandle notParametric)
   {
@@ -2059,7 +2060,7 @@ namespace {
           pp->parametricParamGetNControlPoints(h, 1, 0., &n) == kOfxStatOK && n == 2 &&
           pp->parametricParamGetNthControlPoint(h, 1, 0., 0, &key, &v) == kOfxStatOK && key == 0. && v == 1.);
     double in = -1., below = -1., above = -1.;
-    check("parametric: linear between the control points, constant outside them",
+    check("parametric: the line between two control points, constant outside them",
           pp->parametricParamGetValue(h, 1, 0., 0.25, &in) == kOfxStatOK && in == 0.75 &&
           pp->parametricParamGetValue(h, 1, 0., -1., &below) == kOfxStatOK && below == 1. &&
           pp->parametricParamGetValue(h, 1, 0., 2., &above) == kOfxStatOK && above == 0.);
@@ -2088,19 +2089,23 @@ namespace {
     check("parametric: the descriptor keeps its curves",
           pp->parametricParamGetNControlPoints(h, 1, 0., &n) == kOfxStatOK && n == 2);
     double v0 = -1., v1 = -1.;
-    check("parametric: a step (two control points at a key): its first value at the key, linear after it",
+    // (smooth after the step: slope 2, the Catmull-Rom one, at the step's second point and 0.5 at the last
+    // one, where the second derivative is 0: 2.6875 at 0.5)
+    check("parametric: a step (two control points at a key): its first value at the key, smooth after it",
           ParametricParamExample::setControlPoints(instance, 0, {{0., 1.}, {0., 2.}, {1., 3.}}) == kOfxStatOK &&
           pp->parametricParamGetValue(ih, 0, 0., 0., &v0) == kOfxStatOK && v0 == 1. &&
-          pp->parametricParamGetValue(ih, 0, 0., 0.5, &v) == kOfxStatOK && v == 2.5 &&
+          pp->parametricParamGetValue(ih, 0, 0., 0.5, &v) == kOfxStatOK && v == 2.6875 &&
           pp->parametricParamGetValue(ih, 0, 0., 1., &v1) == kOfxStatOK && v1 == 3.);
     check("parametric: at a NaN position, the first control point's value",
           pp->parametricParamGetValue(ih, 0, 0., std::numeric_limits<double>::quiet_NaN(), &v) == kOfxStatOK &&
           v == 1.);
-    check("parametric: linear between the interior control points of a longer curve",
+    // (slope 0 at the maximum 0.25, -4/3 (Catmull-Rom) at 0.5, -5/6 at 1: 19/24 at 0.375, 7/32 at 0.75; linear:
+    // 0.75 and 0.25)
+    check("parametric: smooth between the interior control points of a longer curve",
           ParametricParamExample::setControlPoints(instance, 0, {{0., 0.}, {0.25, 1.}, {0.5, 0.5}, {1., 0.}}) ==
               kOfxStatOK &&
-          pp->parametricParamGetValue(ih, 0, 0., 0.375, &v0) == kOfxStatOK && v0 == 0.75 &&
-          pp->parametricParamGetValue(ih, 0, 0., 0.75, &v1) == kOfxStatOK && v1 == 0.25);
+          pp->parametricParamGetValue(ih, 0, 0., 0.375, &v0) == kOfxStatOK && std::fabs(v0 - 19. / 24.) < 1e-12 &&
+          pp->parametricParamGetValue(ih, 0, 0., 0.75, &v1) == kOfxStatOK && std::fabs(v1 - 7. / 32.) < 1e-12);
 
     // statuses
     check("parametric: a NULL handle = kOfxStatErrBadHandle",

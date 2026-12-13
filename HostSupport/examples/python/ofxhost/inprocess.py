@@ -44,7 +44,7 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
                         kOfxImageClipPropFormat, kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
                         kOfxImageEffectOutputClipName, kOfxImageEffectPropOpenGLRenderSupported,
                         kOfxImageEffectPropSupportedComponents, kOfxImageEffectPropSupportedPixelDepths,
-                        kOfxParamPropAnimates,
+                        kOfxParamPropAnimates, kOfxParamPropParametricDimension,
                         kOfxParamHostPropSupportsStrChoiceAnimation, kOfxParamPropChoiceOption, kOfxParamPropEnabled,
                         kOfxParamPropSecret, kOfxPluginPropFilePath, kOfxPropName)
 from .pfm import alpha_path, encode_pfm, split_alpha
@@ -813,7 +813,11 @@ class _Run:
 
 
 def _set_param(run: _Run, inst, assignment: str):
-    """setParamFromString: (name, time) or None after an error."""
+    """setParamFromString: (name, time) or None after an error.
+
+    Also name[:curve]=key,value,...: the control points of a curve of a parametric param (its only one without
+    :curve).
+    """
     eq = assignment.find("=")
     name = assignment if eq < 0 else assignment[:eq]
     value = "" if eq < 0 else assignment[eq + 1:]
@@ -826,6 +830,15 @@ def _set_param(run: _Run, inst, assignment: str):
             return None
         has_time, time, name = True, t, name[:at]
     names = set(inst.param_names)
+    curve = -1  # name:curve, a curve of a parametric param (-1: none given)
+    colon = name.rfind(":")
+    if colon >= 0 and name[:colon] in names and inst.param_type(name[:colon]) == "parametric":
+        n = inst.param_props(name[:colon])[kOfxParamPropParametricDimension][0]
+        c = parse_int(name[colon + 1:])
+        if c is None or not 0 <= c < n:
+            run.err(f'Error: invalid curve in "{assignment}": parameter "{name[:colon]}" has curves 0 to {n - 1}')
+            return None
+        curve, name = c, name[:colon]
     if name and name not in names:
         run.err(f'Error: the plug-in has no parameter named "{name}"')
         return None
@@ -837,7 +850,7 @@ def _set_param(run: _Run, inst, assignment: str):
         return None
     props = inst.param_props(name)
     ofx_type = _ofx("param_type", type_)
-    numeric = type_ not in ("string", "custom", "strchoice", "bytes", "pushbutton")
+    numeric = type_ not in ("string", "custom", "strchoice", "bytes", "parametric", "pushbutton")
     # a StrChoice param has keys only where the host animates StrChoice params (--strchoice), as hostDemo's
     keyable = numeric or (type_ == "strchoice" and _host_animates_strchoices())
     if has_time and not button and (not keyable or not props.get(kOfxParamPropAnimates, (0,))[0]):
@@ -845,7 +858,15 @@ def _set_param(run: _Run, inst, assignment: str):
         return None
     if button:
         return name, time
-    v = _param_from_string(type_, value, props)
+    if type_ == "parametric":
+        n = props[kOfxParamPropParametricDimension][0]
+        if curve < 0 and n != 1:
+            run.err(f'Error: parameter "{name}" has {n} curves: set one with {name}:CURVE=key,value,... '
+                    f"(CURVE from 0 to {n - 1})")
+            return None
+        v = _parametric_curves(inst, name, max(curve, 0), value)
+    else:
+        v = _param_from_string(type_, value, props)
     if v is _NOT_SETTABLE:
         run.err(f'Error: cannot set parameter "{name}" of type {ofx_type}')
         return None
@@ -866,6 +887,18 @@ def _set_param(run: _Run, inst, assignment: str):
         run.err(f'Error: could not set parameter "{name}" (status {st})')
         return None
     return name, time
+
+
+def _parametric_curves(inst, name: str, curve: int, value: str) -> list[list[tuple[float, float]]] | None:
+    """The curves of a parametric param with curve's control points from value ("key,value,..."; empty: none), as
+    hostDemo's setParametricCurve; None if value is invalid."""
+    v = value.split(",") if value else []
+    points = [(parse_double(k), parse_double(y)) for k, y in zip(v[::2], v[1::2])]
+    if len(v) % 2 or any(None in p for p in points):
+        return None
+    curves = [list(c) for c in inst.get_param(name)]
+    curves[curve] = points
+    return curves
 
 
 def _host_animates_strchoices() -> bool:

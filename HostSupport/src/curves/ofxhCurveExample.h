@@ -13,12 +13,13 @@
 ///   ofxParam.h): hostDemo's parameters (MyCurve) and the Python host's (ofxh) use it, with
 ///   one value per dimension;
 /// - the curves of the example parametric parameter suite (ofxhParametricParamExample.h), with
-///   one value per key, linear.
+///   one value per key, smooth (eSmooth).
 /// A real host has its own curves (e.g. Natron's, with their interpolation modes and tangents), and
 /// leaves this directory out: HostSupport's library includes this file only in the example suite's
 /// source, which the CMake option OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE adds.
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -31,8 +32,9 @@ namespace OFX {
     namespace CurveExample {
 
       /// between two keys: linear, linear then rounded to the nearest integer (integer
-      /// parameters), or held until the next key (booleans and choices)
-      enum Interpolation { eLinear, eLinearRounded, eConstant };
+      /// parameters), held until the next key (booleans and choices), or smooth (parametric
+      /// curves: see smoothSlope(); value() only, not derivative() or integral())
+      enum Interpolation { eLinear, eLinearRounded, eConstant, eSmooth };
 
       /// the keys (time, value) of a curve, in time order; the value is a double, or one double per
       /// dimension. value() accepts keys at the same time (a step: the last one wins from that time
@@ -137,6 +139,59 @@ namespace OFX {
         std::vector<std::string> _ids;
       };
 
+      /// dimension k of the slope between keys i and i + 1 (at distinct times)
+      template <class Value> double secant(const Keys<Value> &keys, std::size_t i, std::size_t k)
+      {
+        return (component(keys[i + 1].second, k) - component(keys[i].second, k)) / (keys[i + 1].first - keys[i].first);
+      }
+
+      /// dimension k of the slope of an eSmooth curve at key i, between a key before it and a key
+      /// after it (keys[i + 1].first > keys[i - 1].first): the Catmull-Rom slope (vnext - vprev) /
+      /// (tnext - tprev), and 0 at a local extremum ("horizontal if outside the range",
+      /// kOfxHostParametricInterpolationSmooth, this fork's version 2 extension of
+      /// ofxParametricParam.h); then, as Natron's smooth keys, shortened so that each Bezier handle
+      /// of the key (its value plus or minus the slope times a third of the interval) stays between
+      /// the key's value and its neighbour's, so that the curve doesn't overshoot its keys
+      template <class Value> double smoothInnerSlope(const Keys<Value> &keys, std::size_t i, std::size_t k)
+      {
+        const double t0 = keys[i - 1].first, t1 = keys[i].first, t2 = keys[i + 1].first;
+        const double v0 = component(keys[i - 1].second, k);
+        const double v1 = component(keys[i].second, k);
+        const double v2 = component(keys[i + 1].second, k);
+        if ((v0 < v1 && v1 > v2) || (v0 > v1 && v1 < v2)) {
+          return 0.;
+        }
+        double m = (v2 - v0) / (t2 - t0);
+        // (an interval of length 0, a step, has no handle)
+        if (t1 > t0) {
+          const double limit = 3. * std::fabs(v1 - v0) / (t1 - t0);
+          m = (std::max)(-limit, (std::min)(m, limit));
+        }
+        if (t2 > t1) {
+          const double limit = 3. * std::fabs(v2 - v1) / (t2 - t1);
+          m = (std::max)(-limit, (std::min)(m, limit));
+        }
+        return m;
+      }
+
+      /// dimension k of the slope of an eSmooth curve of three keys or more at key i, where the
+      /// curve is evaluated next to it (the interval between key i and its neighbour on that side
+      /// isn't empty): at the first and the last key, the slope that makes the second derivative 0
+      /// there (a natural end, as Natron's end keys), which stays between 0 and 1.5 times the slope
+      /// to the next (previous) key: no overshoot either; else smoothInnerSlope(). (value() draws
+      /// two keys as the line between them.)
+      template <class Value> double smoothSlope(const Keys<Value> &keys, std::size_t i, std::size_t k)
+      {
+        const std::size_t n = keys.size();
+        if (i == 0) {
+          return 1.5 * secant(keys, 0, k) - 0.5 * smoothInnerSlope(keys, 1, k);
+        }
+        if (i == n - 1) {
+          return 1.5 * secant(keys, n - 2, k) - 0.5 * smoothInnerSlope(keys, n - 2, k);
+        }
+        return smoothInnerSlope(keys, i, k);
+      }
+
       /// dimension k of the value at t of a curve with keys (not empty): interpolated between the
       /// key at or before t and the first key after it; before the first key, the first key's
       /// value, and after the last one (or for a NaN t), the last key's
@@ -151,17 +206,29 @@ namespace OFX {
         if (hi == keys.end() || interpolation == eConstant) {
           return v0;
         }
-        const double a = (t - lo->first) / (hi->first - lo->first);
-        const double v = v0 + a * (component(hi->second, k) - v0);
+        const double h = hi->first - lo->first;
+        const double a = (t - lo->first) / h;
+        const double v1 = component(hi->second, k);
+        if (interpolation == eSmooth && keys.size() > 2) {
+          // the cubic Hermite segment with the slopes of smoothSlope() at its two keys (two keys:
+          // the line, below, exactly as a linear curve)
+          const std::size_t i = static_cast<std::size_t>(lo - keys.begin());
+          const double b = 1. - a;
+          return (1. + 2. * a) * b * b * v0 + a * b * b * h * smoothSlope(keys, i, k)
+                 + a * a * (3. - 2. * a) * v1 - a * a * b * h * smoothSlope(keys, i + 1, k);
+        }
+        const double v = v0 + a * (v1 - v0);
         return interpolation == eLinearRounded ? std::floor(v + 0.5) : v;
       }
 
       /// dimension k of the derivative at t of value(): the slope between the two keys around t,
       /// 0 outside the keys and for a held curve. Keys at distinct times; eLinear or eConstant: "Only
       /// double and colour params can have their derivatives found" (ofxParam.h), and the slope
-      /// isn't the derivative of a rounded curve.
+      /// isn't the derivative of a rounded curve. Not eSmooth (the parametric curves have no
+      /// derivative in the suite): the slope would be the secant's.
       template <class Value> double derivative(const Keys<Value> &keys, double t, Interpolation interpolation, std::size_t k = 0)
       {
+        assert(interpolation != eSmooth);
         const auto hi = keyAfter(keys, t);
         if (interpolation == eConstant || hi == keys.begin() || hi == keys.end()) {
           return 0.;
@@ -173,9 +240,12 @@ namespace OFX {
       /// dimension k of the integral of value() from t1 to t2 (finite; negative if t2 < t1): the
       /// trapezoid, or the held value, between the breakpoints (t1, the key times, t2). Keys not
       /// empty, at distinct times; eLinear or eConstant: "Only double and colour params can be
-      /// integrated" (ofxParam.h), and the trapezoid isn't the integral of a rounded curve.
+      /// integrated" (ofxParam.h), and the trapezoid isn't the integral of a rounded curve. Not
+      /// eSmooth (the parametric curves have no integral in the suite): the trapezoids would miss
+      /// the cubic's area.
       template <class Value> double integral(const Keys<Value> &keys, double t1, double t2, Interpolation interpolation, std::size_t k = 0)
       {
+        assert(interpolation != eSmooth);
         const double sign = t2 < t1 ? -1. : 1.;
         if (t2 < t1) {
           std::swap(t1, t2);

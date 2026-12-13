@@ -44,7 +44,7 @@ def test_default_curves_come_from_the_descriptor():
 
 
 def test_set_curves():
-    """set_param() sets the curves (sorted by key), which param_values() gives as JSON lists: linear between the
+    """set_param() sets the curves (sorted by key), which param_values() gives as JSON lists: the line between two
     control points, constant outside them (a curve of one point is constant), the identity without any."""
     with instance(LOOKUP, {"Source": SOURCE}) as inst:
         curves = [[(1., 2.), (0., 0.)], [(0.3, 0.5)], []]
@@ -57,6 +57,37 @@ def test_set_curves():
         np.testing.assert_allclose(out[..., 0], 2 * SOURCE[..., 0], atol=1e-6)
         np.testing.assert_allclose(out[..., 1], 0.5, atol=1e-6)
         np.testing.assert_allclose(out[..., 2], SOURCE[..., 2], atol=1e-6)
+
+
+def test_smooth_curves():
+    """Between control points the curves are smooth (kOfxHostParametricInterpolationSmooth, ofxParametricParam.h):
+    cubic Hermite segments whose slope at an inner control point is the Catmull-Rom one, (vnext - vprev) / (tnext -
+    tprev), 0 at a local extremum, and shortened so that the curve stays between the values of the control points
+    around it; at the first and last control points, the second derivative is 0. Hand-computed, on [0, 1] with
+    segments of length h, where v(u) = (1 + 2u)(1 - u)^2 v0 + u(1 - u)^2 h m0 + u^2(3 - 2u) v1 + u^2(u - 1) h m1:
+    - red (0, 0), (0.5, 0.8), (1, 1): slope 1 at 0.5, so 1.9 at 0 and 0.1 at 1: 0.45625 at 0.25, 0.95625 at 0.75
+      (linear: 0.4 and 0.9);
+    - green (0, 0), (0.5, 1), (1, 0): a maximum, slope 0 at 0.5, so 3 and -3 at the ends: 0.6875 at 0.25 and 0.75;
+    - blue (0, 0), (0.1, 0.9), (1, 1): the Catmull-Rom slope 1 at 0.1 would overshoot 1 (1.1 at 0.55), so it is 1/3
+      (the right handle at 1), and 40/3 at 0 and 0 at 1: 0.6125 at 0.05, 0.9875 at 0.55, never above 1."""
+    x = np.array([0., 0.05, 0.25, 0.5, 0.55, 0.75, 1.], np.float32)
+    src = np.zeros((16, 24, 4), np.float32)
+    src[0, :len(x), :3] = x[:, None]
+    src[1, :, :3] = np.linspace(0., 1., 24, dtype=np.float32)[:, None]
+    src[..., 3] = 1.
+    with instance(LOOKUP, {"Source": src}) as inst:
+        curves = [[(0., 0.), (0.5, 0.8), (1., 1.)], [(0., 0.), (0.5, 1.), (1., 0.)], [(0., 0.), (0.1, 0.9), (1., 1.)]]
+        assert inst.set_param("lookup", curves) == ofxh.Stat.OK
+        stat, out = render(inst)
+        assert stat in OK
+    expected = {0: {0.: 0., 0.25: 0.45625, 0.5: 0.8, 0.75: 0.95625, 1.: 1.},
+                1: {0.: 0., 0.25: 0.6875, 0.5: 1., 0.75: 0.6875, 1.: 0.},
+                2: {0.: 0., 0.05: 0.6125, 0.55: 0.9875, 1.: 1.}}
+    for c, values in expected.items():
+        for xv, v in values.items():
+            (i,) = np.flatnonzero(x == np.float32(xv))
+            assert out[0, i, c] == pytest.approx(v, abs=1e-6), (c, xv)
+    assert np.all(out[1, :, 2] <= 1.) and np.all(np.diff(out[1, :, 2]) >= 0)  # (blue: increasing, no overshoot)
 
 
 def test_set_curves_errors():

@@ -395,14 +395,19 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). `python -m ofxhost.hostdemo`
   takes it too (`ofxh.init(view_params=True)`; `ofxhost.render()` doesn't take it in `extra_args`).
 - `--parametric` (hostDemo's CMake build, with `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`; else an error) gives hostDemo
-  HostSupport's example parametric parameter suite (version 1, curves linear between their control points, that
-  don't animate): its instances start with the curves the plug-in set on the descriptor, `--describe` lists the
-  param, and the report gives it with a null value. Also with `--ofx14`; with `--ofx11` (OFX 1.1 has no parametric
-  parameters) it is an error. Without it, paramDefine of a parametric param returns kOfxStatErrUnsupported
-  (kOfxStatErrUnknown with `--ofx11`), as before the option, so that the renders of plug-ins with an optional
-  parametric param (openfx-misc's ColorCorrect, Retime, TimeDissolve) don't change. The plug-in cache file is the
-  same. `python -m ofxhost.hostdemo` takes it too (without it, `ofxh.init(parametric=False)`); ofxhost's own hosts
-  offer the suite.
+  HostSupport's example parametric parameter suite (version 1, curves smooth between their control points, that
+  don't animate: Natron's smooth curves, with Catmull-Rom slopes, horizontal at a local extremum as this fork's
+  version 2 extension's kOfxHostParametricInterpolationSmooth says, shortened against overshoot as Natron does; the
+  line between two control points): its instances start with the curves the plug-in set on the descriptor,
+  `--describe` lists the param, and the report gives it with a null value. `-s name:c=x0,y0,x1,y1,...` sets the
+  control points of curve c (0 to kOfxParamPropParametricDimension - 1) of a parametric param, `-s name=x0,y0,...`
+  those of its only curve (an error for a param with several), and no points leave the curve without any (the
+  identity); a time (`name@t`) is an error. The report's instanceChanged entry names the param, not the curve. Also
+  with `--ofx14`; with `--ofx11` (OFX 1.1 has no parametric parameters) it is an error. Without it, paramDefine of a
+  parametric param returns kOfxStatErrUnsupported (kOfxStatErrUnknown with `--ofx11`), as before the option, so that
+  the renders of plug-ins with an optional parametric param (openfx-misc's ColorCorrect, Retime, TimeDissolve) don't
+  change. The plug-in cache file is the same. `python -m ofxhost.hostdemo` takes it too (without it,
+  `ofxh.init(parametric=False)`); ofxhost's own hosts offer the suite.
 - `--transform-edges=N` (hostDemo built with the Natron extension, `OFX_EXTENSIONS_NATRON`; not with `--ofx14` or
   `--ofx11`, which have no extension) is a test hook for the plug-ins that read the folded edge handling of transforms
   (ofxNatron.h): the host descriptor's kNatronOfxImageEffectHostPropSupportsTransformEdges is 1, and every input image
