@@ -1284,6 +1284,12 @@ namespace OFX {
     }
   }
 
+  /// the ID of a choice option: its enum (kOfxParamPropChoiceEnum), else its label
+  static const std::string &optionID(const std::string &optionLabel, const std::string &optionEnum)
+  {
+    return optionEnum.empty() ? optionLabel : optionEnum;
+  }
+
   void ChoiceParamDescriptor::appendOption(const std::string &optionLabel, const std::string& optionHint, const std::string& optionEnum)
   {
     appendOption(optionLabel, optionHint, optionEnum, INT_MIN);
@@ -1291,7 +1297,7 @@ namespace OFX {
 
   void ChoiceParamDescriptor::appendOption(const std::string &optionLabel, const std::string& optionHint, const std::string& optionEnum, int order)
   {
-    const std::string id = optionEnum.empty() ? optionLabel : optionEnum;
+    const std::string id = optionID(optionLabel, optionEnum);
     if (_byID && std::find(_ids.begin(), _ids.end(), id) != _ids.end()) {
       throw std::invalid_argument("Choice param '" + _paramName + "': option ID \"" + id + "\" appended twice");
     }
@@ -1390,7 +1396,7 @@ namespace OFX {
       // the IDs, as appendOption() makes them
       std::vector<std::string> ids(newEntries.size());
       for (std::size_t i = 0; i < newEntries.size(); ++i) {
-        ids[i] = newEntriesEnum.empty() || newEntriesEnum[i].empty() ? newEntries[i] : newEntriesEnum[i];
+        ids[i] = newEntriesEnum.empty() ? newEntries[i] : optionID(newEntries[i], newEntriesEnum[i]);
         if (_byID && std::find(ids.begin(), ids.begin() + i, ids[i]) != ids.begin() + i) {
           throw std::invalid_argument("Choice param '" + _paramName + "': option ID \"" + ids[i] + "\" given twice");
         }
@@ -4034,7 +4040,7 @@ namespace OFX {
     }
 #ifdef OFX_EXTENSIONS_NATRON
     if (_paramProps.propExists(kOfxParamPropChoiceEnum)) {
-      _paramProps.propSetString(kOfxParamPropChoiceEnum, optionEnum.empty() ? optionLabel : optionEnum, nCurrentValues);
+      _paramProps.propSetString(kOfxParamPropChoiceEnum, optionID(optionLabel, optionEnum), nCurrentValues);
     }
 #else
     unused(optionEnum);
