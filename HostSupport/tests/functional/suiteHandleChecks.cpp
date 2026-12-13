@@ -1538,6 +1538,7 @@ namespace {
     MyHost::MyEffectInstance *myInstance = dynamic_cast<MyHost::MyEffectInstance *>(instance);
     check("createInstance", myInstance != NULL);
     CacheSnapshot snapshot; // for Regression::changedBinary() and cachedInvalidBinary()
+    const std::string bundlePath = plugin ? plugin->getBinary()->getBundlePath() : std::string(); // for Regression::pluginPathRank()
     if (myInstance) {
       const OfxStatus stat = instance->createInstanceAction();
       check("createInstanceAction", stat == kOfxStatOK || stat == kOfxStatReplyDefault);
@@ -1583,6 +1584,9 @@ namespace {
     if (!snapshot.xml.empty()) {
       Regression::changedBinary(host, snapshot, pluginId);
       Regression::cachedInvalidBinary(host, snapshot);
+    }
+    if (!bundlePath.empty()) {
+      Regression::pluginPathRank(host, bundlePath, pluginId);
     }
     Regression::scanThrows(host);
   }

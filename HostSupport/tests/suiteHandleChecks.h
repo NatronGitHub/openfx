@@ -328,6 +328,7 @@ namespace SuiteHandleChecks {
     void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
                            OfxParamHandle descParam, OfxParamHandle instParam);
     void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor);
+    void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId);
   }
 
 } // SuiteHandleChecks

@@ -1077,5 +1077,106 @@ namespace Regression {
           effects->getPropertySet(descriptor, &props) == kOfxStatOK && props != NULL);
   }
 
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): of two plug-ins with the
+  /// same identifier and version (identifiers "should be unique among all plug-ins",
+  /// ofxPluginStruct.rst), the one in the earlier plug-in path entry wins (HostSupport's rule),
+  /// the entry that holds a bundle being the first one that is a directory above it, and the
+  /// three lookups (getPluginsByIDMajor(), getPluginsByID(), getPluginById(), which hostDemo and
+  /// ofxh use) agree. The last entry that was a string prefix of the bundle path was taken: "OFX",
+  /// listed last, took the bundle of "OFXPlugins", listed first (no separator check), and "n/OFX",
+  /// listed last, the bundle of "n/OFX/sub", listed first (the last match); and getPluginById()
+  /// and getPluginsByID() kept the copy confirmed first, which, from a plug-in cache written with
+  /// another path order (the third case), is not the first entry's. Each case copies the bundle
+  /// of the plug-in (bundlePath) into the first and the second entries, and checks that the
+  /// first copy wins. The entries go before those of OFX_PLUGIN_PATH (which holds the original).
+  void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId)
+  {
+    RegressionSection section;
+    namespace fs = std::filesystem;
+    const auto toUtf8 = [](const fs::path &p) {
+#if defined(WINDOWS)
+      return OFX::utf16_to_utf8(p.wstring());
+#else
+      return p.string();
+#endif
+    };
+#if defined(WINDOWS)
+    const fs::path bundle(OFX::utf8_to_utf16(bundlePath));
+#else
+    const fs::path bundle(bundlePath);
+#endif
+    struct Case {
+      const char *what;
+      const char *first, *second, *third; ///< the entries, in plug-in path order; the third holds no copy
+      bool reversedCache; ///< read a cache that a scan with the first two entries swapped wrote
+    };
+    const Case cases[] = {
+      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false },
+      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false },
+      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true },
+    };
+    std::error_code ec; // (a failure fails the checks below, without an exception)
+    // (unique: two builds may run their checks at the same time)
+    const fs::path root = fs::temp_directory_path(ec) / ("suiteHandleChecks-rank-" + std::to_string(std::random_device()()));
+    int n = 0;
+    for (const Case &c : cases) {
+      const fs::path dir = root / std::to_string(n++);
+      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / c.second, third = dir / fs::path(c.third).make_preferred();
+      bool copied = true;
+      for (const fs::path &d : { first, second, third }) {
+        fs::create_directories(d, ec);
+        copied = copied && !ec;
+      }
+      for (const fs::path &d : { first, second }) {
+        fs::copy(bundle, d / bundle.filename(), fs::copy_options::recursive, ec);
+        copied = copied && !ec;
+      }
+      check(std::string("plug-in path rank, ") + c.what + ": the copies of the bundle", copied);
+      if (!copied) {
+        continue;
+      }
+      std::string cacheXml;
+      if (c.reversedCache) {
+        ScratchCache writer(host);
+        writer.cache.prependFileToPath(toUtf8(third));
+        writer.cache.prependFileToPath(toUtf8(first));
+        writer.cache.prependFileToPath(toUtf8(second));
+        writer.cache.scanPluginFiles();
+        cacheXml = writer.written();
+      }
+      const std::string expected = toUtf8(first / bundle.filename());
+      std::string byMajor, byId, byIdMap;
+      {
+        ScratchCache other(host);
+        const bool read = !c.reversedCache || other.read(cacheXml);
+        check(std::string("plug-in path rank, ") + c.what + ": the cache is read", read);
+        other.cache.prependFileToPath(toUtf8(third));
+        other.cache.prependFileToPath(toUtf8(second));
+        other.cache.prependFileToPath(toUtf8(first));
+        other.cache.scanPluginFiles();
+        for (const auto &it : other.effects.getPluginsByIDMajor()) {
+          if (it.first.getId() == pluginId) {
+            byMajor += (byMajor.empty() ? "" : " ") + it.second->getBinary()->getBundlePath();
+          }
+        }
+        ImageEffect::ImageEffectPlugin *plugin = other.effects.getPluginById(pluginId);
+        byId = plugin ? plugin->getBinary()->getBundlePath() : "(none)";
+        const auto found = other.effects.getPluginsByID().find(pluginId);
+        byIdMap = found != other.effects.getPluginsByID().end() ? found->second->getBinary()->getBundlePath() : "(none)";
+      }
+      // (one major version: Invert has one plug-in with this identifier)
+      const struct { const char *lookup; const std::string &winner; } lookups[] = {
+        { "getPluginsByIDMajor()", byMajor }, { "getPluginById()", byId }, { "getPluginsByID()", byIdMap },
+      };
+      for (const auto &l : lookups) {
+        if (l.winner != expected) {
+          std::printf("suiteHandleChecks: plug-in path rank, %s: %s gives %s\n", c.what, l.lookup, l.winner.c_str());
+        }
+        check(std::string("plug-in path rank, ") + c.what + ": " + l.lookup + " gives the plug-in of the first entry", l.winner == expected);
+      }
+    }
+    fs::remove_all(root, ec);
+  }
+
 } // Regression
 } // SuiteHandleChecks
