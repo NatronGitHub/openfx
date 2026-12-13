@@ -3,11 +3,13 @@
 and SourceFrom, SourceTo and the Output have the same components in the transition context; the clips of these
 contexts have the same pixel depth. In these three contexts, HostSupport ignores the components and depths that the
 plug-in requests on the mandated clips ("a plugin cannot change any of the pixel preferences of any of the clips"),
-with a warning. The general context keeps its union of the inputs (Alpha and colour give RGBA), except the masks'
-(#496).
-The filter context's rule is checked in both hosts by HostSupport/examples/tests: test_hostdemo_cli.py::
-test_filter_output_components. Instances of Support/Plugins samples (Tester, Basic, Cross Fade, Retimer), on clips
-that only say their components and depths: no render. (#488)"""
+with a warning; in the filter and generator contexts, only their components ("mandated input clips cannot have their
+component types remapped, nor can the output", ofxClipPreferences.rst; #568). The general context keeps its union of
+the inputs (Alpha and colour give RGBA), except the masks' (#496).
+The filter and generator contexts' rules are also checked in both hosts by HostSupport/examples/tests:
+test_hostdemo_cli.py::test_filter_output_components and test_generator_output_components. Instances of
+Support/Plugins samples (Tester, Basic, Cross Fade, Retimer, Noise), on clips that only say their components and
+depths: no render. (#488)"""
 
 import pytest
 
@@ -24,15 +26,18 @@ BASIC = "net.sf.openfx.basicPlugin"  # Source and an Alpha Brush (paint), or an 
 # SourceFrom, SourceTo (RGBA or Alpha); clipPreferencesRequest (transition): it requests Alpha float on all the clips
 CROSSFADE = "net.sf.openfx.crossFade"
 RETIMER = "net.sf.openfx.retimer"  # Source (RGBA or Alpha)
+# an optional Source; rgbOutput: it requests an RGB Output if the host supports RGB, in every context
+NOISE = "net.sf.openfx.noisePlugin"
 
 
 class Host(ofxh.Host):
-    """A host with every context (the ofxh default has neither paint nor retimer), and with multiple clip depths and
-    PARs if multiple."""
+    """A host with every context (the ofxh default has neither paint nor retimer), with multiple clip depths and
+    PARs if multiple, and RGB among its components if rgb (the ofxh default has RGBA and Alpha)."""
 
-    def __init__(self, multiple=False):
+    def __init__(self, multiple=False, rgb=False):
         super().__init__()
         self.multiple = multiple
+        self.rgb = rgb
 
     def init_properties(self, props):
         props[k.kOfxImageEffectPropSupportedContexts] = (
@@ -40,16 +45,20 @@ class Host(ofxh.Host):
             k.kOfxImageEffectContextTransition, k.kOfxImageEffectContextPaint, k.kOfxImageEffectContextRetimer)
         props[k.kOfxImageEffectPropSupportsMultipleClipDepths] = int(self.multiple)
         props[k.kOfxImageEffectPropSupportsMultipleClipPARs] = int(self.multiple)
+        if self.rgb:
+            props[k.kOfxImageEffectPropSupportedComponents] = (
+                k.kOfxImageComponentRGBA, k.kOfxImageComponentRGB, k.kOfxImageComponentAlpha)
 
 
-def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, logs=None, pars=None, params=None):
+def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, logs=None, pars=None, params=None,
+                      rgb=False):
     """The clip preferences of an instance of plugin_id in context, whose inputs are {clip name: (components,
     depth)} (the other inputs are disconnected): {clip name: (components, depth)} of every clip.
 
     request: the plug-in's clipPreferencesRequest is on, and the host and the plug-in support multiple clip depths
     and PARs (so that the plug-in may set them where the context allows it). logs: a list that gets HostSupport's
     messages of the clip preferences action. pars: a list that gets the Output PAR before and after the action.
-    params: {param name: value} set before the action."""
+    params: {param name: value} set before the action. rgb: the host supports RGB."""
 
     class Clip(ofxh.ClipInstance):
         def __init__(self, spec):
@@ -72,7 +81,7 @@ def _clip_preferences(plugin_dir, plugin_id, context, inputs, request=False, log
         def new_clip_instance(self, desc, index):
             return Clip(None if desc.is_output else inputs.get(desc.name))
 
-    ofxh.init(Host(multiple=request), [plugin_dir], use_env_path=False)
+    ofxh.init(Host(multiple=request, rgb=rgb), [plugin_dir], use_env_path=False)
     plugin = ofxh.get_plugin(plugin_id)
     assert plugin is not None and context in plugin.contexts, (plugin_id, context)
     with ofxh.create_instance(plugin, context, Instance()) as inst:
@@ -109,20 +118,6 @@ def test_paint_output_has_the_source_components(plugin_dir, source, extra, outpu
     clips = _clip_preferences(plugin_dir, TESTER, "paint", inputs)
     assert clips["Output"] == (output, "float")
     assert clips["Source"] == (source, "float") and clips["Brush"] == ("alpha", "float")
-
-
-@pytest.mark.parametrize("source, extra, output", [("alpha", "rgba", "alpha"), ("rgba", "alpha", "rgba")])
-def test_filter_support_default_has_the_source_components(plugin_dir, source, extra, output):
-    """Filter: "a plugin cannot change the component type of the *Output* clip, it will always be the same as the
-    *Source* clip", whatever the optional inputs (Tester's Extra), in the Support library's
-    getDefaultOutputClipComponents() (Tester's defaultOutputComponents, which HostSupport applies in this context);
-    before https://github.com/NatronGitHub/openfx/pull/565, it gave the union (RGBA for an Alpha Source).
-    HostSupport's default is checked by HostSupport/examples/tests/functional/test_hostdemo_cli.py::
-    test_filter_output_components. The paint, retimer and transition contexts ignore the plug-in's request, so
-    Support's value is checked there by Support/tests/functional/SupportLibraryTest.cpp."""
-    clips = _clip_preferences(plugin_dir, TESTER, "filter", {"Source": (source, "byte"), "Extra": (extra, "byte")},
-                              params={"defaultOutputComponents": True})
-    assert clips["Output"] == (output, "byte")
 
 
 @pytest.mark.parametrize("source, output", [("alpha", "alpha"), ("rgba", "rgba")])
@@ -200,11 +195,16 @@ def test_general_alpha_and_colour_give_rgba(plugin_dir):
     assert clips == {"SourceFrom": ("alpha", "byte"), "SourceTo": ("rgba", "byte"), "Output": ("rgba", "byte")}
 
 
-def _ignored(logs, context, requests):
-    """The one warning of the action, which names the ignored requests ("<property>_<clip> <value>;")."""
-    warnings = [m for m in logs if "cannot change any of the pixel preferences" in m]
+ALL_FIXED = "a plugin cannot change any of the pixel preferences of any of the clips"  # paint, retimer, transition
+COMPONENTS_FIXED = "mandated input clips cannot have their component types remapped, nor can the output"
+
+
+def _ignored(logs, context, requests, rule=ALL_FIXED):
+    """The one warning of the action, which quotes the rule and names the ignored requests ("<property>_<clip>
+    <value>;")."""
+    warnings = [m for m in logs if "kOfxImageEffectActionGetClipPreferences in" in m]
     assert len(warnings) == 1, logs
-    assert context in warnings[0]
+    assert f" in {context}: \"{rule}\"" in warnings[0], warnings[0]
     for r in requests:
         assert f" {r};" in warnings[0], (r, warnings[0])
     return warnings[0]
@@ -231,15 +231,44 @@ def test_paint_ignores_the_plugin_requests(plugin_dir):
     assert "Extra" not in warning
 
 
-def test_filter_applies_the_plugin_requests(plugin_dir):
-    """Filter (unchanged): HostSupport applies the plug-in's requests, the Output PAR included, with no warning
-    (ofxHostSupport.rst)."""
+def test_filter_ignores_the_component_requests(plugin_dir):
+    """Filter: "a plugin cannot change the component type of the *Output* clip, it will always be the same as the
+    *Source* clip" (ofxImageEffectContexts.rst), and "mandated input clips cannot have their component types
+    remapped, nor can the output" (ofxClipPreferences.rst). Tester requests Alpha float on Source, Extra and Output,
+    and an Output PAR of 2, in a host and a plug-in with multiple clip depths and PARs: the Source and the Output keep
+    their RGBA, with one warning that names these two requests only; the depths and the Output PAR, which this
+    context leaves to the plug-in, are applied, and the optional Extra gets Alpha float. Before #568, HostSupport
+    applied the components too."""
     logs, pars = [], []
-    clips = _clip_preferences(plugin_dir, TESTER, "filter", {"Source": ("rgba", "short")}, request=True, logs=logs,
-                              pars=pars)
-    assert clips["Source"] == ("alpha", "float") and clips["Output"] == ("alpha", "float")
+    clips = _clip_preferences(plugin_dir, TESTER, "filter", {"Source": ("rgba", "short"), "Extra": ("rgba", "short")},
+                              request=True, logs=logs, pars=pars)
+    assert clips == {"Source": ("rgba", "float"), "Extra": ("alpha", "float"), "Output": ("rgba", "float")}
     assert pars[1] == 2.
-    assert not [m for m in logs if "pixel preferences" in m]
+    warning = _ignored(logs, k.kOfxImageEffectContextFilter,
+                       ["OfxImageClipPropComponents_Source OfxImageComponentAlpha",
+                        "OfxImageClipPropComponents_Output OfxImageComponentAlpha"], COMPONENTS_FIXED)
+    assert "Extra" not in warning and "Depth" not in warning and "PAR" not in warning
+
+
+@pytest.mark.parametrize("context, source, output, warned", [("generator", None, "rgba", True),
+                                                           ("generator", "alpha", "alpha", None),
+                                                           ("general", None, "rgb", False)])
+def test_generator_ignores_the_output_components(plugin_dir, context, source, output, warned):
+    """Generator: "a plugin cannot change the component type of the *Output* clip" (ofxImageEffectContexts.rst).
+    Noise's rgbOutput requests an RGB Output in a host that supports RGB, with no input connected: in the generator
+    context, the Output keeps HostSupport's default, RGBA, with a warning; with Noise's optional Source connected,
+    Alpha, the default is the union of the connected inputs, Alpha, which the Output keeps too; in the general context,
+    which has "no constraints", it gets RGB. Before #568, the generator context gave RGB too. (warned None: not checked,
+    the warning of the same ignored request is once per process.)"""
+    logs = []
+    inputs = {"Source": (source, "byte")} if source else {}
+    clips = _clip_preferences(plugin_dir, NOISE, context, inputs, logs=logs, params={"rgbOutput": True}, rgb=True)
+    assert clips["Output"][0] == output
+    if warned:
+        _ignored(logs, k.kOfxImageEffectContextGenerator, ["OfxImageClipPropComponents_Output OfxImageComponentRGB"],
+                 COMPONENTS_FIXED)
+    elif warned is False:
+        assert not [m for m in logs if "kOfxImageEffectActionGetClipPreferences in" in m], logs
 
 
 def test_transition_ignores_the_plugin_requests(plugin_dir):

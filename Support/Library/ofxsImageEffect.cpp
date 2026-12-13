@@ -3567,7 +3567,8 @@ namespace OFX {
 
   static void getSupportedPixelDepths(const PropertySet& props, std::set<std::string>* supportedPixelDepths)
   {
-    int nDims = props.propGetDimension(kOfxImageEffectPropSupportedPixelDepths);
+    // (no exception if the property set doesn't have it: no supported depth)
+    int nDims = props.propGetDimension(kOfxImageEffectPropSupportedPixelDepths, false);
     for (int i = 0; i < nDims; ++i) {
       supportedPixelDepths->insert(props.propGetString(kOfxImageEffectPropSupportedPixelDepths, i));
     }
@@ -3802,11 +3803,13 @@ namespace OFX {
       mostComponents = contextComponents;
     }
 
-    if (!outputClip) {
-      return mapStrToPixelComponentEnum(mostComponents);
-    }
+    // no connected input (the Output not fetched included): RGBA ("otherwise RGBA if there are no
+    // inputs", ofxClipPreferences.rst), as HostSupport
     if (!hasSetComps) {
       mostComponents = kOfxImageComponentRGBA;
+    }
+    if (!outputClip) {
+      return mapStrToPixelComponentEnum(mostComponents);
     }
 
     // "Optional input clips can always have their component types remapped"
@@ -3819,40 +3822,30 @@ namespace OFX {
 
   BitDepthEnum ImageEffect::getDefaultBitdepth()
   {
+    // as HostSupport's default clip preferences: the deepest unmapped depth of the connected input
+    // clips that the plug-in has fetched (the masks included), float if none is connected, mapped to
+    // a depth that the plug-in supports. The supported depths are the effect's
+    // (kOfxImageEffectPropSupportedPixelDepths, on the plug-in descriptor; the clips have none), which
+    // a host may not give the instance: then the depth stays unmapped
     bool hasSetDepth = false;
     std::string deepestBitDepth = kOfxBitDepthNone;
-
-    Clip* outputClip = 0;
     for (std::map<std::string, Clip *>::const_iterator it = _fetchedClips.begin(); it != _fetchedClips.end(); ++it) {
-      Clip *clip = it->second;
-      if(clip->getName() == kOfxImageEffectOutputClipName) {
-        outputClip = clip;
-      } else {
-        bool connected = clip->isConnected();
-        if(connected) {
-          //Update deepest bitdepth and most components only if the infos are relevant, i.e: only if the clip is connected
-          hasSetDepth = true;
-          std::string rawDepth = clip->getPropertySet().propGetString(kOfxImageClipPropUnmappedPixelDepth, 0);
-
-          std::set<std::string> supportedPixelDepths;
-          getSupportedPixelDepths(clip->getPropertySet(), &supportedPixelDepths);
-          rawDepth = findBestSupportedPixelDepth(supportedPixelDepths, rawDepth);
-          deepestBitDepth = FindDeepestBitDepth(deepestBitDepth, rawDepth);
-        }
-
+      const Clip *clip = it->second;
+      if (clip->getName() != kOfxImageEffectOutputClipName && clip->isConnected()) {
+        hasSetDepth = true;
+        deepestBitDepth = FindDeepestBitDepth(deepestBitDepth,
+                                              clip->getPropertySet().propGetString(kOfxImageClipPropUnmappedPixelDepth, 0));
       }
-    }
-    if (!outputClip) {
-      return mapStrToBitDepthEnum(deepestBitDepth);
     }
     if (!hasSetDepth) {
       deepestBitDepth = kOfxBitDepthFloat;
     }
 
     std::set<std::string> supportedPixelDepths;
-    getSupportedComponents(outputClip->getPropertySet(), &supportedPixelDepths);
-    deepestBitDepth = findBestSupportedPixelDepth(supportedPixelDepths, deepestBitDepth);
-
+    getSupportedPixelDepths(_effectProps, &supportedPixelDepths);
+    if (!supportedPixelDepths.empty()) {
+      deepestBitDepth = findBestSupportedPixelDepth(supportedPixelDepths, deepestBitDepth);
+    }
     return mapStrToBitDepthEnum(deepestBitDepth);
   }
 

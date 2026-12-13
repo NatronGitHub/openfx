@@ -172,9 +172,10 @@ NoisePlugin::getClipPreferences(OFX::ClipPreferencesSetter &clipPreferences)
     clipPreferences.setPixelAspectRatio(*dstClip_, par);
   }
   // an RGB output if the host supports it ("the components supported by a clip or host",
-  // kOfxImageEffectPropSupportedComponents), in the general context, the only one where the output
-  // components may be remapped (ofxClipPreferences.rst)
-  if (rgbOutput_->getValue() && getContext() == OFX::eContextGeneral &&
+  // kOfxImageEffectPropSupportedComponents). The general context is the only one where the output
+  // components may be remapped (ofxClipPreferences.rst): the request in the generator context is a
+  // test hook of a host that ignores it
+  if (rgbOutput_->getValue() &&
       OFX::getImageEffectHostDescription()->supportsPixelComponent(OFX::ePixelComponentRGB)) {
     clipPreferences.setClipComponents(*dstClip_, OFX::ePixelComponentRGB);
   }
@@ -336,8 +337,9 @@ void NoiseExamplePluginFactory::describeInContext(OFX::ImageEffectDescriptor &de
   desc.addClipPreferencesSlaveParam(*par);
   BooleanParamDescriptor *rgbOutput = desc.defineBooleanParam("rgbOutput");
   rgbOutput->setLabel("RGB output");
-  rgbOutput->setHint("In the general context, an RGB output if the host supports RGB, else RGBA. "
-                     "Secret: it only drives a hostDemo test (Support/Plugins/tests/functional/test_generator.py::test_rgb_output).");
+  rgbOutput->setHint("Request an RGB output if the host supports RGB, else RGBA (a host applies it only in the general context). "
+                     "Secret: it only drives the hostDemo tests (Support/Plugins/tests/functional/test_generator.py::test_rgb_output, "
+                     "HostSupport/examples/tests/functional/test_hostdemo_cli.py::test_generator_output_components).");
   rgbOutput->setDefault(false);
   rgbOutput->setAnimates(false);
   rgbOutput->setIsSecret(true);

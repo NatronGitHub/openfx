@@ -239,36 +239,41 @@ In all these contexts, the clips get the same default pixel depth.
 
 ``getClipPreferences()`` applies the components that the plug-in
 requests, and its depths when the host and the plug-in both support
-multiple clip depths. In the paint, retimer and transition contexts, it
-ignores the components and the depth that the plug-in requests on the
-output and on the mandated inputs, and the output pixel aspect ratio,
-and logs a warning that names each ignored property, once per plug-in
-(identifier and version), context and set of ignored requests: there,
-"a plugin cannot change any of the pixel preferences of any of the
-clips", and "the pixel depths of" these clips "will always be the same"
-(``ofxImageEffectContexts.rst``). ``ofxClipPreferences.rst`` lists these
-per-clip preferences: "the depth of a clip's pixels, input or output
-clip", "the components of a clip's pixels, input or output clip", "the
-pixel aspect ratio of a clip, input or output clip" (HostSupport applies
-only the output's pixel aspect ratio, in any context). The depth
-properties of these clips are read-only for the plug-in. The optional
-inputs keep the plug-in's requests ("optional input clips do not have
-any context specific restrictions on plugin set preferences",
-``ofxClipPreferences.rst``), and the other clip preferences (frame rate,
-fielding, premultiplication, frame varying, continuous samples) are
-unchanged.
+multiple clip depths, with these exceptions, which follow the contexts'
+rules (``ofxImageEffectContexts.rst``, ``ofxClipPreferences.rst``):
 
-In the other contexts, this is more lenient than
-``ofxClipPreferences.rst``, which says:
+- in the paint, retimer and transition contexts, it ignores the
+  components and the depth that the plug-in requests on the output and
+  on the mandated inputs, and the output pixel aspect ratio: there, "a
+  plugin cannot change any of the pixel preferences of any of the
+  clips", and "the pixel depths of" these clips "will always be the
+  same". ``ofxClipPreferences.rst`` lists these per-clip preferences:
+  "the depth of a clip's pixels, input or output clip", "the components
+  of a clip's pixels, input or output clip", "the pixel aspect ratio of
+  a clip, input or output clip" (HostSupport applies only the output's
+  pixel aspect ratio, in any context). The depth properties of these
+  clips are read-only for the plug-in;
+- in the filter and generator contexts, it ignores the components that
+  the plug-in requests on the output and, in the filter context, on the
+  *Source*: "a plugin cannot change the component type of the *Output*
+  clip" (``ofxImageEffectContexts.rst``), and "In all contexts, except
+  for the general context, mandated input clips cannot have their
+  component types remapped, nor can the output"
+  (``ofxClipPreferences.rst``). The depths and the output pixel aspect
+  ratio stay the plug-in's to set, as in the general context.
 
-    In all contexts, except for the general context, mandated input
-    clips cannot have their component types remapped, nor can the
-    output.
+Each time, it logs a warning that quotes the rule and names each ignored
+property, once per plug-in (identifier and version), context and set of
+ignored requests. The optional inputs keep the plug-in's requests
+("optional input clips do not have any context specific restrictions on
+plugin set preferences", ``ofxClipPreferences.rst``), and the other clip
+preferences (frame rate, fielding, premultiplication, frame varying,
+continuous samples) are unchanged. A plug-in that must choose the
+components of its output declares the general context, which has "no
+constraints".
 
-Natron (whose own clip preferences code honours these requests too) and
-many plug-ins rely on it: openfx-misc's filter-context plug-ins, for
-example, set the components of their output. A host that must not apply
-some requests, such as a test host, overrides
+Natron has its own clip preferences code, which follows the same rules.
+A host that must ignore more requests, such as a test host, overrides
 ``Host::keepClipComponents()`` (hostDemo's ``--keep-components``).
 
 Clips and Images: ``ClipInstance`` and ``Image``

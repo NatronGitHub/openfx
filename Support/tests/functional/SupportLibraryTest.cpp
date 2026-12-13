@@ -38,7 +38,11 @@
     default clip preferences: the Source's components in the filter, paint and retimer contexts,
     the union of SourceFrom's and SourceTo's in the transition context, whatever the optional
     inputs; else the union of the connected inputs but the masks
-    (https://github.com/NatronGitHub/openfx/pull/565);
+    (https://github.com/NatronGitHub/openfx/pull/565); RGBA with no connected input, the Output
+    fetched or not (https://github.com/NatronGitHub/openfx/issues/568);
+  - ImageEffect::getDefaultBitdepth(), as HostSupport's default: the deepest depth of the
+    connected inputs, the masks included, float with none, mapped to a depth that the effect
+    supports, the Output fetched or not (it gave none, https://github.com/NatronGitHub/openfx/pull/576);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
   - with OFXS_SUPPORT_HAS_VIEW_PARAMS (defined exactly with OFX_EXTENSIONS_NUKE: checked at compile
@@ -827,12 +831,13 @@ namespace {
     return kOfxStatOK;
   }
 
-  // an effect instance that fetches clips and gives its default output components
+  // an effect instance that fetches clips and gives its default output components and depth
   class DefaultComponentsEffect : public OFX::ImageEffect {
   public:
     explicit DefaultComponentsEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {}
     void render(const OFX::RenderArguments&) override {}
     using OFX::ImageEffect::getDefaultOutputClipComponents;
+    using OFX::ImageEffect::getDefaultBitdepth;
   };
 
   // https://github.com/NatronGitHub/openfx/pull/565: ImageEffect::getDefaultOutputClipComponents() follows the context rules
@@ -845,7 +850,9 @@ namespace {
   // union of the connected inputs but the masks. Each clip's components are mapped to those it
   // supports, the Output's last, as HostSupport's ClipInstance::findSupportedComp() does (an RGB
   // input of a clip without RGB is RGBA, else Alpha; a clip that supports a single component of
-  // none of these gets it).
+  // none of these gets it). With no connected input, RGBA ("otherwise RGBA if there are no inputs",
+  // ofxClipPreferences.rst), as HostSupport, even if the plug-in hasn't fetched the Output (before
+  // https://github.com/NatronGitHub/openfx/issues/568, none).
   void testDefaultOutputClipComponents()
   {
     OfxPropertySuiteV1 propSuite = fakePropertySuite();
@@ -873,6 +880,7 @@ namespace {
       std::vector<ClipCase> inputs; // fetched, in this order
       std::vector<std::string> outputSupported; // empty: all
       OFX::PixelComponentEnum expected;
+      bool fetchOutput = true; // false: the plug-in hasn't fetched the Output clip
     };
     const Case cases[] = {
       { "filter, an RGB Source and an RGBA optional input", kOfxImageEffectContextFilter,
@@ -906,6 +914,10 @@ namespace {
         { { "Source", RGB, {}, false }, { "Mask", A, {}, true } }, {}, OFX::ePixelComponentRGB },
       { "general, nothing connected", kOfxImageEffectContextGeneral,
         { { "Source", nullptr, {}, false } }, {}, OFX::ePixelComponentRGBA },
+      { "general, nothing connected, the Output not fetched", kOfxImageEffectContextGeneral,
+        { { "Source", nullptr, {}, false } }, {}, OFX::ePixelComponentRGBA, false },
+      { "generator, no input, the Output not fetched", kOfxImageEffectContextGenerator,
+        {}, {}, OFX::ePixelComponentRGBA, false },
       { "general, an RGBA Source, an Output that supports a single custom component", kOfxImageEffectContextGeneral,
         { { "Source", RGBA, {}, false } }, { "com.example.CustomComponent" }, OFX::ePixelComponentCustom },
     };
@@ -927,7 +939,9 @@ namespace {
       bool caught = false;
       try {
         DefaultComponentsEffect effect(fakeEffect(effectProps));
-        effect.fetchClip(kOfxImageEffectOutputClipName);
+        if (c.fetchOutput) {
+          effect.fetchClip(kOfxImageEffectOutputClipName);
+        }
         for (const ClipCase& in : c.inputs) {
           effect.fetchClip(in.name);
         }
@@ -938,6 +952,91 @@ namespace {
       report(!caught && got == c.expected, __FILE__, __LINE__,
              std::string(c.what) + ": " + std::to_string(static_cast<int>(got)) + ", expected " +
              std::to_string(static_cast<int>(c.expected)));
+    }
+    gFakeClips = nullptr;
+
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+
+  // ImageEffect::getDefaultBitdepth(), as HostSupport's default clip preferences: the deepest
+  // unmapped depth of the connected inputs (the masks included), float with none connected, mapped
+  // to one of the effect's kOfxImageEffectPropSupportedPixelDepths (unmapped if the instance has no
+  // such property). Before https://github.com/NatronGitHub/openfx/pull/576, it read the depths that
+  // the input clips support (a property they don't have: it threw), mapped the Output's depth with its
+  // components (none), and gave none without a fetched Output.
+  void testDefaultBitdepth()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    effectSuite.clipGetHandle = fakeClipGetHandle;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+
+    const std::vector<std::string> all = { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat };
+    // an input: its name and its unmapped depth (nullptr: not connected)
+    struct Input { const char* name; const char* depth; };
+    struct Case {
+      const char* what;
+      std::vector<Input> inputs; // fetched
+      bool hasSupported; // the instance has kOfxImageEffectPropSupportedPixelDepths
+      std::vector<std::string> supported;
+      bool fetchOutput;
+      OFX::BitDepthEnum expected;
+    };
+    const Case cases[] = {
+      { "a byte Source and a short mask: the deepest", { { "Source", kOfxBitDepthByte }, { "Mask", kOfxBitDepthShort } },
+        true, all, true, OFX::eBitDepthUShort },
+      { "a short Source, the effect supports byte and float", { { "Source", kOfxBitDepthShort } },
+        true, { kOfxBitDepthByte, kOfxBitDepthFloat }, true, OFX::eBitDepthFloat },
+      { "a short Source, the Output not fetched", { { "Source", kOfxBitDepthShort } },
+        true, all, false, OFX::eBitDepthUShort },
+      { "nothing connected, the Output not fetched: float", { { "Source", nullptr } },
+        true, all, false, OFX::eBitDepthFloat },
+      { "nothing connected, the effect supports only byte", { { "Source", nullptr } },
+        true, { kOfxBitDepthByte }, true, OFX::eBitDepthUByte },
+      { "a half Source, an instance without the supported depths: unmapped", { { "Source", kOfxBitDepthHalf } },
+        false, {}, true, OFX::eBitDepthHalf },
+    };
+    for (const Case& c : cases) {
+      std::map<std::string, FakePropSet> clips;
+      gFakeClips = &clips;
+      for (const Input& in : c.inputs) {
+        FakePropSet& p = clips[in.name];
+        p.ints[kOfxImageClipPropConnected] = { in.depth ? 1 : 0 };
+        p.strings[kOfxImageClipPropUnmappedPixelDepth] = { in.depth ? in.depth : kOfxBitDepthNone };
+      }
+      // (the Output's components, which the old code read as depths)
+      clips[kOfxImageEffectOutputClipName].strings[kOfxImageEffectPropSupportedComponents] = { kOfxImageComponentRGBA };
+      FakePropSet effectProps;
+      effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextGeneral };
+      if (c.hasSupported) {
+        effectProps.strings[kOfxImageEffectPropSupportedPixelDepths] = c.supported;
+      }
+      OFX::BitDepthEnum got = OFX::eBitDepthNone;
+      bool caught = false;
+      try {
+        DefaultComponentsEffect effect(fakeEffect(effectProps));
+        if (c.fetchOutput) {
+          effect.fetchClip(kOfxImageEffectOutputClipName);
+        }
+        for (const Input& in : c.inputs) {
+          effect.fetchClip(in.name);
+        }
+        got = effect.getDefaultBitdepth();
+      } catch (...) {
+        caught = true;
+      }
+      report(!caught && got == c.expected, __FILE__, __LINE__,
+             std::string(c.what) + ": " + (caught ? std::string("exception") : std::to_string(static_cast<int>(got))) +
+             ", expected " + std::to_string(static_cast<int>(c.expected)));
     }
     gFakeClips = nullptr;
 
@@ -2200,6 +2299,7 @@ int main()
   testLazyRegistration();
   testEndSequenceRenderArguments(); // (after testLazyRegistration: its plug-in)
   testDefaultOutputClipComponents();
+  testDefaultBitdepth();
   testPropertyDefaults();
   testUseHostNativeOverlayHandle();
   testDefaultCoordinateSystem();

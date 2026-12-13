@@ -284,8 +284,10 @@ public :
     clipPreferences.setPixelAspectRatio(*dstClip_, srcClip_->getPixelAspectRatio());
     // a test hook: requests that a host ignores on the mandated clips in the paint context ("a
     // plugin cannot change any of the pixel preferences of any of the clips",
-    // ofxImageEffectContexts.rst), but applies on the optional Extra; the output PAR needs a host
-    // and a plug-in with multiple clip PARs
+    // ofxImageEffectContexts.rst) and, for the components, in the filter context ("mandated input
+    // clips cannot have their component types remapped, nor can the output",
+    // ofxClipPreferences.rst), but applies on the optional Extra; the output PAR needs a host and
+    // a plug-in with multiple clip PARs
     if (fetchBooleanParam("clipPreferencesRequest")->getValue()) {
       for (OFX::Clip *clip : { srcClip_, fetchClip("Extra"), dstClip_ }) {
         clipPreferences.setClipComponents(*clip, OFX::ePixelComponentAlpha);
@@ -294,10 +296,9 @@ public :
       clipPreferences.setPixelAspectRatio(*dstClip_, 2.);
     }
     // a test hook of the Support library: the Output gets getDefaultOutputClipComponents()
-    // (test_context_clip_preferences.py: the general context's masks, the filter context's Source),
-    // which reads only the fetched clips: Extra too, which must not change it in the filter context
+    // (test_context_clip_preferences.py: the general context's masks), which reads only the
+    // fetched clips; a host applies it only in the general context
     if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
-      fetchClip("Extra");
       clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
     }
 #ifdef OFX_EXTENSIONS_NATRON
@@ -767,14 +768,16 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   bparam->setHint("Shouldn't cause a re-render.");
   bparam->setEvaluateOnChange(false);
 
-  // test_context_clip_preferences.py: getClipPreferences requests Alpha float on Source, Extra
-  // and Output, and an output PAR of 2
+  // test_context_clip_preferences.py, test_hostdemo_cli.py: getClipPreferences requests Alpha
+  // float on Source, Extra and Output, and an output PAR of 2 (a clip preferences slave param, so
+  // that a host that sets it after the instance creation, as hostDemo, runs the action again)
   BooleanParamDescriptor* clipPrefsRequest = desc.defineBooleanParam("clipPreferencesRequest");
   clipPrefsRequest->setLabels("Clip Preferences Request", "Clip Preferences Request", "Clip Preferences Request");
   clipPrefsRequest->setHint("Request Alpha float images on Source, Extra and Output, and an output PAR of 2, in "
                             "the clip preferences.");
   clipPrefsRequest->setAnimates(false);
   clipPrefsRequest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*clipPrefsRequest);
 
   // test_context_clip_preferences.py: getClipPreferences sets the Output components to the
   // Support library's getDefaultOutputClipComponents()
