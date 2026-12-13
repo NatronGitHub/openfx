@@ -230,11 +230,18 @@ def test_filter_applies_the_plugin_requests(plugin_dir):
 
 def test_transition_ignores_the_plugin_requests(plugin_dir):
     """Transition: "a plugin cannot change any of the pixel preferences of any of the clips". Cross Fade requests
-    Alpha float on SourceFrom, SourceTo and Output: they keep the host's RGBA short, with one warning."""
+    Alpha float on SourceFrom, SourceTo and Output: they keep the host's RGBA short, with one warning, which names
+    the plug-in and its version. The warning is once per plug-in, context and set of ignored requests in the process
+    (a host may run the action at each param change): the same requests again log nothing."""
+    inputs = {"SourceFrom": ("rgba", "short"), "SourceTo": ("alpha", "short")}
     logs = []
-    clips = _clip_preferences(plugin_dir, CROSSFADE, "transition",
-                              {"SourceFrom": ("rgba", "short"), "SourceTo": ("alpha", "short")},
-                              request=True, logs=logs)
+    clips = _clip_preferences(plugin_dir, CROSSFADE, "transition", inputs, request=True, logs=logs)
     assert clips == {"SourceFrom": ("rgba", "short"), "SourceTo": ("rgba", "short"), "Output": ("rgba", "short")}
-    _ignored(logs, k.kOfxImageEffectContextTransition,
-             [f"OfxImageClipPropComponents_{c} OfxImageComponentAlpha" for c in ("SourceFrom", "SourceTo", "Output")])
+    warning = _ignored(logs, k.kOfxImageEffectContextTransition,
+                       [f"OfxImageClipPropComponents_{c} OfxImageComponentAlpha"
+                        for c in ("SourceFrom", "SourceTo", "Output")])
+    assert f"{CROSSFADE} 1.0:" in warning, warning
+    ofxh.shutdown()  # (one host at a time; the warnings already logged are the process's)
+    logs = []
+    assert _clip_preferences(plugin_dir, CROSSFADE, "transition", inputs, request=True, logs=logs) == clips
+    assert not [m for m in logs if "pixel preferences" in m], logs

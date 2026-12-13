@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility> // std::move
 #include <vector>
 
 // ofx
@@ -86,6 +87,17 @@ namespace OFX {
         std::to_string(plugin->getVersionMinor()) : std::string("(no plug-in)");
     }
 
+    /// true the first time in the process for plugin (identifier and version) and what (the kind of
+    /// warning, and what it names): the warnings that are once per plug-in
+    static bool firstTimeFor(const Plugin *plugin, const std::string &what)
+    {
+      static std::mutex mutex;
+      static std::set<std::string> warned;
+      std::string key = pluginName(plugin) + '\n' + what;
+      std::lock_guard<std::mutex> lock(mutex);
+      return warned.insert(std::move(key)).second;
+    }
+
     namespace GPU {
 
       void warnStrayNeeded(const Property::Set &props, const Plugin *plugin)
@@ -102,16 +114,10 @@ namespace OFX {
         if (stray.empty()) {
           return;
         }
-        static std::mutex mutex;
-        static std::set<std::string> warned;
-        const std::string id = pluginName(plugin);
-        {
-          std::lock_guard<std::mutex> lock(mutex);
-          if (!warned.insert(id).second) {
-            return;
-          }
+        if (!firstTimeFor(plugin, "stray needed")) {
+          return;
         }
-        logMessage(LogLevel::Warning, "OFX: warning: " + id + ": " + stray + " \"needed\", a value of "
+        logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(plugin) + ": " + stray + " \"needed\", a value of "
                    "kOfxImageEffectPropOpenGLRenderSupported only: treated as \"true\"");
       }
 
@@ -747,16 +753,8 @@ namespace OFX {
       /// is "needed", and its kOfxImageEffectPropCPURenderSupported is an explicit "true"
       static void warnNeededAndCPU(const Instance &effect, const char *prop)
       {
-        static std::mutex mutex;
-        static std::set<std::string> warned;
-        const std::string id = pluginName(effect.getPlugin());
-        bool first;
-        {
-          std::lock_guard<std::mutex> lock(mutex);
-          first = warned.insert(id).second;
-        }
-        if (first) {
-          logMessage(LogLevel::Warning, "OFX: warning: " + id + ": k" + prop + " is \"needed\" (it can't render on the CPU) "
+        if (firstTimeFor(effect.getPlugin(), std::string("needed and CPU ") + prop)) {
+          logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(effect.getPlugin()) + ": k" + prop + " is \"needed\" (it can't render on the CPU) "
                      "but it set kOfxImageEffectPropCPURenderSupported to \"true\": CPU renders are allowed");
         }
       }
@@ -3552,10 +3550,10 @@ namespace OFX {
             }
           }
 
-        if (!ignored.empty()) {
-          // once per action call, naming each clip and property
-          const std::string id = _plugin ? _plugin->getIdentifier() : std::string("(no plug-in)");
-          logMessage(LogLevel::Warning, "OFX: warning: " + id + ": kOfxImageEffectActionGetClipPreferences in " +
+        // once per plug-in, context and set of ignored requests (a host may run the action at each
+        // param change), naming each clip and property
+        if (!ignored.empty() && firstTimeFor(_plugin, "pixel preferences " + _context + ignored)) {
+          logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) + ": kOfxImageEffectActionGetClipPreferences in " +
                      _context + ": \"a plugin cannot change any of the pixel preferences of any of the clips\" "
                      "(ofxImageEffectContexts.rst), ignored:" + ignored);
         }

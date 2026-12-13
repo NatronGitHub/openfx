@@ -242,7 +242,8 @@ requests, and its depths when the host and the plug-in both support
 multiple clip depths. In the paint, retimer and transition contexts, it
 ignores the components and the depth that the plug-in requests on the
 output and on the mandated inputs, and the output pixel aspect ratio,
-and logs one warning per action that names each ignored property: there,
+and logs a warning that names each ignored property, once per plug-in
+(identifier and version), context and set of ignored requests: there,
 "a plugin cannot change any of the pixel preferences of any of the
 clips", and "the pixel depths of" these clips "will always be the same"
 (``ofxImageEffectContexts.rst``). ``ofxClipPreferences.rst`` lists these
