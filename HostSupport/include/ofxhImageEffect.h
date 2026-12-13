@@ -676,27 +676,19 @@ namespace OFX {
       /// (identifier and version), as the two properties contradict each other.
       bool canRenderOnCPU(const Instance &effect);
       /// the plug-in of descriptor (its base descriptor, after kOfxActionDescribe or read from the
-      /// plug-in cache) can render on this host. False, with reason, if its OpenGL is "needed" ("has
-      /// to have OpenGL support, without which it cannot work", ofxGPURender.h) and the host
-      /// descriptor's (gImageEffectHost) isn't "true", whatever its
-      /// kOfxImageEffectPropCPURenderSupported: HostSupport's reading, without canRenderOnCPU()'s
-      /// exception for the plug-in's own CPU "true", which the plug-in cache doesn't keep (a fresh
-      /// and a cached scan agree). Else true if its kOfxImageEffectPropCPURenderSupported isn't
-      /// "false", or if the host descriptor supports one of its GPU APIs (the host's property is
-      /// "true", and the plug-in's "true", or "needed" for OpenGL and for the stray "needed" of
-      /// CUDA, Metal buffers and OpenCL Buffers). Else false, with reason: "A host SHOULD NOT offer
-      /// a plug-in that sets this property to "false" if none of these GPU APIs is supported by
-      /// both the host (on its descriptor) and the plug-in" (kOfxImageEffectPropCPURenderSupported,
-      /// ofxGPURender.h, #529): the plug-in scan ignores it (PluginCache::pluginSupported(), before
-      /// Host::pluginSupported()), with a Warning. Set the host descriptor's GPU properties before
-      /// the scan. A new scan (scanPluginFiles()) applies this rule again to every plug-in, the
-      /// cached ones included, but describes again only the plug-ins whose binary changed: a
-      /// description that depends on these properties (e.g. OpenGL "needed" only on a host whose
-      /// OpenGL is "true") needs a cache per host configuration, as hostDemo's and Natron's (see
-      /// the Guide, ofxHostSupport.rst: the host properties the descriptions depend on). Also warns
-      /// once per plug-in about a
-      /// stray "needed" (on CUDA, CUDA streams, Metal buffers or OpenCL Buffers: "A host treats a
-      /// plug-in's "needed" as "true"").
+      /// plug-in cache) can render on this host; else false, with reason, and the plug-in scan
+      /// ignores it (PluginCache::pluginSupported()), with a Warning:
+      /// - its OpenGL is "needed" and the host descriptor's (gImageEffectHost) isn't "true": false,
+      ///   whatever its kOfxImageEffectPropCPURenderSupported (without canRenderOnCPU()'s exception,
+      ///   which the plug-in cache can't keep);
+      /// - its kOfxImageEffectPropCPURenderSupported isn't "false": true;
+      /// - else true if the host and the plug-in both support one of its GPU APIs ("A host SHOULD
+      ///   NOT offer a plug-in that sets this property to "false" if none of these GPU APIs is
+      ///   supported by both the host (on its descriptor) and the plug-in", ofxGPURender.h).
+      /// Each scan applies it again, to the cached plug-ins too (set the host descriptor's GPU
+      /// properties before the scan), but describes again only the plug-ins whose binary changed:
+      /// a host whose GPU properties change keeps a plug-in cache per configuration (the Guide,
+      /// ofxHostSupport.rst). Also warns once per plug-in about a stray "needed".
       bool canRenderOnHost(const Descriptor &descriptor, std::string &reason);
       /// the host descriptor (gImageEffectHost) and the plug-in both support CUDA streams: their
       /// kOfxImageEffectPropCudaStreamSupported is "true" (for the plug-in, a stray "needed" too,

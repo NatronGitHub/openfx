@@ -126,6 +126,11 @@ namespace OFX {
         warnStrayNeeded(effect.getProps(), effect.getPlugin());
       }
 
+      bool pluginSupports(const ImageEffect::Instance &effect, const char *prop)
+      {
+        return pluginSupports(effect.getProps(), effect.getPlugin(), prop);
+      }
+
     } // GPU
 
     namespace ImageEffect {
@@ -799,19 +804,16 @@ namespace OFX {
         }
         // "A host SHOULD NOT offer a plug-in that sets this property to "false" if none of these
         // GPU APIs is supported by both the host (on its descriptor) and the plug-in"
-        // (kOfxImageEffectPropCPURenderSupported, ofxGPURender.h): OpenGL "true" or "needed" (then
-        // the host's is "true", above), the others "true" (and the stray "needed" of CUDA, Metal
-        // buffers and OpenCL Buffers)
-        struct API { const char *prop; bool needed; };
-        const API apis[] = { { kOfxImageEffectPropOpenGLRenderSupported, true },
-                             { kOfxImageEffectPropCudaRenderSupported, true },
-                             { kOfxImageEffectPropMetalRenderSupported, true },
-                             { kOfxImageEffectPropMetalTextureSupported, false },
-                             { kOfxImageEffectPropOpenCLRenderSupported, true },
-                             { kOfxImageEffectPropOpenCLSupported, false } };
-        for (const API &api : apis) {
-          const std::string &v = props.getStringProperty(api.prop);
-          if ((v == "true" || (api.needed && v == "needed")) && GPU::hostSupports(api.prop)) {
+        // (kOfxImageEffectPropCPURenderSupported, ofxGPURender.h). The render support properties:
+        // "true" or "needed" (GPU::pluginSupports()); Metal textures and OpenCL Images: "true" only
+        for (const char *prop : { kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
+                                  kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported }) {
+          if (GPU::pluginSupports(props, descriptor.getPlugin(), prop) && GPU::hostSupports(prop)) {
+            return true;
+          }
+        }
+        for (const char *prop : { kOfxImageEffectPropMetalTextureSupported, kOfxImageEffectPropOpenCLSupported }) {
+          if (props.getStringProperty(prop) == "true" && GPU::hostSupports(prop)) {
             return true;
           }
         }

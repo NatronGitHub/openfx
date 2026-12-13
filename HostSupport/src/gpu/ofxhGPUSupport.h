@@ -42,15 +42,19 @@ namespace OFX {
       /// plug-in has to have OpenGL support, without which it cannot work", ofxGPURender.h): the
       /// plug-in renders with OpenGL, as with "true", and it can't render on the CPU
       /// (ImageEffect::canRenderOnCPU()). The other properties have no "needed": "A host treats a
-      /// plug-in's "needed" as "true"", with a warning (warnStrayNeeded(); #529)
-      inline bool pluginSupports(const ImageEffect::Instance &effect, const char *prop)
+      /// plug-in's "needed" as "true"", with a warning (warnStrayNeeded(); #529). props: the
+      /// properties of plugin's descriptor or instance.
+      inline bool pluginSupports(const Property::Set &props, const Plugin *plugin, const char *prop)
       {
-        const std::string &v = effect.getProps().getStringProperty(prop);
+        const std::string &v = props.getStringProperty(prop);
         if (v == "needed" && std::strcmp(prop, kOfxImageEffectPropOpenGLRenderSupported) != 0) {
-          warnStrayNeeded(effect);
+          warnStrayNeeded(props, plugin);
         }
         return v == "true" || v == "needed";
       }
+      /// the same, for the properties and the plug-in of effect (in ofxhImageEffect.cpp, where
+      /// ImageEffectPlugin is complete)
+      bool pluginSupports(const ImageEffect::Instance &effect, const char *prop);
 
       /// the host descriptor's (ImageEffect::gImageEffectHost) prop is "true"
       inline bool hostSupports(const char *prop)
