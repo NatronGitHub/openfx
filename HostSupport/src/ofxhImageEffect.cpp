@@ -87,6 +87,13 @@ namespace OFX {
         std::to_string(plugin->getVersionMinor()) : std::string("(no plug-in)");
     }
 
+    /// the contexts whose clip preferences fix only the components of the mandated clips, not their
+    /// depths or pixel aspect ratio (see Instance::pluginMayNotSetComponents())
+    static bool onlyComponentsFixed(const std::string &context)
+    {
+      return context == kOfxImageEffectContextFilter || context == kOfxImageEffectContextGenerator;
+    }
+
     /// true the first time in the process for plugin (identifier and version) and what (the kind of
     /// warning, and what it names): the warnings that are once per plug-in
     static bool firstTimeFor(const Plugin *plugin, const std::string &what)
@@ -3195,7 +3202,8 @@ namespace OFX {
         // transition contexts ("the pixel depths of [these] clips will always be the same", "a
         // plugin cannot change any of the pixel preferences of any of the clips"),
         // getClipPreferences() also ignores the plug-in's components, depths and output pixel aspect
-        // ratio on the mandated clips (pluginMayNotSetPixelPreferences()).
+        // ratio on the mandated clips (pluginMayNotSetPixelPreferences()); in the filter and generator
+        // contexts, only their components (pluginMayNotSetComponents()).
         std::string outputComponents = mostComponents;
         std::string transitionComponents = kOfxImageComponentNone; // transition: SourceFrom's and SourceTo's
         if (_context == kOfxImageEffectContextFilter ||
@@ -3495,7 +3503,7 @@ namespace OFX {
           std::cout << ": ";
 #       endif
         /// OK, go pump the components/depths back into the clips themselves
-        std::string ignored; // the requests ignored in the paint, retimer and transition contexts
+        std::string ignored; // the requests ignored (pluginMayNotSetComponents(), pluginMayNotSetPixelPreferences())
         for(std::map<std::string, ClipInstance*>::iterator it=_clips.begin();
             it!=_clips.end();
             ++it) {
@@ -3528,7 +3536,7 @@ namespace OFX {
                 // the output keeps the default that setDefaultClipPreferences() chose
                 clip->setComponents(clip->findSupportedComp(clip->getUnmappedComponents()));
               }
-            } else if (!fixedPixelPreferences) {
+            } else if (!pluginMayNotSetComponents(*clip)) {
               clip->setComponents(components);
             } else if (components != clip->getComponents()) {
               // the default stays
@@ -3555,9 +3563,11 @@ namespace OFX {
         // once per plug-in, context and set of ignored requests (a host may run the action at each
         // param change), naming each clip and property
         if (!ignored.empty() && firstTimeFor(_plugin, "pixel preferences " + _context + ignored)) {
+          const std::string rule = onlyComponentsFixed(_context) ?
+            "\"mandated input clips cannot have their component types remapped, nor can the output\" (ofxClipPreferences.rst)" :
+            "\"a plugin cannot change any of the pixel preferences of any of the clips\" (ofxImageEffectContexts.rst)";
           logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) + ": kOfxImageEffectActionGetClipPreferences in " +
-                     _context + ": \"a plugin cannot change any of the pixel preferences of any of the clips\" "
-                     "(ofxImageEffectContexts.rst), ignored:" + ignored);
+                     _context + ": " + rule + ", ignored:" + ignored);
         }
         _outputFrameRate           = outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate);
         _outputFielding            = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
@@ -3599,6 +3609,17 @@ namespace OFX {
                 _context == kOfxImageEffectContextRetimer ||
                 _context == kOfxImageEffectContextTransition) &&
           (clip.isOutput() || !clip.isOptional());
+      }
+
+      /// ofxClipPreferences.rst: "In all contexts, except for the general context, mandated input
+      /// clips cannot have their component types remapped, nor can the output. Optional input clips
+      /// can always have their component types remapped."; ofxImageEffectContexts.rst, the generator
+      /// and filter contexts: "a plugin cannot change the component type of the *Output* clip" (and
+      /// nothing about the depths or the pixel aspect ratio, which stay the plug-in's to set)
+      bool Instance::pluginMayNotSetComponents(const ClipInstance &clip) const
+      {
+        return pluginMayNotSetPixelPreferences(clip) ||
+          (onlyComponentsFixed(_context) && (clip.isOutput() || !clip.isOptional()));
       }
 
       /// find the most chromatic components out of the two. Override this if you define

@@ -7,6 +7,7 @@ run is a process, as the repositories' scripts run hostDemo. This is the consume
 
 import json
 import re
+import subprocess
 import sys
 
 import numpy as np
@@ -565,18 +566,63 @@ def test_keep_input_components(tmp_path, hosts, keep, source, output, status):
                                                   if status else [])
 
 
+def _clip_preferences_warnings(p: subprocess.CompletedProcess) -> list[str]:
+    """HostSupport's warnings about the ignored clip preferences requests, in a run's stderr."""
+    return [x for x in p.stderr.splitlines() if "kOfxImageEffectActionGetClipPreferences in" in x]
+
+
+@pytest.mark.parametrize("requested", [False, True], ids=["default", "requested"])
 @pytest.mark.parametrize("source, extra, output", [("ramp#alpha", "ramp", ALPHA), ("ramp#alpha", "none", ALPHA),
                                                    ("ramp", "ramp#alpha", RGBA)])
-def test_filter_output_components(tmp_path, hosts, source, extra, output):
-    """In the filter context, the default Output components are the Source's, whatever the other (optional) inputs
-    ("a plugin cannot change the component type of the *Output* clip, it will always be the same as the *Source*
-    clip", ofxImageEffectContexts.rst): the Tester's optional Extra, RGBA, leaves an Alpha Source's Output Alpha.
-    The same in both hosts (HostSupport's setDefaultClipPreferences())."""
+def test_filter_output_components(tmp_path, hosts, source, extra, output, requested):
+    """In the filter context, the Output components are the Source's, whatever the other (optional) inputs ("a
+    plugin cannot change the component type of the *Output* clip, it will always be the same as the *Source* clip",
+    ofxImageEffectContexts.rst): the Tester's optional Extra, RGBA, leaves an Alpha Source's Output Alpha. When
+    requested (Tester's clipPreferencesRequest, which asks for Alpha on Source, Extra and Output), the Source and the
+    Output keep their components ("mandated input clips cannot have their component types remapped, nor can the
+    output", ofxClipPreferences.rst), and an RGBA Source gives one warning that names the two ignored requests;
+    the optional Extra gets Alpha. Before #568, the Output and the Source got Alpha. The same in both hosts
+    (HostSupport's setDefaultClipPreferences() and getClipPreferences())."""
     args = [*Q, "-p", TESTER, "-c", "filter", "--query", "--frames", "0", "--report", "r.json",
-            "-i", f"Source={source}", "-i", f"Extra={extra}"]
-    s, _, sd, _ = compare(tmp_path, hosts, args)
+            "-i", f"Source={source}", "-i", f"Extra={extra}", *(["clipPreferencesRequest=1"] if requested else [])]
+    s, i, sd, _ = compare(tmp_path, hosts, args)
     assert s.returncode == 0, s.stderr
-    assert json.loads((sd / "r.json").read_text())["clipPreferences"]["clips"]["Output"]["components"] == output
+    clips = json.loads((sd / "r.json").read_text())["clipPreferences"]["clips"]
+    assert clips["Output"]["components"] == output
+    assert clips["Source"]["components"] == output  # (the Source's own components)
+    if requested and extra != "none":
+        assert clips["Extra"]["components"] == ALPHA
+    warnings = _clip_preferences_warnings(s)
+    assert warnings == _clip_preferences_warnings(i)
+    if requested and output != ALPHA:
+        assert len(warnings) == 1 and " in OfxImageEffectContextFilter: " in warnings[0], s.stderr
+        assert warnings[0].endswith(f"ignored: OfxImageClipPropComponents_Output {ALPHA}; "
+                                    f"OfxImageClipPropComponents_Source {ALPHA};"), warnings[0]
+    else:
+        assert not warnings, s.stderr
+
+
+@pytest.mark.parametrize("context, output", [("generator", RGBA), ("general", RGB)])
+def test_generator_output_components(tmp_path, hosts, context, output):
+    """In the generator context, "a plugin cannot change the component type of the *Output* clip"
+    (ofxImageEffectContexts.rst): Noise's rgbOutput asks for an RGB Output, in a host that supports RGB; the Output
+    keeps HostSupport's default, RGBA (no connected input), the rendered image too, and one warning names the
+    ignored request. In the general context ("no constraints"), the Output gets RGB, with no warning. Before #568,
+    the generator context gave RGB too. The same files, report and warnings with both hosts."""
+    args = [*Q, "--components", "rgba,rgb,alpha", "-p", NOISE, "-c", context, "-d", "float", "--format", "pfm",
+            "-o", "out", "--report", "r.json", "--frames", "0", "-i", "Source=none", "rgbOutput=1"]
+    s, i, sd, _ = compare(tmp_path, hosts, args)
+    assert s.returncode == 0, s.stderr
+    r = json.loads((sd / "r.json").read_text())
+    assert r["clipPreferences"]["clips"]["Output"]["components"] == output
+    assert {render["output"]["comps"] for render in r["renders"]} == {"RGBA" if output == RGBA else "RGB"}
+    warnings = _clip_preferences_warnings(s)
+    assert warnings == _clip_preferences_warnings(i)
+    if context == "generator":
+        assert len(warnings) == 1 and " in OfxImageEffectContextGenerator: " in warnings[0], s.stderr
+        assert warnings[0].endswith(f"ignored: OfxImageClipPropComponents_Output {RGB};"), warnings[0]
+    else:
+        assert not warnings, s.stderr
 
 
 def test_keep_components_usage(tmp_path, hosts):

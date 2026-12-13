@@ -1332,6 +1332,13 @@ namespace OFX {
         /// logs a warning.
         bool pluginMayNotSetPixelPreferences(const ClipInstance &clip) const;
 
+        /// true if the plug-in's clip preferences may not change the components of this clip: the
+        /// clips of pluginMayNotSetPixelPreferences(), and the output and the mandated inputs in the
+        /// filter and generator contexts (ofxClipPreferences.rst: "In all contexts, except for the
+        /// general context, mandated input clips cannot have their component types remapped, nor can
+        /// the output"). getClipPreferences() ignores them and logs a warning.
+        bool pluginMayNotSetComponents(const ClipInstance &clip) const;
+
         /// find the most chromatic components out of the two. Override this if you define
         /// more chromatic components
         virtual const std::string &findMostChromaticComponents(const std::string &a, const std::string &b) const;
