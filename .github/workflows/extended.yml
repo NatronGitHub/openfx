@@ -111,7 +111,7 @@ jobs:
       # as build.yml: these builds have OFX_HOSTSUPPORT_OPENGL, so the OpenGL tests fail instead of skipping
       OFXH_REQUIRE_OPENGL: '1'
       # The Linux Debug job (matrix.ubsan): UndefinedBehaviorSanitizer, so that every test of the job
-      # (the C++ checks, hostdemo-checks.sh, the python label in-process and on hostDemo, the glx and
+      # (the C++ checks, the python label in-process and on hostDemo, the glx and
       # opencl labels) fails on undefined behaviour, which optimised builds can hide (#428: a signed
       # overflow that -O2 folded away). CMake reads CFLAGS and CXXFLAGS when it configures a new tree,
       # so every tree of the job gets them: cmake-build-test.sh's, the opencl one, and the plug-in
@@ -308,8 +308,8 @@ jobs:
         id: msvc-tests
         if: runner.os == 'Windows'
         # the Support self-tests (drawsuite-opengl-test, support-library-test), suiteHandleChecks and
-        # multiThreadChecks, and script-stack-reserve (cmake -P). hostdemo-checks.sh is not for
-        # Windows, and windows-hostdemo-smoke.sh needs the ofxh module (build.yml's MSYS2 job runs it)
+        # multiThreadChecks, and script-stack-reserve (cmake -P). windows-hostdemo-smoke.sh needs the
+        # ofxh module (build.yml's MSYS2 job runs it)
         run: ctest --test-dir build -C ${{ matrix.config }} -V --no-tests=error -L 'cpp|script' -O build/Testing/ctest-cpp-script.log
       - name: Install (MSVC)
         id: msvc-install
@@ -329,7 +329,6 @@ jobs:
           path: |
             */Testing/ctest-*.log
             */Testing/Temporary/LastTest*.log
-            build-ci*/checks/*.log
             build-ci*/**/ofxPluginLog.txt
             build-ci*/**/install.log
             ubsan-reports/report.*
@@ -346,9 +345,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/workflows/extended.yml
       - name: Install dependencies
         id: deps
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev
+        # (NumPy and pytest for make-build-test.sh's pytest tests of hostDemo, as the CMake jobs)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev
+          pip install numpy pytest
       - name: Build and test
         id: build-test
         run: .github/scripts/make-build-test.sh
@@ -407,6 +414,9 @@ jobs:
           gsed --version | head -1
       - name: Build and test
         id: build-test
+        env:
+          # (MacPorts' Python 3.11, with NumPy and pytest: macports.yaml)
+          OFX_TEST_PYTHON: python3.11
         run: .github/scripts/make-build-test.sh
       - name: Failure summary (the failed steps and tests)
         if: failure()

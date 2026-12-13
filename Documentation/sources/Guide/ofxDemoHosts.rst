@@ -75,7 +75,10 @@ The Makefiles build hostDemo too, but not the ``ofxh`` module:
 ``make -C HostSupport`` builds the library, then
 ``make -C HostSupport/examples`` builds the example hosts into
 ``HostSupport/examples/<OS>-release`` (``<OS>-debug`` with
-``DEBUG=true``). Both builds use the system's expat.
+``DEBUG=true``). Both builds use the system's expat. Without the module,
+only the ``test_hostdemo_alone`` tests of ``HostSupport/examples/tests`` can
+test a Makefile-built hostDemo (see `Running the Tests`_);
+``.github/scripts/make-build-test.sh`` runs them.
 
 The ``ofxh`` module and the ``ofxhost`` package
 (``HostSupport/examples/python/ofxhost``) can also be installed as one
@@ -720,15 +723,17 @@ Running the Tests
 
 With the build above, ctest runs the tests (``cmake/OpenFXTests.cmake``
 registers them): the C++ check programs (``cpp-*``: the Support self-tests,
-``suiteHandleChecks`` and the GPU components' checks), the hostDemo checks
-(``script-hostdemo-checks``), and the pytest suites, one test per directory
-and per GPU selection: ``py-ofxh-*`` for the ``ofxh`` bindings
-(``HostSupport/python/tests``), ``py-ofxhost-*`` for the Python host
+``suiteHandleChecks`` and the GPU components' checks), and the pytest suites,
+one test per directory and per GPU selection: ``py-ofxh-*`` for the ``ofxh``
+bindings (``HostSupport/python/tests``), ``py-ofxhost-*`` for the Python host
 (``HostSupport/examples/python/tests``), ``py-hostdemo-*`` for hostDemo
-against ``python -m ofxhost.hostdemo`` (``HostSupport/examples/tests``, which
-runs both as subprocesses and learns what hostDemo was built with from its
-own output; its functional directory is two tests, ``py-hostdemo-cli`` for
-``test_hostdemo_cli.py`` and ``py-hostdemo-functional`` for the others),
+(``HostSupport/examples/tests``, which runs hostDemo and
+``python -m ofxhost.hostdemo`` as subprocesses, compares them, and learns
+what hostDemo was built with from its own output; its ``test_hostdemo_alone``
+files check hostDemo's and cacheDemo's own answers, without the Python host;
+it is four tests, ``py-hostdemo-cli`` for ``test_hostdemo_cli.py``,
+``py-hostdemo-alone`` for the two ``test_hostdemo_alone`` files, and
+``py-hostdemo-functional`` and ``py-hostdemo-regression`` for the others),
 ``py-plugins-*`` for the sample plug-ins
 (``Support/Plugins/tests``). pytest runs with the Python of the
 build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
@@ -736,7 +741,25 @@ build (``Python_EXECUTABLE``), which needs pytest and NumPy. A build without
 ./HostSupport/python``, the ``ofxhost`` wheel) instead: ``-DOFX_TEST_OFXH_PYTHON=<the absolute
 path of its Python>`` registers the same pytest suites, with that Python and
 this build's plug-ins and hostDemo (CMake warns if the path doesn't exist,
-and ignores the variable with ``OFX_PYTHON_BINDINGS``).
+and ignores the variable with ``OFX_PYTHON_BINDINGS``). With neither, only
+``py-hostdemo-alone`` is registered, with a Python 3 that has pytest and
+NumPy (``Python3_EXECUTABLE``, or the first one found); CMake prints a
+status line when it finds none. The same tests can be run by hand on any
+hostDemo build. ``OFX_TEST_PLUGIN_PATH`` lists the directories that hold
+the plug-in bundles, separated by ``:``; relative paths are resolved from
+the current directory. For a CMake build:
+
+.. code-block:: sh
+
+   OFX_TEST_HOSTDEMO=build/HostSupport/examples/hostDemo OFX_TEST_PLUGIN_PATH=build/Plugins \
+     python3 -m pytest HostSupport/examples/tests/functional/test_hostdemo_alone.py \
+     HostSupport/examples/tests/regression/test_hostdemo_alone_regressions.py
+
+For a Makefile build, hostDemo is in ``HostSupport/examples/<OS>-release``
+and the bundles are in the ``<OS>-release`` directories of
+``Support/Plugins/*``, ``Support/PropTester`` and ``Examples/*`` (built with
+``CONFIG=release``); ``.github/scripts/make-build-test.sh`` shows the
+commands.
 
 .. code-block:: sh
 

@@ -482,7 +482,8 @@ def test_file_format(tmp_path, hosts):
 @pytest.mark.parametrize("keep", ["0", "1"])
 def test_keep_loaded(tmp_path, hosts, keep):
     """OFX_HOSTDEMO_KEEP_LOADED=1 (ofxh.init(keep_loaded=True)): the scanned plug-in stays loaded, so its
-    first use sends no second Load and Describe, as hostDemo (hostdemo-checks.sh's lifecycle checks) (#212)."""
+    first use sends no second Load and Describe, as hostDemo (with the plug-in cache: test_hostdemo_alone.py's
+    test_load_describe_unload) (#212)."""
     (s, _), (i, _) = both(tmp_path, hosts, [*Q, "-p", PROPTESTER, "--describe", "d.json"],
                           OFX_PROPTESTER_TRACE="1", OFX_HOSTDEMO_KEEP_LOADED=keep)
     assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)

@@ -3,8 +3,8 @@
 The suite runs hostDemo and its drop-in, python -m ofxhost.hostdemo, as subprocesses, and imports neither ofxhost
 nor ofxh: what both hosts can do is learned from their own output (learn_facts()). conftest.py puts this directory
 on sys.path, so the test modules import it as hostdemo_helpers. It has the two hosts and their runs, the comparison
-of two runs, and PFM files; and it re-exports the helpers of common_helpers.py (the JSON comparisons, the
-random image, the lists of hostDemo's host descriptor).
+of two runs, hostDemo's runs alone (and cacheDemo's), PPM and PFM files; and it re-exports the helpers of
+common_helpers.py (the JSON comparisons, the random image, the lists of hostDemo's host descriptor).
 """
 
 import dataclasses
@@ -150,6 +150,105 @@ def compare(tmp_path, hosts, args, files=(), report=True, **env):
 def errors(p) -> list:
     """The Error lines of a run's stderr."""
     return [x for x in p.stderr.splitlines() if x.startswith("Error")]
+
+
+# --- hostDemo alone ---------------------------------------------------------------------------------
+
+def hostdemo(hosts, cwd, *args, options=None, env=None):
+    """Run hostDemo alone (no Python host) with options (default Q) and args in cwd: its CompletedProcess, whose
+    stdout has its stdout and stderr in the order it wrote them (as a log; stderr is empty). env: more environment
+    variables. For the tests of hostDemo's own answers (test_hostdemo_alone.py), which need neither ofxh nor
+    ofxhost."""
+    cmd = [str(hosts.hostdemo), *(Q if options is None else options), *args]
+    p = subprocess.run(child_cmd(cmd), cwd=cwd, env=hosts.env(**(env or {})), stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    assert p.returncode >= 0, f"{cmd}: killed by signal {-p.returncode}\n{p.stdout}"
+    return p
+
+
+def hostdemo_ok(hosts, cwd, *args, **kw):
+    """hostdemo(), which must succeed: its log (stdout and stderr)."""
+    p = hostdemo(hosts, cwd, *args, **kw)
+    assert p.returncode == 0, f"hostDemo {' '.join(args)}: exit status {p.returncode}\n{p.stdout}"
+    return p.stdout
+
+
+def hostdemo_fails(hosts, cwd, message, *args, **kw):
+    """hostdemo(), which must fail (exit status 1) with a message that matches the regular expression message: its
+    log."""
+    p = hostdemo(hosts, cwd, *args, **kw)
+    assert p.returncode == 1, f"hostDemo {' '.join(args)}: exit status {p.returncode}, expected 1\n{p.stdout}"
+    assert re.search(message, p.stdout), f"hostDemo {' '.join(args)}: no message {message!r}\n{p.stdout}"
+    return p.stdout
+
+
+def read_json(path):
+    """A JSON file that a host wrote (strict_json(): no NaN or Infinity)."""
+    return strict_json(Path(path).read_text(encoding="utf-8"))
+
+
+def read_ppm(path) -> np.ndarray:
+    """A plain PPM file (P3, maxval 255, as hostDemo writes them: comments in the header) as a top-down H x W x 3
+    int array."""
+    tokens = []
+    for line in Path(path).read_text().splitlines():
+        tokens += line.split("#", 1)[0].split()
+    assert tokens[:1] == ["P3"] and tokens[3:4] == ["255"], (path, tokens[:4])
+    w, h = int(tokens[1]), int(tokens[2])
+    a = np.array(tokens[4:], int)
+    assert a.size == w * h * 3, (path, w, h, a.size)
+    return a.reshape(h, w, 3)
+
+
+def ppm_header(path) -> str:
+    """The comment lines of a PPM header that hostDemo wrote: its depth and components, and its bounds."""
+    with open(path) as f:
+        return "".join(line for _, line in zip(range(4), f) if line.startswith("#"))
+
+
+def pixel(a, x, y) -> tuple:
+    """The pixel (x, y) of a top-down image array, in OFX pixel coordinates (from the bottom-left corner, y up)."""
+    return tuple(a[a.shape[0] - 1 - y, x].tolist())
+
+
+def histogram(a) -> dict:
+    """{pixel value (a tuple): count} of a top-down H x W x C image array."""
+    values, counts = np.unique(a.reshape(-1, a.shape[-1]), axis=0, return_counts=True)
+    return {tuple(v.tolist()): int(n) for v, n in zip(values, counts)}
+
+
+def cachedemo(hosts, cwd) -> str:
+    """cacheDemo's output (stdout and stderr) on the plug-ins (cacheDemo is next to hostDemo, as the CMake and
+    Makefile builds put it); it must succeed."""
+    exe = hosts.hostdemo.with_name("cacheDemo" + hosts.hostdemo.suffix)
+    if not os.access(exe, os.X_OK):
+        skip_or_fail(f"no cacheDemo next to hostDemo ({exe})")
+    p = subprocess.run(child_cmd([str(exe)]), cwd=cwd, env=hosts.env(), stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    assert p.returncode == 0, f"cacheDemo: exit status {p.returncode}\n{p.stdout}"
+    return p.stdout
+
+
+@dataclasses.dataclass(frozen=True)
+class Views:
+    """The views hostDemo renders per frame, and its default input pattern in each (the views fixture).
+
+    sfx: the file suffix of each view ("" for one view; "l" and "r" with the Nuke or Vegas extension). pattern: the
+    colour of the default pattern at value 1 in each view, in [0, 1]: white, or with the Vegas extension red in view
+    0 and cyan in view 1 (hostDemoClipInstance.cpp).
+    """
+
+    sfx: tuple
+    pattern: tuple
+
+    @property
+    def count(self) -> int:
+        """The number of views."""
+        return len(self.sfx)
+
+    def inverted(self, k) -> tuple:
+        """The 8-bit Invert of the pattern's colour at value 1 in view k."""
+        return tuple(round(255 * (1 - c)) for c in self.pattern[k])
 
 
 # --- what the hosts were built with -----------------------------------------------------------------

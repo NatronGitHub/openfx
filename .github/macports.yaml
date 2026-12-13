@@ -4,3 +4,6 @@ ports:
   - name: gsed
   - name: cmake
   - name: libomp
+  - name: python311
+  - name: py311-numpy
+  - name: py311-pytest

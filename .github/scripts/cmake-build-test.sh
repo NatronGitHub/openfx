@@ -1,13 +1,12 @@
 #!/bin/bash
 # Build everything with CMake (what the plug-in repositories use, Natron#1181), run the C++ checks
-# and the hostDemo checks on the built plug-ins with ctest, install it, and build a plug-in project
+# on the built plug-ins with ctest, install it, and build a plug-in project
 # against the installed package and with add_subdirectory (cmake/tests/plugin-project), and a host
 # project with add_subdirectory (cmake/tests/host-project). Used by the Linux and macOS jobs (build.yml,
 # and extended.yml's CMake jobs).
 # The extensions are off, as in the Makefile build, in build-ci. OFX_CI_EXTENSIONS=on builds them on
 # instead (Natron, Nuke, Vegas, TuttleOFX and Resolve, as Natron does), in build-ci-natron: the
-# extensions-on step of the Linux job. The hostDemo checks follow the views hostDemo renders (two per
-# frame with OFX_EXTENSIONS_NUKE or _VEGAS). The Windows job builds them on too. The extensions-on
+# extensions-on step of the Linux job. The Windows job builds them on too. The extensions-on
 # run builds the plug-in project against its installed package only. The add_subdirectory builds
 # (the plug-in project's other mode, and the host project) give openfx its default options whatever
 # this tree's, so the extensions-off run has them.
@@ -49,13 +48,13 @@ cmake -S . -B "$build" -DCMAKE_BUILD_TYPE="${OFX_CI_BUILD_TYPE:-Release}" \
 cmake --build "$build" --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
 # the tests (ctest; cmake/OpenFXTests.cmake): the C++ check programs (the Support self-tests, the
 # plug-in unload test of #385, HostSupport's suiteHandleChecks and the checks of its OpenGL and CUDA
-# components) and the hostDemo checks (hostdemo-checks.sh, in $build/checks). openglRenderChecks:
-# Linux with EGL (Mesa llvmpipe in CI), macOS with CGL; cudaRenderChecks on its fake CUDA driver
-# (CI has no CUDA device). OFXH_REQUIRE=1, which build.yml sets for all jobs, makes the checks that
-# lack a plug-in, an OpenGL context or a device fail instead of skipping. build.yml runs the other
-# labels: python (in its own steps), glx (the extensions-on tree), opencl (a tree of its own, on
-# PoCL) and metal (the macOS job). extended.yml's Linux and macOS CMake jobs run this script and the
-# same steps (opencl in its Linux Debug job only).
+# components; the script label has Windows tests only). openglRenderChecks: Linux with EGL (Mesa
+# llvmpipe in CI), macOS with CGL; cudaRenderChecks on its fake CUDA driver (CI has no CUDA device).
+# OFXH_REQUIRE=1, which build.yml sets for all jobs, makes the checks that lack a plug-in, an OpenGL
+# context or a device fail instead of skipping. build.yml runs the other labels: python (in its own
+# steps; with the hostDemo tests, HostSupport/examples/tests), glx (the extensions-on tree), opencl (a
+# tree of its own, on PoCL) and metal (the macOS job). extended.yml's Linux and macOS CMake jobs run
+# this script and the same steps (opencl in its Linux Debug job only).
 # (-O: this run's log, which extended.yml's failure summary reads and uploads; CTEST_PARALLEL_LEVEL,
 # which ctest reads, runs that many tests at a time: build.yml's jobs set it)
 ctest --test-dir "$build" -V --no-tests=error -L 'cpp|script' -LE 'opencl|metal|glx' -O "$build/Testing/ctest-cpp-script.log"
