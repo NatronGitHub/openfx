@@ -22,6 +22,9 @@
 #include "suiteHandleChecks.h"
 
 #include "ofxMemory.h"
+#include "ofxMessage.h"
+#include "ofxProgress.h"
+#include "ofxTimeLine.h"
 #include "ofxhClip.h"
 #include "ofxhMemory.h"
 #include "ofxhPluginAPICache.h"
@@ -999,6 +1002,79 @@ namespace Regression {
     check("param instance: kOfxPropType = kOfxTypeParameterInstance", instanceType);
     check("param instance: propSetString(kOfxPropType) = kOfxStatErrValue",
           propSuite->propSetString(ip, kOfxPropType, 0, kOfxTypeParameter) == kOfxStatErrValue);
+  }
+
+  /// Natron#1385 (https://github.com/NatronGitHub/Natron/issues/1385): an effect handle that is
+  /// not an effect descriptor or instance (here zeroed memory) is rejected by every suite function
+  /// that takes one. ImageEffect::Base had no magic number, and its verifyMagic() (a virtual call
+  /// on that memory) always returned true. The statuses: "kOfxStatErrBadHandle - effectInstance
+  /// was invalid" (ofxProgress.h), "the effect handle was invalid" (ofxTimeLine.h),
+  /// "kOfxStatErrBadHandle if instanceHandle is not valid, memoryHandle is set to NULL"
+  /// (imageMemoryAlloc, ofxImageEffect.h), "the handle was rubbish" (setPersistentMessage and
+  /// clearPersistentMessage, ofxMessage.h). message() has no bad-handle status: the message goes
+  /// to the host, as for a NULL handle. abort() gives 1 (stop). A real descriptor still passes.
+  void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor)
+  {
+    RegressionSection section;
+    const OfxProgressSuiteV1 *progress1 = (const OfxProgressSuiteV1 *)host.fetchSuite(kOfxProgressSuite, 1);
+    const OfxProgressSuiteV2 *progress2 = (const OfxProgressSuiteV2 *)host.fetchSuite(kOfxProgressSuite, 2);
+    const OfxTimeLineSuiteV1 *timeline = (const OfxTimeLineSuiteV1 *)host.fetchSuite(kOfxTimeLineSuite, 1);
+    const OfxImageEffectSuiteV1 *effects = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    const OfxMessageSuiteV2 *messages = (const OfxMessageSuiteV2 *)host.fetchSuite(kOfxMessageSuite, 2);
+    check("effectHandleMagic: the progress, timeline, image effect and message suites",
+          progress1 && progress2 && timeline && effects && messages);
+    if (!progress1 || !progress2 || !timeline || !effects || !messages) {
+      return;
+    }
+    std::vector<unsigned char> notAnEffect(2 * sizeof(ImageEffect::Instance), 0);
+    void *h = &notAnEffect[0];
+    double t = 0., t1 = 0., t2 = 0.;
+    check("progress(not an effect) = kOfxStatErrBadHandle",
+          progress1->progressStart(h, "label") == kOfxStatErrBadHandle &&
+          progress2->progressStart(h, "message", NULL) == kOfxStatErrBadHandle &&
+          progress2->progressUpdate(h, 0.5) == kOfxStatErrBadHandle &&
+          progress2->progressEnd(h) == kOfxStatErrBadHandle);
+    check("timeline(not an effect) = kOfxStatErrBadHandle",
+          timeline->getTime(h, &t) == kOfxStatErrBadHandle &&
+          timeline->gotoTime(h, 1.) == kOfxStatErrBadHandle &&
+          timeline->getTimeBounds(h, &t1, &t2) == kOfxStatErrBadHandle);
+    OfxPropertySetHandle props = (OfxPropertySetHandle)&host; // (not NULL: the function sets it to NULL)
+    OfxParamSetHandle params = (OfxParamSetHandle)&host;
+    check("getPropertySet(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->getPropertySet((OfxImageEffectHandle)h, &props) == kOfxStatErrBadHandle && props == NULL);
+    check("getParamSet(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->getParamSet((OfxImageEffectHandle)h, &params) == kOfxStatErrBadHandle && params == NULL);
+    OfxImageClipHandle clip = (OfxImageClipHandle)&host;
+    props = (OfxPropertySetHandle)&host;
+    check("clipDefine(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->clipDefine((OfxImageEffectHandle)h, kOfxImageEffectSimpleSourceClipName, &props) == kOfxStatErrBadHandle && props == NULL);
+    props = (OfxPropertySetHandle)&host;
+    check("clipGetHandle(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->clipGetHandle((OfxImageEffectHandle)h, kOfxImageEffectSimpleSourceClipName, &clip, &props) == kOfxStatErrBadHandle &&
+          clip == NULL && props == NULL);
+    check("abort(not an effect) = 1", effects->abort((OfxImageEffectHandle)h) == 1);
+    OfxImageMemoryHandle memory = (OfxImageMemoryHandle)&host;
+    check("imageMemoryAlloc(not an effect) = kOfxStatErrBadHandle, NULL",
+          effects->imageMemoryAlloc((OfxImageEffectHandle)h, 16, &memory) == kOfxStatErrBadHandle && memory == NULL);
+    check("message(not an effect) is posted on the host, as for NULL",
+          messages->message(h, kOfxMessageLog, NULL, "effectHandleMagic\n") == messages->message(NULL, kOfxMessageLog, NULL, "effectHandleMagic\n"));
+    check("setPersistentMessage(not an effect) = kOfxStatErrBadHandle",
+          messages->setPersistentMessage(h, kOfxMessageError, NULL, "effectHandleMagic\n") == kOfxStatErrBadHandle);
+    check("clearPersistentMessage(not an effect) = kOfxStatErrBadHandle", messages->clearPersistentMessage(h) == kOfxStatErrBadHandle);
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+    check("effectHandleMagic: the Nuke plane suite V2", planes != NULL);
+    if (planes) {
+      int nViews = -1;
+      const char *viewName = "x";
+      check("getViewCount(not an effect) = kOfxStatErrBadHandle, 0",
+            planes->getViewCount((OfxImageEffectHandle)h, &nViews) == kOfxStatErrBadHandle && nViews == 0);
+      check("getViewName(not an effect) = kOfxStatErrBadHandle, NULL",
+            planes->getViewName((OfxImageEffectHandle)h, 0, &viewName) == kOfxStatErrBadHandle && viewName == NULL);
+    }
+#endif
+    check("getPropertySet(effect descriptor) = kOfxStatOK",
+          effects->getPropertySet(descriptor, &props) == kOfxStatOK && props != NULL);
   }
 
 } // Regression

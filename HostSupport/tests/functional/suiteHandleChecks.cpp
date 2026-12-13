@@ -2258,6 +2258,7 @@ int main()
   // and on an effect descriptor, which needs no plug-in)
   ImageEffect::Descriptor effectDesc("/nonexistent", NULL);
   checkEffectInstance(host, effectDesc.getHandle());
+  Regression::effectHandleMagic(host, effectDesc.getHandle());
 
   checkParametricStatuses(ps, setDesc);
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE

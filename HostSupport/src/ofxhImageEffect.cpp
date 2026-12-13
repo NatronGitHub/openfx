@@ -3977,9 +3977,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        Base *effectBase = reinterpret_cast<Base*>(h1);
+        Base *effectBase = effectBaseFromHandle(h1);
 
-        if (!effectBase || !effectBase->verifyMagic()) {
+        if (!effectBase) {
           *h2 = NULL;
 
 #         ifdef OFX_DEBUG_PROPERTIES
@@ -4015,9 +4015,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(h1);
+        ImageEffect::Base *effectBase = effectBaseFromHandle(h1);
 
-        if (!effectBase || !effectBase->verifyMagic()) {
+        if (!effectBase) {
           *h2 = NULL;
 
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -4073,9 +4073,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(h1);
+        ImageEffect::Base *effectBase = effectBaseFromHandle(h1);
         
-        if (!effectBase || !effectBase->verifyMagic()) {
+        if (!effectBase) {
           *h2 = NULL;
 
           return kOfxStatErrBadHandle;
@@ -4273,9 +4273,9 @@ namespace OFX {
           *propertySet = NULL;
         }
 
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(imageEffect);
+        ImageEffect::Base *effectBase = effectBaseFromHandle(imageEffect);
 
-        if (!effectBase || !effectBase->verifyMagic() || !name) {
+        if (!effectBase || !name) {
           return kOfxStatErrBadHandle;
         }
 
@@ -4344,8 +4344,8 @@ namespace OFX {
       static int effectAbort(OfxImageEffectHandle imageEffect)
       {
         try {
-          ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(imageEffect);
-          if (!effectBase || !effectBase->verifyMagic()) {
+          ImageEffect::Base *effectBase = effectBaseFromHandle(imageEffect);
+          if (!effectBase) {
             return 1;
           }
           ImageEffect::Instance *effectInstance = dynamic_cast<ImageEffect::Instance*>(effectBase);
@@ -4367,13 +4367,14 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(instanceHandle);
         Memory::Instance* memory;
 
-        if(effectBase){
+        if(instanceHandle){
 
-          // the handle must be an effect instance (a descriptor has no imageMemoryAlloc())
-          ImageEffect::Instance *effectInstance = effectBase->verifyMagic() ? dynamic_cast<ImageEffect::Instance*>(effectBase) : NULL;
+          // the handle must be an effect instance (a descriptor has no imageMemoryAlloc()); NULL
+          // is the host's memory
+          ImageEffect::Base *effectBase = effectBaseFromHandle(instanceHandle);
+          ImageEffect::Instance *effectInstance = effectBase ? dynamic_cast<ImageEffect::Instance*>(effectBase) : NULL;
           if (!effectInstance) {
             *memoryHandle = NULL;
             return kOfxStatErrBadHandle;
@@ -4595,9 +4596,9 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(effect);
+          ImageEffect::Base *effectBase = effectBaseFromHandle(effect);
 
-          if (!effectBase || !effectBase->verifyMagic()) {
+          if (!effectBase) {
             *viewName = 0;
             return kOfxStatErrBadHandle;
           }
@@ -4624,9 +4625,9 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(effect);
+          ImageEffect::Base *effectBase = effectBaseFromHandle(effect);
 
-          if (!effectBase || !effectBase->verifyMagic()) {
+          if (!effectBase) {
             *nViews = 0;
             return kOfxStatErrBadHandle;
           }
@@ -4796,8 +4797,8 @@ namespace OFX {
       /// so it must not be blindly cast to ImageEffect::Instance.
       static ImageEffect::Instance *messageHandleToInstance(void *handle, bool &isValidEffect)
       {
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(handle);
-        isValidEffect = effectBase && effectBase->verifyMagic();
+        ImageEffect::Base *effectBase = effectBaseFromHandle(handle);
+        isValidEffect = effectBase != NULL;
         if (!isValidEffect) {
           return NULL;
         }
@@ -4935,13 +4936,12 @@ namespace OFX {
       /// The handle is the effect's OfxImageEffectHandle, Base::getHandle(), the address of
       /// the (polymorphic) ImageEffect::Base, so it is cast through Base, as in
       /// messageHandleToInstance(): a reinterpret_cast to Instance would also accept a
-      /// descriptor. A NULL (it "cannot be NULL") or describe-time (descriptor) handle gives
-      /// NULL. ImageEffect::Base::verifyMagic() always returns true (there is no magic number):
-      /// any other pointer is undefined behaviour.
+      /// descriptor. A NULL (it "cannot be NULL"), describe-time (descriptor) handle, or a
+      /// pointer to something else (effectBaseFromHandle(), its magic number) gives NULL.
       static Instance *effectHandleToInstance(void *handle)
       {
-        ImageEffect::Base *effectBase = reinterpret_cast<ImageEffect::Base*>(handle);
-        if (!effectBase || !effectBase->verifyMagic()) {
+        ImageEffect::Base *effectBase = effectBaseFromHandle(handle);
+        if (!effectBase) {
           return NULL;
         }
         return dynamic_cast<Instance*>(effectBase);

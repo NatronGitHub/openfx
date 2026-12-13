@@ -19,9 +19,10 @@
 // Guidelines E.30). Hosts use it in their overrides.
 #define OFX_EXCEPTION_SPEC noexcept(false)
 
-// OFX_HOSTSUPPORT_NO_SANITIZE_VPTR: no UndefinedBehaviorSanitizer vptr check in the two functions
+// OFX_HOSTSUPPORT_NO_SANITIZE_VPTR: no UndefinedBehaviorSanitizer vptr check in the functions
 // that check the magic number of a handle: Property::Set::verifyMagic and
-// Property::propertySetFromHandle, which the suite functions call on the handle a plug-in passed.
+// Property::propertySetFromHandle, ImageEffect::Base::verifyMagic and
+// ImageEffect::effectBaseFromHandle, which the suite functions call on the handle a plug-in passed.
 // A handle is an opaque pointer from the plug-in. The spec requires the kOfxStatErrBadHandle
 // status for a bad one, and HostSupport detects a bad handle by checking the magic number of
 // whatever it points to: a member call on something that may not be an object (the bad-handle

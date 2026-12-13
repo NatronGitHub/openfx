@@ -327,6 +327,7 @@ namespace SuiteHandleChecks {
     void scanThrows(MyHost::Host &host);
     void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
                            OfxParamHandle descParam, OfxParamHandle instParam);
+    void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor);
   }
 
 } // SuiteHandleChecks
