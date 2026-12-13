@@ -174,7 +174,7 @@ endif()
 # --- pytest suites -----------------------------------------------------------------------------
 # run from the source tree, with the Python of the ofxh module (which needs pytest and NumPy): the
 # module of this tree (OFX_PYTHON_BINDINGS), or without it an installed one (OFX_TEST_OFXH_PYTHON,
-# e.g. pip install ./HostSupport/python: extended.yml's macos-ofxh job), tested against this tree's
+# e.g. pip install ./HostSupport/python: extended.yml's ofxh-wheel jobs), tested against this tree's
 # plug-ins and hostDemo; its GPU selections follow this tree's options, which must be the module's
 # (the hostdemo suite checks that hostDemo's and the module's are: test_build_facts.py)
 set(OFX_TEST_OFXH_PYTHON "" CACHE FILEPATH

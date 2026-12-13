@@ -2,13 +2,12 @@ name: Extended builds
 
 # Variants that must not run on every pull request (policy for all Natron-related repos): CMake on
 # Linux/macOS, MSVC, debug builds (Linux: with UndefinedBehaviorSanitizer), extension flags OFF,
-# C++20 and C++23, the Makefile builds, and the ofxhost wheel installed with pip on macOS (MacPorts
-# Python; with the ofxhost tests, and hostDemo against ofxhost), and contrib/colour's tests against
-# OpenColorIO. The CMake jobs run the ctest labels of build.yml's job of their platform (see the
-# cmake job for the exceptions). Runs weekly (Saturday
-# 03:17 UTC) and on demand. Never skipped, even if master didn't change: every job installs rolling
-# toolchains (MacPorts, apt and MSVC on the runner images), so a week without commits still tests
-# toolchain drift.
+# C++20 and C++23, the Makefile builds, the ofxhost wheel installed with pip on macOS (MacPorts
+# Python) and Linux (setup-python), with the ofxhost tests and hostDemo against ofxhost, and
+# contrib/colour's tests against OpenColorIO. The CMake jobs run the ctest labels of build.yml's job of their
+# platform (see the cmake job for the exceptions). Runs weekly (Saturday 03:17 UTC) and on demand.
+# Never skipped, even if master didn't change: every job installs rolling toolchains (MacPorts, apt
+# and MSVC on the runner images), so a week without commits still tests toolchain drift.
 # Weekly rules (Natron#2156): the key job records the build key of every run as the weekly-key
 # artifact, with Natron's reusable weekly_key.yml (openfx publishes nothing, so it only records the
 # key). No job is pinned (each says so): each installs a rolling toolchain at run time, so each
@@ -425,20 +424,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  macos-ofxh:
-    name: macOS 15 arm64 weekly (the ofxhost wheel from pip install, MacPorts Python 3.11)
+  ofxh-wheel:
+    name: ${{ matrix.name }}
     # not pinned: rolling toolchain, rebuilds weekly (Natron#2156)
     # The ofxhost wheel (HostSupport/python/pyproject.toml, scikit-build-core: the ofxh module and
-    # the ofxhost package), built with MacPorts' nanobind and scikit-build-core, and its tests
-    # against the sample plug-ins and hostDemo of a CMake build (same extension options),
-    # with MacPorts' current nanobind, NumPy and scikit-build-core (pyproject.toml only bounds them);
-    # and its console scripts, run from outside the tree.
-    runs-on: macos-15
+    # the ofxhost package), without OpenGL and CUDA as on PyPI (but with the extensions off), with
+    # the current nanobind and scikit-build-core (MacPorts' on macOS, pip's on Linux; pyproject.toml
+    # only bounds them), and its tests against the sample plug-ins and hostDemo of a CMake build
+    # (same extension options); and its console scripts, run from outside the tree. The only jobs
+    # where the full suites run on a module without OpenGL and CUDA, and where test_opengl.py's and
+    # test_cuda.py's test_not_built run: Linux too, so that they run when macOS gets no runner.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macOS 15 arm64 weekly (the ofxhost wheel from pip install, MacPorts Python 3.11)
+            python: python3.11
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64
+          - os: ubuntu-latest
+            name: Linux x86_64 weekly (the ofxhost wheel from pip install, setup-python 3.12)
+            python: python3.12
+            cmake_args: ''
+    env:
+      PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/workflows/extended.yml
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        # (OpenGL for the sample plug-ins, expat for hostDemo; the wheel's build requirements, NumPy and pytest)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libexpat1-dev ninja-build
+          pip install "scikit-build-core>=0.11" "nanobind>=2.0,<4" numpy pytest
       - name: Install MacPorts
         id: macports
+        if: runner.os == 'macOS'
         # (and a second try: the action doesn't check its download of the MacPorts package, #446)
         continue-on-error: true
         uses: melusina-org/setup-macports@v1
@@ -446,26 +474,30 @@ jobs:
           parameters: .github/macports-python.yaml
       - name: Install MacPorts (second try, #446)
         id: macports-retry
-        if: steps.macports.outcome == 'failure'
+        if: runner.os == 'macOS' && steps.macports.outcome == 'failure'
         uses: melusina-org/setup-macports@v1
         with:
           parameters: .github/macports-python.yaml
       - name: Remove Homebrew from PATH
+        if: runner.os == 'macOS'
         run: |
           echo "PATH=/opt/local/bin:/opt/local/sbin:$(echo "$PATH" | tr ':' '\n' | grep -v -e homebrew -e '^/usr/local/' | paste -sd: -)" >> "$GITHUB_ENV"
       - name: Deployment target (the runner's macOS)
+        if: runner.os == 'macOS'
         run: .github/scripts/macos-deployment-target.sh
       - name: Toolchain
         id: toolchain
         run: |
-          ! command -v brew
-          test "$(command -v c++)" = /usr/bin/c++
-          test "$(command -v ninja)" = /opt/local/bin/ninja
-          python3.11 -c "import nanobind, scikit_build_core, numpy, pytest; print(nanobind.__version__, scikit_build_core.__version__, numpy.__version__)"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ! command -v brew
+            test "$(command -v c++)" = /usr/bin/c++
+            test "$(command -v ninja)" = /opt/local/bin/ninja
+          fi
+          "$PYTHON" -c "import nanobind, scikit_build_core, numpy, pytest; print(nanobind.__version__, scikit_build_core.__version__, numpy.__version__)"
       - name: pip install ./HostSupport/python (the extensions off)
         id: pip-install
         run: |
-          python3.11 -m venv --system-site-packages venv
+          "$PYTHON" -m venv --system-site-packages venv
           venv/bin/python -m pip install -v --no-build-isolation \
             -C cmake.define.OFX_EXTENSIONS_NATRON=OFF -C cmake.define.OFX_EXTENSIONS_NUKE=OFF \
             -C cmake.define.OFX_EXTENSIONS_VEGAS=OFF -C cmake.define.OFX_EXTENSIONS_TUTTLE=OFF \
@@ -476,7 +508,7 @@ jobs:
         # (OFX_TEST_OFXH_PYTHON, cmake/OpenFXTests.cmake: ctest's pytest tests run with the venv's
         # Python, on its ofxh module, against this tree's plug-ins and hostDemo)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }} \
             -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON \
             -DOFX_EXTENSIONS_NATRON=OFF -DOFX_EXTENSIONS_NUKE=OFF -DOFX_EXTENSIONS_VEGAS=OFF \
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
