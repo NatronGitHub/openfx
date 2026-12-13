@@ -179,7 +179,7 @@ jobs:
         id: toolchain
         if: runner.os == 'macOS'
         run: |
-          ! command -v brew
+          if command -v brew; then echo "::error::Homebrew is on PATH"; exit 1; fi
           test "$(command -v c++)" = /usr/bin/c++
           test "$(command -v cmake)" = /opt/local/bin/cmake
           test "$(command -v ninja)" = /opt/local/bin/ninja
@@ -401,7 +401,7 @@ jobs:
         id: toolchain
         run: |
           echo "PATH=$PATH"
-          ! command -v brew
+          if command -v brew; then echo "::error::Homebrew is on PATH"; exit 1; fi
           test "$(command -v c++)" = /usr/bin/c++
           c++ --version
           gsed --version | head -1
@@ -489,7 +489,7 @@ jobs:
         id: toolchain
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            ! command -v brew
+            if command -v brew; then echo "::error::Homebrew is on PATH"; exit 1; fi
             test "$(command -v c++)" = /usr/bin/c++
             test "$(command -v ninja)" = /opt/local/bin/ninja
           fi
