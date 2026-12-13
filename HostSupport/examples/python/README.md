@@ -143,7 +143,9 @@ for out in r.outputs.values():
 
 `ofxhost.testing` has `assert_close(actual, expected, atol, rtol)`, which reports the number
 of mismatches, the largest difference and where; `require_ofxh()`, which skips a test or, at its top level, a whole
-module if the ofxh module can't be imported (or fails with `OFXH_REQUIRE=1`); `views(ofx14=False)`, the views
+module if the ofxh module can't be imported (or fails with `OFXH_REQUIRE=1`); `skip_or_fail(why, var="OFXH_REQUIRE")`,
+which skips a test, or fails it if `$var` is 1 (`OFXH_REQUIRE=1` in CI); `child_cmd(cmd)`, a command that a test
+starts, prefixed with `$OFX_TEST_CHILD_WRAPPER` if it is set (see below); `views(ofx14=False)`, the views
 rendered for each frame (two in Nuke or Vegas builds, but one with `--ofx14`): `.count`, `.keys(t)` (the keys of
 frame t in `outputs`, one per view), `.stems(prefix, t)` (the output file names without their extension) and
 `.vegas` (the "default" input is then red in view 0 and cyan in view 1); and the `opencl`, `metal` and `cuda`

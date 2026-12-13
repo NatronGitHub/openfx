@@ -8,12 +8,10 @@ that a crash fails the test instead of killing pytest.
 Neither needs OfxSetHost or the load action: the Support library checks the action first.
 """
 
-import os
 import subprocess
 import sys
 
-import pytest
-from ofxhost.testing import _child_cmd  # (conftest.py puts ofxhost on sys.path)
+from ofxhost.testing import child_cmd, skip_or_fail  # (conftest.py puts ofxhost on sys.path)
 
 PLUGIN = "net.sf.openfx.basicPlugin"
 
@@ -55,9 +53,7 @@ def _binaries(bundles, name):
     binaries = [str(b) for d in bundles for bundle in sorted(d.glob("*.ofx.bundle"))
                 if name in bundle.name.lower() for b in sorted(bundle.glob("Contents/*/*.ofx"))]
     if not binaries:
-        if os.environ.get("OFXH_REQUIRE") == "1":  # (CI: a missing build fails the tests)
-            pytest.fail(f"no {name} bundle in {bundles} (OFXH_REQUIRE=1)")
-        pytest.skip(f"no {name} bundle in {bundles}")
+        skip_or_fail(f"no {name} bundle in {bundles}")
     return binaries
 
 
@@ -68,7 +64,7 @@ def test_null_and_unknown_action(bundles, tmp_path):
     (#219)"""
     # cwd: a debug build of the plug-in writes ofxPluginLog.txt in the current directory
     # (the script on stdin, not -c: a wrapper may not take an argument with newlines, lldb doesn't, #472)
-    r = subprocess.run(_child_cmd([sys.executable, "-", PLUGIN, *_binaries(bundles, "basic")]), input=SCRIPT,
+    r = subprocess.run(child_cmd([sys.executable, "-", PLUGIN, *_binaries(bundles, "basic")]), input=SCRIPT,
                        capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert r.returncode == 0, f"exit status {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
     null_status, unknown_status = (int(s) for s in r.stdout.split()[-2:])

@@ -3,8 +3,9 @@
 They run hostDemo ($OFX_TEST_HOSTDEMO) and its drop-in, python -m ofxhost.hostdemo (the ofxhost package of this
 checkout, with the ofxh module of PYTHONPATH or installed), on the sample plug-ins ($OFX_TEST_PLUGIN_PATH,
 os.pathsep-separated), as subprocesses, and compare them: the same command lines must give the same files, reports,
-messages and exit statuses. The suite imports neither ofxhost nor ofxh: what the hosts were built with is learned
-from hostDemo's own output (the facts fixture), and test_build_facts.py checks that the Python host says the same.
+messages and exit statuses. The suite imports neither ofxh nor the hosts (only ofxhost.testing's test helpers): what the
+hosts were built with is learned from hostDemo's own output (the facts fixture), and test_build_facts.py checks that the
+Python host says the same.
 Without hostDemo or the plug-ins the tests are skipped, or fail with OFXH_REQUIRE=1 (CI). ctest runs them
 (py-hostdemo-cli for functional/test_hostdemo_cli.py, py-hostdemo-alone for the *_alone files below, which it also
 registers without the ofxh module, py-hostdemo-functional and py-hostdemo-regression for the others;

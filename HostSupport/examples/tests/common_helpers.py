@@ -2,15 +2,23 @@
 
 The hostDemo suite (this directory, through hostdemo_helpers), the ofxhost suite (HostSupport/examples/python/tests,
 through ofxhost_helpers) and the ofxh suite (HostSupport/python/tests, through ofxh_helpers) import it: each of those
-helper modules puts this directory on sys.path, and re-exports these names. It imports neither ofxhost nor ofxh at
-import time (the hostDemo suite imports neither): the JSON comparisons, the random test image, and the lists of
-hostDemo's host descriptor.
+helper modules puts this directory on sys.path, and re-exports these names: the OFXH_REQUIRE rule (skip_or_fail())
+and the OFX_TEST_CHILD_WRAPPER hook (child_cmd()) of this checkout's ofxhost.testing, the JSON comparisons, the random
+test image, and the lists of hostDemo's host descriptor. It doesn't import ofxh, and of ofxhost only ofxhost.testing
+(pure Python), at import time.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
+
+# this checkout's ofxhost package (not an installed one), for its test helpers
+_PYDIR = str(Path(__file__).resolve().parents[1] / "python")
+if _PYDIR not in sys.path:
+    sys.path.insert(0, _PYDIR)
+from ofxhost.testing import child_cmd, skip_or_fail  # noqa: E402,F401  (re-exported)
 
 # the lists of hostDemo's host descriptor: the hostDemo suite checks hostDemo's source against them, and the Python
 # hosts' suites check their hosts' descriptors against them

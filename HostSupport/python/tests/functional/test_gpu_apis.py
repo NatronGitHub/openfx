@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import (EXPECTED, GPU_APIS, INVERT, OK, SOURCE, WINDOW, _child_cmd, gpu_device,  # noqa: E402
+from ofxh_helpers import (EXPECTED, GPU_APIS, INVERT, OK, SOURCE, WINDOW, child_cmd, gpu_device,  # noqa: E402
                           gpu_instance, instance, kCPU, render)
 
 # the render support property whose "needed" refuses the CPU (ImageEffect::canRenderOnCPU())
@@ -162,7 +162,7 @@ def test_needed_warning_once(plugin_dir):
     env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
     script = _WARNING_SCRIPT % (INVERT, NEEDED_PROPS, kCPU)
     # (the script on stdin, not -c: a wrapper may not take an argument with newlines, lldb doesn't, #472)
-    r = subprocess.run(_child_cmd([sys.executable, "-", plugin_dir]), input=script, env=env, capture_output=True,
+    r = subprocess.run(child_cmd([sys.executable, "-", plugin_dir]), input=script, env=env, capture_output=True,
                        text=True, timeout=120, check=False)
     assert r.returncode == 0, r.stderr
     assert r.stderr.count(f"OFX: warning: {INVERT} ") == 1, r.stderr

@@ -2,7 +2,8 @@
 are in conftest.py).
 
 conftest.py puts this directory on sys.path, so the test modules import it as ofxhost_helpers. It has the
-JSON comparisons and the lists of hostDemo's host descriptor (from HostSupport/examples/tests/common_helpers.py,
+OFXH_REQUIRE rule, the OFX_TEST_CHILD_WRAPPER hook, the JSON comparisons and the lists of hostDemo's host
+descriptor (from HostSupport/examples/tests/common_helpers.py,
 which the three host suites share), the test images, the comparison of a render in this process with the same render
 isolated, the batch helpers of python -m ofxhost.hostdemo --batch, and the ctypes prototypes of the suite functions
 that the tests call as a plug-in does.
@@ -24,7 +25,7 @@ from ofxhost.testing import views
 PYDIR = Path(__file__).resolve().parents[1]  # HostSupport/examples/python: the ofxhost package
 # the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
 sys.path.append(str(PYDIR.parent / "tests"))
-from common_helpers import host_descriptor, random_rgba, same_json  # noqa: E402,F401
+from common_helpers import child_cmd, host_descriptor, random_rgba, same_json, skip_or_fail  # noqa: E402,F401
 
 INVERT = "net.sf.openfx.invertPlugin"
 # hostDemo's options of the plug-in repositories' scripts: no standard plug-in paths, no plug-in cache, no
@@ -166,7 +167,7 @@ _GPU_SUPPORT = {"opengl": "OfxImageEffectPropOpenGLRenderSupported",
                 "metal": "OfxImageEffectPropMetalRenderSupported", "cuda": "OfxImageEffectPropCudaRenderSupported"}
 # (plug-in directories, api) -> None, or (why it can't run, its OFXH_REQUIRE variable). The check runs in the
 # environment of its first caller (e.g. OFXH_OPENGL_BACKENDS), which no test changes after it; the OFXH_REQUIRE*
-# variables are read at each call (_skip_or_fail)
+# variables are read at each call (skip_or_fail)
 _gpu_checked: dict = {}
 
 
@@ -174,12 +175,11 @@ def require_gpu(plugins, api: str) -> None:
     """Skip (or fail: OFXH_REQUIRE=1, OFXH_REQUIRE_OPENGL=1 for the OpenGL build, OFXH_REQUIRE_CUDA=1 for CUDA) unless
     ofxh has the API, a context or device of it, and GPUGain renders with it. Checked once per session and API (one
     scan, one context), not per test."""
-    from ofxhost.testing import _skip_or_fail
     key = (tuple(str(p) for p in plugins), api)
     if key not in _gpu_checked:
         _gpu_checked[key] = _gpu_check(plugins, api)
     if _gpu_checked[key] is not None:
-        _skip_or_fail(*_gpu_checked[key])
+        skip_or_fail(*_gpu_checked[key])
 
 
 def _gpu_check(plugins, api: str):

@@ -24,8 +24,8 @@ import numpy as np
 
 from . import _output_key, _time_name
 
-__all__ = ["assert_close", "suite_function", "require_ofxh", "pytest_configure", "Views", "views",
-           "without_support_debug"]
+__all__ = ["assert_close", "suite_function", "require_ofxh", "skip_or_fail", "child_cmd", "pytest_configure", "Views",
+           "views", "without_support_debug"]
 
 
 def assert_close(actual, expected, atol: float = 0.0, rtol: float = 0.0, *,
@@ -144,28 +144,27 @@ def require_ofxh() -> None:
         pytest.skip(f"the ofxh module: {e}", allow_module_level=True)
 
 
-# --- internal to openfx's own test suites (HostSupport/python/tests, HostSupport/examples/python/tests,
-# Support/Plugins/tests): not API ---
+def skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
+    """Skip the test, or fail it if $var is 1.
 
-def _child_cmd(cmd: Sequence[str]) -> list[str]:
-    """cmd, a process that a test starts, prefixed with $OFX_TEST_CHILD_WRAPPER if it is set (#472).
-
-    A local hook, which CI leaves unset: e.g. a debugger wrapper, so that a crash of the child gives a backtrace. The
-    wrapper runs its arguments as a command, and must pass the stdin, stdout, stderr and exit status through. The
-    batch workers of ofxhost._batch (isolate=True included) get it too. The suites' conftest.py set
-    NATRON_LLDB_PASSTHROUGH=1 with it (natron-lldb.sh's pass-through mode).
+    OFXH_REQUIRE=1 in CI makes a missing build fail the tests; OFXH_REQUIRE_OPENGL=1 does the same for an OpenGL
+    build, and OFXH_REQUIRE_CUDA=1 for a CUDA device (CI has none).
     """
-    wrapper = os.environ.get("OFX_TEST_CHILD_WRAPPER")
-    return [wrapper, *cmd] if wrapper else list(cmd)
-
-
-def _skip_or_fail(why: str, var: str = "OFXH_REQUIRE") -> None:
-    """Skip the test, or fail it if $var is 1: OFXH_REQUIRE in CI (a missing build fails the tests), or
-    OFXH_REQUIRE_CUDA for a CUDA device (CI has none)."""
-    import pytest
+    import pytest  # (here, not at the top: the module imports without pytest)
     if os.environ.get(var) == "1":
         pytest.fail(f"{why} ({var}=1)")
     pytest.skip(why)
+
+
+def child_cmd(cmd: Sequence[str]) -> list[str]:
+    """cmd, a process that a test starts, prefixed with $OFX_TEST_CHILD_WRAPPER if it is set.
+
+    A local hook, which CI leaves unset: e.g. a debugger wrapper, so that a crash of the child gives a backtrace. The
+    wrapper runs its arguments as a command, and must pass the stdin, stdout, stderr and exit status through. The
+    batch workers of ofxhost._batch (isolate=True included) get it too.
+    """
+    wrapper = os.environ.get("OFX_TEST_CHILD_WRAPPER")
+    return [wrapper, *cmd] if wrapper else list(cmd)
 
 
 def pytest_configure(config):

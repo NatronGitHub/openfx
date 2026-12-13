@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import OK, SOURCE, _skip_or_fail, instance, render  # noqa: E402
+from ofxh_helpers import OK, SOURCE, skip_or_fail, instance, render  # noqa: E402
 
 LOOKUP = "org.openeffects.support.lookupPlugin"
 INVERT_CURVES = [[(0., 1.), (1., 0.)]] * 3
@@ -20,7 +20,7 @@ INVERT_CURVES = [[(0., 1.), (1., 0.)]] * 3
 def _host(plugin_dir):
     """ofxh with the example suite (else skipped, or failed with OFXH_REQUIRE=1)."""
     if not ofxh.build_config["OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE"]:
-        _skip_or_fail("ofxh is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+        skip_or_fail("ofxh is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
     from ofxhost import minimal as minimal_host
 
     ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False)

@@ -447,7 +447,7 @@ def _worker_loop() -> int:
 _WORKER_CODE = ("import os, sys; sys.path[:] = [p for p in sys.path if p not in ('', os.getcwd())]; "
                 "sys.path.insert(0, {!r}); from ofxhost._batch import worker_main; sys.exit(worker_main())")
 # Test-only, not API (#472): a program that runs each worker, as `$OFX_TEST_CHILD_WRAPPER python -c ...`, if it is
-# set in the workers' environment (e.g. a debugger wrapper in local test runs; ofxhost.testing._child_cmd()). It
+# set in the workers' environment (e.g. a debugger wrapper in local test runs; ofxhost.testing.child_cmd()). It
 # must pass the stdin, stdout, stderr and exit status through.
 _TEST_WRAPPER = "OFX_TEST_CHILD_WRAPPER"
 _TIMEOUT = "timeout"

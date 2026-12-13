@@ -247,7 +247,11 @@ namespace OFX {
 
 #ifdef OFX_EXTENSIONS_NATRON
         // Format -
-        // The format of the clip or image (in pixel coordinates)
+        // The format of the clip or image (kOfxImageClipPropFormat, in pixels at render scale 1).
+        // An input clip returns the format of its source. The output clip returns the format set
+        // by the clip preferences action, Instance::getOutputFormat(): the plug-in's, else the
+        // format of the first connected non-optional input, else of the first connected optional
+        // input, else the project's.
         virtual OfxRectI getFormat() const = 0;
 #endif
 

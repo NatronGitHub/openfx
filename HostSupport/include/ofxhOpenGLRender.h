@@ -89,7 +89,7 @@ namespace OFX {
       /// renders on other contexts, for another marked switch, and for a context that another
       /// thread holds without reserving it. Without the scope, a tile render could wait for the
       /// context the fetch reserves, or for a switch that waits for that context, while the
-      /// fetch waits for it: a deadlock.
+      /// fetch waits for it: a deadlock (see ContextPool::acquire(), lock order).
       class FetchRenderScope {
       public:
         FetchRenderScope();
@@ -192,24 +192,24 @@ namespace OFX {
       /// of the render actions. Destroy it before the CurrentContext.
       class RenderSession {
       public:
-        /// Attaches the instance to the context if it isn't (kOfxActionOpenGLContextAttached,
-        /// after kOfxActionOpenGLContextDetached on its previous context). An instance renders on
-        /// one context at a time: this waits for its renders on another context. While it waits
-        /// or detaches, current is released (with its enclosing scopes on this thread), then
-        /// made current again. It also waits for a context that a render of another thread
-        /// reserves (in a fetch, see loadTexture()), until that render ends: a fetch must not wait
-        /// for such a render. A render that a fetch waits for (in a FetchRenderScope) doesn't
-        /// wait for that: if it would switch the instance away from a context another thread
-        /// reserves, or while another thread's unmarked switch of the instance, or detach(), is
-        /// detaching, it fails at once (status() kOfxStatFailed, the instance still attached
-        /// there, failed() unchanged), and the host renders that tile on the CPU if the plug-in
-        /// can (chooseRenderMode(effect, false)). If it can't, the host must not just return no
-        /// image from the fetch: clipLoadTexture would give the plug-in kOfxStatFailed, "the
-        /// plug-in should continue operation, but assume the image was black and transparent"
-        /// (ofxGPURender.h), so the fetching render would succeed with wrong pixels. It either
-        /// renders that tile nested on the fetching thread instead (there the session uses the
-        /// reserved context, so the instance doesn't switch), or fails the fetching render itself
-        /// and discards its output, whatever its render action returns.
+        /// Attaches the instance to the context if it isn't (kOfxActionOpenGLContextAttached, after
+        /// kOfxActionOpenGLContextDetached on its previous context). An instance renders on one
+        /// context at a time: this waits for its renders on another context. While it waits or
+        /// detaches, current is released (with its enclosing scopes on this thread), then made
+        /// current again. It also waits for a context that a render of another thread reserves (in
+        /// a fetch, see loadTexture()), until that render ends: a fetch must not wait for such a
+        /// render (ContextPool::acquire(), lock order). A render that a fetch waits for (in a
+        /// FetchRenderScope) doesn't wait for that: if it would switch the instance away from a
+        /// context another thread reserves, or while another thread's unmarked switch of the
+        /// instance, or detach(), is detaching, it fails at once (status() kOfxStatFailed, the
+        /// instance still attached there, failed() unchanged), and the host renders that tile on
+        /// the CPU if the plug-in can (chooseRenderMode(effect, false)). If it can't, the host must
+        /// not just return no image from the fetch: clipLoadTexture would give the plug-in
+        /// kOfxStatFailed, "the plug-in should continue operation, but assume the image was black
+        /// and transparent" (ofxGPURender.h), so the fetching render would succeed with wrong
+        /// pixels. It either renders that tile nested on the fetching thread instead (there the
+        /// session uses the reserved context, so the instance doesn't switch), or fails the
+        /// fetching render itself and discards its output, whatever its render action returns.
         RenderSession(Attachment &attachment, CurrentContext &current);
         /// deletes the textures the plug-in didn't free, ends the render
         ~RenderSession();
@@ -248,11 +248,8 @@ namespace OFX {
         /// across its render action. Renders on other threads that the fetch waits for take
         /// another context (ContextPool::tryAcquire()) or render on the CPU, inside a
         /// FetchRenderScope, and never wait for this one (a RenderSession that would switch an
-        /// instance away from it fails instead); they must wait for nothing that may wait for this
-        /// render: no host lock this thread holds, and no pixels or locks of unmarked renders,
-        /// which may wait for this context. This thread holds no other context while it waits
-        /// for them: a context it takes inside the fetch is released (or suspended, by a render
-        /// of its own that fetches) before it waits.
+        /// instance away from it fails instead); what they and this thread may wait for meanwhile
+        /// is ContextPool::acquire()'s lock order.
         /// A render nested on this thread may use this context (a new scope on it): its GL
         /// state changes (bound textures, program, enables, matrices) are the nested plug-in's,
         /// and only the framebuffer and the viewport are restored after it.

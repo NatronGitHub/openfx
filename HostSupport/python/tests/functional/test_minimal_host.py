@@ -11,7 +11,7 @@ import pytest
 
 ofxh = pytest.importorskip("ofxh")
 from ofxhost import minimal as minimal_host  # noqa: E402
-from ofxh_helpers import _child_cmd, hostdemo_output  # noqa: E402
+from ofxh_helpers import child_cmd, hostdemo_output  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"
 RECTANGLE = "uk.co.thefoundry.GeneratorExample"  # Examples/Rectangle: draws in canonical coordinates
@@ -213,7 +213,7 @@ sys.exit(rc)  # (inst is still open: ofxh.shutdown() at exit closes it)
     env["PYTHONPATH"] = os.pathsep.join([str(Path(ofxh.__file__).resolve().parent),
                                          str(Path(minimal_host.__file__).resolve().parents[1])])
     (tmp_path / "run.py").write_text(script)
-    p = subprocess.run(_child_cmd([sys.executable, "-X", "faulthandler", "run.py"]), cwd=tmp_path, env=env,
+    p = subprocess.run(child_cmd([sys.executable, "-X", "faulthandler", "run.py"]), cwd=tmp_path, env=env,
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "nanobind: leaked" not in p.stderr, p.stderr

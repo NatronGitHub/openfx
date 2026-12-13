@@ -136,8 +136,9 @@ with their pytest tests in `Support/Plugins/tests`. GPU paths are built only whe
 
 `.github/workflows/build.yml` runs one build per OS for each pull request (Linux, Windows, then macOS, which isn't
 required for merging); `extended.yml` builds the other variants weekly (Saturday 03:17 UTC) and on demand, with the
-ctest labels of build.yml's job of their platform (opencl in one Linux job only; cpp only on MSVC), and contrib/colour's
-tests against OpenColorIO in one Linux job (a pull request that changes `contrib/` dispatches `extended.yml` by hand).
+ctest labels of build.yml's job of their platform (opencl in one Linux job only; on MSVC, the cpp and script labels: no
+ofxh module, no GPU component), and contrib/colour's tests against OpenColorIO in one Linux job (a pull request that
+changes `contrib/` dispatches `extended.yml` by hand).
 The tests of a CMake build run with ctest (`ctest --test-dir build --output-on-failure`; `cmake/OpenFXTests.cmake` lists
 them, and the Guide's "Running the Tests", `Documentation/sources/Guide/ofxDemoHosts.rst`, says how to select them).
 Docs-only changes build nothing: a push runs no CI, and a pull request or merge group skips every build job. A merge
@@ -145,7 +146,7 @@ group (master's merge queue) runs Linux and Windows, never macOS, and ignores th
 `Linux (required)` and `Windows (required)`, meant as the required checks, pass when their build passed or was skipped
 on purpose. See the release notes for the checks.
 
-Pull requests come in two tiers. The local tier (docs, the hostDemo and ofxhost test hooks, tests, and small fixes in
+Other pull requests come in two tiers. The local tier (the hostDemo and ofxhost test hooks, tests, and small fixes in
 `Examples/` or `Support/Plugins/`) is tested locally and on Linux before review, and carries the `ci:skip` label:
 `build.yml` then skips Linux and macOS, and runs Windows only if the pull request changes a C, C++ or CMake file or
 template, a script of `.github/scripts/`, or the `ofxhost` Python host (`HostSupport/examples/python/ofxhost/` and

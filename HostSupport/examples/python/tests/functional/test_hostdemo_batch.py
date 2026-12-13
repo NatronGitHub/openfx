@@ -15,8 +15,8 @@ import pytest
 
 from ofxhost import _batch
 from ofxhost.hostdemo import is_batch, run_batch, scan_options
-from ofxhost.testing import _child_cmd, without_support_debug
-from ofxhost_helpers import HOOK, PYDIR, Q
+from ofxhost.testing import without_support_debug
+from ofxhost_helpers import HOOK, PYDIR, Q, child_cmd
 from ofxhost_helpers import batch_line, hook_line, ppm_files
 
 INVERT = "net.sf.openfx.invertPlugin"
@@ -74,7 +74,7 @@ def test_scan():
 def _cli(args, cwd, env=None, stdin=None, timeout=300):
     e = dict(os.environ if env is None else env)
     e["PYTHONPATH"] = os.pathsep.join([str(PYDIR)] + ([e["PYTHONPATH"]] if e.get("PYTHONPATH") else []))
-    p = subprocess.run(_child_cmd([sys.executable, "-m", "ofxhost.hostdemo", *args]), cwd=cwd, env=e,
+    p = subprocess.run(child_cmd([sys.executable, "-m", "ofxhost.hostdemo", *args]), cwd=cwd, env=e,
                        capture_output=True, text=True, errors="replace", timeout=timeout,
                        **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
     assert p.returncode >= 0, f"killed by signal {-p.returncode}\n{p.stderr}"
@@ -364,7 +364,7 @@ def test_cli_closed_stdout(tmp_path, env):
     e = dict(env, PYTHONPATH=os.pathsep.join([str(PYDIR), env["PYTHONPATH"]]))
     r, w = os.pipe()
     try:
-        p = subprocess.Popen(_child_cmd([sys.executable, "-m", "ofxhost.hostdemo", "--batch", "-"]), cwd=tmp_path,
+        p = subprocess.Popen(child_cmd([sys.executable, "-m", "ofxhost.hostdemo", "--batch", "-"]), cwd=tmp_path,
                              env=e, stdin=subprocess.PIPE, stdout=w, stderr=subprocess.PIPE, text=True)
     finally:
         os.close(w)

@@ -52,8 +52,9 @@ function(_ofx_test name)
   endif()
   add_test(NAME ${name} COMMAND ${T_COMMAND} WORKING_DIRECTORY "${T_WORKING_DIRECTORY}")
   # TIMEOUT: a hung test fails after 15 minutes instead of holding its CI job until the job's
-  # timeout (the slowest test takes about 90 s in CI; with OFX_TEST_CHILD_WRAPPER,
-  # py-hostdemo-functional took 469 s on a Mac; pytest's faulthandler_timeout only dumps the stacks)
+  # timeout (the slowest test takes up to about 130 s in CI, in the UBSan Debug job; with
+  # OFX_TEST_CHILD_WRAPPER, see py-hostdemo-cli below; pytest's faulthandler_timeout only dumps the
+  # stacks)
   set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}" TIMEOUT 900)
   # (OFXHOST_CONFIG=none first: a test's own ENVIRONMENT may set it)
   list(PREPEND T_ENVIRONMENT "OFXHOST_CONFIG=none")
@@ -232,8 +233,10 @@ if((TARGET ofxh OR OFX_TEST_OFXH_PYTHON) AND BUILD_EXAMPLE_PLUGINS)
     # build also runs), and the other functional and regression tests. With OFX_TEST_CHILD_WRAPPER (a
     # debugger wrapper, local runs) the whole functional directory took about 890 s, at the 900 s
     # TIMEOUT, before the *_alone files; on a Mac, py-hostdemo-cli takes 396 s, py-hostdemo-functional
-    # 469 s and py-hostdemo-alone 250 s with it (22 s without). (The TIMEOUT can't depend on the
-    # wrapper: it is set at configure time, and the wrapper comes from ctest's environment.)
+    # 469 s and py-hostdemo-alone 250 s with it (22 s without), and much longer on a loaded Mac
+    # (py-hostdemo-cli: 848 s at a load average of about 40, past 1200 s at about 50), so run them alone
+    # on a busy machine. (The TIMEOUT can't depend on the wrapper: it is set at configure time, and the
+    # wrapper comes from ctest's environment.)
     _ofx_pytest(py-hostdemo-cli LABELS functional ENVIRONMENT ${_hostdemo_env}
       ARGS -m "${_ofx_cpu_marker}" ${_cli})
     _ofx_pytest(py-hostdemo-alone LABELS functional regression ENVIRONMENT ${_hostdemo_env}

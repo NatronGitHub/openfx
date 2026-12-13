@@ -580,8 +580,7 @@ namespace OFX {
           // (ContextPool::tryAcquire()) or the CPU, and don't wait for it (it holds no current
           // context meanwhile): in their FetchRenderScope, a switch of an instance away from it,
           // or one that would wait for another thread's unmarked detach, fails instead
-          // (Attachment). That needs the host's renders on those threads to wait for nothing that
-          // may wait for this render (host locks this thread holds, unmarked renders). A render
+          // (Attachment); the host's side is ContextPool::acquire()'s lock order. A render
           // nested on this thread may use it (the thread is serial): it binds its own framebuffer
           // and viewport, which are restored after, also on a throw.
           Detail::GLint framebuffer = 0, viewport[4] = { 0, 0, 0, 0 };

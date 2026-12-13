@@ -779,7 +779,7 @@ tests), which CI sets: these settings are read from ctest's environment.
 ``.github/workflows/build.yml`` shows which labels each CI job runs. The
 weekly ``extended.yml`` CMake jobs run the same labels as build.yml's job of
 their platform, except: opencl (PoCL) only in its Linux Debug job, and on
-MSVC only cpp (no example hosts there).
+MSVC only cpp and script (no ofxh module, no GPU component there).
 
 To run pytest by hand, for example on one file or with ``-k``,
 ``ctest --test-dir build -N -V -R <name>`` prints a test's command, its
