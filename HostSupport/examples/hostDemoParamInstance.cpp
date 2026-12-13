@@ -168,9 +168,6 @@ namespace MyHost {
   // MyCurve
   //
 
-  // two key times closer than this are the same key ("some small delta", paramGetKeyIndex)
-  static const double kKeyTimeEpsilon = 1e-4;
-
   MyCurve::MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
                    OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue,
                    bool hostAnimates)
@@ -185,26 +182,6 @@ namespace MyHost {
   OfxTime MyCurve::currentTime() const
   {
     return _effect ? _effect->timeLineGetTime() : 0.;
-  }
-
-  // the first key at or after time (std::lower_bound)
-  MyCurve::Keys::const_iterator MyCurve::keyAtOrAfter(OfxTime time) const
-  {
-    return std::lower_bound(_keys.begin(), _keys.end(), time,
-                            [](const Keys::value_type& key, OfxTime t) { return key.first < t; });
-  }
-
-  // the key nearest to time, if within kKeyTimeEpsilon
-  MyCurve::Keys::const_iterator MyCurve::findKey(OfxTime time) const
-  {
-    Keys::const_iterator best = _keys.end();
-    for (Keys::const_iterator it = keyAtOrAfter(time - kKeyTimeEpsilon);
-         it != _keys.end() && it->first <= time + kKeyTimeEpsilon; ++it) {
-      if (best == _keys.end() || std::fabs(it->first - time) < std::fabs(best->first - time)) {
-        best = it;
-      }
-    }
-    return best;
   }
 
   void MyCurve::getCurrent(double* v) const
@@ -255,11 +232,7 @@ namespace MyHost {
       _value.assign(v, v + _dimension);
       return kOfxStatOK;
     }
-    auto key = _keys.begin() + (findKey(time) - _keys.cbegin()); // (findKey() is const)
-    if (key == _keys.end()) {
-      key = _keys.insert(OFX::Host::CurveExample::keyAfter(_keys, time), std::make_pair(time, std::vector<double>())); // a new key
-    }
-    key->second.assign(v, v + _dimension);
+    OFX::Host::CurveExample::setKey(_keys, time, std::vector<double>(v, v + _dimension));
     return kOfxStatOK;
   }
 
@@ -300,38 +273,19 @@ namespace MyHost {
     return kOfxStatOK;
   }
 
-  // direction == 0: the key at time (within kKeyTimeEpsilon); > 0: the next key after time;
+  // direction == 0: the key at time (within CurveExample::kKeyTimeEpsilon); > 0: the next key after time;
   // < 0: the previous key before time
   OfxStatus MyCurve::getKeyIndex(OfxTime time, int direction, int& index) const
   {
-    index = -1; // "set to -1 if no key was found"
-    Keys::const_iterator it;
-    if (direction == 0) {
-      it = findKey(time);
-    } else if (direction > 0) {
-      it = OFX::Host::CurveExample::keyAfter(_keys, time + kKeyTimeEpsilon);
-    } else {
-      it = keyAtOrAfter(time - kKeyTimeEpsilon);
-      it = it == _keys.begin() ? _keys.end() : --it;
-    }
-    if (it == _keys.end()) {
-      return kOfxStatFailed; // "the search failed to find a key"
-    }
-    index = (int)std::distance(_keys.begin(), it);
-    return kOfxStatOK;
+    index = OFX::Host::CurveExample::keyIndex(_keys, time, direction); // "set to -1 if no key was found"
+    return index < 0 ? kOfxStatFailed : kOfxStatOK; // kOfxStatFailed: "the search failed to find a key"
   }
 
   OfxStatus MyCurve::deleteKey(OfxTime time)
   {
-    Keys::const_iterator it = findKey(time);
-    if (it == _keys.end()) {
-      return kOfxStatErrBadIndex; // "no key at the given time"
-    }
-    if (_keys.size() == 1) {
-      _value = it->second; // the last key: its value stays
-    }
-    _keys.erase(it);
-    return kOfxStatOK;
+    // the last key: its value stays
+    return OFX::Host::CurveExample::deleteKey(_keys, time, _value) ? kOfxStatOK
+                                                                   : kOfxStatErrBadIndex; // "no key at the given time"
   }
 
   OfxStatus MyCurve::deleteAllKeys()
@@ -542,20 +496,10 @@ namespace MyHost {
                                      const std::string& /*name*/,
                                      OFX::Host::Param::Descriptor& descriptor)
     : OFX::Host::Param::StrChoiceInstance(descriptor, effect)
+    , _ids(getDefaultEnum())
     , _curve(effect, descriptor, 1, OFX::Host::CurveExample::eConstant, &kStrChoiceDefaultIndex, hostAnimatesStrChoices())
     , _effect(effect), _descriptor(descriptor)
   {
-    _ids.push_back(getDefaultEnum());
-  }
-
-  double MyStrChoiceInstance::idIndex(const std::string& id)
-  {
-    const std::vector<std::string>::const_iterator it = std::find(_ids.begin(), _ids.end(), id);
-    if (it != _ids.end()) {
-      return static_cast<double>(it - _ids.begin());
-    }
-    _ids.push_back(id);
-    return static_cast<double>(_ids.size() - 1);
   }
 
   OfxStatus MyStrChoiceInstance::get(std::string& choice)
@@ -583,7 +527,7 @@ namespace MyHost {
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    const double d = idIndex(s);
+    const double d = _ids.index(s);
     return _curve.set(&d);
   }
 
@@ -593,7 +537,7 @@ namespace MyHost {
     if (!isEnum(s)) {
       return kOfxStatErrValue;
     }
-    const double d = idIndex(s);
+    const double d = _ids.index(s);
     return _curve.set(time, &d);
   }
 

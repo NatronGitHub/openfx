@@ -106,8 +106,6 @@ namespace MyHost {
     int getDimension() const { return static_cast<int>(_dimension); }
     bool getAnimates() const { return _animates; }
   private:
-    Keys::const_iterator keyAtOrAfter(OfxTime time) const;
-    Keys::const_iterator findKey(OfxTime time) const;
     OfxTime currentTime() const;
     MyEffectInstance* _effect;
     std::size_t _dimension;
@@ -188,9 +186,8 @@ namespace MyHost {
   /// (kOfxParamHostPropSupportsStrChoiceAnimation, --strchoice) and the parameter animates; else one
   /// value. The curve's values are indices in _ids, the option IDs the parameter has had.
   class MyStrChoiceInstance : public OFX::Host::Param::StrChoiceInstance {
-    std::vector<std::string> _ids;
+    OFX::Host::CurveExample::OptionIDs _ids;
     MyCurve _curve;
-    double idIndex(const std::string& id);
   protected:
     MyEffectInstance*   _effect;
     OFX::Host::Param::Descriptor& _descriptor;
@@ -201,7 +198,7 @@ namespace MyHost {
     OfxStatus set(const char*);
     OfxStatus set(OfxTime time, const char*);
     /// the option ID of a value of the curve (an index into the IDs the param has had)
-    const std::string& idOf(double index) const { return _ids[static_cast<std::size_t>(index)]; }
+    const std::string& idOf(double index) const { return _ids.id(index); }
     MYHOST_CURVE_METHODS
   };
 
