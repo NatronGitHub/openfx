@@ -543,9 +543,22 @@ jobs:
             -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON -DOFX_HOSTSUPPORT_OPENGL=ON $OFX_EXT_CMAKE \
             -DOFX_HOSTSUPPORT_OPENCL=ON -DOFX_HOSTSUPPORT_CUDA=ON -DPLUGIN_INSTALLDIR="$PWD/install/OFX/Plugins" \
             -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE="$(python -c 'import sys; print(sys.executable)')" \
-            -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DCMAKE_CXX_EXTENSIONS=OFF
+            -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DOFX_X86_64_V2=ON
           # strict -std=c++17 (C++ standard policy): no GNU dialect, so the compiler defines _WIN32 but not
-          # WIN32, which is how plug-ins are built by the consumers
+          # WIN32, which is how plug-ins are built by the consumers. OFX_X86_64_V2: everything openfx
+          # builds is compiled with -march=x86-64-v2 (Natron's x86-64 baseline): the Invert
+          # plug-in's and hostDemo's commands have it (grep -c fails on none), and so do all those
+          # of openfx::Support and HostSupport (OfxHost)
+          cmds=$(ninja -C build -t commands example-Invert-support hostDemo)
+          for one in 'Invert[/\\]invert\.cpp' 'examples[/\\]hostDemo\.cpp'; do
+            grep -E "$one" <<<"$cmds" | grep -c -- '-march=x86-64-v2'
+          done
+          for all in 'Library[/\\]ofxs[A-Za-z]+\.cpp' 'HostSupport[/\\]src[/\\]ofxh[A-Za-z]+\.cpp'; do
+            n=$(grep -cE "$all" <<<"$cmds")
+            m=$(grep -E "$all" <<<"$cmds" | grep -c -- '-march=x86-64-v2')
+            test "$m" = "$n"
+          done
       - name: Build
         run: |
           set -eo pipefail

@@ -298,12 +298,25 @@ jobs:
           -DBUILD_EXAMPLE_PLUGINS=ON -DBUILD_EXAMPLE_HOSTS=ON
           -DOFX_EXTENSIONS_NATRON=${{ matrix.extensions }} -DOFX_EXTENSIONS_NUKE=${{ matrix.extensions }}
           -DOFX_EXTENSIONS_VEGAS=${{ matrix.extensions }} -DOFX_EXTENSIONS_TUTTLE=${{ matrix.extensions }}
-          -DOFX_EXTENSIONS_RESOLVE=${{ matrix.extensions }}
+          -DOFX_EXTENSIONS_RESOLVE=${{ matrix.extensions }} -DOFX_X86_64_V2=ON
           -DPLUGIN_INSTALLDIR="$PWD/install/OFX/Plugins" $OFX_CXX_ARGS
       - name: Build (MSVC)
         id: msvc-build
         if: runner.os == 'Windows'
-        run: cmake --build build --config ${{ matrix.config }} --parallel
+        # OFX_X86_64_V2: everything openfx builds is compiled with /arch:SSE4.2 (x86-64-v2,
+        # Natron's x86-64 baseline): the Invert plug-in's and hostDemo's commands have it (grep -c
+        # fails on none), and so do all those of openfx::Support and HostSupport (OfxHost)
+        run: |
+          cmds=$(ninja -C build -t commands example-Invert-support hostDemo)
+          for one in 'Invert[/\\]invert\.cpp' 'examples[/\\]hostDemo\.cpp'; do
+            grep -E "$one" <<<"$cmds" | grep -c -- '/arch:SSE4.2'
+          done
+          for all in 'Library[/\\]ofxs[A-Za-z]+\.cpp' 'HostSupport[/\\]src[/\\]ofxh[A-Za-z]+\.cpp'; do
+            n=$(grep -cE "$all" <<<"$cmds")
+            m=$(grep -E "$all" <<<"$cmds" | grep -c -- '/arch:SSE4.2')
+            test "$m" = "$n"
+          done
+          cmake --build build --config ${{ matrix.config }} --parallel
       - name: Tests (MSVC; ctest, the cpp and script labels)
         id: msvc-tests
         if: runner.os == 'Windows'
