@@ -163,6 +163,75 @@ endif()
 # Empty: CMake's defaults (-O3 for Release). An installed openfx::Support keeps the flags it was
 # built with.
 set(OFX_OPTFLAG "" CACHE STRING "Extra optimization flags of the plug-ins' release configurations (empty: CMake's defaults)")
+# x86-64: compile the plug-ins and openfx::Support (and every other target of openfx's own
+# directories: HostSupport, the example hosts, the tests) for x86-64-v2, the baseline of Natron's
+# packages, in every configuration: -march=x86-64-v2 with GCC and Clang (MinGW, Linux, macOS, and
+# clang-cl, which has no /arch:SSE4.2), and with MSVC (cl) its closest option, /arch:SSE4.2. Off: the
+# compiler's default (SSE2; Rocky Linux 9's GCC defaults to x86-64-v2). Only a build for x86-64
+# alone gets it: Arm64, Arm64EC, 32-bit x86 and universal macOS builds are unchanged, and so is a
+# build whose C/C++ flags or add_compile_options() already choose an -march or /arch. Configuring
+# fails if the compiler rejects the flag (e.g. an old MSVC). The OFX ABI is the same; the binaries
+# need SSE4.2.
+option(OFX_X86_64_V2 "x86-64: compile the plug-ins and openfx's targets for x86-64-v2: -march=x86-64-v2 (GCC, Clang), /arch:SSE4.2 (MSVC)" OFF)
+set(_ofx_x86_64_v2_flag "")
+if(OFX_X86_64_V2)
+  # x86-64 alone: the target that ARCHDIR follows (above); on macOS, CMAKE_OSX_ARCHITECTURES
+  if(APPLE)
+    set(_ofx_arch "${CMAKE_OSX_ARCHITECTURES}")
+    if(NOT _ofx_arch)
+      set(_ofx_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    string(COMPARE EQUAL "${_ofx_arch}" "x86_64" _ofx_x64)
+  elseif(ARCHDIR MATCHES "^(Win64|Linux-x86-64|FreeBSD-x86-64)$")
+    set(_ofx_x64 TRUE)
+  else()
+    set(_ofx_x64 FALSE)
+  endif()
+  # the builder's own -march or /arch (-arch: with clang-cl) is kept, since a target option would
+  # come after it and replace it: in the C or C++ flags, those of the build's configurations
+  # (CMAKE_BUILD_TYPE, or CMAKE_CONFIGURATION_TYPES with a multi-config generator), and the
+  # directory's add_compile_options() (which includes the parent directories' made before
+  # add_subdirectory(openfx); generator expressions are skipped: they can't be evaluated here)
+  set(_ofx_user_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}")
+  get_property(_ofx_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(_ofx_multi)
+    set(_ofx_cfgs ${CMAKE_CONFIGURATION_TYPES})
+  else()
+    set(_ofx_cfgs ${CMAKE_BUILD_TYPE})
+  endif()
+  foreach(_ofx_cfg IN LISTS _ofx_cfgs)
+    string(TOUPPER "${_ofx_cfg}" _ofx_cfg)
+    string(APPEND _ofx_user_flags " ${CMAKE_C_FLAGS_${_ofx_cfg}} ${CMAKE_CXX_FLAGS_${_ofx_cfg}}")
+  endforeach()
+  get_directory_property(_ofx_dir_opts COMPILE_OPTIONS)
+  list(FILTER _ofx_dir_opts EXCLUDE REGEX "\\$<")
+  list(JOIN _ofx_dir_opts " " _ofx_dir_opts)
+  string(REPLACE "SHELL:" "" _ofx_dir_opts "${_ofx_dir_opts}")
+  string(APPEND _ofx_user_flags " ${_ofx_dir_opts}")
+  if(NOT _ofx_x64)
+    message(STATUS "OFX_X86_64_V2: not an x86-64 build (ARCHDIR=${ARCHDIR}, CMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}, "
+      "CMAKE_OSX_ARCHITECTURES=\"${CMAKE_OSX_ARCHITECTURES}\"): no flag")
+  elseif(_ofx_user_flags MATCHES "(^|[ \t])((-march=|[-/]arch:)[^ \t]*)")
+    message(STATUS "OFX_X86_64_V2: the C/C++ flags or compile options already have ${CMAKE_MATCH_2}: kept, no flag added")
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(_ofx_x86_64_v2_flag "/arch:SSE4.2")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|IntelLLVM)$")
+    set(_ofx_x86_64_v2_flag "-march=x86-64-v2") # GCC 11 and Clang 12 or later
+  else()
+    message(FATAL_ERROR "OFX_X86_64_V2: no x86-64-v2 flag is known for the ${CMAKE_CXX_COMPILER_ID} compiler")
+  endif()
+  if(_ofx_x86_64_v2_flag)
+    # (an MSVC that doesn't know the /arch value only warns, D9002: the check catches it)
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("${_ofx_x86_64_v2_flag}" OFX_CXX_HAS_X86_64_V2_FLAG)
+    if(NOT OFX_CXX_HAS_X86_64_V2_FLAG)
+      message(FATAL_ERROR "OFX_X86_64_V2: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} rejects ${_ofx_x86_64_v2_flag} "
+        "(after a compiler update, remove the cached result: cmake -U OFX_CXX_HAS_X86_64_V2_FLAG, or use a new build directory)")
+    endif()
+  endif()
+endif()
+# (a cache variable, for ofx_target_optflag() in any directory of the project, as ARCHDIR below)
+set(_OFX_X86_64_V2_FLAG "${_ofx_x86_64_v2_flag}" CACHE INTERNAL "OFX_X86_64_V2's compiler flag (empty: none)")
 # Extra install rpath directories of every plug-in (e.g. dependency prefixes inside the source
 # tree, which INSTALL_RPATH_USE_LINK_PATH skips), after the bundle's own Libraries directory
 set(OFX_PLUGIN_RPATH "" CACHE STRING "Extra install rpath directories of the plug-ins (;-separated)")
@@ -187,8 +256,9 @@ option(OFX_PLUGIN_NO_UNDEFINED "Linux/FreeBSD: link the plug-ins with -z defs (n
 set(OFX_PLUGIN_BUNDLES "COMBINED" CACHE STRING "ofx_plugin_bundle_group(): COMBINED (one bundle per group) or SEPARATE (one bundle per plug-in)")
 set_property(CACHE OFX_PLUGIN_BUNDLES PROPERTY STRINGS COMBINED SEPARATE)
 
-# Add OFX_OPTFLAG to the compile options of a target's release configurations (add_ofx_plugin
-# and openfx::Support do it; also for a repository's own static libraries linked into plug-ins):
+# Add OFX_OPTFLAG to the compile options of a target's release configurations, and OFX_X86_64_V2's
+# flag to those of its C, C++ and Objective-C sources in every configuration (add_ofx_plugin and
+# openfx::Support do it; also for a repository's own static libraries linked into plug-ins):
 #
 #   ofx_target_optflag(<target>)
 function(ofx_target_optflag TARGET)
@@ -196,6 +266,15 @@ function(ofx_target_optflag TARGET)
     separate_arguments(_optflags UNIX_COMMAND "${OFX_OPTFLAG}")
     target_compile_options(${TARGET} PRIVATE
       "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:${_optflags}>")
+  endif()
+  _ofx_target_x86_64_v2(${TARGET})
+endfunction()
+
+# OFX_X86_64_V2's flag on a target's C, C++ and Objective-C sources (not CUDA or assembler):
+# ofx_target_optflag(), and every target that openfx itself builds (openfx's CMakeLists.txt)
+function(_ofx_target_x86_64_v2 TARGET)
+  if(_OFX_X86_64_V2_FLAG)
+    target_compile_options(${TARGET} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_OFX_X86_64_V2_FLAG}>")
   endif()
 endfunction()
 
@@ -274,6 +353,7 @@ unset(_ofx_check_bundle)
 #   entries. Still, ship and check the installed bundle, never the build tree.
 # - The installed binary is mode 755 (Debian's CMake strips the execute bit of modules).
 # - OFX_OPTFLAG is added to the compile options of the release configurations (not with MSVC).
+# - OFX_X86_64_V2's flag (x86-64 only) is added to the compile options of every configuration.
 # - RPATH and OFX_PLUGIN_RPATH are ignored on Windows.
 # - DEBUG is defined in Debug builds; CXX_STANDARD is ${OFX_CXX_STANDARD}, without GNU
 #   extensions; /bigobj (MSVC) or -Wa,-mbig-obj (MinGW and Cygwin gcc) for large translation

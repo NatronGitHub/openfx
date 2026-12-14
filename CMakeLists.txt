@@ -302,6 +302,26 @@ endif()
 if(_ofx_tests)
   include(OpenFXTests)
 endif()
+# OFX_X86_64_V2 (cmake/OpenFX.cmake): every target of openfx's directories gets the flag, HostSupport,
+# the example hosts, the check and test programs and the ofxh module included, not only the plug-ins
+# and openfx::Support (ofx_target_optflag). A project that uses openfx with add_subdirectory() gets it
+# on what it builds of openfx's, and on its own plug-ins.
+if(_OFX_X86_64_V2_FLAG)
+  function(_ofx_x86_64_v2_directory DIR)
+    get_property(_targets DIRECTORY "${DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _targets)
+      get_target_property(_type ${_t} TYPE)
+      if(_type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY)$")
+        _ofx_target_x86_64_v2(${_t})
+      endif()
+    endforeach()
+    get_property(_subdirs DIRECTORY "${DIR}" PROPERTY SUBDIRECTORIES)
+    foreach(_d IN LISTS _subdirs)
+      _ofx_x86_64_v2_directory("${_d}")
+    endforeach()
+  endfunction()
+  _ofx_x86_64_v2_directory("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 # ---------------------------------------------------------------------------
 # Install: headers, libraries, and a CMake package (find_package(openfx))
