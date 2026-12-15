@@ -221,7 +221,8 @@ Invert keeps to the minimum. Real plug-ins also get these right:
   Choice parameter into it
   (``kNatronOfxParamHostPropRestoresChoiceAsStrChoice``, which needs
   StrChoice parameters, and their animation for ``eChoiceAnimationYes``), and
-  as a Choice parameter elsewhere (OFX 1.4 hosts, Nuke). The plug-in keeps
+  as a Choice parameter on every other host, for example OFX 1.4 hosts and
+  hosts that have no StrChoice parameters. The plug-in keeps
   ``ChoiceParamDescriptor`` and ``ChoiceParam`` and reads an index in both
   cases. Each option's ID (``appendOption()``'s name, else its label) must be
   the enum of the old Choice option, or its label where it had none; options

@@ -1319,9 +1319,9 @@ namespace OFX {
          (kOfxParamHostPropSupportsStrChoice), that restores a Choice param saved in a project as a
          StrChoice param of the same name (kNatronOfxParamHostPropRestoresChoiceAsStrChoice,
          ofxNatron.h), and, for eChoiceAnimationYes, that animates StrChoice params
-         (kOfxParamHostPropSupportsStrChoiceAnimation). Elsewhere it is the Choice param that
-         defineChoiceParam() makes (OFX 1.4 hosts, Nuke...). The decision is made here, once: the
-         instance's ChoiceParam has the same type.
+         (kOfxParamHostPropSupportsStrChoiceAnimation). On every other host, for example OFX 1.4 hosts
+         and hosts that have no StrChoice params, it is the Choice param that defineChoiceParam()
+         makes. The decision is made here, once: the instance's ChoiceParam has the same type.
 
          The plug-in describes and reads it as a Choice param, by option index, in both cases: the
          ChoiceParamDescriptor writes each option's ID (appendOption()'s name, else its label) as its
