@@ -53,7 +53,7 @@ namespace MyHost {
       eSolid,   ///< "solid:r,g,b,a": a constant colour
       eRamp,    ///< "ramp": r=g=b=a go from 0 (left) to 1 (right of the RoD)
       eChecker, ///< "checker:N": N×N pixel (at render scale 1) squares, alternating 0 and 1 (r=g=b=a)
-      eFile,    ///< "file:path.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]": a PFM image, the same at all times (see PFMImage)
+      eFile,    ///< "file:path.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]": a PFM image, the same at all times (see PFMImage)
       eNone,    ///< "none": the clip is disconnected
       eRod      ///< "rod:x1,y1,x2,y2": transparent (0,0,0,0), with this RoD in canonical coordinates
                 ///< (possibly empty): a placeholder for an input whose content doesn't matter
@@ -71,6 +71,10 @@ namespace MyHost {
     /// for eFile: "%x1,y1,x2,y2", the format of the clip (kOfxImageClipPropFormat, in pixels at render
     /// scale 1), e.g. the format of an image cropped to a box; by default, the file's bounds
     std::optional<OfxRectI> format;
+    /// "~first,last" (any type but eNone), the frame range of the clip (kOfxImageEffectPropFrameRange
+    /// and kOfxImageEffectPropUnmappedFrameRange); by default, 0 to 25 as the other inputs. The images
+    /// don't change: a file is still the image at every time, default still draws the time.
+    std::optional<OfxRangeD> frameRange;
     /// for eFile: "+alpha.pfm", a Pf file of the same size with the alpha (else PF gives alpha 1)
     std::string alphaPath;
     PFMImage    alpha;
@@ -87,7 +91,7 @@ namespace MyHost {
     { colour[0] = colour[1] = colour[2] = colour[3] = 0.; rod[0] = rod[1] = rod[2] = rod[3] = 0.; }
   };
 
-  /// parse "solid:r,g,b,a", "ramp", "checker:N", "file:path.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]",
+  /// parse "solid:r,g,b,a", "ramp", "checker:N", "file:path.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]",
   /// "none" or "default", then optionally "#rgb", "#alpha" or "#rgba" (InputSpec::components). Returns
   /// false if invalid, with the reason in error. "file:" reads the PFM file. allowComponents false
   /// (a plane of -i Clip@Plane=spec, whose components are the plane's) rejects the suffix.
@@ -131,10 +135,24 @@ namespace MyHost {
   /// (hostDemo then exits with a non-zero status)
   extern int gImageErrors;
 
+  /// --nonfinite-inputs: the input files may hold inf and NaN values (readPFM). The float output
+  /// images are then filled with the NaN kNonFiniteUnwrittenBits instead of 0x7fc00000, and only
+  /// that bit pattern counts as unwritten (isUnwritten()): a NaN that the plug-in wrote, e.g. one
+  /// it passed through from an input, counts as written. An input file can't hold a NaN with that
+  /// payload, whatever its sign and quiet bit (kNonFinitePayloadMask). (A global, as gImageErrors:
+  /// the -i parser, the output fill and the unwritten count all read it.)
+  extern bool gNonFiniteInputs;
+  const unsigned int kNonFiniteUnwrittenBits = 0x7fc0cdcdU;
+  const unsigned int kNonFinitePayloadMask = 0x7fbfffffU; ///< all the bits but the sign and quiet bits
+  /// is this value of a float output image the sentinel of an unwritten pixel? (any NaN, or with
+  /// gNonFiniteInputs only kNonFiniteUnwrittenBits; bit tests, which -ffast-math doesn't remove)
+  bool isUnwritten(float v);
+
   /// an image with the clip's (mapped) pixel depth and components, and the given bounds,
   /// region of definition and render scale.
   /// Input images are filled with the clip's InputSpec. Output images are filled with
-  /// a sentinel (NaN for float, 0xCD bytes for byte and short), so that unwritten pixels show.
+  /// a sentinel (NaN for float, 0xCD bytes for byte and short), so that unwritten pixels show
+  /// (see gNonFiniteInputs).
   class MyImage : public OFX::Host::ImageEffect::Image 
   {
   protected :

@@ -20,6 +20,7 @@
 #include <cstring> // strcmp, memcpy
 #include <functional> // the GPU renders (withGPU())
 #include <memory>
+#include <optional> // (--unconnected-frame-range)
 #if defined(_MSC_VER) && defined(_DEBUG)
 #include <crtdbg.h> // _CrtSetDbgFlag
 #endif
@@ -115,9 +116,9 @@ enum OutputFormat {
   eFormatPFM    ///< PFM, little-endian (scale -1.0), bottom row first
 };
 
-// the number of pixels of the image that hold a NaN component, i.e. the NaN sentinel of
-// unwritten pixels (float images only: the 0xCD sentinel of byte and short images can't be told
-// apart from real data)
+// the number of pixels of the image that hold the NaN sentinel of unwritten pixels in a component
+// (MyHost::isUnwritten(): any NaN, or with --nonfinite-inputs that one NaN; float images only: the
+// 0xCD sentinel of byte and short images can't be told apart from real data)
 static long countNaNPixels(const MyHost::MyImage& im)
 {
   if (im.getBytesPerComponent() != 4) {
@@ -130,7 +131,7 @@ static long countNaNPixels(const MyHost::MyImage& im)
     for (int x = b.x1; x < b.x2; ++x) {
       const float* pix = reinterpret_cast<const float*>(im.getPixelData(x, y));
       for (int c = 0; c < nComps; ++c) {
-        if (OFX::IsNaN(pix[c])) { // a bit test, which -ffast-math doesn't remove
+        if (MyHost::isUnwritten(pix[c])) {
           ++n;
           break;
         }
@@ -789,12 +790,17 @@ static void usage(const char* prog)
     "                     with --views)\n"
     "  --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM\n"
     "  -d byte|short|float  input depth before clip preferences (default: byte)\n"
-    "  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or\n"
-    "                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then\n"
-    "                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA).\n"
-    "                     %x1,y1,x2,y2 is a test hook (Natron-extension builds, not with --ofx14 or\n"
-    "                     --ofx11): the clip's format (kOfxImageClipPropFormat), in pixels at render\n"
-    "                     scale 1 (default: the file's bounds)\n"
+    "  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none (each but none\n"
+    "                     optionally followed by ~first,last), or\n"
+    "                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last]\n"
+    "                     [#premult|#unpremult|#opaque] (one word); then optionally\n"
+    "                     #rgb, #alpha or #rgba: the components of the input (default RGBA). %x1,y1,x2,y2\n"
+    "                     is a test hook (Natron-extension builds, not with --ofx14 or --ofx11): the\n"
+    "                     clip's format (kOfxImageClipPropFormat), in pixels at render scale 1 (default:\n"
+    "                     the file's bounds). ~first,last is a test hook: the clip's frame range\n"
+    "                     (kOfxImageEffectPropFrameRange and ...UnmappedFrameRange, finite, first<=last;\n"
+    "                     default: 0,25), with the same images: a file is the same at every time; the\n"
+    "                     default input draws the time (use -d float to read it)\n"
     "  -i Clip@Plane=spec an extra plane of an input (with --multiplane): Plane is ForwardMotionVector,\n"
     "                     BackMotionVector, StereoDisparityLeft or StereoDisparityRight, and its two\n"
     "                     components are the first two of spec (any -i spec but none)\n"
@@ -884,6 +890,10 @@ static void usage(const char* prog)
     "                     library's choice params identified by option ID are StrChoice params, whose\n"
     "                     values are option IDs (-s name=id, or a key: -s name@t=id; an index or a\n"
     "                     label gives the default, with a warning)\n"
+    "  --unconnected-frame-range=X1,X2  a test hook: the frame range of the disconnected input\n"
+    "                     clips (-i Clip=none; default: 0,25, as the others). The specification says\n"
+    "                     nothing about it: 1,0 is an empty range, 0,0 HostSupport's default property\n"
+    "                     value, the project's range (0,25 here) what Natron gives. X1>X2 is allowed\n"
     "  --no-normalised-defaults  be a host without normalised parameter defaults: double params\n"
     "                     have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical\n"
     "  --keep-components=WHICH  be a host that ignores the components the plug-in requests in\n"
@@ -894,6 +904,12 @@ static void usage(const char* prog)
     "  --no-cache         don't read or write the plug-in cache files (hostDemoPluginCache*.xml)\n"
     "  --quiet            print only the plug-in's messages on stdout\n"
     "  --allow-unwritten  don't fail on unwritten (NaN) output pixels (float only)\n"
+    "  --nonfinite-inputs a test hook: accept inf and NaN in the input files (use -d float: byte\n"
+    "                     and short inputs clamp them). The float output images are then filled with\n"
+    "                     the NaN 0x7fc0cdcd, whose payload no input NaN may have, and only it marks\n"
+    "                     unwritten pixels: a NaN the plug-in wrote is a value\n"
+    "  --par=X            a test hook: the pixel aspect ratio of the project, which every clip and\n"
+    "                     image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
@@ -1845,7 +1861,8 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     const OfxRectI& b = outputImage->getBounds();
     std::cerr << (allowUnwritten ? "Warning: " : "Error: ") << fname << ": " << notWritten << " of "
               << (long)(b.x2 - b.x1) * (long)(b.y2 - b.y1)
-              << " pixels were not written by the plug-in (they hold NaN"
+              << " pixels were not written by the plug-in (they hold "
+              << (MyHost::gNonFiniteInputs ? "the NaN 0x7fc0cdcd" : "NaN")
               << (format == eFormatPFM ? ")" : "), written as 0") << std::endl;
     return allowUnwritten;
   }
@@ -1883,6 +1900,8 @@ static int run(int argc, char **argv)
 #endif
   bool parametric = false;     ///< --parametric
   int transformEdges = -1;     ///< --transform-edges=N (-1: none)
+  std::optional<OfxRangeD> unconnectedFrameRange; ///< --unconnected-frame-range=X1,X2
+  double par = 0.;             ///< --par=X (0: the default, PAL's)
   bool strChoice = false;      ///< --strchoice
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
@@ -1902,6 +1921,12 @@ static int run(int argc, char **argv)
   window.x1 = window.y1 = window.x2 = window.y2 = 0;
   bool query = false;          ///< --query
 
+  // --nonfinite-inputs, wherever it is: the -i files are read when they are parsed
+  for (int a = 1; a < argc; ++a) {
+    if (std::string(argv[a]) == "--nonfinite-inputs") {
+      MyHost::gNonFiniteInputs = true;
+    }
+  }
   for (int a = 1; a < argc; ++a) {
     std::string arg = argv[a];
     if (arg == "-h" || arg == "--help") {
@@ -1915,6 +1940,14 @@ static int run(int argc, char **argv)
       quiet = true;
     } else if (arg == "--allow-unwritten") {
       allowUnwritten = true;
+    } else if (arg == "--nonfinite-inputs") {
+      // (MyHost::gNonFiniteInputs, set above)
+    } else if (arg.compare(0, 6, "--par=") == 0) {
+      // (bounded: the default input's format is 768/X pixels wide)
+      if (!MyHost::parseFiniteDouble(arg.substr(6), par) || par < 0.01 || par > 100.) {
+        std::cerr << "Error: invalid " << arg << ", expected --par=X with 0.01<=X<=100" << std::endl;
+        return 1;
+      }
     } else if (arg == "--query") {
       query = true;
     } else if (arg == "--ofx14" || arg == "--ofx11") {
@@ -1981,6 +2014,18 @@ static int run(int argc, char **argv)
       std::cerr << "Error: --transform-edges needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
+    } else if (arg.compare(0, 26, "--unconnected-frame-range=") == 0) {
+      // (any two finite numbers: X1>X2 is the empty range that a test may want)
+      const std::string v = arg.substr(26);
+      const std::string::size_type comma = v.find(',');
+      OfxRangeD r = {0., 0.};
+      if (comma == std::string::npos || !MyHost::parseFiniteDouble(v.substr(0, comma), r.min) ||
+          !MyHost::parseFiniteDouble(v.substr(comma + 1), r.max)) {
+        std::cerr << "Error: invalid " << arg << ", expected --unconnected-frame-range=X1,X2 (two finite numbers)"
+                  << std::endl;
+        return 1;
+      }
+      unconnectedFrameRange = r;
     } else if (arg == "--strchoice") {
 #ifdef OFX_EXTENSIONS_NATRON
       strChoice = true;
@@ -2069,7 +2114,8 @@ static int run(int argc, char **argv)
         if (eq == std::string::npos || eq == 0 || !MyHost::parseInputSpec(optarg.substr(eq + 1), spec, error)) {
           std::cerr << "Error: invalid input \"" << optarg << "\" (" << error
                     << "), expected Clip=default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none|"
-                       "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then optionally #rgb|#alpha|#rgba"
+                       "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque], "
+                       "then optionally ~first,last (the others but none) and #rgb|#alpha|#rgba"
                     << std::endl;
           return 1;
         }
@@ -2750,6 +2796,12 @@ static int run(int argc, char **argv)
         }
       }
       myInstance->setDefaultDepth(inputDepth);
+      if (unconnectedFrameRange) {
+        myInstance->setUnconnectedFrameRange(*unconnectedFrameRange);
+      }
+      if (par > 0.) {
+        myInstance->setPixelAspectRatio(par);
+      }
       // the inputs used
       for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
         MyHost::MyClipInstance* clip = dynamic_cast<MyHost::MyClipInstance*>(it->second);

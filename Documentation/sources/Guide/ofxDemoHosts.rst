@@ -167,7 +167,8 @@ that (see below).
 The exit status is 0 if every action succeeded. The output image is
 filled with NaN (float) or ``0xCD`` bytes before each render, and a float
 render that leaves NaN pixels fails, unless ``--allow-unwritten`` is
-given.
+given (with ``--nonfinite-inputs``, only the NaN ``0x7fc0cdcd`` counts,
+see below).
 
 Multiple Resolutions
 --------------------
@@ -404,6 +405,86 @@ the plug-ins can read the host properties when they describe
 themselves). ``python -m ofxhost.hostdemo`` takes the same option, and
 ``ofxhost.render()`` and ``ofxhost.describe()`` take it in
 ``extra_args``.
+
+Clip Frame Ranges: ``~first,last`` and ``--unconnected-frame-range``
+--------------------------------------------------------------------
+
+Every input clip of hostDemo has the frame range 0 to 25
+(:c:macro:`kOfxImageEffectPropFrameRange`, "the frame range over which a
+clip has images", and :c:macro:`kOfxImageEffectPropUnmappedFrameRange`,
+the same since hostDemo maps no frame rate), a second of PAL. Two test
+hooks change it, for the plug-ins whose time domain or whose fetches
+depend on their inputs' ranges. Every input spec but ``none`` may end
+with ``~first,last``, before its ``#`` suffixes (``ramp~1,10#rgb``; a
+``file:`` input's comes after ``%x1,y1,x2,y2`` and before ``#premult``):
+two finite numbers with first <= last, the frame range of that clip. The
+images don't change: a file is the same image at every time, and the
+``default`` input draws the time, which shows the frame that a plug-in
+fetched (its grey level is the time at float depth: use ``-d float`` to
+read it). Give two inputs disjoint ranges (``default~0,9`` and
+``default~100,109``), and the fetched time also tells which input was
+fetched, as an AppendClip test needs. As for ``@x1,y1``, a ``~...`` that isn't two numbers is part of
+a file name (and makes any other spec invalid), and a plane
+(``-i Clip@Plane=spec``) refuses it: a plane has the frame range of its
+clip. The specification has no value for an infinite frame range;
+:c:macro:`kOfxFlagInfiniteMin` and :c:macro:`kOfxFlagInfiniteMax`, which
+flag infinite rectangles, give the range that a test of an "infinite"
+input can use: ``~-2147483648,2147483647``.
+``--unconnected-frame-range=X1,X2`` sets the
+frame range of the disconnected inputs (``-i Clip=none``), any two finite
+numbers, X1 > X2 included. The specification doesn't say what a host
+reports for a clip that isn't connected, so the option lets a test choose:
+``1,0`` is an empty range, which a plug-in that wrongly uses a
+disconnected clip's range can't mistake for frames; ``0,0`` is
+HostSupport's default value of the property; the project's range, 0 to 25
+in hostDemo (its timeline bounds), is what Natron gives
+(``OfxClipInstance::getFrameRange()`` in
+https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp),
+and hostDemo's default. Both hooks are core OFX, so they work with
+``--ofx14`` and ``--ofx11``. The report and the plug-in cache files don't
+change (the report has the spec as given). ``python -m ofxhost.hostdemo``
+takes both, and ``ofxhost.render()`` and the graph host's spec inputs
+take ``~first,last``.
+
+Non-Finite Inputs and Pixel Aspect Ratio: ``--nonfinite-inputs`` and ``--par``
+-------------------------------------------------------------------------------
+
+hostDemo refuses an input file that holds an inf or NaN value, because it
+fills its float output images with NaN before each render, and a NaN left
+in the output marks a pixel that the plug-in didn't write. A plug-in that
+passes a NaN through from its input would then fail. ``--nonfinite-inputs``
+is a test hook that accepts inf and NaN in the input files (wherever it is
+on the command line). The output images are then filled with one NaN bit
+pattern, ``0x7fc0cdcd``, and only that pattern marks an unwritten pixel: a
+NaN that the plug-in wrote, whatever its bits (one it copied from an
+input, or the default NaN that an operation such as inf - inf makes), is
+a value. An input file may hold no NaN with that payload, whatever its
+sign and quiet bit (``0x7f80cdcd``, ``0xffc0cdcd``...): converting a
+signalling NaN, as the input path's float to double to float conversion
+and any arithmetic do, quiets it, and a negation or ``fabs()`` changes its
+sign, so
+a plug-in would write the sentinel from such an input. Use ``-d float``:
+byte and short inputs get 0 for a NaN and are clamped to [0, 1] as
+before. With ``--gpu``, an unwritten pixel is found only where the GPU API
+keeps the NaN's payload through the upload and the download, which
+OpenGL, OpenCL, CUDA and Metal don't promise.
+
+Every clip of hostDemo has the project's pixel aspect ratio, 768/720 (PAL),
+and hostDemo has no multiple clip PARs
+(:c:macro:`kOfxImageEffectPropSupportsMultipleClipPARs` 0): "If the host
+sets this to 0, then all effect's input and output clips will always have
+the same pixel aspect ratio, and the plugin may not remap them"
+(``ofxClipPreferences.rst``). ``--par=X`` (0.01 <= X <= 100) is a test hook that sets
+the pixel aspect ratio of the project
+(:c:macro:`kOfxImageEffectPropProjectPixelAspectRatio`) and so of every
+clip and image (:c:macro:`kOfxImagePropPixelAspectRatio`): a file input's
+region of definition is its pixels at that PAR, the renders are in pixels
+at that PAR, and the default input's format is 768/X pixels wide. A
+per-clip value would break the rule above for any two connected inputs.
+Both hooks are core OFX, so they work with ``--ofx14`` and ``--ofx11``.
+Without them, the renders, the report and the plug-in cache files don't
+change. ``python -m ofxhost.hostdemo`` takes both (the ``ofxh`` instance's
+``project_pixel_aspect_ratio`` and ``output_nan_bits``).
 
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------

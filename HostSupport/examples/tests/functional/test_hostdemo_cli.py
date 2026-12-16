@@ -301,7 +301,8 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice",
+                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice", "[~first,last]",
+                "--unconnected-frame-range=X1,X2", "--nonfinite-inputs", "--par=X",
                 "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 
@@ -476,6 +477,162 @@ def test_file_format(tmp_path, hosts, facts):
         assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
         assert ("invalid format" if k < 2 else "cannot open in.pfm%0,0,8,8" if k == 2 else
                 "a plane has no %x1,y1,x2,y2 format") in errors(s)[0]
+
+
+def test_frame_range(tmp_path, hosts, facts):
+    """spec~first,last and --unconnected-frame-range=X1,X2, the test hooks that set an input clip's frame range
+    (kOfxImageEffectPropFrameRange; openfx-misc's tests of the plug-ins whose time domain depends on their inputs:
+    https://github.com/NatronGitHub/openfx/issues/590), in both hosts: the Tester plug-in's time domain in the general
+    context is the frame range of its optional Extra clip, connected or not, so the report shows it. By default 0 to
+    25; every spec but none takes a range (a file's before #premult, with %x1,y1,x2,y2 before it; the others' before
+    #rgb); X1>X2 is accepted (an empty range); --ofx14 and --ofx11 take both (the frame range is core OFX). The report
+    has the spec as given, and the renders are the same files (the file is the image at every time). A range with
+    first>last, on none or on a plane, a "~..." that isn't two numbers (part of a file name, or a bad spec) and a bad
+    --unconnected-frame-range are the same errors in both."""
+    files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
+    args = [*Q, "-p", TESTER, "-c", "general", "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json",
+            "--frames", "0"]
+
+    def time_domain(name, *more):
+        s, _, d, _ = compare(tmp_path / name, hosts, [*args, *more], files)
+        assert s.returncode == 0, s.stderr
+        return json.loads((d / "r.json").read_text()), output_files(d)
+
+    assert time_domain("default", "-i", "Extra=file:in.pfm")[0]["timeDomain"]["range"] == [0, 25]
+    assert time_domain("none", "-i", "Extra=none")[0]["timeDomain"]["range"] == [0, 25]
+    r, range_files = time_domain("range", "-i", "Extra=file:in.pfm@3,4~-2.5,7")
+    assert r["timeDomain"]["range"] == [-2.5, 7]
+    assert r["inputs"]["Extra"]["spec"] == "file:in.pfm@3,4~-2.5,7"
+    assert range_files == time_domain("shifted", "-i", "Extra=file:in.pfm@3,4")[1]
+    assert time_domain("single", "-i", "Extra=file:in.pfm~4,4")[0]["timeDomain"]["range"] == [4, 4]
+    others = [("ramp~2,9", [2, 9]), ("default~-1,1#rgb", [-1, 1]), ("solid:1,0,0,1~0,3", [0, 3]),
+              ("checker:4~1,2#alpha", [1, 2]), ("rod:0,0,10,10~5,6", [5, 6])]
+    if facts.natron:  # (%x1,y1,x2,y2 needs the Natron extension)
+        others.append(("file:in.pfm@1,1%0,0,40,30~1,2#premult", [1, 2]))
+    for k, (spec, expected) in enumerate(others):
+        r, _ = time_domain(f"other{k}", "-i", f"Extra={spec}")
+        assert r["timeDomain"]["range"] == expected, spec
+        assert r["inputs"]["Extra"]["spec"] == spec
+    for k, (value, expected) in enumerate((("1,0", [1, 0]), ("0,0", [0, 0]), ("-10,1e3", [-10, 1000]))):
+        r, _ = time_domain(f"unconnected{k}", "-i", "Extra=none", f"--unconnected-frame-range={value}")
+        assert r["timeDomain"]["range"] == expected
+        # (a connected clip keeps its range)
+        r, _ = time_domain(f"connected{k}", "-i", "Extra=file:in.pfm~2,3", f"--unconnected-frame-range={value}")
+        assert r["timeDomain"]["range"] == [2, 3]
+    for p in ("--ofx14", "--ofx11"):
+        for name, spec, expected in (("file", "file:in.pfm~1,2", [1, 2]), ("none", "none", [1, 0])):
+            (s, sd), (i, idir) = both(tmp_path / p.strip("-") / name, hosts,
+                                      [p, *args, "-i", f"Extra={spec}", "--unconnected-frame-range=1,0"], files)
+            assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+            for d in (sd, idir):
+                assert json.loads((d / "r.json").read_text())["timeDomain"]["range"] == expected
+    cases = [(["-i", "Extra=file:in.pfm~3,2"], "invalid frame range, expected ~first,last with first<=last"),
+             (["-i", "Extra=file:in.pfm~1,2,3"], "cannot open in.pfm~1,2,3"),
+             (["-i", "Extra=file:in.pfm~2,3@3,4"], "cannot open in.pfm~2,3"),
+             (["-i", "Extra=ramp~3,2"], "invalid frame range, expected ~first,last with first<=last"),
+             (["-i", "Extra=ramp~1,x"], "unknown input type"),
+             (["-i", "Extra=ramp#rgb~1,2"], "unknown input type"),
+             (["-i", "Extra=none~1,2"], "none has no ~first,last frame range (see --unconnected-frame-range)"),
+             (["--unconnected-frame-range=1"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)"),
+             (["--unconnected-frame-range=0,nan"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)")]
+    if facts.nuke:
+        cases += [(["--multiplane", "-i", f"Source@BackMotionVector={spec}"],
+                   "a plane has no ~first,last frame range (it has the frame range of its clip)")
+                  for spec in ("file:in.pfm~0,1", "ramp~0,1")]
+    for k, (a, msg) in enumerate(cases):
+        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, "-c", "general", *a], files)
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
+        assert msg in errors(s)[0], errors(s)
+
+
+def test_nonfinite_inputs(tmp_path, hosts, facts):
+    """--nonfinite-inputs, the test hook that accepts inf and NaN in the input files (openfx-misc's tests of Merge on
+    non-finite inputs: https://github.com/NatronGitHub/openfx/issues/591), in both hosts, with the same files,
+    reports and errors. Without it such a file is refused. With it (wherever it is on the command line), Invert
+    passes a NaN through and turns inf into -inf: the run succeeds, since only the output's own NaN, 0x7fc0cdcd,
+    marks unwritten pixels. A file that holds a NaN with its payload, whatever the sign and the quiet bit, is
+    refused (the input path's float to double to float conversion quiets a signalling NaN, a negation changes the
+    sign: the plug-in would write the sentinel); another payload, quiet or signalling, is a value, with no warning
+    from the Python host. A plug-in that writes nothing (propTester) still fails, with the sentinel named in
+    the error, and with --allow-unwritten its pixels hold 0x7fc0cdcd."""
+    a = np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)
+    a[0, 0, 0], a[5, 7, 1], a[10, 3, 2] = np.nan, np.inf, -np.inf
+    files = [("in.pfm", encode_pfm(a))]
+    args = [*Q, "-p", INVERT, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0"]
+    (s, _), (i, _) = both(tmp_path / "refused", hosts, [*args, "-i", "Source=file:in.pfm"], files)
+    assert s.returncode == i.returncode == 1
+    assert errors(s)[:1] == errors(i)[:1] and "is not finite" in errors(s)[0], (s.stderr, i.stderr)
+    s, _, d, _ = compare(tmp_path / "accepted", hosts, [*args, "-i", "Source=file:in.pfm", "--nonfinite-inputs"], files)
+    assert s.returncode == 0, s.stderr
+    out = read_pfm(d / f"{facts.stems('out')[0]}.pfm")  # (top-down, as a)
+    assert np.isnan(out[0, 0, 0]) and out[5, 7, 1] == -np.inf and out[10, 3, 2] == np.inf
+    assert np.isnan(out).sum() == 1
+    assert json.loads((d / "r.json").read_text())["renders"][0]["output"]["nan"] == 1
+    nonfinite = [*args, "--nonfinite-inputs", "-i", "Source=file:in.pfm"]
+    for bits in (0x7FC0CDCD, 0x7F80CDCD, 0xFFC0CDCD, 0xFF80CDCD):
+        sentinel = a.copy()
+        sentinel.view(np.uint32)[2, 1, 0] = bits
+        (s, _), (i, _) = both(tmp_path / f"sentinel{bits:x}", hosts, nonfinite, [("in.pfm", encode_pfm(sentinel))])
+        assert s.returncode == i.returncode == 1, hex(bits)
+        assert errors(s)[:1] == errors(i)[:1], (s.stderr, i.stderr)
+        assert ("is a NaN with the payload of the unwritten output pixels' NaN 0x7fc0cdcd (--nonfinite-inputs)"
+                in errors(s)[0])
+    for bits in (0x7FC0CDCC, 0x7F80CDCC):  # (another payload, quiet or signalling: a value)
+        other = a.copy()
+        other.view(np.uint32)[2, 1, 0] = bits
+        s, i, d, _ = compare(tmp_path / f"other{bits:x}", hosts, nonfinite, [("in.pfm", encode_pfm(other))])
+        assert s.returncode == 0, s.stderr
+        assert "Warning" not in i.stderr, i.stderr  # (no numpy RuntimeWarning when a signalling NaN is quieted)
+        assert errors(s) == errors(i), (s.stderr, i.stderr)
+        assert json.loads((d / "r.json").read_text())["renders"][0]["output"]["nan"] == 2
+    unwritten = [*Q, "-p", PROPTESTER, "-d", "float", "--format", "pfm", "-o", "p", "--frames", "0",
+                 "--nonfinite-inputs"]
+    (s, _), (i, _) = both(tmp_path / "unwritten", hosts, unwritten)
+    assert s.returncode == i.returncode == 1
+    assert errors(s) == errors(i), (s.stderr, i.stderr)
+    assert "pixels were not written by the plug-in (they hold the NaN 0x7fc0cdcd)" in errors(s)[0]
+    _, _, d, _ = compare(tmp_path / "allowed", hosts, [*unwritten, "--allow-unwritten"], report=False)
+    data = (d / f"{facts.stems('p')[0]}.pfm").read_bytes()
+    assert set(np.frombuffer(data[-4096:], "<u4")) == {0x7FC0CDCD}
+
+
+def test_par(tmp_path, hosts):
+    """--par=X, the test hook that sets the pixel aspect ratio of the project and of every clip and image (openfx-misc's
+    tests of ScreenKeyer at a PAR of 2: https://github.com/NatronGitHub/openfx/issues/591), in both hosts, with the
+    same files and reports: every clip gets it in the clip preferences, a file input's RoD is its pixels at that PAR,
+    the renders are in pixels at that PAR, and the default input's format is 768/X pixels wide. Also with --ofx14 and
+    --ofx11 (one PAR for all clips is core OFX). The bounds 0.01 and 100 are accepted; X out of them (so that the
+    default format's width stays an int), or not a number, are the same errors in both."""
+    files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
+    args = [*Q, "-p", TESTER, "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json", "--frames", "0",
+            "-i", "Source=file:in.pfm@3,4", "--par=2"]
+    s, _, d, _ = compare(tmp_path / "par", hosts, args, files)
+    assert s.returncode == 0, s.stderr
+    r = json.loads((d / "r.json").read_text())
+    clips = r["clipPreferences"]["clips"]
+    assert {c["pixelAspectRatio"] for c in clips.values()} == {2}, clips
+    if clips["Extra"]["format"] is not None:  # (the Natron extension)
+        assert clips["Extra"]["format"] == [0, 0, 384, 576]
+    for x in r["renders"]:
+        assert x["inputs"]["Source"]["regionOfDefinition"] == [6, 4, 70, 28]
+        assert x["renderWindow"] == x["output"]["bounds"] == [3, 4, 35, 28]
+    for p in ("--ofx14", "--ofx11"):
+        s, _, d, _ = compare(tmp_path / p.strip("-"), hosts, [p, *args], files)
+        assert s.returncode == 0, s.stderr
+        assert json.loads((d / "r.json").read_text())["clipPreferences"]["clips"]["Source"]["pixelAspectRatio"] == 2
+    for value, width in (("0.01", 76800), ("100", 8)):
+        s, _, d, _ = compare(tmp_path / f"bound{value}", hosts,
+                             [*Q, "-p", TESTER, "-c", "general", "--report", "r.json", "--query", f"--par={value}"])
+        assert s.returncode == 0, s.stderr
+        extra = json.loads((d / "r.json").read_text())["clipPreferences"]["clips"]["Extra"]
+        assert extra["pixelAspectRatio"] == float(value)
+        if extra["format"] is not None:  # (the Natron extension)
+            assert extra["format"] == [0, 0, width, 576]
+    for k, value in enumerate(("0", "-1", "0.0099", "100.01", "1e-9", "1e300", "nan", "x", "")):
+        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, f"--par={value}"])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [f"Error: invalid --par={value}, expected --par=X with 0.01<=X<=100"]
 
 
 @pytest.mark.parametrize("keep", ["0", "1"])

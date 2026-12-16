@@ -46,12 +46,17 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      with --views)
   --format ppm|pfm   output format: plain 8-bit PPM (default), or float PFM
   -d byte|short|float  input depth before clip preferences (default: byte)
-  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none, or
-                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque], then
-                     optionally #rgb, #alpha or #rgba: the components of the input (default RGBA).
-                     %x1,y1,x2,y2 is a test hook (Natron-extension builds, not with --ofx14 or
-                     --ofx11): the clip's format (kOfxImageClipPropFormat), in pixels at render
-                     scale 1 (default: the file's bounds)
+  -i Clip=spec       input: default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none (each but none
+                     optionally followed by ~first,last), or
+                     file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last]
+                     [#premult|#unpremult|#opaque] (one word); then optionally
+                     #rgb, #alpha or #rgba: the components of the input (default RGBA). %x1,y1,x2,y2
+                     is a test hook (Natron-extension builds, not with --ofx14 or --ofx11): the
+                     clip's format (kOfxImageClipPropFormat), in pixels at render scale 1 (default:
+                     the file's bounds). ~first,last is a test hook: the clip's frame range
+                     (kOfxImageEffectPropFrameRange and ...UnmappedFrameRange, finite, first<=last;
+                     default: 0,25), with the same images: a file is the same at every time; the
+                     default input draws the time (use -d float to read it)
   -i Clip@Plane=spec an extra plane of an input (with --multiplane): Plane is ForwardMotionVector,
                      BackMotionVector, StereoDisparityLeft or StereoDisparityRight, and its two
                      components are the first two of spec (any -i spec but none)
@@ -144,6 +149,10 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      library's choice params identified by option ID are StrChoice params, whose
                      values are option IDs (-s name=id, or a key: -s name@t=id; an index or a
                      label gives the default, with a warning)
+  --unconnected-frame-range=X1,X2  a test hook: the frame range of the disconnected input
+                     clips (-i Clip=none; default: 0,25, as the others). The specification says
+                     nothing about it: 1,0 is an empty range, 0,0 HostSupport's default property
+                     value, the project's range (0,25 here) what Natron gives. X1>X2 is allowed
   --no-normalised-defaults  be a host without normalised parameter defaults: double params
                      have no kOfxParamPropDefaultCoordinateSystem, their defaults are canonical
   --keep-components=WHICH  be a host that ignores the components the plug-in requests in
@@ -154,6 +163,12 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --no-cache         (no-op: ofxh has no plug-in cache file)
   --quiet            print only the plug-in's messages on stdout
   --allow-unwritten  don't fail on unwritten (NaN) output pixels (float only)
+  --nonfinite-inputs a test hook: accept inf and NaN in the input files (use -d float: byte
+                     and short inputs clamp them). The float output images are then filled with
+                     the NaN 0x7fc0cdcd, whose payload no input NaN may have, and only it marks
+                     unwritten pixels: a NaN the plug-in wrote is a value
+  --par=X            a test hook: the pixel aspect ratio of the project, which every clip and
+                     image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)
 Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they
 are unloaded after the scan, and loaded again at their first use). OFXHOST_PRELOAD: libraries
 to load first (os.pathsep-separated).
@@ -170,7 +185,7 @@ _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--opengl-describe": ("opengl_describe", True), "--no-normalised-defaults": ("normalised_defaults", False),
           "--multiplane": ("multiplane", True), "--no-cache": (None, None),
           "--gpu-no-software": ("gpu_accept_software", False), "--view-params": ("view_params", True),
-          "--parametric": ("parametric", True)}
+          "--parametric": ("parametric", True), "--nonfinite-inputs": ("nonfinite_inputs", True)}
 # -i Clip@Plane=spec: the short plane names (the kPlanes table of hostDemo's parseInputPlaneArg())
 _PLANES = ("ForwardMotionVector", "BackMotionVector", "StereoDisparityLeft", "StereoDisparityRight")
 _DEPTHS = {"byte": "byte", "short": "short", "float": "float", kOfxBitDepthByte: "byte", kOfxBitDepthShort: "short",
@@ -353,11 +368,13 @@ def _parse_input_plane(o: dict, v: str) -> None:
             error = "a plane has no #rgb/#alpha/#rgba suffix"
         else:
             try:
-                spec = specs.parse_spec(v[eq + 1:])
+                spec = specs.parse_spec(v[eq + 1:], o["nonfinite_inputs"])
                 if spec.type == "none":
                     error = "a plane can't be none"
                 elif spec.format is not None:
                     error = "a plane has no %x1,y1,x2,y2 format (it has the format of its clip)"
+                elif spec.frame_range is not None:
+                    error = "a plane has no ~first,last frame range (it has the frame range of its clip)"
             except specs.SpecError as e:
                 error = str(e)
     if error:
@@ -378,11 +395,12 @@ def _parse_input(o: dict, v: str, seen: set) -> None:
     spec = None
     if eq > 0:
         try:
-            spec = specs.input_spec(v[:eq], v[eq + 1:], resolve=False)
+            spec = specs.input_spec(v[:eq], v[eq + 1:], resolve=False, nonfinite=o["nonfinite_inputs"])
         except specs.SpecError as e:
             error = str(e)
     if spec is None:
-        _fail(f'Error: invalid input "{v}" ({error}), expected {specs.INPUT_FORMS}, then optionally #rgb|#alpha|#rgba')
+        _fail(f'Error: invalid input "{v}" ({error}), expected {specs.INPUT_FORMS}, '
+              'then optionally ~first,last (the others but none) and #rgb|#alpha|#rgba')
     if v[:eq] in seen:
         _fail(f'Error: input clip "{v[:eq]}" given twice (-i)')
     seen.add(v[:eq])
@@ -470,7 +488,9 @@ def _parse(argv: list[str], prog: str) -> dict:
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
          "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None,
-         "strchoice": False}
+         "strchoice": False, "unconnected_frame_range": None, "par": None,
+         # (--nonfinite-inputs, wherever it is: the -i files are read when they are parsed)
+         "nonfinite_inputs": "--nonfinite-inputs" in argv}
     seen: set = set()
     a = 0
     while a < len(argv):
@@ -497,6 +517,18 @@ def _parse(argv: list[str], prog: str) -> dict:
             if arg[len("--transform-edges="):] not in ("0", "1", "2"):
                 _fail(f"Error: invalid {arg}, expected --transform-edges=0, 1 or 2")
             o["transform_edges"] = int(arg[len("--transform-edges="):])
+        elif arg.startswith("--par="):
+            par = parse_double(arg[len("--par="):])
+            # (bounded: the default input's format is 768/X pixels wide)
+            if par is None or not 0.01 <= par <= 100:
+                _fail(f"Error: invalid {arg}, expected --par=X with 0.01<=X<=100")
+            o["par"] = par
+        elif arg.startswith("--unconnected-frame-range="):
+            # (any two finite numbers: X1>X2 is the empty range that a test may want)
+            r = parse_n(arg[len("--unconnected-frame-range="):], 2, parse_double)
+            if not r:
+                _fail(f"Error: invalid {arg}, expected --unconnected-frame-range=X1,X2 (two finite numbers)")
+            o["unconnected_frame_range"] = (r[0], r[1])
         elif arg == "--strchoice":
             _check_extension(arg, "OFX_EXTENSIONS_NATRON")
             o["strchoice"] = True
@@ -680,7 +712,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      gpu_renderer=o["gpu_renderer"], gpu_accept_software=o["gpu_accept_software"],
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
                      parametric=o["parametric"], transform_edges=o["transform_edges"],
-                     strchoice=o["strchoice"])
+                     strchoice=o["strchoice"], unconnected_frame_range=o["unconnected_frame_range"], par=o["par"],
+                     nonfinite_inputs=o["nonfinite_inputs"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1

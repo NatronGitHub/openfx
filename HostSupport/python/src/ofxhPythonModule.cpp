@@ -1569,13 +1569,16 @@ static void bindImageEffectInstance(nb::module_ &m)
     "view_name(index), progress_start(message, id), progress_end(), progress_update(t), timeline_get_time(),\n"
     "timeline_goto_time(t), timeline_get_bounds(), edit_begin(name), edit_end(); and the values\n"
     "project_size, project_offset, project_extent, project_pixel_aspect_ratio, effect_duration,\n"
-    "frame_rate, frame_recursive, render_scale_recursive, default_output_fielding, view_count, which\n"
-    "may be overridden with a property, a class attribute or an instance attribute\n"
-    "(self.frame_rate = 30). new_param(desc) makes the parameters: an ofxh.Param, or None (the\n"
-    "default) for ofxh's C++ parameter, which stores its value and keys. view_count and view_name\n"
-    "(the Nuke extension's plane suite) default to one view, \"main\": a host that renders more views\n"
-    "per frame (hostDemo in Nuke or Vegas builds: two) overrides both. view_name is called for the\n"
-    "views only: another index is kOfxStatErrBadIndex, and \"\", for the plug-in.\n\n"
+    "frame_rate, frame_recursive, render_scale_recursive, default_output_fielding, view_count,\n"
+    "output_nan_bits, which may be overridden with a property, a class attribute or an instance\n"
+    "attribute (self.frame_rate = 30). output_nan_bits is the bit pattern of the NaN that fills the\n"
+    "float output images before a render, so that the pixels the plug-in didn't write show (default\n"
+    "0x7fc00000, hostDemo's; hostDemo --nonfinite-inputs uses 0x7fc0cdcd). new_param(desc) makes\n"
+    "the parameters: an ofxh.Param, or None (the default) for ofxh's C++ parameter, which stores its\n"
+    "value and keys. view_count and view_name (the Nuke extension's plane suite) default to one\n"
+    "view, \"main\": a host that renders more views per frame (hostDemo in Nuke or Vegas builds: two)\n"
+    "overrides both. view_name is called for the views only: another index is kOfxStatErrBadIndex,\n"
+    "and \"\", for the plug-in.\n\n"
     "Actions: the *_action() methods, named after HostSupport's. They return an ofxh.Stat, or\n"
     "(Stat, result). Those with a time move the default timeline there first (as hostDemo), so that\n"
     "paramGetValue and paramSetValue, which use the current time, use the action's. A top-level action\n"
@@ -1623,6 +1626,7 @@ static void bindImageEffectInstance(nb::module_ &m)
   overridable(inst, "project_extent", [](InstanceBase &) { return nb::cast(Point(768., 576.)); });
   overridable(inst, "project_pixel_aspect_ratio", [](InstanceBase &) { return nb::cast(768. / 720.); });
   overridable(inst, "effect_duration", [](InstanceBase &) { return nb::cast(25.); });
+  overridable(inst, "output_nan_bits", [](InstanceBase &) { return nb::cast(0x7fc00000U); });
   overridable(inst, "frame_rate", [](InstanceBase &) { return nb::cast(25.); });
   overridable(inst, "frame_recursive", [](InstanceBase &s) { return nb::cast(s.get()->timeLineTime()); });
   overridable(inst, "render_scale_recursive", [](InstanceBase &s) {

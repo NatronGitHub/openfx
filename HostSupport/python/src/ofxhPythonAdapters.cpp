@@ -865,17 +865,17 @@ nb::object PyClipInstance::newImage(int x1, int y1, int x2, int y2) const
 }
 
 // fill the output image with hostDemo's sentinel (hostDemoClipInstance.cpp, MyImage): a quiet NaN
-// for float (and half) images, 0xCD bytes for byte and short images, so that unwritten pixels show
+// for float (floatNaNBits, the instance's output_nan_bits) and half images, 0xCD bytes for byte and
+// short images, so that unwritten pixels show
 static void fillSentinel(unsigned char *data, long long rowBytes, int width, int height, int nComps,
-                         const std::string &depth)
+                         const std::string &depth, unsigned int floatNaNBits)
 {
   for (int y = 0; y < height; ++y) {
     unsigned char *row = data + static_cast<long long>(y) * rowBytes;
     const size_t n = static_cast<size_t>(width) * static_cast<size_t>(nComps);
     if (depth == kOfxBitDepthFloat) {
-      const unsigned int nanBits = 0x7fc00000U;
       for (size_t i = 0; i < n; ++i) {
-        std::memcpy(row + i * 4, &nanBits, 4);
+        std::memcpy(row + i * 4, &floatNaNBits, 4);
       }
     } else if (depth == kOfxBitDepthHalf) {
       const unsigned short nanBits = 0x7e00U;
@@ -1022,7 +1022,9 @@ PyImage *PyClipInstance::makeImage(nb::object r, OfxTime time, int view, const s
     uid = ss.str();
   }
   if (isOutput()) {
-    fillSentinel(static_cast<unsigned char *>(data), rowBytes, width, height, nComps, depth);
+    const unsigned int nanBits =
+      callPython(0x7fc00000U, [&] { return nb::cast<unsigned int>(effect->_py.attr("output_nan_bits")); });
+    fillSentinel(static_cast<unsigned char *>(data), rowBytes, width, height, nComps, depth, nanBits);
   }
   nb::object pixels = nb::borrow(d.pixels);
   OfxRectI imageBounds = bounds, imageRoD = rodPixels;

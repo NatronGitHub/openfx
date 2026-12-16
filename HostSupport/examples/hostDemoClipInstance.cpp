@@ -45,8 +45,6 @@
 // We are hard coding everything in our example, in a real host you
 // need to enquire things from your host.
 namespace MyHost {
-  const double    kPalPixelAspect = double(768)/double(720);
-
   // 5x3 bitmaps for digits 0..9 and period
   const char digits[11][5][3] = {
     { {0,1,0},
@@ -107,6 +105,17 @@ namespace MyHost {
   };
 
   int gImageErrors = 0;
+  bool gNonFiniteInputs = false;
+
+  bool isUnwritten(float v)
+  {
+    if (!gNonFiniteInputs) {
+      return OFX::IsNaN(v);
+    }
+    unsigned int bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits == kNonFiniteUnwrittenBits;
+  }
 
   bool parseFiniteDouble(const std::string& s, double& d)
   {
@@ -235,11 +244,20 @@ namespace MyHost {
         ((unsigned int)p[3] << 24) | ((unsigned int)p[2] << 16) | ((unsigned int)p[1] << 8) | (unsigned int)p[0];
       float v;
       std::memcpy(&v, &u, 4);
-      if (OFX::IsNaN(v) || OFX::IsInfinite(v)) { // an input must be finite (NaN marks unwritten output pixels); bit tests, which -ffast-math doesn't remove
+      // an input must be finite (NaN marks unwritten output pixels), but with --nonfinite-inputs,
+      // where it can't be a NaN with the payload of the unwritten pixels' NaN, whatever its sign and
+      // quiet bit (the input path's float to double to float conversion quiets a signalling NaN, a
+      // negation or fabs() changes the sign: the plug-in would write the sentinel); bit tests, which
+      // -ffast-math doesn't remove
+      const bool refused = gNonFiniteInputs ? (u & kNonFinitePayloadMask) == (kNonFiniteUnwrittenBits & kNonFinitePayloadMask)
+                                            : (OFX::IsNaN(v) || OFX::IsInfinite(v));
+      if (refused) {
         std::ostringstream ss;
         const size_t pixel = i / nComps;
         ss << path << ": the value of channel " << i % nComps << " of pixel (" << pixel % w << "," << pixel / w
-           << ") (x,y from the bottom left) is not finite";
+           << ") (x,y from the bottom left) "
+           << (gNonFiniteInputs ? "is a NaN with the payload of the unwritten output pixels' NaN 0x7fc0cdcd (--nonfinite-inputs)"
+                                : "is not finite");
         error = ss.str();
         return false;
       }
@@ -248,7 +266,30 @@ namespace MyHost {
     return true;
   }
 
-  /// parseInputSpec, without the components suffix
+  /// a trailing "~first,last" of s: if what follows the last '~' is two finite numbers, sets range and erases
+  /// them from s (anything else stays in s); false, with error, if first>last
+  static bool parseFrameRange(std::string& s, std::optional<OfxRangeD>& range, std::string& error)
+  {
+    const std::string::size_type tilde = s.rfind('~');
+    if (tilde == std::string::npos) {
+      return true;
+    }
+    const std::string text = s.substr(tilde + 1);
+    const std::string::size_type comma = text.find(',');
+    OfxRangeD r = {0., 0.};
+    if (comma != std::string::npos && parseFiniteDouble(text.substr(0, comma), r.min) &&
+        parseFiniteDouble(text.substr(comma + 1), r.max)) {
+      if (r.max < r.min) {
+        error = "invalid frame range, expected ~first,last with first<=last";
+        return false;
+      }
+      range = r;
+      s.erase(tilde);
+    }
+    return true;
+  }
+
+  /// parseInputSpec, without the components suffix and (but for file:) the frame range
   static bool parseInputSpecBody(const std::string& s, InputSpec& spec, std::string& error)
   {
     spec = InputSpec();
@@ -296,6 +337,10 @@ namespace MyHost {
           spec.premult = p == "premult" ? kOfxImagePreMultiplied : p == "unpremult" ? kOfxImageUnPreMultiplied : kOfxImageOpaque;
           spec.path.erase(hash);
         }
+      }
+      // "~first,last": the frame range of the clip (as for "@x1,y1", anything else is part of the file name)
+      if (!parseFrameRange(spec.path, spec.frameRange, error)) {
+        return false;
       }
       // "%x1,y1,x2,y2": the format of the clip, if what follows the last '%' is four integers
       // (as for "@x1,y1", anything else is part of the file name)
@@ -430,6 +475,10 @@ namespace MyHost {
           error = "a plane has no %x1,y1,x2,y2 format (it has the format of its clip)";
           return false;
         }
+        if (plane.spec.frameRange) {
+          error = "a plane has no ~first,last frame range (it has the frame range of its clip)";
+          return false;
+        }
         return true;
       }
     }
@@ -455,8 +504,21 @@ namespace MyHost {
         s.erase(hash);
       }
     }
+    // "~first,last" before the "#" suffixes: the frame range of the clip, if what follows the last '~' is two
+    // finite numbers (a file: spec parses its own, before "#premult")
+    std::optional<OfxRangeD> frameRange;
+    if (s.compare(0, 5, "file:") != 0 && !parseFrameRange(s, frameRange, error)) {
+      return false;
+    }
     if (!parseInputSpecBody(s, spec, error)) {
       return false;
+    }
+    if (frameRange) {
+      if (spec.type == InputSpec::eNone) {
+        error = "none has no ~first,last frame range (see --unconnected-frame-range)";
+        return false;
+      }
+      spec.frameRange = frameRange;
     }
     spec.components = components;
     return true;
@@ -676,7 +738,8 @@ namespace MyHost {
         // a quiet NaN, written as its bit pattern: no floating-point value or operation, which
         // -ffast-math (-ffinite-math-only) would assume not to be NaN
         // (copied with memcpy, so that the float buffer is not accessed through another type)
-        const unsigned int quietNaNBits = 0x7fc00000U;
+        // (--nonfinite-inputs: a NaN that no input holds, see gNonFiniteInputs)
+        const unsigned int quietNaNBits = gNonFiniteInputs ? kNonFiniteUnwrittenBits : 0x7fc00000U;
         for (size_t i = 0; i + sizeof(float) <= size; i += sizeof(float)) {
           std::memcpy(_data + i, &quietNaNBits, sizeof(float));
         }
@@ -795,8 +858,8 @@ namespace MyHost {
         v[c] = (reinterpret_cast<const unsigned short*>(pix)[c] * 255 + 32767) / 65535;
       } else {
         float f = reinterpret_cast<const float*>(pix)[c];
-        if (OFX::IsNaN(f)) { // NaN: not written (a bit test, which -ffast-math doesn't remove)
-          notWritten = true;
+        if (OFX::IsNaN(f)) { // NaN: 0, and not written if it is the sentinel (a bit test, which -ffast-math doesn't remove)
+          notWritten = notWritten || isUnwritten(f);
           v[c] = 0;
         } else {
           v[c] = (int)std::floor(clamp01(f) * 255. + 0.5);
@@ -947,8 +1010,9 @@ namespace MyHost {
       return v;
     }
     /// our clip is pretending to be progressive PAL SD: the format is in pixel coordinates,
-    /// 0<=x<720, 0<=y<576 (768x576 is its canonical size, with the PAR 768/720)
-    v.x2 = 720;
+    /// 0<=x<720, 0<=y<576 (768x576 is its canonical size, with the PAR 768/720; with another
+    /// --par, 768/PAR pixels wide, rounded as HostSupport's default output format)
+    v.x2 = (int)(768. / getAspectRatio() + 0.5);
     v.y2 = 576;
     return v;
   }
@@ -959,8 +1023,9 @@ namespace MyHost {
   //  The pixel aspect ratio of a clip or image.
   double MyClipInstance::getAspectRatio() const
   {
-    /// our clip is pretending to be progressive PAL SD, so return 1.06666
-    return kPalPixelAspect;
+    /// our clip is pretending to be progressive PAL SD, so return 1.06666, or the --par value:
+    /// every clip has the project's PAR (the host has no multiple clip PARs)
+    return _effect->getProjectPixelAspectRatio();
   }
   
   // Frame Rate -
@@ -975,7 +1040,18 @@ namespace MyHost {
   //  The frame range over which a clip has images.
   void MyClipInstance::getFrameRange(double &startFrame, double &endFrame) const
   {
-    // pretend we have a second's worth of PAL SD
+    // pretend we have a second's worth of PAL SD, unless the input sets another range (its
+    // "~first,last"), or is disconnected and --unconnected-frame-range sets that clip's
+    if (!isOutput() && _input.frameRange) {
+      startFrame = _input.frameRange->min;
+      endFrame = _input.frameRange->max;
+      return;
+    }
+    if (!getConnected() && _effect->getUnconnectedFrameRange()) {
+      startFrame = _effect->getUnconnectedFrameRange()->min;
+      endFrame = _effect->getUnconnectedFrameRange()->max;
+      return;
+    }
     startFrame = 0;
     endFrame = 25;
   }
@@ -1015,9 +1091,8 @@ namespace MyHost {
   // this is applicable only to hosts and plugins that allow a plugin to change frame rates
   void MyClipInstance::getUnmappedFrameRange(double &unmappedStartFrame, double &unmappedEndFrame) const
   {
-    // pretend we have a second's worth of PAL SD
-    unmappedStartFrame = 0;
-    unmappedEndFrame = 25;
+    // the frame range: hostDemo doesn't change the frame rates
+    getFrameRange(unmappedStartFrame, unmappedEndFrame);
   }
 
   // Continuous Samples -
