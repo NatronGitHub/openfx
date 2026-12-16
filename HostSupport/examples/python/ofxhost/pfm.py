@@ -23,6 +23,11 @@ __all__ = ["read_pfm", "write_pfm", "parse_pfm", "encode_pfm", "alpha_path", "sp
 _MAX_SIDE = 65536
 _MAX_PIXELS = 1 << 24
 _MAX_TOKEN = 64
+# hostDemo --nonfinite-inputs: the NaN that fills the float output images. No input may hold a NaN with its payload,
+# whatever its sign and quiet bit (NONFINITE_PAYLOAD_MASK): the input path's float to double to float conversion quiets
+# a signalling NaN, a negation or fabs() changes the sign, and the plug-in would then write the sentinel
+NONFINITE_UNWRITTEN_BITS = 0x7FC0CDCD
+NONFINITE_PAYLOAD_MASK = 0x7FBFFFFF
 
 
 def _token(data: bytes, pos: int) -> tuple[str, int]:
@@ -36,13 +41,15 @@ def _token(data: bytes, pos: int) -> tuple[str, int]:
     return data[start:pos].decode("latin-1"), pos
 
 
-def parse_pfm(data: bytes, *, strict: bool = False) -> np.ndarray:
+def parse_pfm(data: bytes, *, strict: bool = False, nonfinite: bool = False) -> np.ndarray:
     """Decode a PFM file's bytes into a top-down float32 array.
 
     Args:
         data: the file's bytes.
         strict: also apply hostDemo's readPFM rules: little-endian only, finite values only, at
             most 65536 pixels wide or high and 2^24 pixels in all.
+        nonfinite: with strict, hostDemo --nonfinite-inputs: inf and NaN values too, but not a NaN with
+            the payload of NONFINITE_UNWRITTEN_BITS (any sign, quiet or signalling).
 
     Returns:
         H x W x 3 for PF, H x W for Pf, float32, top-down.
@@ -78,23 +85,29 @@ def parse_pfm(data: bytes, *, strict: bool = False) -> np.ndarray:
                          f"but there are {found} {'(truncated)' if found < expected else '(trailing data)'}")
     pixels = np.frombuffer(data, dtype="<f4" if scale < 0 else ">f4", count=w * h * channels, offset=pos)
     if strict:
-        bad = np.flatnonzero(~np.isfinite(pixels))
+        if nonfinite:
+            bits = pixels.view("<u4" if scale < 0 else ">u4")
+            bad = np.flatnonzero(bits & NONFINITE_PAYLOAD_MASK == NONFINITE_UNWRITTEN_BITS & NONFINITE_PAYLOAD_MASK)
+            why = "is a NaN with the payload of the unwritten output pixels' NaN 0x7fc0cdcd (--nonfinite-inputs)"
+        else:
+            bad = np.flatnonzero(~np.isfinite(pixels))
+            why = "is not finite"
         if bad.size:
             i = int(bad[0])
             pixel = i // channels
             raise ValueError(f"the value of channel {i % channels} of pixel ({pixel % w},{pixel // w}) (x,y from "
-                             "the bottom left) is not finite")
+                             f"the bottom left) {why}")
     shape = (h, w, channels) if channels == 3 else (h, w)
     # bottom-up in the file: flip to top-down, and convert to native float32
     return np.ascontiguousarray(pixels.reshape(shape)[::-1], dtype=np.float32)
 
 
-def read_pfm(path: str | os.PathLike, *, strict: bool = False) -> np.ndarray:
+def read_pfm(path: str | os.PathLike, *, strict: bool = False, nonfinite: bool = False) -> np.ndarray:
     """Read a PFM file into a top-down float32 array.
 
     Args:
         path: the file.
-        strict: as parse_pfm().
+        strict, nonfinite: as parse_pfm().
 
     Returns:
         H x W x 3 for PF, H x W for Pf.
@@ -106,7 +119,7 @@ def read_pfm(path: str | os.PathLike, *, strict: bool = False) -> np.ndarray:
     with open(path, "rb") as f:
         data = f.read()
     try:
-        return parse_pfm(data, strict=strict)
+        return parse_pfm(data, strict=strict, nonfinite=nonfinite)
     except ValueError as e:
         raise ValueError(f"{os.fspath(path)}: {e}") from None
 

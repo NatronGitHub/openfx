@@ -135,10 +135,24 @@ namespace MyHost {
   /// (hostDemo then exits with a non-zero status)
   extern int gImageErrors;
 
+  /// --nonfinite-inputs: the input files may hold inf and NaN values (readPFM). The float output
+  /// images are then filled with the NaN kNonFiniteUnwrittenBits instead of 0x7fc00000, and only
+  /// that bit pattern counts as unwritten (isUnwritten()): a NaN that the plug-in wrote, e.g. one
+  /// it passed through from an input, counts as written. An input file can't hold a NaN with that
+  /// payload, whatever its sign and quiet bit (kNonFinitePayloadMask). (A global, as gImageErrors:
+  /// the -i parser, the output fill and the unwritten count all read it.)
+  extern bool gNonFiniteInputs;
+  const unsigned int kNonFiniteUnwrittenBits = 0x7fc0cdcdU;
+  const unsigned int kNonFinitePayloadMask = 0x7fbfffffU; ///< all the bits but the sign and quiet bits
+  /// is this value of a float output image the sentinel of an unwritten pixel? (any NaN, or with
+  /// gNonFiniteInputs only kNonFiniteUnwrittenBits; bit tests, which -ffast-math doesn't remove)
+  bool isUnwritten(float v);
+
   /// an image with the clip's (mapped) pixel depth and components, and the given bounds,
   /// region of definition and render scale.
   /// Input images are filled with the clip's InputSpec. Output images are filled with
-  /// a sentinel (NaN for float, 0xCD bytes for byte and short), so that unwritten pixels show.
+  /// a sentinel (NaN for float, 0xCD bytes for byte and short), so that unwritten pixels show
+  /// (see gNonFiniteInputs).
   class MyImage : public OFX::Host::ImageEffect::Image 
   {
   protected :

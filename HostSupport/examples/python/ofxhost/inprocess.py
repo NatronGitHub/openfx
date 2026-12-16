@@ -47,7 +47,7 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
                         kOfxParamPropAnimates, kOfxParamPropParametricDimension,
                         kOfxParamHostPropSupportsStrChoiceAnimation, kOfxParamPropChoiceOption, kOfxParamPropEnabled,
                         kOfxParamPropSecret, kOfxPluginPropFilePath, kOfxPropName)
-from .pfm import alpha_path, encode_pfm, split_alpha
+from .pfm import NONFINITE_UNWRITTEN_BITS, alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
 from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, FORMAT_CONFLICT,
@@ -213,6 +213,10 @@ class _Instance(ofxh.ImageEffectInstance):
         self.progress: list[dict] = []
         self.default_output_depth = run.job.depth
         self.view_count = run.n_views  # (the views rendered for each frame)
+        if run.job.par is not None:
+            self.project_pixel_aspect_ratio = run.job.par  # (and so every clip's: ofxh's default)
+        if run.job.nonfinite_inputs:
+            self.output_nan_bits = NONFINITE_UNWRITTEN_BITS
 
     def view_name(self, index):
         """hostDemo's getViewName: "main" for a single view, else "left" and "right", or the names of --views
@@ -297,7 +301,8 @@ class _Clip(ofxh.ClipInstance):
             return self.instance.output_format
         if self.spec.type == "file":
             return self.spec.file_format()
-        return (0, 0, 720, 576)
+        # (768/PAR pixels wide, rounded as HostSupport's default output format: 720 at PAL's PAR)
+        return (0, 0, int(768. / self.aspect_ratio + 0.5), 576)
 
     @property
     def frame_range(self):
@@ -744,7 +749,9 @@ class Job:
     transforms (see ensure_host()), and every input image whose clip accepts a transform gets an identity
     transform with N; None: neither. strchoice: hostDemo's --strchoice (see ensure_host()). unconnected_frame_range:
     hostDemo's --unconnected-frame-range=X1,X2, the frame range of the disconnected inputs (None: 0 to 25, as the
-    others).
+    others). par: hostDemo's --par=X, the pixel aspect ratio of the project and of every clip (None: 768/720).
+    nonfinite_inputs: hostDemo's --nonfinite-inputs (the input specs, already read, may hold inf and NaN; the float
+    outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels).
     """
     plugin_id: str
     context: str
@@ -778,6 +785,8 @@ class Job:
     transform_edges: int | None = None  # hostDemo's --transform-edges=N
     strchoice: bool = False  # hostDemo's --strchoice
     unconnected_frame_range: tuple[float, float] | None = None  # hostDemo's --unconnected-frame-range=X1,X2
+    par: float | None = None  # hostDemo's --par=X
+    nonfinite_inputs: bool = False  # hostDemo's --nonfinite-inputs
 
 
 class _Run:
@@ -1051,12 +1060,15 @@ def _render_frame(run: _Run, inst, out_clip, t: float, view: int, sequential: bo
         files = _write_output(run, base, fname, pixels, bounds)
     r["output"] = stats(pixels, bounds, files)
     if pixels.dtype == np.float32:
-        not_written = int(np.isnan(pixels).any(axis=2).sum())
+        # (--nonfinite-inputs: only the sentinel; a NaN the plug-in wrote is a value)
+        unwritten = pixels.view(np.uint32) == NONFINITE_UNWRITTEN_BITS if run.job.nonfinite_inputs else np.isnan(pixels)
+        not_written = int(unwritten.any(axis=2).sum())
         if not_written > 0:
             n = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
             allow = run.job.allow_unwritten
+            nan = "the NaN 0x7fc0cdcd" if run.job.nonfinite_inputs else "NaN"
             run.err(f"{'Warning: ' if allow else 'Error: '}{fname}: {not_written} of {n} pixels were not written by "
-                    "the plug-in (they hold NaN" + ("), written as 0" if run.job.fmt == "ppm" else ")"))
+                    f"the plug-in (they hold {nan}" + ("), written as 0" if run.job.fmt == "ppm" else ")"))
             if not allow:
                 raise _Failed
 

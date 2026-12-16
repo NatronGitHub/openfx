@@ -238,14 +238,15 @@ class Spec:
                 (self.file_x + w) / self.scale[0] * par, (self.file_y + h) / self.scale[1])
 
 
-def read_file(path: str) -> np.ndarray:
+def read_file(path: str, nonfinite: bool = False) -> np.ndarray:
     """hostDemo's readPFM.
 
-    A little-endian PFM with finite values, as a bottom-up float32 array (H x W x 3, or H x W for Pf). Raises
-    SpecError with hostDemo's message.
+    A little-endian PFM with finite values (nonfinite, hostDemo --nonfinite-inputs: inf and NaN too, see
+    pfm.parse_pfm()), as a bottom-up float32 array (H x W x 3, or H x W for Pf). Raises SpecError with hostDemo's
+    message.
     """
     try:
-        return read_pfm(path, strict=True)[::-1]
+        return read_pfm(path, strict=True, nonfinite=nonfinite)[::-1]
     except OSError:
         raise SpecError(f"cannot open {path}") from None
     except ValueError as e:
@@ -266,7 +267,7 @@ def _split_frame_range(s: str) -> tuple[str, tuple[float, float] | None]:
     return s[:tilde], (r[0], r[1])
 
 
-def _file_spec(s: str) -> Spec:
+def _file_spec(s: str, nonfinite: bool) -> Spec:
     """A "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]" spec."""
     path = s[5:]
     premult = None
@@ -304,20 +305,23 @@ def _file_spec(s: str) -> Spec:
         path = path[:plus + 4]
     if not path:
         raise SpecError("no file name")
-    rgb = read_file(path)
+    rgb = read_file(path, nonfinite)
     alpha = None
     if alpha_path:
-        alpha = read_file(alpha_path)
+        alpha = read_file(alpha_path, nonfinite)
         if rgb.ndim != 3 or alpha.ndim != 2 or alpha.shape != rgb.shape[:2]:
             raise SpecError(f"{alpha_path}: the alpha file must be a Pf file of the size of a PF file")
     return Spec(type="file", text=s, data=to_rgba(merge_alpha(rgb, alpha)), file_x=fx, file_y=fy, format=fmt,
                 frame_range=frame_range, premult=premult)
 
 
-def parse_spec(s: str) -> Spec:
-    """hostDemo's parseInputSpec, without the components suffix. Raises SpecError."""
+def parse_spec(s: str, nonfinite: bool = False) -> Spec:
+    """hostDemo's parseInputSpec, without the components suffix. Raises SpecError.
+
+    nonfinite: hostDemo --nonfinite-inputs (the files may hold inf and NaN values, see read_file()).
+    """
     if s.startswith("file:"):
-        return _file_spec(s)
+        return _file_spec(s, nonfinite)
     # "~first,last" after the other specs (a file: spec parses its own, before "#premult")
     body, frame_range = _split_frame_range(s)
     spec = _parse_spec_body(body)
@@ -373,7 +377,7 @@ def array_spec(clip: str, value: Any) -> Spec:
 
 
 def input_spec(clip: str, value: Any, components: str | None = None, resolve: bool = True,
-               base: str | os.PathLike | None = None) -> Spec:
+               base: str | os.PathLike | None = None, nonfinite: bool = False) -> Spec:
     """An input of ofxhost.render().
 
     Args:
@@ -384,6 +388,7 @@ def input_spec(clip: str, value: Any, components: str | None = None, resolve: bo
         resolve: make a "file:" spec's paths absolute (False: relative to the current directory,
             as hostDemo reads them).
         base: the directory that relative paths are relative to (None: the current directory).
+        nonfinite: hostDemo --nonfinite-inputs (see parse_spec()).
 
     Returns:
         The Spec. Raises SpecError for a bad spec string, ValueError for a bad array.
@@ -394,7 +399,7 @@ def input_spec(clip: str, value: Any, components: str | None = None, resolve: bo
     elif isinstance(value, str):
         text = value
         value, suffix = split_components(value)
-        spec = parse_spec(resolve_file_spec(value, base) if resolve and value.startswith("file:") else value)
+        spec = parse_spec(resolve_file_spec(value, base) if resolve and value.startswith("file:") else value, nonfinite)
         spec.text = text
     else:
         spec = array_spec(clip, value)
@@ -485,7 +490,9 @@ def pattern(spec: Spec, time: float, view: int, b: Sequence[int], rod_px: Sequen
         vy = (fy >= 0) & (fy < fh)
         out = np.zeros((h, w, 4), np.float64)
         if vx.any() and vy.any():
-            out[np.ix_(vy, vx)] = spec.data[fy[vy].astype(np.intp)][:, fx[vx].astype(np.intp)]
+            # (quietly: with --nonfinite-inputs, numpy warns when it quiets a signalling NaN, as C++'s cast does)
+            with np.errstate(invalid="ignore"):
+                out[np.ix_(vy, vx)] = spec.data[fy[vy].astype(np.intp)][:, fx[vx].astype(np.intp)]
         return out
     if t == "rod":
         return np.zeros((h, w, 4), np.float64)

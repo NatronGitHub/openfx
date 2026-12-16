@@ -199,10 +199,10 @@ namespace MyHost {
     ySize = 576;
   }
 
-  // get the PAR, SD PAL is 1.0666
+  // get the PAR: SD PAL's, 1.0666, unless --par sets another one
   double MyEffectInstance::getProjectPixelAspectRatio() const
   {
-    return double(768)/double(720);
+    return _par;
   }
 
   // we are only 25 frames

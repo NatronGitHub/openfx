@@ -45,8 +45,6 @@
 // We are hard coding everything in our example, in a real host you
 // need to enquire things from your host.
 namespace MyHost {
-  const double    kPalPixelAspect = double(768)/double(720);
-
   // 5x3 bitmaps for digits 0..9 and period
   const char digits[11][5][3] = {
     { {0,1,0},
@@ -107,6 +105,17 @@ namespace MyHost {
   };
 
   int gImageErrors = 0;
+  bool gNonFiniteInputs = false;
+
+  bool isUnwritten(float v)
+  {
+    if (!gNonFiniteInputs) {
+      return OFX::IsNaN(v);
+    }
+    unsigned int bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits == kNonFiniteUnwrittenBits;
+  }
 
   bool parseFiniteDouble(const std::string& s, double& d)
   {
@@ -235,11 +244,20 @@ namespace MyHost {
         ((unsigned int)p[3] << 24) | ((unsigned int)p[2] << 16) | ((unsigned int)p[1] << 8) | (unsigned int)p[0];
       float v;
       std::memcpy(&v, &u, 4);
-      if (OFX::IsNaN(v) || OFX::IsInfinite(v)) { // an input must be finite (NaN marks unwritten output pixels); bit tests, which -ffast-math doesn't remove
+      // an input must be finite (NaN marks unwritten output pixels), but with --nonfinite-inputs,
+      // where it can't be a NaN with the payload of the unwritten pixels' NaN, whatever its sign and
+      // quiet bit (the input path's float to double to float conversion quiets a signalling NaN, a
+      // negation or fabs() changes the sign: the plug-in would write the sentinel); bit tests, which
+      // -ffast-math doesn't remove
+      const bool refused = gNonFiniteInputs ? (u & kNonFinitePayloadMask) == (kNonFiniteUnwrittenBits & kNonFinitePayloadMask)
+                                            : (OFX::IsNaN(v) || OFX::IsInfinite(v));
+      if (refused) {
         std::ostringstream ss;
         const size_t pixel = i / nComps;
         ss << path << ": the value of channel " << i % nComps << " of pixel (" << pixel % w << "," << pixel / w
-           << ") (x,y from the bottom left) is not finite";
+           << ") (x,y from the bottom left) "
+           << (gNonFiniteInputs ? "is a NaN with the payload of the unwritten output pixels' NaN 0x7fc0cdcd (--nonfinite-inputs)"
+                                : "is not finite");
         error = ss.str();
         return false;
       }
@@ -720,7 +738,8 @@ namespace MyHost {
         // a quiet NaN, written as its bit pattern: no floating-point value or operation, which
         // -ffast-math (-ffinite-math-only) would assume not to be NaN
         // (copied with memcpy, so that the float buffer is not accessed through another type)
-        const unsigned int quietNaNBits = 0x7fc00000U;
+        // (--nonfinite-inputs: a NaN that no input holds, see gNonFiniteInputs)
+        const unsigned int quietNaNBits = gNonFiniteInputs ? kNonFiniteUnwrittenBits : 0x7fc00000U;
         for (size_t i = 0; i + sizeof(float) <= size; i += sizeof(float)) {
           std::memcpy(_data + i, &quietNaNBits, sizeof(float));
         }
@@ -839,8 +858,8 @@ namespace MyHost {
         v[c] = (reinterpret_cast<const unsigned short*>(pix)[c] * 255 + 32767) / 65535;
       } else {
         float f = reinterpret_cast<const float*>(pix)[c];
-        if (OFX::IsNaN(f)) { // NaN: not written (a bit test, which -ffast-math doesn't remove)
-          notWritten = true;
+        if (OFX::IsNaN(f)) { // NaN: 0, and not written if it is the sentinel (a bit test, which -ffast-math doesn't remove)
+          notWritten = notWritten || isUnwritten(f);
           v[c] = 0;
         } else {
           v[c] = (int)std::floor(clamp01(f) * 255. + 0.5);
@@ -991,8 +1010,9 @@ namespace MyHost {
       return v;
     }
     /// our clip is pretending to be progressive PAL SD: the format is in pixel coordinates,
-    /// 0<=x<720, 0<=y<576 (768x576 is its canonical size, with the PAR 768/720)
-    v.x2 = 720;
+    /// 0<=x<720, 0<=y<576 (768x576 is its canonical size, with the PAR 768/720; with another
+    /// --par, 768/PAR pixels wide, rounded as HostSupport's default output format)
+    v.x2 = (int)(768. / getAspectRatio() + 0.5);
     v.y2 = 576;
     return v;
   }
@@ -1003,8 +1023,9 @@ namespace MyHost {
   //  The pixel aspect ratio of a clip or image.
   double MyClipInstance::getAspectRatio() const
   {
-    /// our clip is pretending to be progressive PAL SD, so return 1.06666
-    return kPalPixelAspect;
+    /// our clip is pretending to be progressive PAL SD, so return 1.06666, or the --par value:
+    /// every clip has the project's PAR (the host has no multiple clip PARs)
+    return _effect->getProjectPixelAspectRatio();
   }
   
   // Frame Rate -

@@ -57,6 +57,7 @@ namespace MyHost {
     std::vector<ProgressRecord> _progress; ///< the progresses started by the plug-in, in order
     double _timeLineTime; ///< the time of the current action (timeLineGetTime)
     bool _refusePersistentMessages; ///< setRefusePersistentMessages()
+    double _par = 768. / 720.; ///< setPixelAspectRatio()
     std::optional<OfxRangeD> _unconnectedFrameRange; ///< setUnconnectedFrameRange()
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
     std::vector<View> _views{View{"main", ""}}; ///< setViews()
@@ -182,6 +183,10 @@ namespace MyHost {
 
     /// set the depth the clip preferences use when no input clip is connected (default: byte)
     void setDefaultDepth(const std::string& depth) { _defaultDepth = depth; }
+
+    /// --par=X: the pixel aspect ratio of the project, and so of every clip and image (default: PAL's,
+    /// 768/720)
+    void setPixelAspectRatio(double par) { _par = par; }
 
     /// --unconnected-frame-range=X1,X2: the frame range of the disconnected input clips (unset: 0 to
     /// 25, as the connected ones)

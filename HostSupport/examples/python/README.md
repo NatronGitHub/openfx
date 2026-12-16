@@ -179,11 +179,11 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
   scale is rejected), the same at all times. Each file pixel is a clip pixel at the render
   scale (`--scale`, default 1), the bottom-left one at pixel (x1,y1) (default 0,0): the clip's
-  RoD is the file's pixel bounds divided by the render scale, at the project PAR (768/720),
+  RoD is the file's pixel bounds divided by the render scale, at the project PAR (768/720, or `--par`),
   i.e. x1/sx*PAR, y1/sy, (x1+width)/sx*PAR, (y1+height)/sy. `+alpha.pfm` gives the alpha of
   a PF file (a Pf file of the same size, as written for RGBA outputs), and `#premult`,
   `#unpremult` or `#opaque` the premultiplication state (the suffixes in this order; the pixel
-  values must be finite) (default: unpremultiplied, opaque for
+  values must be finite, unless `--nonfinite-inputs` is given) (default: unpremultiplied, opaque for
   RGB). So the output of a render, with its `bounds` and the `outputPremultiplication` of its
   clip preferences, can be the input of the next one at the same scale:
   `file:Out.0.pfm+Out.0.alpha.pfm@x1,y1#premult`. PF gives (r,g,b,1), Pf gives r=g=b=a=value; the values are converted
@@ -453,6 +453,25 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   25, the default) is what Natron gives (`OfxClipInstance::getFrameRange()` in
   https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp). Also with `--ofx14` and `--ofx11`;
   the report and the plug-in cache file don't change. `python -m ofxhost.hostdemo` takes it too.
+- `--nonfinite-inputs` is a test hook for the plug-ins that take inf and NaN inputs: the input files may hold
+  them (wherever the option is on the command line; without it they are refused, since a NaN marks the unwritten
+  output pixels). The float output images are then filled with the NaN 0x7fc0cdcd, and only that bit pattern marks
+  an unwritten pixel (it alone causes the unwritten-pixels error, or the warning with `--allow-unwritten`): a NaN
+  that the plug-in wrote, one it passed through or one an operation made (inf - inf), is a value, which the report's
+  `nan` counts. An input file may hold no NaN with that payload, whatever its sign and quiet bit (`0x7f80cdcd`,
+  `0xffc0cdcd`...): converting a signalling NaN (the input path's float to double to float conversion, or any
+  arithmetic) quiets it, and a negation or `fabs()` changes the sign, so the plug-in would write the sentinel. Use
+  `-d float`: byte and short inputs are clamped to [0, 1], a NaN giving 0. With `--gpu`, an
+  unwritten pixel is found only where the GPU API keeps the NaN's payload, which OpenGL, OpenCL, CUDA and Metal
+  don't promise. Also with `--ofx14` and `--ofx11`. `python -m ofxhost.hostdemo` takes it too (the `ofxh`
+  instance's `output_nan_bits`).
+- `--par=X` (0.01<=X<=100) is a test hook for the plug-ins that read the pixel aspect ratio: the PAR of the project
+  (kOfxImageEffectPropProjectPixelAspectRatio, default 768/720) and so of every clip and image
+  (kOfxImagePropPixelAspectRatio). hostDemo has no multiple clip PARs (kOfxImageEffectPropSupportsMultipleClipPARs
+  0: "all effect's input and output clips will always have the same pixel aspect ratio", ofxClipPreferences.rst), so
+  there is no per-clip value. A file input's RoD is its pixels at that PAR, the render window and the output are in
+  pixels at that PAR, and the default input's format is 768/X pixels wide (rounded). Also with `--ofx14` and
+  `--ofx11`. `python -m ofxhost.hostdemo` takes it too (the instance's `project_pixel_aspect_ratio`).
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
