@@ -14,3 +14,6 @@ def test_file_spec_paths(tmp_path, monkeypatch):
     # an alpha file with another extension, and '@', '#' and '+' in names
     assert resolve_file_spec("file:x@1.pfm+a#b.dat@0,0", "/base") == \
         "file:" + str(Path("/base/x@1.pfm").resolve()) + "+" + str(Path("/base/a#b.dat").resolve()) + "@0,0"
+    # all the suffixes, the frame range included (https://github.com/NatronGitHub/openfx/issues/590)
+    assert resolve_file_spec("file:a.pfm+b.pfm@3,-4%0,0,4,4~1,2.5#premult") == \
+        f"file:{tmp_path.resolve() / 'a.pfm'}+{tmp_path.resolve() / 'b.pfm'}@3,-4%0,0,4,4~1,2.5#premult"

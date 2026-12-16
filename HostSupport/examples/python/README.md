@@ -176,7 +176,7 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   float in [0,1], float values (NaN included) are kept. RGB and RGBA images are written as
   PF (RGB): the alpha of an RGBA image goes to `<prefix>.<t>[l|r].alpha.pfm` (Pf;
   `<prefix>.<t><name>.alpha.pfm` with `--views`). Alpha images are Pf.
-- `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
+- `-i Clip=file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]`: a little-endian PFM (PF or Pf, negative scale; a positive
   scale is rejected), the same at all times. Each file pixel is a clip pixel at the render
   scale (`--scale`, default 1), the bottom-left one at pixel (x1,y1) (default 0,0): the clip's
   RoD is the file's pixel bounds divided by the render scale, at the project PAR (768/720),
@@ -196,7 +196,18 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   name, as is one before `@x1,y1`, and a plane (`-i Clip@Plane=spec`) refuses it: a plane has
   its clip's format. `python -m ofxhost.hostdemo` and `ofxhost.render()` take it too, with the
   same checks; so do the graph host's `file:` inputs, which have no OFX 1.4 profile (without
-  the Natron extension, their format is not read).
+  the Natron extension, their format is not read). The clip's frame range (kOfxImageEffectPropFrameRange and
+  kOfxImageEffectPropUnmappedFrameRange) is 0 to 25, as for the other inputs; `~first,last` (a hostDemo test hook, also
+  with `--ofx14` and `--ofx11`: the frame range is core OFX) sets another one, two finite numbers with first<=last.
+  The file is still the image at every time. A `~...` that isn't two numbers is part of the file name, and a plane
+  refuses it: a plane has its clip's frame range. `python -m ofxhost.hostdemo`, `ofxhost.render()` and the graph
+  host's spec inputs take it too.
+- Any other `-i` spec but `none` may end with `~first,last` too, before its `#rgb`, `#alpha` or `#rgba`
+  (`ramp~1,10#rgb`): the clip's frame range, as for a file. The `default` input draws the time, so a test sees which
+  input frame the plug-in fetched (its grey level is the time at float depth: use `-d float` to read it). Give two
+  inputs disjoint ranges (`default~0,9` and `default~100,109`), and the fetched time also tells which input was
+  fetched, as an AppendClip test needs. An infinite input range, as `kOfxFlagInfiniteMin` and `kOfxFlagInfiniteMax` flag
+  infinite rectangles (the specification has no value for frame ranges), is `~-2147483648,2147483647`.
 - Any `-i` spec may end with `#rgb`, `#alpha` or `#rgba` (after `#premult`...): the input's
   components, i.e. the clip's unmapped components (what is connected to it; default RGBA). The
   clip preferences then give the clip's components: HostSupport's default is the closest one the
@@ -434,6 +445,14 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   animate and have no keys in the report, as before. hostDemo loads no project. The plug-in cache file is
   hostDemoPluginCache-strchoice.xml. `python -m ofxhost.hostdemo` takes it too, and so do `ofxhost.render()` and
   `ofxhost.describe()` in `extra_args`.
+- `--unconnected-frame-range=X1,X2` is a test hook for the plug-ins whose time domain depends on their inputs: the
+  frame range of the disconnected inputs (`-i Clip=none`), any two finite numbers, X1>X2 included; without it, 0 to 25
+  as the connected ones. The OFX specification doesn't say what a host reports for a disconnected clip, so a test
+  chooses: `1,0` is an empty range, which a plug-in that wrongly uses a disconnected clip's range can't take for
+  frames; `0,0` is HostSupport's default value of the property; the project's range (hostDemo's timeline bounds, 0 to
+  25, the default) is what Natron gives (`OfxClipInstance::getFrameRange()` in
+  https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp). Also with `--ofx14` and `--ofx11`;
+  the report and the plug-in cache file don't change. `python -m ofxhost.hostdemo` takes it too.
 - The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
   the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
   kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in

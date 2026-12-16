@@ -102,7 +102,7 @@ _HOST_COMPONENT_NAMES = {"rgba": kOfxImageComponentRGBA, "rgb": kOfxImageCompone
 COMPONENTS_EXPECTED = "expected distinct rgba, rgb or alpha, comma-separated"
 # -i: the forms of an input spec
 INPUT_FORMS = ("Clip=default|solid:r,g,b,a|ramp|checker:N|rod:x1,y1,x2,y2|none|file:rgb.pfm[+alpha.pfm][@x1,y1]"
-               "[%x1,y1,x2,y2][#premult|#unpremult|#opaque]")
+               "[%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]")
 # a file input's "%x1,y1,x2,y2" (kOfxImageClipPropFormat, a Natron extension): hostDemo's refusals
 FORMAT_NEEDS_NATRON = "Error: a file input's %x1,y1,x2,y2 format needs a hostDemo built with OFX_EXTENSIONS_NATRON"
 FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip format "
@@ -204,7 +204,8 @@ class Spec:
     type: default, none, ramp, checker, solid, file or rod. text: the spec, for the report.
     data (file): H x W x 4 RGBA, bottom-up, float (PF: alpha 1 or the alpha file's; Pf: v, v, v, v).
     file_x, file_y: the file's position, in pixels at the render scale. format (file): the clip's format
-    ("%x1,y1,x2,y2", in pixels at scale 1; None: the file's bounds, file_format()). premult (file): premult,
+    ("%x1,y1,x2,y2", in pixels at scale 1; None: the file's bounds, file_format()). frame_range (any type but
+    none): the clip's frame range ("~first,last"; None: hostDemo's, 0 to 25). premult (file): premult,
     unpremult, opaque or None. scale: the render scale. components: what is connected to the clip
     (rgba, rgb or alpha: a "#rgb" suffix...).
     """
@@ -217,6 +218,7 @@ class Spec:
     file_x: int = 0
     file_y: int = 0
     format: tuple[int, int, int, int] | None = None
+    frame_range: tuple[float, float] | None = None
     premult: str | None = None
     scale: tuple = (1., 1.)
     components: str = "rgba"
@@ -250,14 +252,30 @@ def read_file(path: str) -> np.ndarray:
         raise SpecError(str(e)) from None
 
 
+def _split_frame_range(s: str) -> tuple[str, tuple[float, float] | None]:
+    """hostDemo's parseFrameRange: a trailing "~first,last" of s, if what follows the last "~" is two finite numbers.
+
+    Returns s without it and the range, or s and None. Raises SpecError if first>last.
+    """
+    tilde = s.rfind("~")
+    r = parse_n(s[tilde + 1:], 2, parse_double) if tilde >= 0 else None
+    if not r:
+        return s, None
+    if r[1] < r[0]:
+        raise SpecError("invalid frame range, expected ~first,last with first<=last")
+    return s[:tilde], (r[0], r[1])
+
+
 def _file_spec(s: str) -> Spec:
-    """A "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][#premult|#unpremult|#opaque]" spec."""
+    """A "file:rgb.pfm[+alpha.pfm][@x1,y1][%x1,y1,x2,y2][~first,last][#premult|#unpremult|#opaque]" spec."""
     path = s[5:]
     premult = None
     hash_ = path.rfind("#")
     if hash_ >= 0 and path[hash_ + 1:] in ("premult", "unpremult", "opaque"):
         premult = path[hash_ + 1:]
         path = path[:hash_]
+    # "~first,last": the frame range (as for "@x1,y1", anything else is part of the file name)
+    path, frame_range = _split_frame_range(path)
     # "%x1,y1,x2,y2": the format, if what follows the last "%" is four integers (else part of the file name)
     fmt = None
     pct = path.rfind("%")
@@ -293,11 +311,25 @@ def _file_spec(s: str) -> Spec:
         if rgb.ndim != 3 or alpha.ndim != 2 or alpha.shape != rgb.shape[:2]:
             raise SpecError(f"{alpha_path}: the alpha file must be a Pf file of the size of a PF file")
     return Spec(type="file", text=s, data=to_rgba(merge_alpha(rgb, alpha)), file_x=fx, file_y=fy, format=fmt,
-                premult=premult)
+                frame_range=frame_range, premult=premult)
 
 
 def parse_spec(s: str) -> Spec:
     """hostDemo's parseInputSpec, without the components suffix. Raises SpecError."""
+    if s.startswith("file:"):
+        return _file_spec(s)
+    # "~first,last" after the other specs (a file: spec parses its own, before "#premult")
+    body, frame_range = _split_frame_range(s)
+    spec = _parse_spec_body(body)
+    if frame_range is not None:
+        if spec.type == "none":
+            raise SpecError("none has no ~first,last frame range (see --unconnected-frame-range)")
+        spec.text, spec.frame_range = s, frame_range
+    return spec
+
+
+def _parse_spec_body(s: str) -> Spec:
+    """parse_spec() of a spec other than file:, without its frame range."""
     if s in ("default", "none", "ramp"):
         return Spec(type=s, text=s)
     if s.startswith("rod:"):
@@ -305,8 +337,6 @@ def parse_spec(s: str) -> Spec:
         if len(v) != 4 or any(x is None for x in v) or v[2] < v[0] or v[3] < v[1]:
             raise SpecError("invalid RoD, expected rod:x1,y1,x2,y2 with x1<=x2 and y1<=y2")
         return Spec(type="rod", text=s, rod=tuple(v))
-    if s.startswith("file:"):
-        return _file_spec(s)
     if s.startswith("checker:"):
         n = parse_int(s[8:])
         if n is None or n < 1 or n > 1000000:

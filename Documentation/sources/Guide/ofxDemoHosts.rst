@@ -405,6 +405,46 @@ themselves). ``python -m ofxhost.hostdemo`` takes the same option, and
 ``ofxhost.render()`` and ``ofxhost.describe()`` take it in
 ``extra_args``.
 
+Clip Frame Ranges: ``~first,last`` and ``--unconnected-frame-range``
+--------------------------------------------------------------------
+
+Every input clip of hostDemo has the frame range 0 to 25
+(:c:macro:`kOfxImageEffectPropFrameRange`, "the frame range over which a
+clip has images", and :c:macro:`kOfxImageEffectPropUnmappedFrameRange`,
+the same since hostDemo maps no frame rate), a second of PAL. Two test
+hooks change it, for the plug-ins whose time domain or whose fetches
+depend on their inputs' ranges. Every input spec but ``none`` may end
+with ``~first,last``, before its ``#`` suffixes (``ramp~1,10#rgb``; a
+``file:`` input's comes after ``%x1,y1,x2,y2`` and before ``#premult``):
+two finite numbers with first <= last, the frame range of that clip. The
+images don't change: a file is the same image at every time, and the
+``default`` input draws the time, which shows the frame that a plug-in
+fetched (its grey level is the time at float depth: use ``-d float`` to
+read it). Give two inputs disjoint ranges (``default~0,9`` and
+``default~100,109``), and the fetched time also tells which input was
+fetched, as an AppendClip test needs. As for ``@x1,y1``, a ``~...`` that isn't two numbers is part of
+a file name (and makes any other spec invalid), and a plane
+(``-i Clip@Plane=spec``) refuses it: a plane has the frame range of its
+clip. The specification has no value for an infinite frame range;
+:c:macro:`kOfxFlagInfiniteMin` and :c:macro:`kOfxFlagInfiniteMax`, which
+flag infinite rectangles, give the range that a test of an "infinite"
+input can use: ``~-2147483648,2147483647``.
+``--unconnected-frame-range=X1,X2`` sets the
+frame range of the disconnected inputs (``-i Clip=none``), any two finite
+numbers, X1 > X2 included. The specification doesn't say what a host
+reports for a clip that isn't connected, so the option lets a test choose:
+``1,0`` is an empty range, which a plug-in that wrongly uses a
+disconnected clip's range can't mistake for frames; ``0,0`` is
+HostSupport's default value of the property; the project's range, 0 to 25
+in hostDemo (its timeline bounds), is what Natron gives
+(``OfxClipInstance::getFrameRange()`` in
+https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp),
+and hostDemo's default. Both hooks are core OFX, so they work with
+``--ofx14`` and ``--ofx11``. The report and the plug-in cache files don't
+change (the report has the spec as given). ``python -m ofxhost.hostdemo``
+takes both, and ``ofxhost.render()`` and the graph host's spec inputs
+take ``~first,last``.
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

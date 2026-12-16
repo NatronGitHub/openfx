@@ -364,6 +364,8 @@ class Clip(ofxh.ClipInstance):
             return self.child.time_domain or self.run.project.frame_range
         if self.files is not None and self.files.frames:
             return (float(self.files.frames[0]), float(self.files.frames[-1]))
+        if self.spec.frame_range is not None:
+            return self.spec.frame_range  # (an input's "~first,last")
         return self.run.project.frame_range
 
     unmapped_frame_range = frame_range

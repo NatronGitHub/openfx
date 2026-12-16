@@ -301,7 +301,8 @@ def test_help(tmp_path, hosts):
     for opt in ("-p id", "--format ppm|pfm", "--report file.json", "--describe file.json", "--ofx14", "--ofx11",
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
-                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice",
+                "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice", "[~first,last]",
+                "--unconnected-frame-range=X1,X2",
                 "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 
@@ -476,6 +477,73 @@ def test_file_format(tmp_path, hosts, facts):
         assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
         assert ("invalid format" if k < 2 else "cannot open in.pfm%0,0,8,8" if k == 2 else
                 "a plane has no %x1,y1,x2,y2 format") in errors(s)[0]
+
+
+def test_frame_range(tmp_path, hosts, facts):
+    """spec~first,last and --unconnected-frame-range=X1,X2, the test hooks that set an input clip's frame range
+    (kOfxImageEffectPropFrameRange; openfx-misc's tests of the plug-ins whose time domain depends on their inputs:
+    https://github.com/NatronGitHub/openfx/issues/590), in both hosts: the Tester plug-in's time domain in the general
+    context is the frame range of its optional Extra clip, connected or not, so the report shows it. By default 0 to
+    25; every spec but none takes a range (a file's before #premult, with %x1,y1,x2,y2 before it; the others' before
+    #rgb); X1>X2 is accepted (an empty range); --ofx14 and --ofx11 take both (the frame range is core OFX). The report
+    has the spec as given, and the renders are the same files (the file is the image at every time). A range with
+    first>last, on none or on a plane, a "~..." that isn't two numbers (part of a file name, or a bad spec) and a bad
+    --unconnected-frame-range are the same errors in both."""
+    files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
+    args = [*Q, "-p", TESTER, "-c", "general", "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json",
+            "--frames", "0"]
+
+    def time_domain(name, *more):
+        s, _, d, _ = compare(tmp_path / name, hosts, [*args, *more], files)
+        assert s.returncode == 0, s.stderr
+        return json.loads((d / "r.json").read_text()), output_files(d)
+
+    assert time_domain("default", "-i", "Extra=file:in.pfm")[0]["timeDomain"]["range"] == [0, 25]
+    assert time_domain("none", "-i", "Extra=none")[0]["timeDomain"]["range"] == [0, 25]
+    r, range_files = time_domain("range", "-i", "Extra=file:in.pfm@3,4~-2.5,7")
+    assert r["timeDomain"]["range"] == [-2.5, 7]
+    assert r["inputs"]["Extra"]["spec"] == "file:in.pfm@3,4~-2.5,7"
+    assert range_files == time_domain("shifted", "-i", "Extra=file:in.pfm@3,4")[1]
+    assert time_domain("single", "-i", "Extra=file:in.pfm~4,4")[0]["timeDomain"]["range"] == [4, 4]
+    others = [("ramp~2,9", [2, 9]), ("default~-1,1#rgb", [-1, 1]), ("solid:1,0,0,1~0,3", [0, 3]),
+              ("checker:4~1,2#alpha", [1, 2]), ("rod:0,0,10,10~5,6", [5, 6])]
+    if facts.natron:  # (%x1,y1,x2,y2 needs the Natron extension)
+        others.append(("file:in.pfm@1,1%0,0,40,30~1,2#premult", [1, 2]))
+    for k, (spec, expected) in enumerate(others):
+        r, _ = time_domain(f"other{k}", "-i", f"Extra={spec}")
+        assert r["timeDomain"]["range"] == expected, spec
+        assert r["inputs"]["Extra"]["spec"] == spec
+    for k, (value, expected) in enumerate((("1,0", [1, 0]), ("0,0", [0, 0]), ("-10,1e3", [-10, 1000]))):
+        r, _ = time_domain(f"unconnected{k}", "-i", "Extra=none", f"--unconnected-frame-range={value}")
+        assert r["timeDomain"]["range"] == expected
+        # (a connected clip keeps its range)
+        r, _ = time_domain(f"connected{k}", "-i", "Extra=file:in.pfm~2,3", f"--unconnected-frame-range={value}")
+        assert r["timeDomain"]["range"] == [2, 3]
+    for p in ("--ofx14", "--ofx11"):
+        for name, spec, expected in (("file", "file:in.pfm~1,2", [1, 2]), ("none", "none", [1, 0])):
+            (s, sd), (i, idir) = both(tmp_path / p.strip("-") / name, hosts,
+                                      [p, *args, "-i", f"Extra={spec}", "--unconnected-frame-range=1,0"], files)
+            assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+            for d in (sd, idir):
+                assert json.loads((d / "r.json").read_text())["timeDomain"]["range"] == expected
+    cases = [(["-i", "Extra=file:in.pfm~3,2"], "invalid frame range, expected ~first,last with first<=last"),
+             (["-i", "Extra=file:in.pfm~1,2,3"], "cannot open in.pfm~1,2,3"),
+             (["-i", "Extra=file:in.pfm~2,3@3,4"], "cannot open in.pfm~2,3"),
+             (["-i", "Extra=ramp~3,2"], "invalid frame range, expected ~first,last with first<=last"),
+             (["-i", "Extra=ramp~1,x"], "unknown input type"),
+             (["-i", "Extra=ramp#rgb~1,2"], "unknown input type"),
+             (["-i", "Extra=none~1,2"], "none has no ~first,last frame range (see --unconnected-frame-range)"),
+             (["--unconnected-frame-range=1"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)"),
+             (["--unconnected-frame-range=0,nan"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)")]
+    if facts.nuke:
+        cases += [(["--multiplane", "-i", f"Source@BackMotionVector={spec}"],
+                   "a plane has no ~first,last frame range (it has the frame range of its clip)")
+                  for spec in ("file:in.pfm~0,1", "ramp~0,1")]
+    for k, (a, msg) in enumerate(cases):
+        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, "-c", "general", *a], files)
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
+        assert msg in errors(s)[0], errors(s)
 
 
 @pytest.mark.parametrize("keep", ["0", "1"])

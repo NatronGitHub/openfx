@@ -300,6 +300,19 @@ class _Clip(ofxh.ClipInstance):
         return (0, 0, 720, 576)
 
     @property
+    def frame_range(self):
+        # hostDemo's 0 to 25, unless the input sets another range (its "~first,last"), or is disconnected and
+        # --unconnected-frame-range sets that clip's
+        if not self.is_output and self.spec.frame_range is not None:
+            return self.spec.frame_range
+        if not self.connected and self.run.job.unconnected_frame_range is not None:
+            return self.run.job.unconnected_frame_range
+        return (0., 25.)
+
+    # (hostDemo doesn't change the frame rates)
+    unmapped_frame_range = frame_range
+
+    @property
     def components_present(self):
         # --multiplane: the colour plane, then the other planes of an input (sorted, as hostDemo's map);
         # else HostSupport's (and none on a disconnected input)
@@ -729,7 +742,9 @@ class Job:
     parametric: the parametric parameter suite (see ensure_host(); False: as hostDemo without --parametric).
     transform_edges: hostDemo's --transform-edges=N, N (0, 1 or 2): the host says it folds the edge handling of
     transforms (see ensure_host()), and every input image whose clip accepts a transform gets an identity
-    transform with N; None: neither. strchoice: hostDemo's --strchoice (see ensure_host()).
+    transform with N; None: neither. strchoice: hostDemo's --strchoice (see ensure_host()). unconnected_frame_range:
+    hostDemo's --unconnected-frame-range=X1,X2, the frame range of the disconnected inputs (None: 0 to 25, as the
+    others).
     """
     plugin_id: str
     context: str
@@ -762,6 +777,7 @@ class Job:
     parametric: bool = True  # False: hostDemo without --parametric
     transform_edges: int | None = None  # hostDemo's --transform-edges=N
     strchoice: bool = False  # hostDemo's --strchoice
+    unconnected_frame_range: tuple[float, float] | None = None  # hostDemo's --unconnected-frame-range=X1,X2
 
 
 class _Run:

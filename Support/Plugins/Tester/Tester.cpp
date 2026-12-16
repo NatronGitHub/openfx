@@ -316,6 +316,18 @@ public :
     (void)coords;
   }
 
+  /* a test hook of the host, in the general context: the time domain is the frame range that the
+     host gives the optional Extra clip, connected or not (hostDemo's file:...~first,last and
+     --unconnected-frame-range; a real plug-in ignores a disconnected clip's range) */
+  virtual bool getTimeDomain(OfxRangeD &range)
+  {
+    if (getContext() != OFX::eContextGeneral) {
+      return false;
+    }
+    range = fetchClip("Extra")->getFrameRange();
+    return true;
+  }
+
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
   template <int nComponents> void renderComponents(const OFX::RenderArguments &args);

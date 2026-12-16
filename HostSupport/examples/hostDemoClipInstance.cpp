@@ -248,7 +248,30 @@ namespace MyHost {
     return true;
   }
 
-  /// parseInputSpec, without the components suffix
+  /// a trailing "~first,last" of s: if what follows the last '~' is two finite numbers, sets range and erases
+  /// them from s (anything else stays in s); false, with error, if first>last
+  static bool parseFrameRange(std::string& s, std::optional<OfxRangeD>& range, std::string& error)
+  {
+    const std::string::size_type tilde = s.rfind('~');
+    if (tilde == std::string::npos) {
+      return true;
+    }
+    const std::string text = s.substr(tilde + 1);
+    const std::string::size_type comma = text.find(',');
+    OfxRangeD r = {0., 0.};
+    if (comma != std::string::npos && parseFiniteDouble(text.substr(0, comma), r.min) &&
+        parseFiniteDouble(text.substr(comma + 1), r.max)) {
+      if (r.max < r.min) {
+        error = "invalid frame range, expected ~first,last with first<=last";
+        return false;
+      }
+      range = r;
+      s.erase(tilde);
+    }
+    return true;
+  }
+
+  /// parseInputSpec, without the components suffix and (but for file:) the frame range
   static bool parseInputSpecBody(const std::string& s, InputSpec& spec, std::string& error)
   {
     spec = InputSpec();
@@ -296,6 +319,10 @@ namespace MyHost {
           spec.premult = p == "premult" ? kOfxImagePreMultiplied : p == "unpremult" ? kOfxImageUnPreMultiplied : kOfxImageOpaque;
           spec.path.erase(hash);
         }
+      }
+      // "~first,last": the frame range of the clip (as for "@x1,y1", anything else is part of the file name)
+      if (!parseFrameRange(spec.path, spec.frameRange, error)) {
+        return false;
       }
       // "%x1,y1,x2,y2": the format of the clip, if what follows the last '%' is four integers
       // (as for "@x1,y1", anything else is part of the file name)
@@ -430,6 +457,10 @@ namespace MyHost {
           error = "a plane has no %x1,y1,x2,y2 format (it has the format of its clip)";
           return false;
         }
+        if (plane.spec.frameRange) {
+          error = "a plane has no ~first,last frame range (it has the frame range of its clip)";
+          return false;
+        }
         return true;
       }
     }
@@ -455,8 +486,21 @@ namespace MyHost {
         s.erase(hash);
       }
     }
+    // "~first,last" before the "#" suffixes: the frame range of the clip, if what follows the last '~' is two
+    // finite numbers (a file: spec parses its own, before "#premult")
+    std::optional<OfxRangeD> frameRange;
+    if (s.compare(0, 5, "file:") != 0 && !parseFrameRange(s, frameRange, error)) {
+      return false;
+    }
     if (!parseInputSpecBody(s, spec, error)) {
       return false;
+    }
+    if (frameRange) {
+      if (spec.type == InputSpec::eNone) {
+        error = "none has no ~first,last frame range (see --unconnected-frame-range)";
+        return false;
+      }
+      spec.frameRange = frameRange;
     }
     spec.components = components;
     return true;
@@ -975,7 +1019,18 @@ namespace MyHost {
   //  The frame range over which a clip has images.
   void MyClipInstance::getFrameRange(double &startFrame, double &endFrame) const
   {
-    // pretend we have a second's worth of PAL SD
+    // pretend we have a second's worth of PAL SD, unless the input sets another range (its
+    // "~first,last"), or is disconnected and --unconnected-frame-range sets that clip's
+    if (!isOutput() && _input.frameRange) {
+      startFrame = _input.frameRange->min;
+      endFrame = _input.frameRange->max;
+      return;
+    }
+    if (!getConnected() && _effect->getUnconnectedFrameRange()) {
+      startFrame = _effect->getUnconnectedFrameRange()->min;
+      endFrame = _effect->getUnconnectedFrameRange()->max;
+      return;
+    }
     startFrame = 0;
     endFrame = 25;
   }
@@ -1015,9 +1070,8 @@ namespace MyHost {
   // this is applicable only to hosts and plugins that allow a plugin to change frame rates
   void MyClipInstance::getUnmappedFrameRange(double &unmappedStartFrame, double &unmappedEndFrame) const
   {
-    // pretend we have a second's worth of PAL SD
-    unmappedStartFrame = 0;
-    unmappedEndFrame = 25;
+    // the frame range: hostDemo doesn't change the frame rates
+    getFrameRange(unmappedStartFrame, unmappedEndFrame);
   }
 
   // Continuous Samples -

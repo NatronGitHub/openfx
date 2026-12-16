@@ -209,6 +209,19 @@ def test_time_domains_and_sequences(sample_plugins, tmp_path):
     assert r.report["nodes"]["n"]["timeDomain"]["range"] is None and r.report["frames"] == [1., 2., 3., 4., 5.]
 
 
+def test_input_frame_range(sample_plugins, tmp_path):
+    """A spec input's "~first,last" (a file's, or another spec's) is its clip's frame range, as in hostDemo: Basic
+    replies default, so its time domain is the union of its non-optional inputs' ranges, and the frames are those
+    (https://github.com/NatronGitHub/openfx/issues/590)."""
+    write_sequence(tmp_path, [1])
+    project = Project(size=(8., 6.), pixel_aspect_ratio=1., frame_range=(1., 5.))
+    for spec, expected in ((f"file:{tmp_path / 'in.0001.pfm'}~2,4", [2., 4.]), ("ramp~-1,1", [-1., 1.])):
+        basic = Node(BASIC, "general", inputs={"Source": spec, "Mask": "none"}, name="b")
+        r = run_graph(Graph(nodes={"b": basic}, outputs={"b": None}, project=project), sample_plugins)
+        assert r.report["nodes"]["b"]["timeDomain"] == {"action": "kOfxStatReplyDefault", "range": expected}, spec
+        assert r.report["frames"] == [float(t) for t in range(int(expected[0]), int(expected[1]) + 1)]
+
+
 def test_output_files(sample_plugins, tmp_path):
     """The outputs are written to their patterns, over the project, relative to the graph file; a
     still image input is the same at all frames; PFM outputs are RGB and an alpha file, as hostDemo's (#211)."""
