@@ -17,7 +17,7 @@ from ofxhost import _batch
 from ofxhost.hostdemo import is_batch, run_batch, scan_options
 from ofxhost.testing import without_support_debug
 from ofxhost_helpers import HOOK, PYDIR, Q, child_cmd
-from ofxhost_helpers import batch_line, hook_line, ppm_files
+from ofxhost_helpers import batch_line, hook_line, ppm_files, set_lines
 
 INVERT = "net.sf.openfx.invertPlugin"
 BASIC = "net.sf.openfx.basicPlugin"
@@ -130,6 +130,7 @@ LINES = [
     [*Q, "-p", "no.such.plugin", "--report", "h.json"],
     [*Q, "-p", INVERT, "--frames", "0,0"],
     ["-p", INVERT, "--frames", "0", "-o", "i"],  # (not --quiet: the plug-in list on stdout)
+    ["-p", RETIMER, "-c", "general", "--frames", "0", "--query", "-s", "Speed@1=2"],  # (and the -s log on stderr)
 ]
 
 
@@ -155,7 +156,7 @@ def test_same_as_single_runs(tmp_path, env, single_runs, opts):
     p = _cli(["--batch", "-", *opts], bd, env, stdin="".join(batch_line(a) + "\n" for a in LINES))
     recs = [json.loads(x) for x in p.stdout.splitlines()]
     assert p.returncode == 1  # (the two failing lines)
-    assert "batch: 10 commands, 2 failed (0 crashed, 0 timed out)" in p.stderr
+    assert "batch: 11 commands, 2 failed (0 crashed, 0 timed out)" in p.stderr
     assert [r["line"] for r in recs] == list(range(1, len(LINES) + 1))
     for r, s, args in zip(recs, single, LINES):
         assert r["args"] == args and r["cwd"] == str(bd) and r["env"] == {}
@@ -173,7 +174,8 @@ def test_same_as_single_runs(tmp_path, env, single_runs, opts):
         assert r["worker"][1] == 1 and r["seq"] >= 1
     if "-j" not in opts:
         assert [r["seq"] for r in recs] == list(range(1, len(LINES) + 1))
-    assert [s.returncode for s in single] == [0] * 7 + [1, 1, 0]
+    assert [s.returncode for s in single] == [0] * 7 + [1, 1, 0, 0]
+    assert set_lines(recs[-1]["stderr"]) == ["Set a key of parameter Speed at 1 = 2"]
     names = sorted(x.name for x in sd.iterdir())
     assert names == sorted(x.name for x in bd.iterdir())
     for n in names:

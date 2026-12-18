@@ -713,7 +713,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
                      parametric=o["parametric"], transform_edges=o["transform_edges"],
                      strchoice=o["strchoice"], unconnected_frame_range=o["unconnected_frame_range"], par=o["par"],
-                     nonfinite_inputs=o["nonfinite_inputs"])
+                     nonfinite_inputs=o["nonfinite_inputs"], quiet=o["quiet"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1

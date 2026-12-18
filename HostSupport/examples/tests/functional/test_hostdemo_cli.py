@@ -13,9 +13,9 @@ import sys
 import numpy as np
 import pytest
 
-from hostdemo_helpers import (BASIC, CHOICES, GPUGAIN, INVERT, NOISE, OPENGL, PROPTESTER, PYDIR, Q, RETIMER, TESTER,
-                              both, compare, encode_pfm, errors, normalized, output_files, read_pfm, run, same_json,
-                              skip_or_fail, strict_json)
+from hostdemo_helpers import (BASIC, CHOICES, GPUGAIN, INVERT, LOOKUP, NOISE, OPENGL, PROPTESTER, PYDIR, Q, RETIMER,
+                              TESTER, both, compare, encode_pfm, errors, normalized, output_files, read_pfm, run,
+                              same_json, set_lines, skip_or_fail, strict_json)
 
 RGBA, RGB, ALPHA = "OfxImageComponentRGBA", "OfxImageComponentRGB", "OfxImageComponentAlpha"
 COLOUR_PLANE = "uk.co.thefoundry.OfxImagePlaneColour"
@@ -61,6 +61,40 @@ def test_same_as_hostdemo(tmp_path, hosts, args):
     s, i, sd, idir = compare(tmp_path, hosts, args, files=[("in.pfm", encode_pfm(rgb))])
     assert s.returncode == 0, s.stderr
     assert output_files(sd)
+
+
+SET_LINE_CASES = [
+    # values as given, key times as C++ ostream writes a double (6 significant digits, no ".0", "-0", exponents)
+    (["-p", RETIMER, "-c", "general", "-s", "Speed=1.0", "-s", "Speed@1=2", "-s", "Speed@-0=0.5", "-s", "Speed@0.25=1",
+      "-s", "Speed@1234567=1", "-s", "Speed@1e-7=1", "-s", "Speed@-2.5e10=3"],
+     ["Set parameter Speed = 1.0", "Set a key of parameter Speed at 1 = 2", "Set a key of parameter Speed at -0 = 0.5",
+      "Set a key of parameter Speed at 0.25 = 1", "Set a key of parameter Speed at 1.23457e+06 = 1",
+      "Set a key of parameter Speed at 1e-07 = 1", "Set a key of parameter Speed at -2.5e+10 = 3"]),
+    (["-p", TESTER, "-s", "analyseButton", "-s", "messageText=a = b"],
+     ["Pressed button analyseButton", "Set parameter messageText = a = b"]),
+    # a choice by index and by label, as given; a string choice that isn't one of its enums: the value stored (the
+    # default)
+    (["-p", CHOICES, "-s", "red_choice=2", "-s", "red_choice=red: lots", "-s", "blue_choice=blue_2"],
+     ["Set parameter red_choice = 2", "Set parameter red_choice = red: lots", "Set parameter blue_choice = blue_0.0"]),
+    (["--strchoice", "-p", CHOICES, "-s", "byid_animated@1=red_0.5"],
+     ["Set a key of parameter byid_animated at 1 = red_0.5"]),
+    (["--parametric", "-p", LOOKUP, "-s", "lookup:0=0.5,0.8,0,0,1,1", "-s", "lookup:1="],
+     ["Set curve 0 of parameter lookup = 0.5,0.8,0,0,1,1", "Set curve 1 of parameter lookup = "]),
+]
+
+
+@pytest.mark.parametrize("args, lines", SET_LINE_CASES, ids=["keys", "button-string", "choices", "strchoice-key",
+                                                             "curves"])
+def test_set_lines(tmp_path, hosts, facts, args, lines):
+    """Without --quiet, both hosts log each -s param on stderr with the same line (#580); --quiet (compare(), every
+    other test) logs none."""
+    if "--strchoice" in args and not facts.natron:
+        pytest.skip("--strchoice needs OFX_EXTENSIONS_NATRON")
+    (s, _), (i, _) = both(tmp_path, hosts, ["--no-std-paths", "--no-cache", "--frames", "0", "--query", *args])
+    if "--parametric" in args and "needs a hostDemo built with OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE" in s.stderr:
+        skip_or_fail("hostDemo is built without OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE")
+    assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+    assert set_lines(s.stderr) == set_lines(i.stderr) == lines, (s.stderr, i.stderr)
 
 
 def test_non_ascii_paths(tmp_path, hosts):
