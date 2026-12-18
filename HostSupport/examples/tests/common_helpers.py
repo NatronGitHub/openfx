@@ -4,8 +4,8 @@ The hostDemo suite (this directory, through hostdemo_helpers), the ofxhost suite
 through ofxhost_helpers) and the ofxh suite (HostSupport/python/tests, through ofxh_helpers) import it: each of those
 helper modules puts this directory on sys.path, and re-exports these names: the OFXH_REQUIRE rule (skip_or_fail())
 and the OFX_TEST_CHILD_WRAPPER hook (child_cmd()) of this checkout's ofxhost.testing, the JSON comparisons, the random
-test image, and the lists of hostDemo's host descriptor. It doesn't import ofxh, and of ofxhost only ofxhost.testing
-(pure Python), at import time.
+test image, the lists of hostDemo's host descriptor, and the log lines of the -s params. It doesn't import ofxh, and
+of ofxhost only ofxhost.testing (pure Python), at import time.
 """
 
 import json
@@ -61,3 +61,9 @@ def host_descriptor() -> dict:
     from ofxhost import constants as k
     return {getattr(k, p): tuple(getattr(k, v) for v in values)
             for p, values in HOST_DESCRIPTOR.items() if p != "comment"}
+
+
+def set_lines(stderr: str) -> list[str]:
+    """The lines of a run's stderr that log its -s params, without --quiet (hostDemo's setParamFromString: "Set
+    parameter ...", "Set a key of parameter ...", "Set curve ...", "Pressed button ...")."""
+    return [x for x in stderr.splitlines() if x.startswith(("Set ", "Pressed button "))]

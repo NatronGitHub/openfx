@@ -25,7 +25,8 @@ from ofxhost.testing import views
 PYDIR = Path(__file__).resolve().parents[1]  # HostSupport/examples/python: the ofxhost package
 # the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
 sys.path.append(str(PYDIR.parent / "tests"))
-from common_helpers import child_cmd, host_descriptor, random_rgba, same_json, skip_or_fail  # noqa: E402,F401
+from common_helpers import (child_cmd, host_descriptor, random_rgba, same_json, set_lines,  # noqa: E402,F401
+                            skip_or_fail)
 
 INVERT = "net.sf.openfx.invertPlugin"
 # hostDemo's options of the plug-in repositories' scripts: no standard plug-in paths, no plug-in cache, no
@@ -74,10 +75,12 @@ def _means(report):
 def compare_isolated(plugins, *args, pixels=True, **kw):
     """Render in this process and isolated (ofxhost.render's arguments, then isolate=True); check that the results
     agree: the exit status, the report (normalized), the means, the outputs, their pixels, bounds and
-    premultiplication. Returns the two RenderResults (isolated, in this process)."""
+    premultiplication, the log lines of the -s params (none: an isolated run passes --quiet). Returns the two
+    RenderResults (isolated, in this process)."""
     s = ofxhost.render(plugins, *args, isolate=True, **kw)
     i = ofxhost.render(plugins, *args, **kw)
     assert s.returncode == i.returncode
+    assert set_lines(s.stderr) == set_lines(i.stderr), (s.stderr, i.stderr)
     same_json(_normalized_report(s.report), _normalized_report(i.report))
     for ms, mi in zip(_means(s.report), _means(i.report)):
         assert [x is None for x in ms] == [x is None for x in mi]

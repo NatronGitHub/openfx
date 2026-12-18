@@ -751,7 +751,9 @@ class Job:
     hostDemo's --unconnected-frame-range=X1,X2, the frame range of the disconnected inputs (None: 0 to 25, as the
     others). par: hostDemo's --par=X, the pixel aspect ratio of the project and of every clip (None: 768/720).
     nonfinite_inputs: hostDemo's --nonfinite-inputs (the input specs, already read, may hold inf and NaN; the float
-    outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels).
+    outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels). quiet:
+    hostDemo's --quiet: True (the default, as in render() and in an isolated render, which passes --quiet) logs
+    nothing; False logs each -s param on stderr (see _set_param()).
     """
     plugin_id: str
     context: str
@@ -787,6 +789,7 @@ class Job:
     unconnected_frame_range: tuple[float, float] | None = None  # hostDemo's --unconnected-frame-range=X1,X2
     par: float | None = None  # hostDemo's --par=X
     nonfinite_inputs: bool = False  # hostDemo's --nonfinite-inputs
+    quiet: bool = True  # hostDemo's --quiet (False: without it)
 
 
 class _Run:
@@ -841,7 +844,9 @@ def _set_param(run: _Run, inst, assignment: str):
     """setParamFromString: (name, time) or None after an error.
 
     Also name[:curve]=key,value,...: the control points of a curve of a parametric param (its only one without
-    :curve).
+    :curve). Without job.quiet, hostDemo's log line on stderr: "Set parameter NAME = VALUE", "Set a key of parameter
+    NAME at TIME = VALUE", "Set curve C of parameter NAME = VALUE" or "Pressed button NAME" (VALUE as given, except
+    for a string choice: the value stored).
     """
     eq = assignment.find("=")
     name = assignment if eq < 0 else assignment[:eq]
@@ -882,6 +887,8 @@ def _set_param(run: _Run, inst, assignment: str):
         run.err(f'Error: parameter "{name}" doesn\'t animate ({ofx_type}): no key at a time')
         return None
     if button:
+        if not run.job.quiet:
+            run.err(f"Pressed button {name}")
         return name, time
     if type_ == "parametric":
         n = props[kOfxParamPropParametricDimension][0]
@@ -911,6 +918,15 @@ def _set_param(run: _Run, inst, assignment: str):
     if st != ofxh.Stat.OK:
         run.err(f'Error: could not set parameter "{name}" (status {st})')
         return None
+    if not run.job.quiet:
+        if type_ == "strchoice":
+            value = inst.get_param(name, time if has_time else None)  # (the value stored, as hostDemo's log)
+        if has_time:
+            run.err(f"Set a key of parameter {name} at {_g(time)} = {value}")
+        elif curve >= 0:
+            run.err(f"Set curve {curve} of parameter {name} = {value}")
+        else:
+            run.err(f"Set parameter {name} = {value}")
     return name, time
 
 

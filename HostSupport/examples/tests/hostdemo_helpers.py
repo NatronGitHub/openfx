@@ -5,7 +5,7 @@ hosts (only ofxhost.testing's helpers, through common_helpers.py): what both hos
 output (learn_facts()). conftest.py puts this directory on sys.path, so the test modules import it as hostdemo_helpers.
 It has the two hosts and their runs, the comparison of two runs, hostDemo's runs alone (and cacheDemo's), PPM and PFM
 files; and it re-exports the helpers of common_helpers.py (the OFXH_REQUIRE rule, the OFX_TEST_CHILD_WRAPPER hook, the
-JSON comparisons, the random image, the lists of hostDemo's host descriptor).
+JSON comparisons, the random image, the lists of hostDemo's host descriptor, the log lines of the -s params).
 """
 
 import dataclasses
@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 
 # (conftest.py puts this directory on sys.path) the helpers of the three host suites, re-exported
-from common_helpers import (HOST_DESCRIPTOR, child_cmd, random_rgba, same_json, skip_or_fail,  # noqa: F401
-                            strict_json)
+from common_helpers import (HOST_DESCRIPTOR, child_cmd, random_rgba, same_json, set_lines,  # noqa: F401
+                            skip_or_fail, strict_json)
 
 ROOT = Path(__file__).resolve().parents[3]  # the openfx checkout (this file is HostSupport/examples/tests/...)
 PYDIR = ROOT / "HostSupport" / "examples" / "python"  # the ofxhost package (python -m ofxhost.hostdemo)
@@ -129,6 +129,8 @@ def compare(tmp_path, hosts, args, files=(), report=True, **env):
                   normalized(strict_json((idir / "r.json").read_text())))
     # the plug-ins' messages on stdout ("<type> <id> <text>"), with --quiet
     assert s.stdout == i.stdout
+    # the log lines of the -s params (none with --quiet)
+    assert set_lines(s.stderr) == set_lines(i.stderr), (s.stderr, i.stderr)
     return s, i, sd, idir
 
 
