@@ -33,7 +33,8 @@ __all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "CONTEXTS_EXPECTED"
            "parse_double", "parse_int", "parse_bool", "parse_n", "parse_host_components", "parse_spec", "array_spec",
            "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
            "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS", "MAX_VIEWS",
-           "MAX_VIEW_SIZE", "VIEWS_EXPECTED", "View", "parse_views"]
+           "MAX_VIEW_SIZE", "VIEWS_EXPECTED", "View", "parse_views", "BEGIN_EDIT", "END_EDIT", "DUMP_PARAMS",
+           "set_token_error"]
 
 CLIP_LENGTH = 1.0  # (hostDemo's OFXHOSTDEMOCLIPLENGTH: the default input is black at t=0, white at t=1)
 _MAX_FLOAT32 = 3.4028234663852886e38
@@ -167,6 +168,38 @@ def not_found(plugin: str, major: int = -1) -> str:
     """hostDemo's message for a plug-in it doesn't find (major: -1 for any version)."""
     return (f'Error: plug-in "{plugin}"' + (f" with major version {major}" if major >= 0 else "") +
             " not found. Check that OFX_PLUGIN_PATH contains the folder of its .ofx.bundle.")
+
+
+# hostDemo's -s tokens (a parameter name doesn't start with "@"): the instance edit actions, and a checkpoint of the
+# parameter states in the report
+BEGIN_EDIT, END_EDIT, DUMP_PARAMS = "@begin-edit", "@end-edit", "@dump-params"
+
+
+def set_token_error(assignments: Sequence[str]) -> str:
+    """hostDemo's checkSetTokens(): the -s tokens of assignments, checked as hostDemo checks them.
+
+    Args:
+        assignments: the -s values, in order (those that don't start with "@" are parameters).
+
+    Returns:
+        hostDemo's message for the first token that is unknown, or opens an edit while one is open, or closes one
+        without one (hostDemo has one editor); "" if there is none.
+    """
+    editing = False
+    for a in assignments:
+        if not a.startswith("@"):
+            continue
+        if a == BEGIN_EDIT:
+            if editing:
+                return "Error: -s @begin-edit: an instance edit is already open (hostDemo has one editor)"
+            editing = True
+        elif a == END_EDIT:
+            if not editing:
+                return "Error: -s @end-edit: no instance edit is open (-s @begin-edit opens one)"
+            editing = False
+        elif a != DUMP_PARAMS:
+            return f'Error: unknown -s token "{a}", expected @begin-edit, @end-edit or @dump-params'
+    return ""
 
 
 def valid_scale(s: Sequence[float]) -> bool:

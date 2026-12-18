@@ -731,6 +731,91 @@ static Json keyedParamValuesJson(MyHost::MyEffectInstance* instance, OfxTime tim
   return j;
 }
 
+// the enabled and secret states of a parameter, into its --report entry p
+static void addParamStatesJson(const OFX::Host::Param::Instance& param, Json& p)
+{
+  p["enabled"] = param.getEnabled();
+  p["secret"] = param.getSecret();
+}
+
+// -s @dump-params: the states of the parameters at position k of the -s sequence, a
+// "paramCheckpoints" item of --report: {position, interactive (the instance's kOfxPropIsInteractive),
+// params {name: {enabled, secret}}}
+static Json paramCheckpointJson(const MyHost::MyEffectInstance& instance, size_t k)
+{
+  Json j = Json::object();
+  j["position"] = static_cast<long>(k);
+  j["interactive"] = instance.getProps().getIntProperty(kOfxPropIsInteractive) != 0;
+  Json& params = j["params"] = Json::object();
+  for (const OFX::Host::Param::Instance* param : instance.getParamList()) {
+    addParamStatesJson(*param, params[param->getName()] = Json::object());
+  }
+  return j;
+}
+
+// the -s tokens of the instance edit test hook (a parameter name doesn't start with '@'): the
+// instance edit actions, and a checkpoint of the parameter states
+constexpr const char* kBeginEditToken = "@begin-edit";
+constexpr const char* kEndEditToken = "@end-edit";
+constexpr const char* kDumpParamsToken = "@dump-params";
+
+static bool isSetToken(const std::string& assignment)
+{
+  return !assignment.empty() && assignment[0] == '@';
+}
+
+// the -s tokens of assignments are known, and the edits are those of one editor (hostDemo has one):
+// no @begin-edit while an edit is open, no @end-edit without one. Prints an error otherwise.
+static bool checkSetTokens(const std::vector<std::string>& assignments)
+{
+  bool editing = false;
+  for (const std::string& a : assignments) {
+    if (!isSetToken(a)) {
+      continue;
+    }
+    if (a == kBeginEditToken) {
+      if (editing) {
+        std::cerr << "Error: -s @begin-edit: an instance edit is already open (hostDemo has one editor)" << std::endl;
+        return false;
+      }
+      editing = true;
+    } else if (a == kEndEditToken) {
+      if (!editing) {
+        std::cerr << "Error: -s @end-edit: no instance edit is open (-s @begin-edit opens one)" << std::endl;
+        return false;
+      }
+      editing = false;
+    } else if (a != kDumpParamsToken) {
+      std::cerr << "Error: unknown -s token \"" << a << "\", expected @begin-edit, @end-edit or @dump-params"
+                << std::endl;
+      return false;
+    }
+  }
+  return true;
+}
+
+// kOfxActionBeginInstanceEdit (begin) or kOfxActionEndInstanceEdit, into actions. The instance's
+// kOfxPropIsInteractive, "if a host is actively editing the effect with some GUI" (ofxCore.h), is 1
+// from just before the begin to just after the end, as an editor is open. Returns false (after
+// printing an error) if the action failed.
+static bool instanceEditAction(OFX::Host::ImageEffect::Instance& instance, bool begin, Json& actions)
+{
+  if (begin) {
+    instance.getProps().setIntProperty(kOfxPropIsInteractive, 1);
+  }
+  const OfxStatus st = begin ? instance.beginInstanceEditAction() : instance.endInstanceEditAction();
+  if (!begin) {
+    instance.getProps().setIntProperty(kOfxPropIsInteractive, 0);
+  }
+  actions.push(namedActionJson(begin ? "beginInstanceEdit" : "endInstanceEdit", actionJson(st)));
+  if (!statusOK(st)) {
+    std::cerr << "Error: " << (begin ? "begin" : "end") << " instance edit action failed (status " << st << ")"
+              << std::endl;
+    return false;
+  }
+  return true;
+}
+
 // the messages and progresses of the instance
 static void fillMessagesJson(const MyHost::MyEffectInstance& instance, Json& report)
 {
@@ -819,6 +904,13 @@ static void usage(const char* prog)
     "  -s name[:c]=x0,y0,x1,y1,...  with --parametric: set the control points (x, y) of curve c\n"
     "                     (from 0) of a parametric parameter (no c: its only curve); no points: none\n"
     "                     (the identity)\n"
+    "  -s @begin-edit     a test hook: send kOfxActionBeginInstanceEdit at that point of the -s sequence\n"
+    "                     (an editor opens; one at a time); -s @end-edit sends kOfxActionEndInstanceEdit\n"
+    "                     (it closes). An edit still open at the end gets kOfxActionEndInstanceEdit\n"
+    "                     before the instance is destroyed\n"
+    "  -s @dump-params    a test hook: the --report's paramCheckpoints get the enabled and secret\n"
+    "                     states of every parameter at that point of the -s sequence (and\n"
+    "                     kOfxPropIsInteractive, 1 while an edit is open)\n"
     "  --report file.json write a JSON report of the run (even if it failed)\n"
     "  --describe file.json  describe the plug-in as JSON (no instance, no render)\n"
     "  --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,\n"
@@ -2226,6 +2318,9 @@ static int run(int argc, char **argv)
     }
   }
 
+  if (!checkSetTokens(paramAssignments)) {
+    return 1;
+  }
   if (!reportPath.empty() && !describePath.empty()) {
     std::cerr << "Error: --report and --describe can't be used together (--describe creates no instance)" << std::endl;
     return 1;
@@ -2704,6 +2799,7 @@ static int run(int argc, char **argv)
   report["clipPreferences"] = Json();
   report["timeDomain"] = Json();
   Json& renders = report["renders"] = Json::array();
+  Json& paramCheckpoints = report["paramCheckpoints"] = Json::array(); ///< -s @dump-params
   MyHost::MyEffectInstance* reportInstance = NULL; ///< the instance whose messages and params are reported
 
   if(!plugin) {
@@ -2868,13 +2964,28 @@ static int run(int argc, char **argv)
 
     // set the parameter values given on the command line, one at a time: each change is followed by
     // the instance changed action (kOfxChangeUserEdited, at time 0 and render scale 1), between
-    // begin and end instance changed actions
+    // begin and end instance changed actions. The -s tokens come in the same order: @begin-edit and
+    // @end-edit send the instance edit actions (at time 0), @dump-params records a checkpoint.
+    // editOpen: kOfxActionBeginInstanceEdit was called, kOfxActionEndInstanceEdit not yet (a failed
+    // begin too: the end's precondition is that the begin "has been called")
+    bool editOpen = false;
     for (size_t k = 0; ret == 0 && k < paramAssignments.size(); ++k) {
       std::string name;
       double time = 0.;
       // (the timeline is at the time of the change: a paramSetValue in instanceChanged on a
       // parameter with keys sets the key at that time)
       instance->timeLineGotoTime(0.);
+      if (paramAssignments[k] == kDumpParamsToken) {
+        paramCheckpoints.push(paramCheckpointJson(*myInstance, k));
+        continue;
+      }
+      if (isSetToken(paramAssignments[k])) { // (@begin-edit or @end-edit: checkSetTokens())
+        editOpen = paramAssignments[k] == kBeginEditToken;
+        if (!instanceEditAction(*instance, editOpen, actions)) {
+          ret = 1;
+        }
+        continue;
+      }
       if (!setParamFromString(instance.get(), paramAssignments[k], quiet, name, time)) {
         ret = 1;
         break;
@@ -3171,6 +3282,16 @@ static int run(int argc, char **argv)
       outputClip->releaseOutputImage();
     }
 
+    // an edit still open (-s @begin-edit without its @end-edit, or a run that stopped) closes at the
+    // end of the run, before the final report and the instance's destruction: "kOfxActionEndInstanceEdit
+    // will be called when the last editor is closed on the instance" (ofxCore.h)
+    if (editOpen) {
+      instance->timeLineGotoTime(0.);
+      if (!instanceEditAction(*instance, false, actions)) {
+        ret = 1;
+      }
+    }
+
     // the final parameter values and states, the messages and the progresses (before the
     // instance is destroyed)
     if (reportInstance) {
@@ -3200,8 +3321,7 @@ static int run(int argc, char **argv)
             key.push(Json(sc->idOf(k->second[0])));
           }
         }
-        p["enabled"] = (*it)->getEnabled();
-        p["secret"] = (*it)->getSecret();
+        addParamStatesJson(**it, p);
       }
       fillMessagesJson(*reportInstance, report);
     }

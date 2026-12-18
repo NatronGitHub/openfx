@@ -70,6 +70,28 @@ def test_exception_in_callback(plugin_dir):
         assert _press(inst, "pbButton") in OK
 
 
+def test_instance_edit_actions(plugin_dir):
+    """begin_instance_edit_action() and end_instance_edit_action() return the plug-in's status: Tester's beginEdit()
+    shows editTest and its endEdit() hides it (the Support library replies default), and with editTest 1 or 2 the
+    action fails (kOfxStatFailed); after close(), ReferenceError."""
+    with _tester(plugin_dir) as inst:
+        def secret():
+            return inst.param_props("editTest")["OfxParamPropSecret"]
+
+        assert secret() == (1,)
+        assert inst.begin_instance_edit_action() in OK
+        assert secret() == (0,)
+        assert inst.end_instance_edit_action() in OK
+        assert secret() == (1,)
+        for value, action in ((1, inst.begin_instance_edit_action), (2, inst.end_instance_edit_action)):
+            inst.set_param("editTest", value)
+            assert action() == ofxh.Stat.Failed
+    with pytest.raises(ReferenceError):
+        inst.begin_instance_edit_action()
+    with pytest.raises(ReferenceError):
+        inst.end_instance_edit_action()
+
+
 def test_plugin_gets_the_status(plugin_dir):
     """What the plug-in's message suite call returns: the OfxError status, kOfxStatFailed for an
     exception (reported with sys.unraisablehook, outside any action), and the callback's Stat. (#194)"""

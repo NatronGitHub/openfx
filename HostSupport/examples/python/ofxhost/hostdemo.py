@@ -75,6 +75,13 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   -s name[:c]=x0,y0,x1,y1,...  with --parametric: set the control points (x, y) of curve c
                      (from 0) of a parametric parameter (no c: its only curve); no points: none
                      (the identity)
+  -s @begin-edit     a test hook: send kOfxActionBeginInstanceEdit at that point of the -s sequence
+                     (an editor opens; one at a time); -s @end-edit sends kOfxActionEndInstanceEdit
+                     (it closes). An edit still open at the end gets kOfxActionEndInstanceEdit
+                     before the instance is destroyed
+  -s @dump-params    a test hook: the --report's paramCheckpoints get the enabled and secret
+                     states of every parameter at that point of the -s sequence (and
+                     kOfxPropIsInteractive, 1 while an edit is open)
   --report file.json write a JSON report of the run (even if it failed)
   --describe file.json  describe the plug-in as JSON (no instance, no render)
   --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,
@@ -563,6 +570,9 @@ def _parse(argv: list[str], prog: str) -> dict:
         o["frames"] = [0., CLIP_LENGTH]
     for spec in [spec for _, spec in o["inputs"]] + [spec for _, _, spec in o["planes"]]:
         spec.scale = o["scale"]  # (the pixels of a file input are pixels at the render scale)
+    error = specs.set_token_error(o["assignments"])
+    if error:
+        _fail(error)
     if o["report"] and o["describe"]:
         _fail("Error: --report and --describe can't be used together (--describe creates no instance)")
     if o["opengl_describe"] and not o["describe"]:

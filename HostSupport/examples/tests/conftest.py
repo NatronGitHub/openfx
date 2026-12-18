@@ -94,6 +94,20 @@ def views(hosts, tmp_path_factory) -> Views:
 
 @pytest.fixture(scope="session")
 def plugin_ids(hosts, tmp_path_factory) -> tuple:
-    """The identifiers of the plug-ins that cacheDemo loads ("Plug-in:<id>" lines), sorted, without duplicates."""
+    """The identifiers of the plug-ins that cacheDemo loads ("Plug-in:<id>" lines) from the test plug-in directories
+    (hosts.plugins: its "Filepath:" line is in one of them), sorted, without duplicates. cacheDemo also scans the
+    standard plug-in paths, which the tests' hostDemo runs (--no-std-paths) don't: the plug-ins installed on the
+    machine are left out."""
     out = cachedemo(hosts, tmp_path_factory.mktemp("cachedemo"))
-    return tuple(sorted({line[len("Plug-in:"):] for line in out.splitlines() if line.startswith("Plug-in:")}))
+    ids, plugin = set(), None
+    for line in out.splitlines():
+        if line.startswith("Plug-in:"):
+            plugin = line[len("Plug-in:"):]
+        elif plugin is not None and line.strip().startswith("Filepath:"):
+            # "Filepath: <binary>(<index in the binary>)", under the OFX_PLUGIN_PATH directories of hosts.env(), which
+            # are hosts.plugins (resolved already): the path isn't resolved, so a symbolic link to a bundle stays in
+            path = Path(line.strip()[len("Filepath:"):].strip().rpartition("(")[0])
+            if any(d in path.parents for d in hosts.plugins):
+                ids.add(plugin)
+            plugin = None
+    return tuple(sorted(ids))

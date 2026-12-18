@@ -264,6 +264,17 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   current action (the render's time, or the time of the instanceChanged). String, Custom and
   Bytes parameters don't animate, and StrChoice parameters only with `--strchoice` (below).
   paramEditBegin and paramEditEnd succeed.
+- Instance edits (a test hook): `-s @begin-edit` sends kOfxActionBeginInstanceEdit and `-s @end-edit`
+  kOfxActionEndInstanceEdit at their place in the `-s` sequence (at time 0), after the parameters before them;
+  hostDemo models one editor, so `@begin-edit` while an edit is open and `@end-edit` without one are usage errors.
+  An edit still open at the end of the run (after the renders, or after a failure, a failed begin action included:
+  the end's precondition is that the begin "has been called", ofxCore.h) gets kOfxActionEndInstanceEdit before the
+  final report and kOfxActionDestroyInstance. The instance's kOfxPropIsInteractive is 1 from just before the begin
+  action to just after the end action, else 0. A failed instance edit action fails the run. `-s @dump-params` adds
+  the enabled and secret states of every parameter at that point to the report's `paramCheckpoints`. Any other
+  `-s @...` is a usage error (no parameter name starts with `@`). Also with `--ofx14` and `--ofx11`.
+  `python -m ofxhost.hostdemo` takes them too (the `ofxh` instance's `begin_instance_edit_action()` and
+  `end_instance_edit_action()`).
 - `--ofx14` makes hostDemo an OFX 1.4 host, to check that a plug-in still works in hosts
   without OFX 1.5 and the extensions: the host descriptor has only the OFX 1.4 host properties
   (reading another one, e.g. kOfxParamHostPropSupportsStrChoice, kOfxImageEffectPropCPURenderSupported,
@@ -509,7 +520,7 @@ with `--ofx14`)}, `depth`,
 `frames`, `renderScale` [sx, sy], `window` (`--window`, or null), `query`,
 `inputs` {Clip: {spec, connected, optional, isMask, unmappedDepth, unmappedComponents}},
 `actions` [{action, ok, status[, param, value, time]}] (value null for a button press) (createInstance, getClipPreferences,
-begin/end/instanceChanged, begin/endSequenceRender), `clipPreferences` {clips {Clip: {depth,
+begin/end/instanceChanged, begin/endInstanceEdit, begin/endSequenceRender), `clipPreferences` {clips {Clip: {depth,
 components, pixelAspectRatio, unmappedDepth, unmappedComponents, connected, format}},
 outputPremultiplication, outputFielding, outputFrameRate, continuousSamples, frameVarying} (format: the
 clip's `kOfxImageClipPropFormat` [x1, y1, x2, y2] as a plug-in reads it, null without the Natron
@@ -517,7 +528,9 @@ extension, or with `--ofx14` or `--ofx11`),
 `timeDomain` {ok, status, range} (null outside the general context), `renders`, `params`
 {name: {type, value, enabled, secret[, keys]}} (after the run; value at time 0, null for groups,
 pages, push buttons, bytes and parametric parameters; keys [[time, value]...] for the numeric
-parameters), `messages` [{kind, type, id, text}],
+parameters), `paramCheckpoints` [{position, interactive, params {name: {enabled, secret}}}] (one per `-s @dump-params`, in
+order; position: its index in the `-s` sequence, from 0; interactive: the instance's kOfxPropIsInteractive; empty
+without one), `messages` [{kind, type, id, text}],
 `progress` [{message, id, started, ended, ends (the number of progressEnd calls), updates, lastValue}].
 With `--multiplane`, also: `inputs` {Clip: {planes {Plane: spec}}}, `clipPreferences` {clips
 {Clip: {planesPresent}}}, and in each `renders` item `isIdentity` {identityPlane} and
