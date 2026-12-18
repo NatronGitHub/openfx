@@ -2343,6 +2343,20 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
       scope.check("endInstanceChanged", &st);
       return stat(st);
     }, "why"_a = "user")
+    .def("begin_instance_edit_action", [](InstanceBase &s) {
+      PyEffectInstance *p = s.get();
+      ActionScope scope;
+      const OfxStatus st = withoutGil([&] { return p->beginInstanceEditAction(); });
+      scope.check("beginInstanceEdit", &st);
+      return stat(st);
+    }, "kOfxActionBeginInstanceEdit: the first editor of the instance opens (after create_instance_action()).")
+    .def("end_instance_edit_action", [](InstanceBase &s) {
+      PyEffectInstance *p = s.get();
+      ActionScope scope;
+      const OfxStatus st = withoutGil([&] { return p->endInstanceEditAction(); });
+      scope.check("endInstanceEdit", &st);
+      return stat(st);
+    }, "kOfxActionEndInstanceEdit: the last editor of the instance closes (after begin_instance_edit_action()).")
     .def("close", [](InstanceBase &s) {
       PyEffectInstance *p = s.ref->as<PyEffectInstance>();
       if (!p) {

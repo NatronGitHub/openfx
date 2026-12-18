@@ -462,6 +462,26 @@ public :
 #   undef KEYS_CHECK
     return err.str();
   }
+  // editTest (hostDemo's -s @begin-edit and @end-edit): a successful instance edit action shows
+  // editTest while an edit is open (setIsSecret(false)), and hides it when it ends; editTest 1 makes
+  // kOfxActionBeginInstanceEdit fail (kOfxStatFailed), 2 kOfxActionEndInstanceEdit
+  virtual void beginEdit()
+  {
+    OFX::IntParam* editTest = fetchIntParam("editTest");
+    if (editTest->getValue() == 1) {
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+    editTest->setIsSecret(false);
+  }
+  virtual void endEdit()
+  {
+    OFX::IntParam* editTest = fetchIntParam("editTest");
+    if (editTest->getValue() == 2) {
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+    editTest->setIsSecret(true);
+  }
+
   void changedParam(const OFX::InstanceChangedArgs &args, const std::string &paramName)
   {
     if(paramName=="enableTest")
@@ -890,6 +910,16 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   keysRGB->setLabels("Keys RGB", "Keys RGB", "Keys RGB");
   Double2DParamDescriptor* keys2D = desc.defineDouble2DParam("keys2D");
   keys2D->setLabels("Keys 2D", "Keys 2D", "Keys 2D");
+
+  // HostSupport/examples/tests/functional/test_instance_edit.py: shown while an instance edit is
+  // open; 1 or 2 makes the begin or the end instance edit action fail (GenericTestPlugin::beginEdit())
+  IntParamDescriptor* editTest = desc.defineIntParam("editTest");
+  editTest->setLabels("Edit Test", "Edit Test", "Edit Test");
+  editTest->setHint("Shown while an instance edit is open. 1: the begin instance edit action fails; 2: the end "
+                    "instance edit action fails.");
+  editTest->setRange(0, 2);
+  editTest->setAnimates(false);
+  editTest->setIsSecret(true);
 
   DoubleParamDescriptor *param7 = desc.defineDoubleParam("analysisParam");
   param7->setLabels("Analysis Slave", "Analysis Slave", "Analysis Slave");

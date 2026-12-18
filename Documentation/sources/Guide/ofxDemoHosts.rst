@@ -486,6 +486,43 @@ Without them, the renders, the report and the plug-in cache files don't
 change. ``python -m ofxhost.hostdemo`` takes both (the ``ofxh`` instance's
 ``project_pixel_aspect_ratio`` and ``output_nan_bits``).
 
+Instance Edits: ``-s @begin-edit``, ``-s @end-edit`` and ``-s @dump-params``
+-----------------------------------------------------------------------------
+
+A host calls :c:macro:`kOfxActionBeginInstanceEdit` "when an instance is
+*first* actively edited by a user", and :c:macro:`kOfxActionEndInstanceEdit`
+"when the *last* user interface on an instance closed" (``ofxCore.h``).
+hostDemo has no user interface, so by default it sends neither. Three
+``-s`` tokens are test hooks for the plug-ins whose parameters depend on
+these actions, such as a plug-in that shows or enables some of its
+parameters while it is edited. Each takes effect at its place in the
+sequence of ``-s`` parameters (and ``name=value`` arguments), which are
+set in order after the create instance action: ``-s @begin-edit`` sends
+the begin action after the parameters before it and before those after
+it, and ``-s @end-edit`` sends the end action. hostDemo models one
+editor: ``@begin-edit`` while an edit is open and ``@end-edit`` without
+one are usage errors. An edit still open at the end of the run, after
+the renders or after a failure, gets the end action before the final
+report and the destroy instance action, since "kOfxActionEndInstanceEdit
+will be called when the last editor is closed on the instance". The end
+action also follows a begin action that failed: its precondition is that
+the begin action "has been called". While an edit is open, from just
+before the begin action to just after the end action, the instance's
+:c:macro:`kOfxPropIsInteractive` is 1, since a host with an editor open
+"is actively editing the effect with some GUI"; it is 0 otherwise. A
+failed instance edit action
+(:c:macro:`kOfxStatFailed`, :c:macro:`kOfxStatErrFatal`) fails the run,
+as any other action does, and the report lists each instance edit action
+with its status. ``-s @dump-params`` records the enabled and secret
+states of every parameter at that point, as an item of the report's
+``paramCheckpoints`` with its position in the ``-s`` sequence (from 0)
+and the instance's :c:macro:`kOfxPropIsInteractive`.
+Any other ``-s`` value that starts with ``@`` is a usage error: no
+parameter name starts with ``@``. The actions are core OFX, so the
+tokens also work with ``--ofx14`` and ``--ofx11``. ``python -m
+ofxhost.hostdemo`` takes them too (the ``ofxh`` instance's
+``begin_instance_edit_action()`` and ``end_instance_edit_action()``).
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 

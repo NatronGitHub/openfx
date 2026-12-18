@@ -8,6 +8,7 @@ import ofxhost
 from ofxhost.testing import assert_close, views
 
 INVERT = "net.sf.openfx.invertPlugin"
+TESTER = "net.sf.openfx.GenericTestPlugin"
 # each render test in this process and isolated (render(..., isolate=True))
 ISOLATE = pytest.mark.parametrize("isolate", [False, True], ids=["inprocess", "isolated"])
 
@@ -133,3 +134,37 @@ def test_views_reported(sample_plugins, ofx14, isolate):
     assert list(r.outputs) == views(ofx14).keys(0) == ([0] if ofx14 else [(0, "l"), (0, "r")])
     assert [m["text"] for m in r.report["messages"]] == \
         ['views: Main; view 1: ""' if ofx14 else "views: left, right; view 2: kOfxStatErrBadIndex"]
+
+
+@ISOLATE
+def test_instance_edit_tokens(sample_plugins, isolate):
+    """hostDemo's -s @begin-edit and @dump-params through render(), in this process and isolated: in extra_args (whose
+    -s come before those of params) and as params keys (a None value gives "-s KEY"); the checkpoint and the actions
+    are those of hostDemo's report (HostSupport/examples/tests/functional/test_instance_edit.py compares the two
+    command lines)."""
+    r = ofxhost.render(sample_plugins, TESTER, frames=[0], query=True, isolate=isolate,
+                       extra_args=["-s", "@begin-edit"], params={"@dump-params": None, "enableTest": 1})
+    assert [a["action"] for a in r.report["actions"] if "InstanceEdit" in a["action"]] == \
+        ["beginInstanceEdit", "endInstanceEdit"]
+    (cp,) = r.report["paramCheckpoints"]
+    assert cp["position"] == 1 and cp["interactive"] is True
+    assert cp["params"]["editTest"] == {"enabled": True, "secret": False}
+    assert cp["params"]["enableDbl"]["enabled"] is True  # (enableTest is set after the checkpoint)
+    assert r.report["params"]["editTest"]["secret"] is True  # (the edit was closed at the end of the run)
+
+
+@ISOLATE
+@pytest.mark.parametrize("extra_args, params, message", [
+    ([], {"@end-edit": None}, "Error: -s @end-edit: no instance edit is open"),
+    (["-s", "@begin-edit"], {"@begin-edit": None}, "Error: -s @begin-edit: an instance edit is already open"),
+    (["-s", "@bogus"], {}, 'Error: unknown -s token "@bogus"'),
+    ([], {"@bogus": 1}, 'Error: unknown -s token "@bogus=1"'),
+], ids=["end-in-params", "begin-twice-across", "unknown-in-extra-args", "unknown-in-params"])
+def test_instance_edit_token_errors(sample_plugins, isolate, extra_args, params, message):
+    """The token errors of render(), in extra_args, in params, and across both (one -s sequence, as hostDemo's): a
+    command-line error (RenderError, returncode 1, hostDemo's message), in this process as isolated."""
+    with pytest.raises(ofxhost.RenderError) as e:
+        ofxhost.render(sample_plugins, TESTER, frames=[0], query=True, isolate=isolate, extra_args=extra_args,
+                       params=params)
+    assert e.value.returncode == 1
+    assert message in e.value.stderr, e.value.stderr

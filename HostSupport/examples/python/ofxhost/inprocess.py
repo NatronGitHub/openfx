@@ -46,21 +46,17 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
                         kOfxImageEffectPropSupportedComponents, kOfxImageEffectPropSupportedPixelDepths,
                         kOfxParamPropAnimates, kOfxParamPropParametricDimension,
                         kOfxParamHostPropSupportsStrChoiceAnimation, kOfxParamPropChoiceOption, kOfxParamPropEnabled,
-                        kOfxParamPropSecret, kOfxPluginPropFilePath, kOfxPropName)
+                        kOfxParamPropSecret, kOfxPluginPropFilePath, kOfxPropIsInteractive, kOfxPropName)
 from .pfm import NONFINITE_UNWRITTEN_BITS, alpha_path, encode_pfm, split_alpha
 from .pixels import BYTES, NCOMPS, stats, to_depth, to_float
 from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_pixels
-from .specs import (CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, FORMAT_CONFLICT,
-                    FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED, STRCHOICE_CONFLICT,
-                    STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec,
-                    SpecError, View, check_extra_args,
-                    frame_named_twice,
-                    from_components,
-                    gpu_build_error, gpu_init_options, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error,
-                    input_spec,
-                    not_found, parse_bool,
-                    parse_double, parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n,
-                    pattern, resolve_spec, valid_scale, valid_window)
+from .specs import (BEGIN_EDIT, CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, DUMP_PARAMS, END_EDIT,
+                    FORMAT_CONFLICT, FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED,
+                    STRCHOICE_CONFLICT, STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec, SpecError, View,
+                    check_extra_args, frame_named_twice, from_components, gpu_build_error, gpu_init_options, gpu_made,
+                    gpu_option, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool, parse_double,
+                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, pattern,
+                    resolve_spec, set_token_error, valid_scale, valid_window)
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
@@ -664,8 +660,11 @@ class _Extra:
     strchoice: bool = False  # --strchoice
 
 
-def _extra(extra_args: Sequence[str]) -> _Extra:
+def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra:
     """The hostDemo options that ofxhost takes in extra_args (specs.check_extra_args(), ValueError for another one).
+
+    assignments: the -s values that follow those of extra_args (render()'s params), whose tokens are checked with
+    extra_args' (specs.set_token_error()), as hostDemo checks its whole -s sequence.
 
     --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, -s ASSIGNMENT (before the params'),
     --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE and --gpu-renderer=BACKEND:ID
@@ -719,6 +718,9 @@ def _extra(extra_args: Sequence[str]) -> _Extra:
             else:
                 x.report = v
         i += 1
+    error = set_token_error(x.assignments + list(assignments))
+    if error:
+        raise _Usage(error)
     if x.strchoice and x.ofx14:
         raise _Usage(STRCHOICE_CONFLICT)
     error = gpu_option_error(x.gpu, x.gpu_renderer, x.ofx14, x.gpu_accept_software) or \
@@ -733,8 +735,8 @@ class Job:
     """A run of hostDemo, its command line parsed (see ofxhost.hostdemo for the options).
 
     context: kOfxImageEffectContextFilter, ...General or ...Generator. inputs: [(clip, specs.Spec)], in order.
-    assignments: hostDemo's -s values, in order. frames: the times, distinct. scale: (sx, sy).
-    window: pixels at the render scale, or None. fmt: write the outputs to
+    assignments: hostDemo's -s values and tokens (@begin-edit, @end-edit, @dump-params), in order. frames: the
+    times, distinct. scale: (sx, sy). window: pixels at the render scale, or None. fmt: write the outputs to
     <prefix>.<t>[l|r].<fmt> ("ppm" or "pfm"; <prefix>.<t><view>.<fmt> with views), in out_dir (None: the
     current directory), or None: no files. keep_loaded, use_std_paths, normalised_defaults: of the host (see
     ofxh.init()).
@@ -813,6 +815,9 @@ class _Run:
         self.warned_window = self.warned_large = False
         self.render_rod = None  # (time, view, RoD) of the output during the render (see _Clip)
         self.outputs: dict = {}  # frame or (frame, "l"|"r") -> (bottom-up pixels, bounds)
+        # -s @begin-edit: kOfxActionBeginInstanceEdit was called, kOfxActionEndInstanceEdit not yet (a failed begin too:
+        # the end's precondition is that the begin "has been called")
+        self.editing = False
 
     @staticmethod
     def err(text: str) -> None:
@@ -1374,8 +1379,14 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
                     "context": job.context, "host": {"name": ofxh.host().props[kOfxPropName][0], "profile": profile},
                     "depth": _ofx("depth", job.depth), "frames": list(job.frames), "renderScale": list(job.scale),
                     "window": list(job.window) if job.window else None, "query": job.query, "inputs": {},
-                    "actions": [], "clipPreferences": None, "timeDomain": None, "renders": []}
+                    "actions": [], "clipPreferences": None, "timeDomain": None, "renders": [],
+                    "paramCheckpoints": []}
     short_context = ofxh.short_name("context", job.context)
+    # (the -s tokens of a Job made without the command line: hostDemo refuses them before the run)
+    error = set_token_error(job.assignments)
+    if error:
+        run.err(error)
+        return _finish(1, report, run)
     if plugin is None:
         run.err(not_found(job.plugin_id, job.major))
         return _finish(1, report, run)
@@ -1404,6 +1415,11 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
             _create(run, inst, report)
             _render_sequence(run, inst, report)
         except _Failed:
+            ret = 1
+        # an edit still open (-s @begin-edit without its @end-edit, or a run that stopped) closes at the end of the
+        # run, before the final report and the instance's destruction (ofxCore.h, kOfxActionBeginInstanceEdit:
+        # "kOfxActionEndInstanceEdit will be called when the last editor is closed on the instance")
+        if run.editing and not _instance_edit(run, inst, False, report["actions"]):
             ret = 1
         if created:
             _final_report(inst, report)
@@ -1464,7 +1480,8 @@ def _clip_preferences(run: _Run, inst, report: dict) -> None:
 
 
 def _create(run: _Run, inst, report: dict) -> None:
-    """The create instance action, the clip preferences, the command line's parameters, the time domain.
+    """The create instance action, the clip preferences, the command line's parameters (and -s tokens), the time
+    domain.
 
     hostDemo sets the parameters after the create instance action, as a user. Raises _Failed.
     """
@@ -1473,8 +1490,17 @@ def _create(run: _Run, inst, report: dict) -> None:
     actions.append(_named("createInstance", _action(st)))
     run.check(st, "create instance action failed")
     _clip_preferences(run, inst, report)
-    for assignment in run.job.assignments:
-        _assign(run, inst, assignment, actions)
+    for k, assignment in enumerate(run.job.assignments):
+        if assignment == DUMP_PARAMS:
+            report["paramCheckpoints"].append({"position": k,
+                                               "interactive": bool(inst.props[kOfxPropIsInteractive][0]),
+                                               "params": {n: _param_states(inst, n) for n in inst.param_names}})
+        elif assignment in (BEGIN_EDIT, END_EDIT):  # (in order: run_job() checked set_token_error())
+            run.editing = assignment == BEGIN_EDIT
+            if not _instance_edit(run, inst, run.editing, actions):
+                raise _Failed
+        else:
+            _assign(run, inst, assignment, actions)
     # a clip preferences slave parameter changed: the clip preferences again
     if inst.clip_preferences_dirty:
         _clip_preferences(run, inst, report)
@@ -1505,6 +1531,24 @@ def _create(run: _Run, inst, report: dict) -> None:
         td["range"] = list(rng) if int(st) == ofxh.Stat.OK else None
         actions.append(_named("getTimeDomain", _action(st)))
         run.check(st, "get time domain action failed")
+
+
+def _instance_edit(run: _Run, inst, begin: bool, actions: list) -> bool:
+    """kOfxActionBeginInstanceEdit (begin) or kOfxActionEndInstanceEdit, at time 0 as hostDemo's, into actions: False
+    (after the error) if it failed. The instance's kOfxPropIsInteractive is 1 from just before the begin to just after
+    the end, as hostDemo's instanceEditAction()."""
+    inst.timeline_goto_time(0.)
+    what = "beginInstanceEdit" if begin else "endInstanceEdit"
+    if begin:
+        inst.props[kOfxPropIsInteractive] = 1
+    st = run.call(what, inst.begin_instance_edit_action if begin else inst.end_instance_edit_action)
+    if not begin:
+        inst.props[kOfxPropIsInteractive] = 0
+    actions.append(_named(what, _action(st)))
+    if not status.succeeded(st):
+        run.err(f"Error: {'begin' if begin else 'end'} instance edit action failed (status {int(st)})")
+        return False
+    return True
 
 
 def _assign(run: _Run, inst, assignment: str, actions: list) -> None:
@@ -1610,18 +1654,23 @@ def _render_frames(run: _Run, inst, out_clip, sequential: bool, renders: list) -
             _render_frame(run, inst, out_clip, t, view, sequential, base, key, r)
 
 
+def _param_states(inst, name: str) -> dict:
+    """The enabled and secret states of a param, as the report gives them (its params and paramCheckpoints)."""
+    props = inst.param_props(name)
+    return {"enabled": bool(props.get(kOfxParamPropEnabled, (1,))[0]),
+            "secret": bool(props.get(kOfxParamPropSecret, (0,))[0])}
+
+
 def _final_report(inst, report: dict) -> None:
     """The final parameter values and states, the messages and the progress."""
     inst.timeline_goto_time(0.)
     params = report["params"] = {}
     for name in inst.param_names:
         type_ = inst.param_type(name)
-        props = inst.param_props(name)
         p = params[name] = {"type": _ofx("param_type", type_), "value": _param_value(inst, name, type_)}
         if _has_keys(inst, name, type_):
             p["keys"] = [[k, _param_value(inst, name, type_, k)] for k in inst.param_keys(name)]
-        p["enabled"] = bool(props.get(kOfxParamPropEnabled, (1,))[0])
-        p["secret"] = bool(props.get(kOfxParamPropSecret, (0,))[0])
+        p.update(_param_states(inst, name))
     report["messages"] = list(inst.messages)
     report["progress"] = [{"message": p["message"], "id": p["id"], "started": True, "ended": p["ends"] > 0,
                            "ends": p["ends"], "updates": p["updates"],
@@ -1750,7 +1799,7 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
     ret, report, outputs = 1, {}, None
     with _capture() as cap:
         try:
-            x = _extra(extra_args)
+            x = _extra(extra_args, assignments)
             ctx = _context(context)
             fr = _frames(frames)
             sc = _render_scale(scale)
