@@ -9,6 +9,7 @@ from ofxhost.testing import assert_close, views
 
 INVERT = "net.sf.openfx.invertPlugin"
 TESTER = "net.sf.openfx.GenericTestPlugin"
+MULTITHREAD = "net.sf.openfx.MultiThreadTestPlugin"
 # each render test in this process and isolated (render(..., isolate=True))
 ISOLATE = pytest.mark.parametrize("isolate", [False, True], ids=["inprocess", "isolated"])
 
@@ -168,3 +169,34 @@ def test_instance_edit_token_errors(sample_plugins, isolate, extra_args, params,
                        params=params)
     assert e.value.returncode == 1
     assert message in e.value.stderr, e.value.stderr
+
+
+@ISOLATE
+def test_threads(sample_plugins, isolate):
+    """extra_args --threads N, as hostDemo's, in this process and isolated: MultiThreadTest sees N CPUs during the
+    render (isolated: the option reaches the worker). In this process, a render without it runs at the process's
+    count (ofxh.num_threads()), and one with it leaves that count as it was. An invalid N is a command-line
+    error."""
+    ofxh = pytest.importorskip("ofxh")
+
+    def cpus(extra_args):
+        r = ofxhost.render(sample_plugins, MULTITHREAD, inputs={"Source": gradient()}, frames=[0], isolate=isolate,
+                           extra_args=extra_args)
+        return [m["text"] for m in r.report["messages"] if "BeginSequenceRender" in m["text"]]
+
+    if isolate:
+        assert cpus(["--threads", "3"]) == ["MultiThreadTest: BeginSequenceRender: 3 CPUs"]
+    else:
+        # (in this process: without --threads, the process's count; with it, N, and the process's count after it)
+        before = ofxh.num_threads()
+        ofxh.set_num_threads(2)
+        try:
+            assert cpus([]) == ["MultiThreadTest: BeginSequenceRender: 2 CPUs"]
+            assert cpus(["--threads", "3"]) == ["MultiThreadTest: BeginSequenceRender: 3 CPUs"]
+            assert ofxh.num_threads() == 2
+        finally:
+            ofxh.set_num_threads(before)
+    with pytest.raises(ofxhost.RenderError) as e:
+        ofxhost.render(sample_plugins, MULTITHREAD, frames=[0], isolate=isolate, extra_args=["--threads", "0"])
+    assert e.value.returncode == 1
+    assert 'Error: invalid thread count "0", expected --threads N with 1<=N<=4294967295' in e.value.stderr

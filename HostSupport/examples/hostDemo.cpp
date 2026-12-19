@@ -1002,6 +1002,8 @@ static void usage(const char* prog)
     "                     unwritten pixels: a NaN the plug-in wrote is a value\n"
     "  --par=X            a test hook: the pixel aspect ratio of the project, which every clip and\n"
     "                     image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)\n"
+    "  --threads N        a test hook: the number of threads of the multi-thread suite\n"
+    "                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
@@ -1998,6 +2000,7 @@ static int run(int argc, char **argv)
   int transformEdges = -1;     ///< --transform-edges=N (-1: none)
   std::optional<OfxRangeD> unconnectedFrameRange; ///< --unconnected-frame-range=X1,X2
   double par = 0.;             ///< --par=X (0: the default, PAL's)
+  unsigned int threads = 1;    ///< --threads N
   bool strChoice = false;      ///< --strchoice
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
@@ -2142,7 +2145,7 @@ static int run(int argc, char **argv)
     } else if (arg == "-p" || arg == "-m" || arg == "-c" || arg == "-o" || arg == "-s" ||
                arg == "-d" || arg == "-i" || arg == "--format" ||
                arg == "--report" || arg == "--describe" || arg == "--components" ||
-               arg == "--frames" || arg == "--scale" || arg == "--window") {
+               arg == "--frames" || arg == "--scale" || arg == "--window" || arg == "--threads") {
       if (a + 1 >= argc) {
         std::cerr << "Error: option " << arg << " requires an argument" << std::endl;
         usage(argv[0]);
@@ -2151,6 +2154,17 @@ static int run(int argc, char **argv)
       std::string optarg = argv[++a];
       if (arg == "-p") {
         pluginId = optarg;
+      } else if (arg == "--threads") {
+        // (decimal digits, 1 to the largest unsigned int, setNumThreads()'s argument)
+        const bool digits = !optarg.empty() && optarg.size() <= 10 &&
+                            optarg.find_first_not_of("0123456789") == std::string::npos;
+        const unsigned long long n = digits ? std::stoull(optarg) : 0;
+        if (n < 1 || n > std::numeric_limits<unsigned int>::max()) {
+          std::cerr << "Error: invalid thread count \"" << optarg << "\", expected --threads N with 1<=N<="
+                    << std::numeric_limits<unsigned int>::max() << std::endl;
+          return 1;
+        }
+        threads = static_cast<unsigned int>(n);
       } else if (arg == "-m") {
         if (!parseInt(optarg, pluginMajor) || pluginMajor < 0) {
           std::cerr << "Error: invalid major version \"" << optarg << "\"" << std::endl;
@@ -2633,6 +2647,10 @@ static int run(int argc, char **argv)
   // create our derived image effect host which provides
   // a factory to make plugin instances and acts
   // as a description of the host application
+#ifndef OFX_SUPPORTS_MULTITHREAD
+  // --threads N: the thread count of HostSupport's multi-thread suite (1 during a GPU render)
+  OFX::Host::ImageEffect::setNumThreads(threads);
+#endif
   MyHost::Host myHost;
   if (profile == MyHost::Profile::eOFX14) {
     myHost.restrictToOFX14();

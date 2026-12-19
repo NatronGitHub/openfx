@@ -55,8 +55,8 @@ from .specs import (BEGIN_EDIT, CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONT
                     STRCHOICE_CONFLICT, STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec, SpecError, View,
                     check_extra_args, frame_named_twice, from_components, gpu_build_error, gpu_init_options, gpu_made,
                     gpu_option, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool, parse_double,
-                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, pattern,
-                    resolve_spec, set_token_error, valid_scale, valid_window)
+                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, parse_threads,
+                    pattern, resolve_spec, set_token_error, threads_error, valid_scale, valid_window)
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
@@ -658,6 +658,7 @@ class _Extra:
     gpu_renderer: str = ""  # --gpu-renderer=BACKEND:ID
     gpu_accept_software: bool = True  # (--gpu-no-software: False)
     strchoice: bool = False  # --strchoice
+    threads: int | None = None  # --threads N (None: not given)
 
 
 def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra:
@@ -667,7 +668,8 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
     extra_args' (specs.set_token_error()), as hostDemo checks its whole -s sequence.
 
     --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, -s ASSIGNMENT (before the params'),
-    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE and --gpu-renderer=BACKEND:ID
+    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N, --gpu=MODE and
+    --gpu-renderer=BACKEND:ID
     (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
     --gpu-no-software (with --gpu=opengl or --gpu=opencl).
     """
@@ -710,6 +712,10 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
                 x.format = v
             elif a == "-o":
                 x.prefix = v
+            elif a == "--threads":
+                x.threads = parse_threads(v)
+                if x.threads is None:
+                    raise _Usage(threads_error(v))
             elif a == "--components":
                 comps = parse_host_components(v)
                 if comps is None:
@@ -755,7 +761,9 @@ class Job:
     nonfinite_inputs: hostDemo's --nonfinite-inputs (the input specs, already read, may hold inf and NaN; the float
     outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels). quiet:
     hostDemo's --quiet: True (the default, as in render() and in an isolated render, which passes --quiet) logs
-    nothing; False logs each -s param on stderr (see _set_param()).
+    nothing; False logs each -s param on stderr (see _set_param()). threads: hostDemo's --threads N, the thread
+    count of the multi-thread suite during the run (ofxh.set_num_threads(), restored after it; None: unchanged,
+    1 by default).
     """
     plugin_id: str
     context: str
@@ -792,6 +800,7 @@ class Job:
     par: float | None = None  # hostDemo's --par=X
     nonfinite_inputs: bool = False  # hostDemo's --nonfinite-inputs
     quiet: bool = True  # hostDemo's --quiet (False: without it)
+    threads: int | None = None  # hostDemo's --threads N (None: the current count)
 
 
 class _Run:
@@ -1349,7 +1358,7 @@ def _context(context: str) -> str:
 
 
 def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
-    """hostDemo's run(), after the command line.
+    """hostDemo's run(), after the command line, with job.threads threads (the count is restored after it).
 
     Args:
         dirs: the plug-in directories.
@@ -1362,6 +1371,18 @@ def run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
     Raises:
         OpenGLRendererError: job.gpu_renderer gives no OpenGL context (see ensure_host()).
     """
+    if job.threads is None:
+        return _run_job(dirs, job)
+    old = ofxh.num_threads()
+    ofxh.set_num_threads(job.threads)
+    try:
+        return _run_job(dirs, job)
+    finally:
+        ofxh.set_num_threads(old)
+
+
+def _run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
+    """run_job() at the current thread count."""
     run = _Run(job)
     profile = "ofx11" if job.ofx11 else "ofx14" if job.ofx14 else "default"
     ensure_host(dirs, profile, job.keep_loaded, job.use_std_paths, normalised_defaults=job.normalised_defaults,
@@ -1820,7 +1841,7 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
                       fmt=x.format or ("ppm" if x.prefix is not None else None),
                       prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir, gpu=x.gpu,
                       gpu_renderer=x.gpu_renderer, gpu_accept_software=x.gpu_accept_software,
-                      strchoice=x.strchoice)
+                      strchoice=x.strchoice, threads=x.threads)
             ret, report, outputs = run_job(dirs, job)
             if x.report is not None:
                 ret = _write_report(os.path.join(out_dir, x.report), report, ret)

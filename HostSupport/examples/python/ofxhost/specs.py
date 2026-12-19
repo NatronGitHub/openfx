@@ -34,7 +34,7 @@ __all__ = ["CLIP_LENGTH", "COMPONENTS_EXPECTED", "CONTEXTS", "CONTEXTS_EXPECTED"
            "input_spec", "resolve_spec", "read_file", "pattern", "from_components", "OPENGL_BACKENDS",
            "parse_gpu_renderer", "gpu_renderer_error", "check_extra_args", "EXTRA_VALUE_OPTIONS", "MAX_VIEWS",
            "MAX_VIEW_SIZE", "VIEWS_EXPECTED", "View", "parse_views", "BEGIN_EDIT", "END_EDIT", "DUMP_PARAMS",
-           "set_token_error"]
+           "set_token_error", "THREADS_MAX", "parse_threads", "threads_error"]
 
 CLIP_LENGTH = 1.0  # (hostDemo's OFXHOSTDEMOCLIPLENGTH: the default input is black at t=0, white at t=1)
 _MAX_FLOAT32 = 3.4028234663852886e38
@@ -69,6 +69,22 @@ def parse_int(s: str) -> int | None:
         return None
     v = int(s)
     return v if INT_MIN <= v <= INT_MAX else None
+
+
+THREADS_MAX = 2**32 - 1  # (the largest unsigned int: setNumThreads()'s argument, ofxh.set_num_threads()'s limit)
+
+
+def parse_threads(s: str) -> int | None:
+    """--threads N: decimal digits, 1 <= N <= THREADS_MAX, else None, as hostDemo."""
+    if not s or len(s) > 10 or not (s.isascii() and s.isdigit()):
+        return None
+    n = int(s)
+    return n if 1 <= n <= THREADS_MAX else None
+
+
+def threads_error(s: str) -> str:
+    """hostDemo's message for an invalid --threads value s."""
+    return f'Error: invalid thread count "{s}", expected --threads N with 1<=N<={THREADS_MAX}'
 
 
 def parse_bool(s: str) -> bool | None:
@@ -608,13 +624,13 @@ def parse_gpu_flag(arg: str) -> str | None:
 # the hostDemo options of render()'s and describe()'s extra_args: those without a value, and those with one
 _EXTRA_FLAGS = ("--ofx14", "--no-normalised-defaults", "--allow-unwritten", "--quiet", "--no-cache", "--no-std-paths",
                 "--gpu-no-software", "--strchoice")
-EXTRA_VALUE_OPTIONS = ("-m", "-s", "--format", "-o", "--report", "--components")
+EXTRA_VALUE_OPTIONS = ("-m", "-s", "--format", "-o", "--report", "--components", "--threads")
 
 
 def check_extra_args(extra_args: Sequence[str]) -> None:
     """Refuse (ValueError) the options of extra_args that ofxhost.render() and describe() don't take, in this process
     and isolated alike: they take --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR,
-    -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --gpu=MODE,
+    -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N, --gpu=MODE,
     --gpu-renderer=BACKEND:ID and --gpu-no-software (and the no-ops --quiet, --no-cache, --no-std-paths). Only the
     names are checked here (the values are checked where they are parsed, as hostDemo checks them)."""
     args = list(extra_args)
@@ -628,7 +644,7 @@ def check_extra_args(extra_args: Sequence[str]) -> None:
             raise ValueError(f"extra_args {a!r}: not supported by ofxhost.render() and describe() (supported: "
                              "--ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, "
                              "-s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., "
-                             "--gpu=MODE, --gpu-renderer=BACKEND:ID, --gpu-no-software)")
+                             "--threads N, --gpu=MODE, --gpu-renderer=BACKEND:ID, --gpu-no-software)")
         i += 1
 
 
