@@ -2997,15 +2997,26 @@ namespace OFX {
         inArgs.setIntPropertyN(kOfxImageEffectPropRenderWindow, &renderRoI.x1, 4);
         inArgs.setDoublePropertyN(kOfxImageEffectPropRenderScale, &renderScale.x, 2);
 #ifdef OFX_EXTENSIONS_NUKE
+        // an empty plane: a host without the image-plane extension (e.g. an OFX 1.4 host), which
+        // passes no kOfxImageEffectPropIdentityPlane in inArgs or outArgs
+        const bool hasPlane = !plane.empty();
         inArgs.setIntProperty(kFnOfxImageEffectPropView, view);
-        inArgs.setStringProperty(kOfxImageEffectPropIdentityPlane, plane);
+        if (hasPlane) {
+          inArgs.setStringProperty(kOfxImageEffectPropIdentityPlane, plane);
+        } else {
+          inArgs.removeProperty(kOfxImageEffectPropIdentityPlane);
+        }
 #endif
           
         Property::Set outArgs(outStuff);
 #ifdef OFX_EXTENSIONS_NUKE
         // set the default value on outArgs for backward compatibility
         outArgs.setIntProperty(kFnOfxImageEffectPropView, view);
-        outArgs.setStringProperty(kOfxImageEffectPropIdentityPlane, plane);
+        if (hasPlane) {
+          outArgs.setStringProperty(kOfxImageEffectPropIdentityPlane, plane);
+        } else {
+          outArgs.removeProperty(kOfxImageEffectPropIdentityPlane);
+        }
 #endif
 
 #       ifdef OFX_DEBUG_ACTIONS
@@ -3033,7 +3044,9 @@ namespace OFX {
           clip = outArgs.getStringProperty(kOfxPropName);
 #ifdef OFX_EXTENSIONS_NUKE
           view = outArgs.getIntProperty(kFnOfxImageEffectPropView);
-          plane = outArgs.getStringProperty(kOfxImageEffectPropIdentityPlane);
+          if (hasPlane) {
+            plane = outArgs.getStringProperty(kOfxImageEffectPropIdentityPlane);
+          }
 #endif
         }
         

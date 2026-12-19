@@ -86,13 +86,13 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --describe file.json  describe the plug-in as JSON (no instance, no render)
   --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,
                      no OfxSetHost, no StrChoice or Bytes params, no Choice param enums or clip
-                     format, one view
+                     format, no isIdentity plane, one view
   --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties
                      (API version 1.1) and suites, no interact suite, message suite V2 that refuses
                      persistent messages, no tiles, no multi-resolution,
                      no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no
                      kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults,
-                     no Choice param enums or clip format, one view
+                     no Choice param enums or clip format, no isIdentity plane, one view
   --opengl-describe  with --describe only: say the host supports OpenGL render
                      (kOfxImageEffectPropOpenGLRenderSupported "true"), to describe OpenGL-only plug-ins
   --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):
@@ -176,6 +176,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      unwritten pixels: a NaN the plug-in wrote is a value
   --par=X            a test hook: the pixel aspect ratio of the project, which every clip and
                      image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)
+  --threads N        a test hook: the number of threads of the multi-thread suite
+                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1
 Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they
 are unloaded after the scan, and loaded again at their first use). OFXHOST_PRELOAD: libraries
 to load first (os.pathsep-separated).
@@ -185,7 +187,7 @@ Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 
 """
 
 _VALUE_OPTIONS = ("-p", "-m", "-c", "-o", "-s", "-d", "-i", "--format", "--report", "--describe", "--components",
-                  "--frames", "--scale", "--window")
+                  "--frames", "--scale", "--window", "--threads")
 # the options without a value: (the key in _parse()'s result, its value); --no-cache is a no-op
 _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
@@ -451,6 +453,10 @@ def _parse_value(o: dict, arg: str, v: str, seen: set) -> None:
         o[{"-p": "plugin", "-o": "prefix", "--report": "report", "--describe": "describe"}[arg]] = v
     elif arg == "-s":
         o["assignments"].append(v)
+    elif arg == "--threads":
+        o["threads"] = specs.parse_threads(v)
+        if o["threads"] is None:
+            _fail(specs.threads_error(v))
     elif arg == "-m":
         m = parse_int(v)
         if m is None or m < 0:
@@ -495,7 +501,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
          "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None,
-         "strchoice": False, "unconnected_frame_range": None, "par": None,
+         "strchoice": False, "unconnected_frame_range": None, "par": None, "threads": 1,
          # (--nonfinite-inputs, wherever it is: the -i files are read when they are parsed)
          "nonfinite_inputs": "--nonfinite-inputs" in argv}
     seen: set = set()
@@ -723,7 +729,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
                      parametric=o["parametric"], transform_edges=o["transform_edges"],
                      strchoice=o["strchoice"], unconnected_frame_range=o["unconnected_frame_range"], par=o["par"],
-                     nonfinite_inputs=o["nonfinite_inputs"], quiet=o["quiet"])
+                     nonfinite_inputs=o["nonfinite_inputs"], quiet=o["quiet"], threads=o["threads"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):
             ret = 1

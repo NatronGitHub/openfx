@@ -1191,7 +1191,10 @@ namespace OFX {
         virtual OfxStatus getFrameNeededAction(OfxTime time, 
                                                RangeMap &rangeMap);
  
-        // is identity
+        // is identity. plane (OFX_EXTENSIONS_NUKE only): in: the plane to test
+        // (kOfxImageEffectPropIdentityPlane); out: the identity's plane. An empty plane models a
+        // host without the image-plane extension (e.g. an OFX 1.4 host): the property is left out
+        // of inArgs and outArgs, and plane stays empty.
         virtual OfxStatus isIdentityAction(OfxTime     &time,
                                            const std::string &  field,
                                            const OfxRectI  &renderRoI,

@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 
 from hostdemo_helpers import (BASIC, CHOICES, GPUGAIN, INVERT, LOOKUP, NOISE, OPENGL, PROPTESTER, PYDIR, Q, RETIMER,
-                              TESTER, both, compare, encode_pfm, errors, normalized, output_files, read_pfm, run,
-                              same_json, set_lines, skip_or_fail, strict_json)
+                              TESTER, both, compare, compared_render, encode_pfm, errors, normalized, output_files,
+                              random_rgba, read_pfm, run, same_json, set_lines, skip_or_fail, strict_json)
 
 RGBA, RGB, ALPHA = "OfxImageComponentRGBA", "OfxImageComponentRGB", "OfxImageComponentAlpha"
 COLOUR_PLANE = "uk.co.thefoundry.OfxImagePlaneColour"
@@ -336,7 +336,7 @@ def test_help(tmp_path, hosts):
                 "--opengl-describe", "--quiet", "#rgb, #alpha or #rgba", "--no-normalised-defaults",
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
                 "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice", "[~first,last]",
-                "--unconnected-frame-range=X1,X2", "--nonfinite-inputs", "--par=X",
+                "--unconnected-frame-range=X1,X2", "--nonfinite-inputs", "--par=X", "--threads N",
                 "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 
@@ -667,6 +667,34 @@ def test_par(tmp_path, hosts):
         (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, f"--par={value}"])
         assert s.returncode == i.returncode == 1
         assert errors(s)[:1] == errors(i)[:1] == [f"Error: invalid --par={value}, expected --par=X with 0.01<=X<=100"]
+
+
+MULTITHREAD = "net.sf.openfx.MultiThreadTestPlugin"  # (Support/Plugins/MultiThread)
+
+
+def test_threads(tmp_path, hosts):
+    """--threads N, the test hook that sets the thread count of the multi-thread suite (default 1), in both hosts:
+    MultiThreadTest sees N CPUs (multiThreadNumCPUs(), its BeginSequenceRender log) and renders on N threads
+    through the Support library's OFX::MultiThread::Processor (its render log), and its image is the same with 1 and
+    4 threads; a value that isn't an integer from 1 to the largest unsigned int is a usage error."""
+    source = random_rgba(16, 24)
+    images = {}
+    for n in (1, 4):
+        p, r, images[n] = compared_render(tmp_path / f"threads{n}", hosts,
+                                          ["-p", MULTITHREAD, "--frames", "0", "-s", "supportProcessor=1",
+                                           "--threads", str(n)], {"Source": source})
+        assert p.returncode == 0, p.stderr
+        texts = [m["text"] for m in r["messages"]]
+        assert f"MultiThreadTest: BeginSequenceRender: {n} CPUs" in texts, texts
+        assert f"MultiThreadTest: {n} threads" in texts, texts
+    assert images[1].keys() == images[4].keys() and images[1]
+    for stem, image in images[1].items():
+        assert np.array_equal(image, images[4][stem]), stem
+    for k, value in enumerate(("0", "-1", "+2", "1.5", "x", "", "4294967296", "99999999999")):
+        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, "--threads", value])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == \
+            [f'Error: invalid thread count "{value}", expected --threads N with 1<=N<=4294967295']
 
 
 @pytest.mark.parametrize("keep", ["0", "1"])

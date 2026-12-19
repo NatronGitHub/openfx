@@ -191,6 +191,26 @@ def test_clip_format(plugin_dir, profile):
         ofxh.shutdown()
 
 
+@pytest.mark.parametrize("profile", ["default", "ofx14", "ofx11"])
+def test_identity_plane(plugin_dir, profile):
+    """is_identity_action()'s default plane: the colour plane where the host offers the image-plane extension's plane
+    suite V2 (the default profile of a build with the Nuke extension), else none (no
+    kOfxImageEffectPropIdentityPlane, and the plane stays ""), as an OFX 1.4 host and hostDemo --ofx14 and --ofx11.
+    Basic at its defaults is an identity on Source, also without a plane. (#599)"""
+    nuke = bool(ofxh.build_config["OFX_EXTENSIONS_NUKE"])
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False, profile=profile)
+    try:
+        inst = ofxh.create_instance(ofxh.get_plugin(BASIC), "filter", ofxh.ImageEffectInstance())
+        with inst:
+            assert inst.create_instance_action() in (ofxh.Stat.OK, ofxh.Stat.ReplyDefault)
+            stat, r = inst.is_identity_action(0.0, (0, 0, 64, 48))
+            assert stat == ofxh.Stat.OK and r["clip"] == "Source"
+            if nuke:
+                assert r["plane"] == ("Colour" if profile == "default" else "")
+    finally:
+        ofxh.shutdown()
+
+
 def test_one_host_per_process(plugin_dir):
     """init() refuses an unknown profile (ValueError, no host left), and a second host while one is initialized
     (RuntimeError "one host per process", the first host and its profile stay); after shutdown() another host may

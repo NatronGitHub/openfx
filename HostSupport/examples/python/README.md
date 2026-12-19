@@ -101,7 +101,9 @@ for out in r.outputs.values():
     (then `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `--strchoice`, `-m MAJOR` and
     `-s ASSIGNMENT` (as hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`,
-    `--gpu=MODE`, `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below), `--format ppm|pfm`,
+    `--threads N` (the multi-thread suite's thread count during the render, restored after it; without it, a
+    render in this process runs at the process's count, `ofxh.num_threads()`, and an isolated one at 1), `--gpu=MODE`,
+    `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below), `--format ppm|pfm`,
     `-o PREFIX` and `--report FILE` (and the no-ops `--quiet`, `--no-cache`, `--no-std-paths`);
     anything else raises `ValueError`. With `--format` or `-o`, the outputs are also written as
     hostDemo writes them (`<prefix>.<t>[l|r].ppm`, PPM by default as hostDemo's; or `.pfm` and

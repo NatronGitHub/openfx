@@ -915,13 +915,13 @@ static void usage(const char* prog)
     "  --describe file.json  describe the plug-in as JSON (no instance, no render)\n"
     "  --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,\n"
     "                     no OfxSetHost, no StrChoice or Bytes params, no Choice param enums or clip\n"
-    "                     format, one view\n"
+    "                     format, no isIdentity plane, one view\n"
     "  --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties\n"
     "                     (API version 1.1) and suites, no interact suite, message suite V2 that refuses\n"
     "                     persistent messages, no tiles, no multi-resolution,\n"
     "                     no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no\n"
     "                     kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults,\n"
-    "                     no Choice param enums or clip format, one view\n"
+    "                     no Choice param enums or clip format, no isIdentity plane, one view\n"
     "  --opengl-describe  with --describe only: say the host supports OpenGL render\n"
     "                     (kOfxImageEffectPropOpenGLRenderSupported \"true\"), to describe OpenGL-only plug-ins\n"
     "  --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):\n"
@@ -1002,6 +1002,8 @@ static void usage(const char* prog)
     "                     unwritten pixels: a NaN the plug-in wrote is a value\n"
     "  --par=X            a test hook: the pixel aspect ratio of the project, which every clip and\n"
     "                     image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)\n"
+    "  --threads N        a test hook: the number of threads of the multi-thread suite\n"
+    "                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
@@ -1625,7 +1627,11 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     std::string idClip;
 #ifdef OFX_EXTENSIONS_NUKE
     int idView = view;
-    std::string idPlane = kFnOfxImagePlaneColour;
+    // the colour plane, or none (an empty plane: no kOfxImageEffectPropIdentityPlane) in a host
+    // without the image-plane extension's plane suite, as --ofx14 and --ofx11, which hide it (an
+    // OFX 1.4 host has none); the same rule as the Python binding's is_identity_action()
+    std::string idPlane =
+      OFX::Host::ImageEffect::gImageEffectHost->fetchSuite(kFnOfxImageEffectPlaneSuite, 2) ? kFnOfxImagePlaneColour : "";
 #endif
     stat = instance->isIdentityAction(idTime, kOfxImageFieldNone, renderWindow, renderScale,
 #ifdef OFX_EXTENSIONS_NUKE
@@ -1994,6 +2000,7 @@ static int run(int argc, char **argv)
   int transformEdges = -1;     ///< --transform-edges=N (-1: none)
   std::optional<OfxRangeD> unconnectedFrameRange; ///< --unconnected-frame-range=X1,X2
   double par = 0.;             ///< --par=X (0: the default, PAL's)
+  unsigned int threads = 1;    ///< --threads N
   bool strChoice = false;      ///< --strchoice
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
@@ -2138,7 +2145,7 @@ static int run(int argc, char **argv)
     } else if (arg == "-p" || arg == "-m" || arg == "-c" || arg == "-o" || arg == "-s" ||
                arg == "-d" || arg == "-i" || arg == "--format" ||
                arg == "--report" || arg == "--describe" || arg == "--components" ||
-               arg == "--frames" || arg == "--scale" || arg == "--window") {
+               arg == "--frames" || arg == "--scale" || arg == "--window" || arg == "--threads") {
       if (a + 1 >= argc) {
         std::cerr << "Error: option " << arg << " requires an argument" << std::endl;
         usage(argv[0]);
@@ -2147,6 +2154,17 @@ static int run(int argc, char **argv)
       std::string optarg = argv[++a];
       if (arg == "-p") {
         pluginId = optarg;
+      } else if (arg == "--threads") {
+        // (decimal digits, 1 to the largest unsigned int, setNumThreads()'s argument)
+        const bool digits = !optarg.empty() && optarg.size() <= 10 &&
+                            optarg.find_first_not_of("0123456789") == std::string::npos;
+        const unsigned long long n = digits ? std::stoull(optarg) : 0;
+        if (n < 1 || n > std::numeric_limits<unsigned int>::max()) {
+          std::cerr << "Error: invalid thread count \"" << optarg << "\", expected --threads N with 1<=N<="
+                    << std::numeric_limits<unsigned int>::max() << std::endl;
+          return 1;
+        }
+        threads = static_cast<unsigned int>(n);
       } else if (arg == "-m") {
         if (!parseInt(optarg, pluginMajor) || pluginMajor < 0) {
           std::cerr << "Error: invalid major version \"" << optarg << "\"" << std::endl;
@@ -2629,6 +2647,10 @@ static int run(int argc, char **argv)
   // create our derived image effect host which provides
   // a factory to make plugin instances and acts
   // as a description of the host application
+#ifndef OFX_SUPPORTS_MULTITHREAD
+  // --threads N: the thread count of HostSupport's multi-thread suite (1 during a GPU render)
+  OFX::Host::ImageEffect::setNumThreads(threads);
+#endif
   MyHost::Host myHost;
   if (profile == MyHost::Profile::eOFX14) {
     myHost.restrictToOFX14();

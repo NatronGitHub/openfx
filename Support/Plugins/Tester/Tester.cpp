@@ -328,6 +328,21 @@ public :
     return true;
   }
 
+#ifdef OFX_EXTENSIONS_NUKE
+  /* a test hook of the host: identityPlaneTest sends the plane that isIdentity gets
+     (kOfxImageEffectPropIdentityPlane, the image-plane extension's), "none" if it gets none or an
+     empty one, as a message; never an identity */
+  virtual bool isIdentity(const OFX::IsIdentityArguments &args, OFX::Clip *& /*identityClip*/,
+                          double & /*identityTime*/, int & /*identityView*/, std::string & /*identityPlane*/)
+  {
+    if (fetchBooleanParam("identityPlaneTest")->getValue()) {
+      sendMessage(OFX::Message::eMessageMessage, "",
+                  "identity plane: " + (args.plane.empty() ? std::string("none") : args.plane));
+    }
+    return false;
+  }
+#endif
+
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
   template <int nComponents> void renderComponents(const OFX::RenderArguments &args);
@@ -833,6 +848,16 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   outputFormatTest->setAnimates(false);
   outputFormatTest->setIsSecret(true);
   desc.addClipPreferencesSlaveParam(*outputFormatTest);
+#endif
+
+#ifdef OFX_EXTENSIONS_NUKE
+  // test_hostdemo_renders.py: isIdentity sends the plane it gets (kOfxImageEffectPropIdentityPlane)
+  // as a message, "identity plane: none" without one (e.g. hostDemo --ofx14)
+  BooleanParamDescriptor* identityPlaneTest = desc.defineBooleanParam("identityPlaneTest");
+  identityPlaneTest->setLabels("Identity Plane Test", "Identity Plane Test", "Identity Plane Test");
+  identityPlaneTest->setHint("Send the plane that isIdentity gets as a message.");
+  identityPlaneTest->setAnimates(false);
+  identityPlaneTest->setIsSecret(true);
 #endif
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");

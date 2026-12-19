@@ -217,11 +217,12 @@ suites, ``OfxSetHost`` is not called, StrChoice and Bytes parameters
 can't be defined, Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum` (a Natron extension on them: OFX 1.5
 defines it for StrChoice parameters only), clips have no
-:c:macro:`kOfxImageClipPropFormat` (a Natron extension), and one view is
-rendered. It uses its own plug-in cache file,
-``hostDemoPluginCache-ofx14.xml``, because a plug-in may describe itself
-differently to an OFX 1.4 host. The report's ``host.profile`` is
-``"ofx14"``.
+:c:macro:`kOfxImageClipPropFormat` (a Natron extension), the isIdentity
+action gets no ``kOfxImageEffectPropIdentityPlane`` in its arguments (the
+image-plane extension's), and one view is rendered. It uses its own
+plug-in cache file, ``hostDemoPluginCache-ofx14.xml``, because a plug-in
+may describe itself differently to an OFX 1.4 host. The report's
+``host.profile`` is ``"ofx14"``.
 
 An OFX 1.1 Host: ``--ofx11``
 ----------------------------
@@ -240,8 +241,9 @@ parameters have no :c:macro:`kOfxParamPropDefaultCoordinateSystem` (OFX
 1.2), and the plug-in descriptors and instances no
 :c:macro:`kOfxImageEffectInstancePropSequentialRender`, which other hosts
 lack on the descriptor. As with ``--ofx14``, Choice parameters have no
-:c:macro:`kOfxParamPropChoiceEnum` and clips no
-:c:macro:`kOfxImageClipPropFormat`. One view is rendered. It uses its own
+:c:macro:`kOfxParamPropChoiceEnum`, clips no
+:c:macro:`kOfxImageClipPropFormat`, and isIdentity gets no
+``kOfxImageEffectPropIdentityPlane``. One view is rendered. It uses its own
 plug-in cache file, ``hostDemoPluginCache-ofx11.xml``, and the report's
 ``host.profile`` is ``"ofx11"``. ``python -m ofxhost.hostdemo`` takes the
 same option (``ofxh.init(profile="ofx11")``).
@@ -485,6 +487,25 @@ Both hooks are core OFX, so they work with ``--ofx14`` and ``--ofx11``.
 Without them, the renders, the report and the plug-in cache files don't
 change. ``python -m ofxhost.hostdemo`` takes both (the ``ofxh`` instance's
 ``project_pixel_aspect_ratio`` and ``output_nan_bits``).
+
+The Thread Count: ``--threads N``
+---------------------------------
+
+HostSupport's multi-thread suite (``OfxMultiThreadSuiteV1``) reports one
+CPU by default, so a plug-in's ``multiThread()`` runs its function on the
+render's thread only. ``--threads N`` is a test hook that sets the suite's
+thread count to N, an integer from 1 to 4294967295 (the largest unsigned
+int); the default is 1. ``multiThreadNumCPUs()`` then gives N, and
+``multiThread(func, nThreads)`` runs func on min(nThreads, N) threads:
+"*nThreads* can be more than the value returned by multiThreadNumCPUs,
+however the threads will be limited to the number of CPUs returned by
+multiThreadNumCPUs" (``ofxMultiThread.h``). During a GPU render the suite
+reports 1 and runs func on the render's thread only, whatever N. The
+thread count is core OFX, so it works with ``--ofx14`` and ``--ofx11``,
+and the report and the plug-in cache files don't change.
+``python -m ofxhost.hostdemo`` and ``ofxhost.render()`` (in
+``extra_args``) take it too (``ofxh.set_num_threads()``, restored after
+the run).
 
 Instance Edits: ``-s @begin-edit``, ``-s @end-edit`` and ``-s @dump-params``
 -----------------------------------------------------------------------------

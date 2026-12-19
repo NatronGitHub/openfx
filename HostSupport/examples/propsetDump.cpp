@@ -258,7 +258,8 @@ int main(int argc, char **argv)
     std::string identityClip;
 #ifdef OFX_EXTENSIONS_NUKE
     int identityView = 0;
-    std::string identityPlane;
+    // (the colour plane: this host has the image-plane extension; an empty plane would send none)
+    std::string identityPlane = kFnOfxImagePlaneColour;
 #endif
     instance->isIdentityAction(identityTime, kOfxImageFieldNone, renderWindow, renderScale,
 #ifdef OFX_EXTENSIONS_NUKE

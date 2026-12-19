@@ -1916,17 +1916,24 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
     }, "time"_a, "roi"_a, "render_scale"_a = Point(1., 1.), "view"_a = 0,
        "roi: the region to render, in canonical coordinates. Returns (Stat, {clip: roi}).")
     .def("is_identity_action", [](InstanceBase &s, double time, const RectI &window, const Point &renderScale,
-                                  const std::string &field, int view, const std::string &plane) {
+                                  const std::string &field, int view, const std::optional<std::string> &plane) {
       PyEffectInstance *p = s.get();
       checkView(view, false);
       OfxTime t = time;
       std::string clip;
 #ifdef OFX_EXTENSIONS_NUKE
       int v = view;
-      std::string pl = ofxName("plane", plane);
+      // None: the colour plane, or none (an empty plane: no kOfxImageEffectPropIdentityPlane) in a
+      // host without the image-plane extension's plane suite (profile "ofx14" or "ofx11"), as hostDemo
+      std::string pl;
+      if (plane) {
+        pl = ofxName("plane", *plane);
+      } else if (OHIE::gImageEffectHost->fetchSuite(kFnOfxImageEffectPlaneSuite, 2)) {
+        pl = kFnOfxImagePlaneColour;
+      }
 #else
-      if (shortName("plane", ofxName("plane", plane)) != "Colour") {
-        raiseError(PyExc_ValueError, "plane " + plane + ": this build of ofxh has only the colour plane");
+      if (plane && !plane->empty() && shortName("plane", ofxName("plane", *plane)) != "Colour") {
+        raiseError(PyExc_ValueError, "plane " + *plane + ": this build of ofxh has only the colour plane");
       }
 #endif
       ActionScope scope;
@@ -1949,11 +1956,14 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
       d["plane"] = shortName("plane", pl);
 #else
       d["view"] = view;
-      d["plane"] = std::string("Colour");
+      d["plane"] = std::string(plane && plane->empty() ? "" : "Colour");
 #endif
       return nb::make_tuple(stat(st), d);
     }, "time"_a, "render_window"_a, "render_scale"_a = Point(1., 1.), "field"_a = "none", "view"_a = 0,
-       "plane"_a = "Colour", "Returns (Stat, {clip, time, view, plane}); Stat.OK: an identity.")
+       "plane"_a = nb::none(), "plane: the plane to test; None (the default): \"Colour\", or \"\" if the host has "
+       "no plane suite V2 (profile \"ofx14\" or \"ofx11\"); \"\": no kOfxImageEffectPropIdentityPlane in inArgs or "
+       "outArgs, as a host without the image-plane extension (it stays \"\"). Returns (Stat, {clip, time, view, "
+       "plane}); Stat.OK: an identity.")
     .def("get_frames_needed_action", [](InstanceBase &s, double time) {
       PyEffectInstance *p = s.get();
       OHIE::RangeMap ranges;
