@@ -315,6 +315,15 @@ public :
     if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
       clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
     }
+    // a test hook, as NoOp's Set Field Order: outputFieldingTest, which exists only in a host that
+    // lets a plug-in set the output fielding (kOfxImageEffectPropSetableFielding), sets it to
+    // lower (1) or upper (2)
+    if (paramExists("outputFieldingTest")) {
+      const int fielding = fetchIntParam("outputFieldingTest")->getValue();
+      if (fielding != 0) {
+        clipPreferences.setOutputFielding(fielding == 1 ? OFX::eFieldLower : OFX::eFieldUpper);
+      }
+    }
 #ifdef OFX_EXTENSIONS_NATRON
     // a test hook: outputFormatTest 2 sets the output format (kOfxImageClipPropFormat, a Natron
     // extension), which the render then reports
@@ -902,6 +911,20 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
                      "Source image as messages, in isIdentity and render.");
   fieldTest->setAnimates(false);
   fieldTest->setIsSecret(true);
+
+  // test_field_order.py: as NoOp's Set Field Order, only in a host with
+  // kOfxImageEffectPropSetableFielding 1 (hostDemo --setable-fielding): 1 or 2 sets the output
+  // fielding to lower or upper in getClipPreferences
+  if (getImageEffectHostDescription()->supportsSetableFielding) {
+    IntParamDescriptor* outputFieldingTest = desc.defineIntParam("outputFieldingTest");
+    outputFieldingTest->setLabels("Output Fielding Test", "Output Fielding Test", "Output Fielding Test");
+    outputFieldingTest->setHint("0: leave the output fielding; 1: set it to lower; 2: set it to upper, in "
+                                "the clip preferences.");
+    outputFieldingTest->setRange(0, 2);
+    outputFieldingTest->setAnimates(false);
+    outputFieldingTest->setIsSecret(true);
+    desc.addClipPreferencesSlaveParam(*outputFieldingTest);
+  }
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

@@ -507,8 +507,8 @@ and the report and the plug-in cache files don't change.
 ``extra_args``) take it too (``ofxh.set_num_threads()``, restored after
 the run).
 
-Fielded Clips: ``--field-order`` and ``--field-to-render``
-----------------------------------------------------------
+Fielded Clips: ``--field-order``, ``--field-to-render`` and ``--setable-fielding``
+----------------------------------------------------------------------------------
 
 hostDemo's clips are progressive PAL: every input clip has the field
 order (:c:macro:`kOfxImageClipPropFieldOrder`) none, and the render
@@ -524,7 +524,13 @@ connected input, by clip name, and the output clip's field order is the
 fielding after that action. hostDemo's
 :c:macro:`kOfxImageEffectPropSetableFielding` is 0, "the plugin may not
 change the fielding of the output clip", but HostSupport takes the value
-that a plug-in sets anyway. ``--field-to-render
+that a plug-in sets anyway. ``--setable-fielding`` sets it to 1, "a
+plugin is able to change the output clip's fielding in the
+:c:macro:`kOfxImageEffectActionGetClipPreferences` action", for the
+plug-ins that change it only in such a host (NoOp's Set Field Order, for
+example); the plug-in cache file is then
+``hostDemoPluginCache-setable-fielding.xml``, since a plug-in may
+describe itself differently. ``--field-to-render
 none|both|lower|upper`` sets the field to render of the isIdentity and
 render actions, the two actions that take it.
 
@@ -539,12 +545,12 @@ and it renders each ``--frames`` time once, whatever the plug-in's
 twice per frame, the time passed to the render action will be frame and
 frame+0.5", ``ofxRendering.rst``): for the two fields of frame 0 of
 lower-first material, run ``--frames 0 --field-to-render lower``, then
-``--frames 0.5 --field-to-render upper``. Both hooks are core OFX, so
-they work with ``--ofx14`` and ``--ofx11``. The report gets each input's
-``fieldOrder`` and each render's ``fieldToRender``; the plug-in cache
-files don't change.
+``--frames 0.5 --field-to-render upper``. The three hooks are core OFX,
+so they work with ``--ofx14`` and ``--ofx11``. The report gets each
+input's ``fieldOrder`` and each render's ``fieldToRender``; only
+``--setable-fielding`` changes the plug-in cache file.
 ``python -m ofxhost.hostdemo`` and ``ofxhost.render()`` (in
-``extra_args``) take both (the ``ofxh`` clips' ``field_order``, the
+``extra_args``) take the three (the ``ofxh`` clips' ``field_order``, the
 instance's ``default_output_fielding`` and the images' ``field``).
 
 Instance Edits: ``-s @begin-edit``, ``-s @end-edit`` and ``-s @dump-params``

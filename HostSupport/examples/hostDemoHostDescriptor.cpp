@@ -170,6 +170,13 @@ namespace MyHost
     return instance;
   }
 
+  void Host::enableSetableFielding()
+  {
+    // "1 - which means a plugin is able to change the output clip's fielding in the
+    // ::kOfxImageEffectActionGetClipPreferences action" (ofxImageEffect.h)
+    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 1);
+  }
+
 #ifdef OFX_EXTENSIONS_NATRON
   void Host::setTransformEdges(int edges)
   {

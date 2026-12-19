@@ -43,6 +43,7 @@ from .constants import (kFnOfxImageEffectCanTransform, kFnOfxImageEffectPropComp
                         kOfxImageComponentAlpha, kOfxImageComponentNone, kOfxImageComponentRGB,
                         kOfxImageClipPropFormat, kOfxImageComponentRGBA, kOfxImageEffectContextGeneral,
                         kOfxImageEffectOutputClipName, kOfxImageEffectPropOpenGLRenderSupported,
+                        kOfxImageEffectPropSetableFielding,
                         kOfxImageEffectPropSupportedComponents, kOfxImageEffectPropSupportedPixelDepths,
                         kOfxParamPropAnimates, kOfxParamPropParametricDimension,
                         kOfxParamHostPropSupportsStrChoiceAnimation, kOfxParamPropChoiceOption, kOfxParamPropEnabled,
@@ -149,13 +150,15 @@ class _Host(ofxh.Host):
     """hostDemo's Host (hostDemoHostDescriptor.cpp): its messages go to stdout, questions are answered yes."""
 
     def __init__(self, opengl_render: bool = False, multiplane: bool = False,
-                 components: tuple = HOST_COMPONENTS, transform_edges: bool = False, strchoice: bool = False):
+                 components: tuple = HOST_COMPONENTS, transform_edges: bool = False, strchoice: bool = False,
+                 setable_fielding: bool = False):
         super().__init__()
         self.opengl_render = opengl_render
         self.multiplane = multiplane
         self.components = components
         self.transform_edges = transform_edges
         self.strchoice = strchoice
+        self.setable_fielding = setable_fielding
 
     def init_properties(self, props):
         # hostDemo --opengl-describe (an OFX 1.4 host property: kept by profile="ofx14", removed by "ofx11")
@@ -177,6 +180,10 @@ class _Host(ofxh.Host):
         if self.strchoice:
             props[kNatronOfxParamHostPropRestoresChoiceAsStrChoice] = 1
             props[kOfxParamHostPropSupportsStrChoiceAnimation] = 1
+        # hostDemo --setable-fielding: "1 - which means a plugin is able to change the output clip's fielding in the
+        # ::kOfxImageEffectActionGetClipPreferences action" (ofxImageEffect.h; an OFX 1.1 host property)
+        if self.setable_fielding:
+            props[kOfxImageEffectPropSetableFielding] = 1
         # hostDemo's depths (BYTES, DEPTHS): byte, short and float. ofxh's PyHost also lists half
         # (its images make float16 arrays), which this host's image code doesn't make. (Before the
         # OFX 1.4 restriction: it is an OFX 1.4 host property, kept by profile="ofx14"; profile="ofx11" sets
@@ -499,6 +506,7 @@ class HostOptions(NamedTuple):
     parametric: bool = True
     transform_edges: bool = False
     strchoice: bool = False
+    setable_fielding: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -546,7 +554,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                 opengl_render: bool = False, normalised_defaults: bool = True, multiplane: bool = False,
                 components: Sequence[str] = HOST_COMPONENTS, gpu: str = "", gpu_renderer: str = "",
                 gpu_accept_software: bool = True, keep_components: str = "", view_params: bool = False,
-                parametric: bool = True, transform_edges: bool = False, strchoice: bool = False) -> None:
+                parametric: bool = True, transform_edges: bool = False, strchoice: bool = False,
+                setable_fielding: bool = False) -> None:
     """Make sure this module's ofxh host is initialized with these settings.
 
     ofxh has one host per process: a new one replaces this module's own, but not another one.
@@ -588,6 +597,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
             kOfxParamHostPropSupportsStrChoiceAnimation are 1 (hostDemo's --strchoice; Natron extension builds, the
             default profile): the Support library's defineChoiceParamByID() params are StrChoice params, which
             animate (keys by option ID).
+        setable_fielding: the host's kOfxImageEffectPropSetableFielding is 1 (hostDemo's --setable-fielding): a
+            plug-in may set the output fielding in getClipPreferences.
 
     Raises:
         RuntimeError: another ofxh host is initialized.
@@ -601,7 +612,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                           gpu_renderer=str(gpu_renderer), gpu_accept_software=bool(gpu_accept_software),
                           keep_components=str(keep_components), view_params=bool(view_params),
                           parametric=bool(parametric), transform_edges=bool(transform_edges),
-                          strchoice=bool(strchoice))
+                          strchoice=bool(strchoice), setable_fielding=bool(setable_fielding))
     gl_choice = gpu == "opengl" and bool(gpu_renderer)  # (gpu_renderer is ignored with another gpu)
     if gl_choice and parse_gpu_renderer(gpu_renderer) is None:
         raise ValueError(gpu_renderer_error(gpu_renderer))
@@ -617,7 +628,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                                "isolate=True")
         ofxh.shutdown()
         _session = None
-    host = _Host(opengl_render, multiplane, options.components, options.transform_edges, options.strchoice)
+    host = _Host(opengl_render, multiplane, options.components, options.transform_edges, options.strchoice,
+                 options.setable_fielding)
     try:
         ofxh.init(host, list(dirs), use_std_paths=use_std_paths, use_env_path=False, profile=profile,
                   keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, **gpu_options,
@@ -681,6 +693,7 @@ class _Extra:
     gpu_renderer: str = ""  # --gpu-renderer=BACKEND:ID
     gpu_accept_software: bool = True  # (--gpu-no-software: False)
     strchoice: bool = False  # --strchoice
+    setable_fielding: bool = False  # --setable-fielding
     threads: int | None = None  # --threads N (None: not given)
     field_orders: dict = dataclasses.field(default_factory=dict)  # --field-order Clip=VALUE: clip -> short name
     field_to_render: str = "none"  # --field-to-render
@@ -692,10 +705,10 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
     assignments: the -s values that follow those of extra_args (render()'s params), whose tokens are checked with
     extra_args' (specs.set_token_error()), as hostDemo checks its whole -s sequence.
 
-    --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, -s ASSIGNMENT (before the params'),
-    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N, --field-order CLIP=VALUE
-    (repeatable), --field-to-render VALUE, --gpu=MODE and --gpu-renderer=BACKEND:ID
-    (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
+    --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, --setable-fielding, -m MAJOR, -s ASSIGNMENT
+    (before the params'), --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N,
+    --field-order CLIP=VALUE (repeatable), --field-to-render VALUE, --gpu=MODE and --gpu-renderer=BACKEND:ID (refused
+    as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
     --gpu-no-software (with --gpu=opengl or --gpu=opencl).
     """
     check_extra_args(extra_args)  # (ValueError: an option it doesn't take)
@@ -714,6 +727,8 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
             if not ofxh.build_config.get("OFX_EXTENSIONS_NATRON"):
                 raise _Usage(STRCHOICE_NEEDS_NATRON)
             x.strchoice = True
+        elif a == "--setable-fielding":
+            x.setable_fielding = True
         elif a in ("--quiet", "--no-cache", "--no-std-paths"):
             pass
         elif parse_gpu_flag(a) is not None:
@@ -793,6 +808,7 @@ class Job:
     hostDemo's --unconnected-frame-range=X1,X2, the frame range of the disconnected inputs (None: 0 to 25, as the
     others). par: hostDemo's --par=X, the pixel aspect ratio of the project and of every clip (None: 768/720).
     field_orders: hostDemo's --field-order Clip=VALUE, {clip: none, lower or upper} (the others: none).
+    setable_fielding: hostDemo's --setable-fielding (see ensure_host()).
     field_to_render: hostDemo's --field-to-render (none, both, lower or upper), of the isIdentity and render actions.
     nonfinite_inputs: hostDemo's --nonfinite-inputs (the input specs, already read, may hold inf and NaN; the float
     outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels). quiet:
@@ -832,6 +848,7 @@ class Job:
     parametric: bool = True  # False: hostDemo without --parametric
     transform_edges: int | None = None  # hostDemo's --transform-edges=N
     strchoice: bool = False  # hostDemo's --strchoice
+    setable_fielding: bool = False  # hostDemo's --setable-fielding
     unconnected_frame_range: tuple[float, float] | None = None  # hostDemo's --unconnected-frame-range=X1,X2
     par: float | None = None  # hostDemo's --par=X
     field_orders: dict = dataclasses.field(default_factory=dict)  # hostDemo's --field-order Clip=VALUE
@@ -1428,7 +1445,8 @@ def _run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
                 multiplane=job.multiplane, components=job.components, gpu=job.gpu, gpu_renderer=job.gpu_renderer,
                 gpu_accept_software=job.gpu_accept_software, keep_components=job.keep_components,
                 view_params=job.view_params, parametric=job.parametric,
-                transform_edges=job.transform_edges is not None, strchoice=job.strchoice)
+                transform_edges=job.transform_edges is not None, strchoice=job.strchoice,
+                setable_fielding=job.setable_fielding)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
     if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
         made = gpu_made(ofxh, job.gpu)
@@ -1887,8 +1905,8 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
                       fmt=x.format or ("ppm" if x.prefix is not None else None),
                       prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir, gpu=x.gpu,
                       gpu_renderer=x.gpu_renderer, gpu_accept_software=x.gpu_accept_software,
-                      strchoice=x.strchoice, threads=x.threads, field_orders=x.field_orders,
-                      field_to_render=x.field_to_render)
+                      strchoice=x.strchoice, setable_fielding=x.setable_fielding, threads=x.threads,
+                      field_orders=x.field_orders, field_to_render=x.field_to_render)
             ret, report, outputs = run_job(dirs, job)
             if x.report is not None:
                 ret = _write_report(os.path.join(out_dir, x.report), report, ret)
@@ -1936,7 +1954,8 @@ def describe(bundle_paths, plugin_id: str, context: str | None = None, extra_arg
                 _context(context)
             ensure_host(dirs, "ofx14" if x.ofx14 else "default", normalised_defaults=x.normalised_defaults,
                         components=x.components, gpu=x.gpu, gpu_renderer=x.gpu_renderer,
-                        gpu_accept_software=x.gpu_accept_software, strchoice=x.strchoice)
+                        gpu_accept_software=x.gpu_accept_software, strchoice=x.strchoice,
+                        setable_fielding=x.setable_fielding)
             plugin = ofxh.get_plugin(plugin_id, x.major)
             if plugin is None:
                 stdio.write(2, not_found(plugin_id) + "\n")

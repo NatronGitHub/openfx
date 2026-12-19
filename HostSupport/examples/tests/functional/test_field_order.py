@@ -10,7 +10,9 @@ of a fielded clip have kOfxImagePropField the field to render (both when that is
 none. Tester's fieldTest param sends what the plug-in sees as messages; the Field sample (Support/Plugins/Field)
 renders differently for each field. The runs keep the image field and the field to render equal on the Source, as
 a host does: the Support library's debug builds fail a render whose Source image has another field
-(checkBadRenderScaleOrField()). The hooks are core OFX: no extension needed.
+(checkBadRenderScaleOrField()). --setable-fielding sets the host's kOfxImageEffectPropSetableFielding to 1 (default
+0), so that a plug-in may change the output fielding in getClipPreferences: Tester's outputFieldingTest, defined only
+then, does it, as NoOp's Set Field Order. The hooks are core OFX: no extension needed.
 """
 
 import pytest
@@ -80,6 +82,40 @@ def test_field_sample_renders_the_field(tmp_path, hosts, facts, field, red, blue
     assert r["clipPreferences"]["outputFielding"] == OFX_FIELD["none" if field == "none" else "lower"]
     a = read_ppm(sd / f"{facts.stems('out')[0]}.ppm")
     assert (a[..., 0].min(), a[..., 0].max(), a[..., 2].min(), a[..., 2].max()) == (red, red, blue, blue)
+
+
+@pytest.mark.parametrize("setable", [False, True], ids=["default", "setable"])
+def test_output_fielding_param_needs_setable_fielding(tmp_path, hosts, setable):
+    """Tester defines outputFieldingTest only in a host with kOfxImageEffectPropSetableFielding 1, as NoOp its Set Field
+    Order: hostDemo and the Python host advertise 0, and 1 with --setable-fielding (also in the OFX 1.4 profile, which
+    lists the property)."""
+    flags = ["--setable-fielding"] if setable else []
+    for profile in ([], ["--ofx14"]):
+        d = tmp_path / ("ofx14" if profile else "full")
+        (s, sd), (i, idir) = both(d, hosts, [*Q, *profile, *flags, "-p", TESTER, "--describe", "d.json"])
+        assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+        for x in (sd, idir):
+            p = [q["name"] for q in read_json(x / "d.json")["contexts"]["OfxImageEffectContextFilter"]["params"]]
+            assert ("outputFieldingTest" in p) == setable, (x, p)
+
+
+@pytest.mark.parametrize("value, source, field, output", [
+    (2, "none", "none", "upper"),
+    (1, "upper", "lower", "lower"),
+    (2, "lower", "lower", "upper"),
+    (0, "lower", "lower", "lower"),
+], ids=["unfielded-input", "lower", "upper", "unset"])
+def test_setable_fielding_output(tmp_path, hosts, value, source, field, output):
+    """With --setable-fielding, Tester's outputFieldingTest sets the output fielding in getClipPreferences over the
+    default, the Source's (0 leaves it): the report's outputFielding and the Output clip's field order that the
+    render sees are the plug-in's, the same in both hosts."""
+    s, _, sd, _ = compare(tmp_path, hosts, [*Q, "--setable-fielding", "-p", TESTER, "--frames", "0", "--report",
+                                            "r.json", "-o", "out", "-s", "fieldTest=1", "-s",
+                                            f"outputFieldingTest={value}", "--field-order", f"Source={source}",
+                                            "--field-to-render", field])
+    assert s.returncode == 0, s.stderr
+    assert read_json(sd / "r.json")["clipPreferences"]["outputFielding"] == OFX_FIELD[output]
+    assert any(f"Output {output};" in m for m in _messages(s.stdout) if m.startswith("render field")), s.stdout
 
 
 def test_unfielded_run_unchanged(tmp_path, hosts):

@@ -189,6 +189,21 @@ def test_field_hooks_in_extra_args(sample_plugins, isolate):
     assert 'Error: invalid field to render "odd", expected none, both, lower or upper' in e.value.stderr
 
 
+@pytest.mark.parametrize("isolate", [False, True], ids=["in-process", "isolated"])
+def test_setable_fielding_in_extra_args(sample_plugins, isolate):
+    """hostDemo's --setable-fielding in extra_args, in this process and isolated: describe() lists Tester's
+    outputFieldingTest only with it (kOfxImageEffectPropSetableFielding 1), and render() gets the output fielding that
+    the plug-in sets (the two hosts' runs: HostSupport/examples/tests/functional/test_field_order.py)."""
+    def params(extra_args):
+        d = ofxhost.describe(sample_plugins, TESTER, extra_args=extra_args, isolate=isolate)
+        return [p["name"] for p in d["contexts"]["OfxImageEffectContextFilter"]["params"]]
+    assert "outputFieldingTest" not in params([])
+    assert "outputFieldingTest" in params(["--setable-fielding"])
+    r = ofxhost.render(sample_plugins, TESTER, params={"outputFieldingTest": 2}, frames=[0], isolate=isolate,
+                       extra_args=["--setable-fielding", "--field-order", "Source=lower", "--field-to-render", "lower"])
+    assert r.report["clipPreferences"]["outputFielding"] == "OfxFieldUpper"
+
+
 def test_output_files_failure(sample_plugins, tmp_path):
     """A failed run still writes the report (hostDemo's --report), on the in-process host (#212)."""
     r = ofxhost.render(sample_plugins, "no.such.plugin", extra_args=["--report", "r.json"], check=False)

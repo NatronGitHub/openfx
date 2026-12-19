@@ -623,7 +623,7 @@ def parse_gpu_flag(arg: str) -> str | None:
 
 # the hostDemo options of render()'s and describe()'s extra_args: those without a value, and those with one
 _EXTRA_FLAGS = ("--ofx14", "--no-normalised-defaults", "--allow-unwritten", "--quiet", "--no-cache", "--no-std-paths",
-                "--gpu-no-software", "--strchoice")
+                "--gpu-no-software", "--strchoice", "--setable-fielding")
 EXTRA_VALUE_OPTIONS = ("-m", "-s", "--format", "-o", "--report", "--components", "--threads", "--field-order",
                        "--field-to-render")
 
@@ -652,11 +652,11 @@ def field_to_render_error(value: str) -> str | None:
 
 def check_extra_args(extra_args: Sequence[str]) -> None:
     """Refuse (ValueError) the options of extra_args that ofxhost.render() and describe() don't take, in this process
-    and isolated alike: they take --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR,
-    -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N,
-    --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE, --gpu-renderer=BACKEND:ID and --gpu-no-software
-    (and the no-ops --quiet, --no-cache, --no-std-paths). Only the names are checked here (the values are checked
-    where they are parsed, as hostDemo checks them)."""
+    and isolated alike: they take --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice,
+    --setable-fielding, -m MAJOR, -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,...,
+    --threads N, --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE, --gpu-renderer=BACKEND:ID and
+    --gpu-no-software (and the no-ops --quiet, --no-cache, --no-std-paths). Only the names are checked here (the
+    values are checked where they are parsed, as hostDemo checks them)."""
     args = list(extra_args)
     i = 0
     while i < len(args):
@@ -666,7 +666,8 @@ def check_extra_args(extra_args: Sequence[str]) -> None:
             continue
         if not (a in _EXTRA_FLAGS or parse_gpu_flag(a) is not None or a.startswith("--gpu-renderer=")):
             raise ValueError(f"extra_args {a!r}: not supported by ofxhost.render() and describe() (supported: "
-                             "--ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, "
+                             "--ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, "
+                             "--setable-fielding, -m MAJOR, "
                              "-s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., "
                              "--threads N, --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE, "
                              "--gpu-renderer=BACKEND:ID, --gpu-no-software)")

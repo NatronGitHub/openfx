@@ -1014,6 +1014,8 @@ static void usage(const char* prog)
     "                     isIdentity and render actions (default: none), at every --frames time:\n"
     "                     hostDemo doesn't render each field (t and t+0.5) by itself, whatever\n"
     "                     kOfxImageEffectPluginPropFieldRenderTwiceAlways\n"
+    "  --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in\n"
+    "                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0)\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
@@ -2029,6 +2031,7 @@ static int run(int argc, char **argv)
   std::map<std::string, std::string> fieldOrders; ///< --field-order Clip=VALUE: OFX field orders, by clip
   std::string fieldToRender = kOfxImageFieldNone; ///< --field-to-render
   bool strChoice = false;      ///< --strchoice
+  bool setableFielding = false; ///< --setable-fielding
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -2159,6 +2162,8 @@ static int run(int argc, char **argv)
       std::cerr << "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
+    } else if (arg == "--setable-fielding") {
+      setableFielding = true;
     } else if (arg == "--no-normalised-defaults") {
       normalisedDefaults = false;
     } else if (arg.compare(0, 18, "--keep-components=") == 0) {
@@ -2671,8 +2676,8 @@ static int run(int argc, char **argv)
   // set the version label in the global cache
   // (the plug-ins may describe themselves differently to an OFX 1.4 host, to a host with
   // OpenGL render, to a multi-plane host, to a host with other components, to one that folds
-  // the edge handling of transforms, or to one that restores Choice params as StrChoice params:
-  // another cache)
+  // the edge handling of transforms, to one that restores Choice params as StrChoice params, or
+  // to one that lets them set the output fielding: another cache)
   std::string componentsSuffix;
   if (!hostComponentNames.empty() &&
       hostComponentNames != std::vector<std::string>{"rgba", "alpha"}) {
@@ -2686,7 +2691,7 @@ static int run(int argc, char **argv)
     (openglDescribe || hostOpenGL ? "-opengl" : "") + (hostOpenCL ? (hostOpenCLImages ? "-opencl-images" : "-opencl") : "") +
     (hostMetal ? "-metal" : "") + (hostCUDA ? "-cuda" : "") +
     (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "") +
-    (strChoice ? "-strchoice" : "");
+    (strChoice ? "-strchoice" : "") + (setableFielding ? "-setable-fielding" : "");
   OFX::Host::PluginCache::getPluginCache()->setCacheVersion("hostDemoV1" + cacheSuffix);
   const std::string cachePath = "hostDemoPluginCache" + cacheSuffix + ".xml";
 
@@ -2775,6 +2780,9 @@ static int run(int argc, char **argv)
     myHost.enableStrChoice();
   }
 #endif
+  if (setableFielding) {
+    myHost.enableSetableFielding();
+  }
   if (!normalisedDefaults) {
     myHost.disableNormalisedDefaults();
   }
