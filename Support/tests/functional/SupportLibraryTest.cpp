@@ -41,8 +41,9 @@
     (https://github.com/NatronGitHub/openfx/pull/565); RGBA with no connected input, the Output
     fetched or not (https://github.com/NatronGitHub/openfx/issues/568);
   - ImageEffect::getDefaultBitdepth(), as HostSupport's default: the deepest depth of the
-    connected inputs, the masks included, float with none, mapped to a depth that the effect
-    supports, the Output fetched or not (it gave none, https://github.com/NatronGitHub/openfx/pull/576);
+    connected inputs with chromatic components, the masks included, float with none, mapped to the
+    nearest depth that the effect supports (half for float), the Output fetched or not (it gave
+    none, https://github.com/NatronGitHub/openfx/pull/576);
   - OFX::MultiThread::ThreadScope: nullptr outside any scope, nesting, restored when an exception
     leaves a scope, two independent kinds, and per-thread values on several threads at once;
   - with OFXS_SUPPORT_HAS_VIEW_PARAMS (defined exactly with OFX_EXTENSIONS_NUKE: checked at compile
@@ -961,11 +962,14 @@ namespace {
   }
 
   // ImageEffect::getDefaultBitdepth(), as HostSupport's default clip preferences: the deepest
-  // unmapped depth of the connected inputs (the masks included), float with none connected, mapped
-  // to one of the effect's kOfxImageEffectPropSupportedPixelDepths (unmapped if the instance has no
-  // such property). Before https://github.com/NatronGitHub/openfx/pull/576, it read the depths that
-  // the input clips support (a property they don't have: it threw), mapped the Output's depth with its
-  // components (none), and gave none without a fetched Output.
+  // unmapped depth of the connected inputs with chromatic components (the masks included; not an
+  // input with a custom component type, which HostSupport passes through), float with none
+  // connected, mapped to the nearest of the effect's kOfxImageEffectPropSupportedPixelDepths (half
+  // for float before short and byte; only depths that the host description lists too, if it lists
+  // any; unmapped if the instance has no such property). Before
+  // https://github.com/NatronGitHub/openfx/pull/576, it read the depths that the input clips support
+  // (a property they don't have: it threw), mapped the Output's depth with its components (none), and
+  // gave none without a fetched Output.
   void testDefaultBitdepth()
   {
     OfxPropertySuiteV1 propSuite = fakePropertySuite();
@@ -981,8 +985,9 @@ namespace {
     OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
 
     const std::vector<std::string> all = { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat };
-    // an input: its name and its unmapped depth (nullptr: not connected)
-    struct Input { const char* name; const char* depth; };
+    // an input: its name, its unmapped depth (nullptr: not connected), and its unmapped components,
+    // which it supports (nullptr: RGBA)
+    struct Input { const char* name; const char* depth; const char* comps = nullptr; };
     struct Case {
       const char* what;
       std::vector<Input> inputs; // fetched
@@ -990,7 +995,9 @@ namespace {
       std::vector<std::string> supported;
       bool fetchOutput;
       OFX::BitDepthEnum expected;
+      std::vector<OFX::BitDepthEnum> hostDepths = {}; // the host's supported depths (none: no restriction)
     };
+    const std::vector<OFX::BitDepthEnum> hostDemoDepths = { OFX::eBitDepthUByte, OFX::eBitDepthUShort, OFX::eBitDepthFloat };
     const Case cases[] = {
       { "a byte Source and a short mask: the deepest", { { "Source", kOfxBitDepthByte }, { "Mask", kOfxBitDepthShort } },
         true, all, true, OFX::eBitDepthUShort },
@@ -1004,14 +1011,32 @@ namespace {
         true, { kOfxBitDepthByte }, true, OFX::eBitDepthUByte },
       { "a half Source, an instance without the supported depths: unmapped", { { "Source", kOfxBitDepthHalf } },
         false, {}, true, OFX::eBitDepthHalf },
+      { "a float Source, the effect supports byte and half: half", { { "Source", kOfxBitDepthFloat } },
+        true, { kOfxBitDepthByte, kOfxBitDepthHalf }, true, OFX::eBitDepthHalf },
+      { "a byte Source, the effect supports half and float: half", { { "Source", kOfxBitDepthByte } },
+        true, { kOfxBitDepthHalf, kOfxBitDepthFloat }, true, OFX::eBitDepthHalf },
+      { "a byte Source and a float input with custom components: the Source's", { { "Source", kOfxBitDepthByte },
+        { "Custom", kOfxBitDepthFloat, "com.example.CustomComponent" } }, true, all, true, OFX::eBitDepthUByte },
+      { "a float Source, the effect supports half and short, a host with half: half", { { "Source", kOfxBitDepthFloat } },
+        true, { kOfxBitDepthHalf, kOfxBitDepthShort }, true, OFX::eBitDepthHalf,
+        { OFX::eBitDepthUByte, OFX::eBitDepthUShort, OFX::eBitDepthHalf, OFX::eBitDepthFloat } },
+      { "a float Source, the effect supports half and short, a host without half (hostDemo's): short",
+        { { "Source", kOfxBitDepthFloat } }, true, { kOfxBitDepthHalf, kOfxBitDepthShort }, true, OFX::eBitDepthUShort,
+        hostDemoDepths },
+      { "a byte Source, the effect supports half and float, a host without half: float", { { "Source", kOfxBitDepthByte } },
+        true, { kOfxBitDepthHalf, kOfxBitDepthFloat }, true, OFX::eBitDepthFloat, hostDemoDepths },
     };
+    const OFX::ImageEffectHostDescription::PixelDepthArray savedHostDepths = OFX::gHostDescription._supportedPixelDepths;
     for (const Case& c : cases) {
+      OFX::gHostDescription._supportedPixelDepths = c.hostDepths;
       std::map<std::string, FakePropSet> clips;
       gFakeClips = &clips;
       for (const Input& in : c.inputs) {
         FakePropSet& p = clips[in.name];
         p.ints[kOfxImageClipPropConnected] = { in.depth ? 1 : 0 };
         p.strings[kOfxImageClipPropUnmappedPixelDepth] = { in.depth ? in.depth : kOfxBitDepthNone };
+        p.strings[kOfxImageClipPropUnmappedComponents] = { in.comps ? in.comps : kOfxImageComponentRGBA };
+        p.strings[kOfxImageEffectPropSupportedComponents] = { in.comps ? in.comps : kOfxImageComponentRGBA };
       }
       // (the Output's components, which the old code read as depths)
       clips[kOfxImageEffectOutputClipName].strings[kOfxImageEffectPropSupportedComponents] = { kOfxImageComponentRGBA };
@@ -1038,6 +1063,7 @@ namespace {
              std::string(c.what) + ": " + (caught ? std::string("exception") : std::to_string(static_cast<int>(got))) +
              ", expected " + std::to_string(static_cast<int>(c.expected)));
     }
+    OFX::gHostDescription._supportedPixelDepths = savedHostDepths;
     gFakeClips = nullptr;
 
     OFX::gHostDescriptionHasInit = savedHostInit;

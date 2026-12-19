@@ -322,6 +322,7 @@ namespace SuiteHandleChecks {
     CacheSnapshot pluginCacheRescanAndRead(MyHost::Host &host, ImageEffect::PluginCache &imageEffectPluginCache,
                                            ImageEffect::Instance &instance, const std::string &pluginId);
     void clips(ImageEffect::Instance *instance);
+    void hostDepths(ImageEffect::Instance *instance);
     void changedBinary(MyHost::Host &host, const CacheSnapshot &snapshot, const std::string &pluginId);
     void cachedInvalidBinary(MyHost::Host &host, const CacheSnapshot &snapshot);
     void scanThrows(MyHost::Host &host);

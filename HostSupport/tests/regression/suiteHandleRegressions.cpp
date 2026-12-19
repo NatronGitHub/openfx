@@ -924,6 +924,44 @@ namespace Regression {
 #endif
   }
 
+  /// the default clip depth (ImageEffect::Instance::bestSupportedDepth()) is a depth that both the
+  /// plug-in and the host support ("Indicates the bit depths support by a plug-in or host",
+  /// kOfxImageEffectPropSupportedPixelDepths). hostDemo's host supports byte, short and float, not
+  /// half: a float default on a plug-in that supports half and short is short (it was half, which
+  /// hostDemo can't make), and a half one on a byte, half and float plug-in is float. The plug-in's
+  /// depths are set on the instance, and restored after.
+  void hostDepths(ImageEffect::Instance *instance)
+  {
+    RegressionSection section;
+    Property::String *depths = instance->getProps().fetchStringProperty(kOfxImageEffectPropSupportedPixelDepths);
+    check("the instance's kOfxImageEffectPropSupportedPixelDepths", depths != NULL);
+    if (!depths) {
+      return;
+    }
+    std::vector<std::string> saved;
+    for (int i = 0; i < depths->getDimension(); ++i) {
+      saved.push_back(depths->getValue(i));
+    }
+    const struct { const char *depth; std::vector<const char *> plugin; const char *expected; } cases[] = {
+      { kOfxBitDepthFloat, { kOfxBitDepthHalf, kOfxBitDepthShort }, kOfxBitDepthShort },
+      { kOfxBitDepthHalf, { kOfxBitDepthByte, kOfxBitDepthHalf, kOfxBitDepthFloat }, kOfxBitDepthFloat },
+    };
+    for (const auto &c : cases) {
+      depths->setValueN(c.plugin.data(), (int)c.plugin.size());
+      const std::string got = instance->bestSupportedDepth(c.depth);
+      if (got != c.expected) {
+        std::printf("suiteHandleChecks: host depths: %s gives %s\n", c.depth, got.c_str());
+      }
+      check(std::string("host depths: ") + c.depth + " on a plug-in without it gives " + c.expected +
+            ", which hostDemo's host supports", got == c.expected);
+    }
+    std::vector<const char *> values;
+    for (const std::string &d : saved) {
+      values.push_back(d.c_str());
+    }
+    depths->setValueN(values.data(), (int)values.size());
+  }
+
   /// an image effect API cache whose newPlugin() throws, as when it runs out of memory
   class ThrowingEffectsCache : public ImageEffect::PluginCache {
   public:

@@ -1324,8 +1324,9 @@ namespace OFX {
           return false;
         }
         
-        /// find the best supported bit depth for the given one. Override this if you define
-        /// more depths
+        /// find the best supported bit depth for the given one: one that both the plug-in and the
+        /// host descriptor (kOfxImageEffectPropSupportedPixelDepths) support, or none if they
+        /// share no depth. Override this if you define more depths
         virtual const std::string &bestSupportedDepth(const std::string &depth) const;
 
         /// true if the plug-in's clip preferences may not change the components, depth and pixel
