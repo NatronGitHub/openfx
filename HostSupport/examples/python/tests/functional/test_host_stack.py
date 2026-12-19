@@ -3,10 +3,11 @@
 HostSupport runs the actions on the thread that calls ofxh; Natron's render threads and hostDemo's main thread have
 8 MB of stack, python.exe's main thread about 2 MB on Windows. Each entry point runs its work on a thread with
 8 MB, but on macOS (Python's main thread has 16 MB there): its work function is replaced by a probe of the thread
-it runs on, so no plug-in is needed.
+it runs on, so no plug-in is needed. The caller waits for the thread to end in the system too (#595).
 """
 
 import ctypes
+import os
 import sys
 import threading
 
@@ -100,3 +101,31 @@ def test_error_reaches_the_caller(monkeypatch, entry):
     with pytest.raises(SystemExit) as e:
         _run(monkeypatch, entry, fail, MB8)
     assert e.value.code == 2
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the system thread's end is seen in /proc (Linux)")
+@pytest.mark.skipif(sys.version_info >= (3, 13), reason="Thread.join() joins the system thread: no wait to test")
+def test_waits_for_the_system_thread(monkeypatch):
+    """call_with_host_stack() returns once its thread has ended in the system, after the thread-local destructors of
+    C libraries (e.g. a GL driver's), not when its Python part ends (Thread.join() before Python 3.13): else they may
+    run during the process's exit (#595). The work registers a destructor that sleeps 0.3 s: libc's usleep(), called
+    with the key's value as its argument, which relies on the LP64 calling conventions of x86-64 and AArch64 Linux
+    (the pointer's register holds the useconds_t)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    key = ctypes.c_uint()
+    usleep = ctypes.cast(libc.usleep, ctypes.c_void_p)
+    assert libc.pthread_key_create(ctypes.byref(key), usleep) == 0
+    seen = []
+
+    def work():
+        assert libc.pthread_setspecific(key, ctypes.c_void_p(300000)) == 0
+        seen.append(threading.get_native_id())
+        return 7
+
+    monkeypatch.setattr(_stack, "HOST_STACK_SIZE", MB8)
+    try:
+        assert _stack.call_with_host_stack(work) == 7
+        assert len(seen) == 1
+        assert not os.path.exists(f"/proc/self/task/{seen[0]}"), "returned before the thread's destructors ran"
+    finally:
+        libc.pthread_key_delete(key)
