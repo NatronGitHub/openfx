@@ -223,7 +223,7 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
                         keep_components=host_keep_components(args), view_params="--view-params" in flags,
                         parametric="--parametric" in flags,
                         transform_edges=any(a.startswith("--transform-edges=") for a in flags),
-                        strchoice="--strchoice" in flags))
+                        strchoice="--strchoice" in flags, setable_fielding="--setable-fielding" in flags))
 
 
 _hosts: list = []  # (the test hook "host": the hosts seen, kept so that their ids aren't reused)

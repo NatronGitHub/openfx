@@ -1004,9 +1004,36 @@ static void usage(const char* prog)
     "                     image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)\n"
     "  --threads N        a test hook: the number of threads of the multi-thread suite\n"
     "                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1\n"
+    "  --field-order Clip=none|lower|upper  a test hook: the field order of an input clip\n"
+    "                     (kOfxImageClipPropFieldOrder; repeatable, one per clip; default: none). The\n"
+    "                     output's default fielding is that of the first fielded connected input, by\n"
+    "                     clip name. The images of a fielded clip have kOfxImagePropField the field to\n"
+    "                     render (none included), the others none; hostDemo extracts no field:\n"
+    "                     the images stay full frames, whatever kOfxImageClipPropFieldExtraction\n"
+    "  --field-to-render none|both|lower|upper  a test hook: kOfxImageEffectPropFieldToRender of the\n"
+    "                     isIdentity and render actions (default: none), at every --frames time:\n"
+    "                     hostDemo doesn't render each field (t and t+0.5) by itself, whatever\n"
+    "                     kOfxImageEffectPluginPropFieldRenderTwiceAlways\n"
+    "  --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in\n"
+    "                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0, when\n"
+    "                     HostSupport ignores what they set, with a warning)\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
+}
+
+/// --field-order and --field-to-render: the OFX value (kOfxImageFieldNone...) of none, both, lower
+/// or upper, else ""
+static std::string fieldName(const std::string& s)
+{
+  static const char* const kFields[4][2] = {
+    {"none", kOfxImageFieldNone}, {"both", kOfxImageFieldBoth}, {"lower", kOfxImageFieldLower}, {"upper", kOfxImageFieldUpper}};
+  for (const auto& f : kFields) {
+    if (s == f[0]) {
+      return f[1];
+    }
+  }
+  return std::string();
 }
 
 static std::vector<std::string> splitValues(const std::string& s)
@@ -1543,6 +1570,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
   Json& r = rep ? *rep : dummy;
   r["time"] = t;
   r["view"] = view;
+  r["fieldToRender"] = instance->getFieldToRender();
   r["renderScale"] = pointJson(renderScale.x, renderScale.y);
   // the timeline is at the time of the frame (paramGetValue gives the values at that time)
   instance->timeLineGotoTime(t);
@@ -1633,7 +1661,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     std::string idPlane =
       OFX::Host::ImageEffect::gImageEffectHost->fetchSuite(kFnOfxImageEffectPlaneSuite, 2) ? kFnOfxImagePlaneColour : "";
 #endif
-    stat = instance->isIdentityAction(idTime, kOfxImageFieldNone, renderWindow, renderScale,
+    stat = instance->isIdentityAction(idTime, instance->getFieldToRender(), renderWindow, renderScale,
 #ifdef OFX_EXTENSIONS_NUKE
                                       idView, idPlane,
 #endif
@@ -1752,7 +1780,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     (void)openGLRender;
     (void)contextData;
     return instance->renderAction(t, //OfxTime      time,
-                                kOfxImageFieldNone, // const std::string &  field,
+                                instance->getFieldToRender(), // const std::string &  field,
                                 renderWindow, // const OfxRectI &renderRoI,
                                 renderScale, // OfxPointD   renderScale,
                                 sequential, // bool     sequentialRender,
@@ -2001,7 +2029,10 @@ static int run(int argc, char **argv)
   std::optional<OfxRangeD> unconnectedFrameRange; ///< --unconnected-frame-range=X1,X2
   double par = 0.;             ///< --par=X (0: the default, PAL's)
   unsigned int threads = 1;    ///< --threads N
+  std::map<std::string, std::string> fieldOrders; ///< --field-order Clip=VALUE: OFX field orders, by clip
+  std::string fieldToRender = kOfxImageFieldNone; ///< --field-to-render
   bool strChoice = false;      ///< --strchoice
+  bool setableFielding = false; ///< --setable-fielding
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -2132,6 +2163,8 @@ static int run(int argc, char **argv)
       std::cerr << "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
+    } else if (arg == "--setable-fielding") {
+      setableFielding = true;
     } else if (arg == "--no-normalised-defaults") {
       normalisedDefaults = false;
     } else if (arg.compare(0, 18, "--keep-components=") == 0) {
@@ -2145,7 +2178,8 @@ static int run(int argc, char **argv)
     } else if (arg == "-p" || arg == "-m" || arg == "-c" || arg == "-o" || arg == "-s" ||
                arg == "-d" || arg == "-i" || arg == "--format" ||
                arg == "--report" || arg == "--describe" || arg == "--components" ||
-               arg == "--frames" || arg == "--scale" || arg == "--window" || arg == "--threads") {
+               arg == "--frames" || arg == "--scale" || arg == "--window" || arg == "--threads" ||
+               arg == "--field-order" || arg == "--field-to-render") {
       if (a + 1 >= argc) {
         std::cerr << "Error: option " << arg << " requires an argument" << std::endl;
         usage(argv[0]);
@@ -2252,6 +2286,24 @@ static int run(int argc, char **argv)
           }
           hostComponentNames.push_back(kComponents[k][0]);
           hostComponents.push_back(kComponents[k][1]);
+        }
+      } else if (arg == "--field-order") {
+        const std::string::size_type eq = optarg.find('=');
+        const std::string clipName = eq == std::string::npos ? std::string() : optarg.substr(0, eq);
+        const std::string order = fieldName(eq == std::string::npos ? std::string() : optarg.substr(eq + 1));
+        if (clipName.empty() || (order != kOfxImageFieldNone && order != kOfxImageFieldLower && order != kOfxImageFieldUpper)) {
+          std::cerr << "Error: invalid field order \"" << optarg << "\", expected Clip=none|lower|upper" << std::endl;
+          return 1;
+        }
+        if (!fieldOrders.insert(std::make_pair(clipName, order)).second) {
+          std::cerr << "Error: input clip \"" << clipName << "\" given twice (--field-order)" << std::endl;
+          return 1;
+        }
+      } else if (arg == "--field-to-render") {
+        fieldToRender = fieldName(optarg);
+        if (fieldToRender.empty()) {
+          std::cerr << "Error: invalid field to render \"" << optarg << "\", expected none, both, lower or upper" << std::endl;
+          return 1;
         }
       } else if (arg == "--report") {
         reportPath = optarg;
@@ -2625,8 +2677,8 @@ static int run(int argc, char **argv)
   // set the version label in the global cache
   // (the plug-ins may describe themselves differently to an OFX 1.4 host, to a host with
   // OpenGL render, to a multi-plane host, to a host with other components, to one that folds
-  // the edge handling of transforms, or to one that restores Choice params as StrChoice params:
-  // another cache)
+  // the edge handling of transforms, to one that restores Choice params as StrChoice params, or
+  // to one that lets them set the output fielding: another cache)
   std::string componentsSuffix;
   if (!hostComponentNames.empty() &&
       hostComponentNames != std::vector<std::string>{"rgba", "alpha"}) {
@@ -2640,7 +2692,7 @@ static int run(int argc, char **argv)
     (openglDescribe || hostOpenGL ? "-opengl" : "") + (hostOpenCL ? (hostOpenCLImages ? "-opencl-images" : "-opencl") : "") +
     (hostMetal ? "-metal" : "") + (hostCUDA ? "-cuda" : "") +
     (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "") +
-    (strChoice ? "-strchoice" : "");
+    (strChoice ? "-strchoice" : "") + (setableFielding ? "-setable-fielding" : "");
   OFX::Host::PluginCache::getPluginCache()->setCacheVersion("hostDemoV1" + cacheSuffix);
   const std::string cachePath = "hostDemoPluginCache" + cacheSuffix + ".xml";
 
@@ -2729,6 +2781,9 @@ static int run(int argc, char **argv)
     myHost.enableStrChoice();
   }
 #endif
+  if (setableFielding) {
+    myHost.enableSetableFielding();
+  }
   if (!normalisedDefaults) {
     myHost.disableNormalisedDefaults();
   }
@@ -2913,6 +2968,20 @@ static int run(int argc, char **argv)
           clip->setInputPlane(p.second);
         }
       }
+      for (auto fo = fieldOrders.begin(); ret == 0 && fo != fieldOrders.end(); ++fo) {
+        MyHost::MyClipInstance* clip = dynamic_cast<MyHost::MyClipInstance*>(instance->getClip(fo->first));
+        if (!clip || clip->isOutput()) {
+          std::cerr << "Error: the plug-in has no input clip named \"" << fo->first << "\" (--field-order). Its clips are:";
+          for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
+            std::cerr << " " << it->first;
+          }
+          std::cerr << std::endl;
+          ret = 1;
+          break;
+        }
+        clip->setFieldOrder(fo->second);
+      }
+      myInstance->setFieldToRender(fieldToRender);
       myInstance->setDefaultDepth(inputDepth);
       if (unconnectedFrameRange) {
         myInstance->setUnconnectedFrameRange(*unconnectedFrameRange);
@@ -2932,6 +3001,7 @@ static int run(int argc, char **argv)
           in["isMask"] = clip->isMask();
           in["unmappedDepth"] = clip->getUnmappedBitDepth();
           in["unmappedComponents"] = clip->getUnmappedComponents();
+          in["fieldOrder"] = clip->getFieldOrder();
           if (multiPlane) {
             // its -i Clip@Plane=spec
             Json& planes = in["planes"] = Json::object();

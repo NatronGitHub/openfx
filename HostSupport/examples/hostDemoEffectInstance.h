@@ -59,6 +59,7 @@ namespace MyHost {
     bool _refusePersistentMessages; ///< setRefusePersistentMessages()
     double _par = 768. / 720.; ///< setPixelAspectRatio()
     std::optional<OfxRangeD> _unconnectedFrameRange; ///< setUnconnectedFrameRange()
+    std::string _fieldToRender = kOfxImageFieldNone; ///< setFieldToRender()
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
     std::vector<View> _views{View{"main", ""}}; ///< setViews()
     bool _viewColours = false; ///< setViews()
@@ -192,6 +193,11 @@ namespace MyHost {
     /// 25, as the connected ones)
     void setUnconnectedFrameRange(const OfxRangeD& range) { _unconnectedFrameRange = range; }
     const std::optional<OfxRangeD>& getUnconnectedFrameRange() const { return _unconnectedFrameRange; }
+
+    /// --field-to-render: kOfxImageEffectPropFieldToRender of the isIdentity and render actions
+    /// (kOfxImageFieldNone, the default, ...Both, ...Lower or ...Upper)
+    void setFieldToRender(const std::string& field) { _fieldToRender = field; }
+    const std::string& getFieldToRender() const { return _fieldToRender; }
 
     /// the default clip preferences of HostSupport, except that with no connected input the
     /// output gets the default depth (the -d option), instead of float

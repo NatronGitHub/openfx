@@ -104,6 +104,7 @@ for out in r.outputs.values():
     (then `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `--strchoice`, `-m MAJOR` and
     `-s ASSIGNMENT` (as hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`,
+    `--field-order CLIP=VALUE`, `--field-to-render VALUE`, `--setable-fielding`,
     `--threads N` (the multi-thread suite's thread count during the render, restored after it; without it, a
     render in this process runs at the process's count, `ofxh.num_threads()`, and an isolated one at 1), `--gpu=MODE`,
     `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below), `--format ppm|pfm`,
@@ -469,6 +470,27 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   25, the default) is what Natron gives (`OfxClipInstance::getFrameRange()` in
   https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp). Also with `--ofx14` and `--ofx11`;
   the report and the plug-in cache file don't change. `python -m ofxhost.hostdemo` takes it too.
+- `--field-order Clip=none|lower|upper` and `--field-to-render none|both|lower|upper` are test hooks for the plug-ins
+  that handle fielded footage. `--field-order` (repeatable, one per input clip; an unknown clip or value is an error)
+  sets an input's kOfxImageClipPropFieldOrder (default none, hostDemo's progressive PAL). The output's default
+  fielding, which getClipPreferences gets, is then that of the first fielded connected input, by clip name ("if any of
+  the input clips are fielded, so will the output clip", ofxClipPreferences.rst), and the output clip's
+  kOfxImageClipPropFieldOrder is its fielding after that action (the host's kOfxImageEffectPropSetableFielding is 0,
+  so a plug-in may not change it: HostSupport keeps the default when a plug-in sets another, with a warning, and does
+  the same with the output frame rate, since kOfxImageEffectPropSetableFrameRate is 0 too; `--setable-fielding` sets
+  kOfxImageEffectPropSetableFielding to 1, for the plug-ins that change the output fielding only in such a host, such
+  as NoOp, and then uses the plug-in cache file `hostDemoPluginCache-setable-fielding.xml`; HostSupport still keeps
+  the default, with a warning, when a plug-in sets a value that isn't a field order). `--field-to-render` sets
+  kOfxImageEffectPropFieldToRender of the isIdentity and render actions (default none). The images of a fielded clip
+  have kOfxImagePropField the field to render, none included; those of an unfielded clip none. hostDemo extracts no
+  field and renders no field by itself: the images stay full frames whatever the clip's
+  kOfxImageClipPropFieldExtraction, and each `--frames` time gets one render whatever the plug-in's
+  kOfxImageEffectPluginPropFieldRenderTwiceAlways (for the two fields of frame 0 of lower-first material, run
+  `--frames 0 --field-to-render lower`, then `--frames 0.5 --field-to-render upper`). Also with `--ofx14` and
+  `--ofx11`. The report's inputs get `fieldOrder` and its renders `fieldToRender`; only `--setable-fielding` changes
+  the plug-in cache file. `python -m ofxhost.hostdemo` takes them too (`field_order` of the `ofxh` clips,
+  `default_output_fielding` of the instance, the `field` of the images), and so does `ofxhost.render()` in
+  `extra_args`.
 - `--nonfinite-inputs` is a test hook for the plug-ins that take inf and NaN inputs: the input files may hold
   them (wherever the option is on the command line; without it they are refused, since a NaN marks the unwritten
   output pixels). The float output images are then filled with the NaN 0x7fc0cdcd, and only that bit pattern marks
@@ -523,7 +545,7 @@ is invalid: hostDemo then exits with status 1 before running anything): `schema`
 versionMinor, label, grouping, filePath}, `context`, `host` {name, profile ("default", or "ofx14"
 with `--ofx14`)}, `depth`,
 `frames`, `renderScale` [sx, sy], `window` (`--window`, or null), `query`,
-`inputs` {Clip: {spec, connected, optional, isMask, unmappedDepth, unmappedComponents}},
+`inputs` {Clip: {spec, connected, optional, isMask, unmappedDepth, unmappedComponents, fieldOrder}},
 `actions` [{action, ok, status[, param, value, time]}] (value null for a button press) (createInstance, getClipPreferences,
 begin/end/instanceChanged, begin/endInstanceEdit, begin/endSequenceRender), `clipPreferences` {clips {Clip: {depth,
 components, pixelAspectRatio, unmappedDepth, unmappedComponents, connected, format}},
@@ -542,8 +564,8 @@ With `--multiplane`, also: `inputs` {Clip: {planes {Plane: spec}}}, `clipPrefere
 `clipComponents` {ok, status, clips {Clip: [plane...]}, passThroughClip, passThroughTime,
 passThroughView} (the GetClipComponents action, after isIdentity).
 
-Each `renders` item is one time and view: {time, view, renderScale, params {name: value} (at
-that time, for the parameters with keys), inputs {Clip: {connected,
+Each `renders` item is one time and view: {time, view, fieldToRender (`--field-to-render`, an OFX value), renderScale,
+params {name: value} (at that time, for the parameters with keys), inputs {Clip: {connected,
 regionOfDefinition}} (null for a disconnected clip), regionOfDefinition {ok, status, rod},
 supportsTiles {effect, clips {Clip: bool}} (the instance's values, which a plug-in may change in
 instanceChanged: without tiles, the render window is the whole RoD and the input images are

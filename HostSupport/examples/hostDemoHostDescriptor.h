@@ -98,6 +98,12 @@ namespace MyHost {
     virtual bool supportsNukeViewParams() const { return _nukeViewParams; }
 #endif
 
+    /// --setable-fielding, a test hook for the plug-ins that set the output fielding:
+    /// kOfxImageEffectPropSetableFielding is 1, so that a plug-in may set it in getClipPreferences
+    /// (a core OFX property: also with restrictToOFX14() and restrictToOFX11()). Call it before
+    /// the plug-in scan.
+    void enableSetableFielding();
+
 #ifdef OFX_EXTENSIONS_NATRON
     /// --transform-edges=N, a test hook for the plug-ins that read the folded edge handling of
     /// transforms (ofxNatron.h): kNatronOfxImageEffectHostPropSupportsTransformEdges is 1, and

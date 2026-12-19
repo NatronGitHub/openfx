@@ -3467,6 +3467,9 @@ namespace OFX {
             }
         }
           
+        // the default until the action sets one, as the plug-in gets it (getClipPreferences() compares
+        // the plug-in's rate with it when the host's kOfxImageEffectPropSetableFrameRate is 0)
+        _outputFrameRate = outputFrameRate;
         outArgs.setDoubleProperty(kOfxImageEffectPropFrameRate, outputFrameRate);
 #ifdef OFX_EXTENSIONS_NATRON
         outArgs.setIntPropertyN(kOfxImageClipPropFormat, (const int*)&outputFormat.x1, 4);
@@ -3582,8 +3585,45 @@ namespace OFX {
           logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) + ": kOfxImageEffectActionGetClipPreferences in " +
                      _context + ": " + rule + ", ignored:" + ignored);
         }
-        _outputFrameRate           = outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate);
-        _outputFielding            = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+        // kOfxImageEffectPropSetableFrameRate "0 - in which case the plugin may not change the frame
+        // rate of the output clip" (ofxImageEffect.h): then the default stays, with a warning once per
+        // plug-in and value
+        const double frameRate = outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate);
+        if (frameRate != _outputFrameRate &&
+            gImageEffectHost->getProperties().getIntProperty(kOfxImageEffectPropSetableFrameRate) == 0) {
+          std::ostringstream value;
+          value << frameRate;
+          if (firstTimeFor(_plugin, "output frame rate " + value.str())) {
+            logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) +
+                       ": kOfxImageEffectActionGetClipPreferences: the host's kOfxImageEffectPropSetableFrameRate is 0, "
+                       "\"the plugin may not change the frame rate of the output clip\" (ofxImageEffect.h), ignored: "
+                       "kOfxImageEffectPropFrameRate " + value.str());
+          }
+        } else {
+          _outputFrameRate = frameRate;
+        }
+        // kOfxImageEffectPropSetableFielding "0 - in which case the plugin may not change the fielding
+        // of the output clip", and kOfxImageClipPropFieldOrder "must be one of kOfxImageFieldNone,
+        // kOfxImageFieldLower, kOfxImageFieldUpper" (ofxImageEffect.h): otherwise the default stays,
+        // with a warning once per plug-in and value
+        const std::string fielding = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+        if (fielding != _outputFielding) {
+          std::string rule;
+          if (gImageEffectHost->getProperties().getIntProperty(kOfxImageEffectPropSetableFielding) == 0) {
+            rule = "the host's kOfxImageEffectPropSetableFielding is 0, \"the plugin may not change the fielding of "
+                   "the output clip\"";
+          } else if (fielding != kOfxImageFieldNone && fielding != kOfxImageFieldLower && fielding != kOfxImageFieldUpper) {
+            rule = "kOfxImageClipPropFieldOrder \"must be one of kOfxImageFieldNone, kOfxImageFieldLower, "
+                   "kOfxImageFieldUpper\"";
+          }
+          if (rule.empty()) {
+            _outputFielding = fielding;
+          } else if (firstTimeFor(_plugin, "output fielding " + fielding)) {
+            logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) +
+                       ": kOfxImageEffectActionGetClipPreferences: " + rule + " (ofxImageEffect.h), ignored: "
+                       "kOfxImageClipPropFieldOrder " + fielding);
+          }
+        }
         _outputPreMultiplication   = outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication);
         _continuousSamples = outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) != 0;
         _frameVarying      = outArgs.getIntProperty(kOfxImageEffectFrameVarying) != 0;

@@ -507,6 +507,59 @@ and the report and the plug-in cache files don't change.
 ``extra_args``) take it too (``ofxh.set_num_threads()``, restored after
 the run).
 
+Fielded Clips: ``--field-order``, ``--field-to-render`` and ``--setable-fielding``
+----------------------------------------------------------------------------------
+
+hostDemo's clips are progressive PAL: every input clip has the field
+order (:c:macro:`kOfxImageClipPropFieldOrder`) none, and the render
+actions get the field to render
+(:c:macro:`kOfxImageEffectPropFieldToRender`) none. Two test hooks change
+that, for the plug-ins that handle fielded footage.
+``--field-order Clip=none|lower|upper`` sets the field order of an input
+clip; it may be given once per clip, and an unknown clip or value is an
+error. "In general, if any of the input clips are fielded, so will the
+output clip" (``ofxClipPreferences.rst``), so the default output fielding
+that getClipPreferences gets is the field order of the first fielded
+connected input, by clip name, and the output clip's field order is the
+fielding after that action. hostDemo's
+:c:macro:`kOfxImageEffectPropSetableFielding` is 0, "the plugin may not
+change the fielding of the output clip": HostSupport then keeps the
+default fielding when a plug-in sets another, and prints a warning that
+names the plug-in. Its :c:macro:`kOfxImageEffectPropSetableFrameRate` is
+0 too, and HostSupport keeps the default output frame rate in the same
+way. ``--setable-fielding`` sets
+:c:macro:`kOfxImageEffectPropSetableFielding` to 1, "a plugin is able
+to change the output clip's fielding in the
+:c:macro:`kOfxImageEffectActionGetClipPreferences` action", for the
+plug-ins that change it only in such a host (NoOp's Set Field Order, for
+example); the plug-in cache file is then
+``hostDemoPluginCache-setable-fielding.xml``, since a plug-in may
+describe itself differently. HostSupport still keeps the default, with
+the same warning, when a plug-in sets a value that isn't a field order
+(none, lower or upper). ``--field-to-render
+none|both|lower|upper`` sets the field to render of the isIdentity and
+render actions, the two actions that take it.
+
+The images follow the specification's :c:macro:`kOfxImagePropField`:
+none, "the image is an unfielded frame", for an unfielded clip; for a
+fielded clip, the field to render, none included ("there are no fields
+to deal with, all images are full frame"), as the Support library's
+debug builds check. hostDemo models no
+more than these properties: it extracts no field, so the images stay full
+frames whatever the clip's :c:macro:`kOfxImageClipPropFieldExtraction`,
+and it renders each ``--frames`` time once, whatever the plug-in's
+:c:macro:`kOfxImageEffectPluginPropFieldRenderTwiceAlways` ("if called
+twice per frame, the time passed to the render action will be frame and
+frame+0.5", ``ofxRendering.rst``): for the two fields of frame 0 of
+lower-first material, run ``--frames 0 --field-to-render lower``, then
+``--frames 0.5 --field-to-render upper``. The three hooks are core OFX,
+so they work with ``--ofx14`` and ``--ofx11``. The report gets each
+input's ``fieldOrder`` and each render's ``fieldToRender``; only
+``--setable-fielding`` changes the plug-in cache file.
+``python -m ofxhost.hostdemo`` and ``ofxhost.render()`` (in
+``extra_args``) take the three (the ``ofxh`` clips' ``field_order``, the
+instance's ``default_output_fielding`` and the images' ``field``).
+
 Instance Edits: ``-s @begin-edit``, ``-s @end-edit`` and ``-s @dump-params``
 -----------------------------------------------------------------------------
 

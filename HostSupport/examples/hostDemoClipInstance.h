@@ -210,6 +210,7 @@ namespace MyHost {
     InputSpec         _input; ///< what the input clip contains
     std::map<std::string, InputPlane> _planes; ///< its extra planes, by plane (-i Clip@Plane=spec)
     std::string       _unmappedDepth; ///< the depth of the input clip, before clip preferences
+    std::string       _fieldOrder;    ///< kOfxImageClipPropFieldOrder of an input (--field-order)
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
     int               _view; ///< view used by the last renderAction
 #endif
@@ -243,6 +244,16 @@ namespace MyHost {
 
     /// set the depth returned by getUnmappedBitDepth() (byte, short or float)
     void setUnmappedBitDepth(const std::string& depth) { _unmappedDepth = depth; }
+
+    /// --field-order Clip=VALUE: the field order of an input (kOfxImageFieldNone, the default,
+    /// kOfxImageFieldLower or kOfxImageFieldUpper), which getFieldOrder() returns
+    void setFieldOrder(const std::string& order) { _fieldOrder = order; }
+
+    /// kOfxImagePropField of this clip's images: kOfxImageFieldNone if the clip is unfielded (an
+    /// input's getFieldOrder(), the output's fielding), else the effect's field to render,
+    /// kOfxImageFieldNone included (hostDemo extracts no field: the images are full frames, and
+    /// only labelled)
+    const std::string& getImageField() const;
 
     /// add an extra plane to the input (-i Clip@Plane=spec), replacing the one of that plane
     void setInputPlane(const InputPlane& plane);

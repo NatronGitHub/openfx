@@ -23,6 +23,20 @@
 #include "../include/ofxsProcessing.H"
 #include "../include/ofxsRenderMessage.H"
 
+/** @brief the short name of a field (none, both, lower, upper, single or doubled), for the fieldTest messages */
+static const char* fieldText(OFX::FieldEnum field)
+{
+  switch (field) {
+  case OFX::eFieldNone: return "none";
+  case OFX::eFieldBoth: return "both";
+  case OFX::eFieldLower: return "lower";
+  case OFX::eFieldUpper: return "upper";
+  case OFX::eFieldSingle: return "single";
+  case OFX::eFieldDoubled: return "doubled";
+  }
+  return "?";
+}
+
 static const OfxPointD kBoxSize = {5, 5};
 
 template <class T> 
@@ -301,6 +315,24 @@ public :
     if (fetchBooleanParam("defaultOutputComponents")->getValue()) {
       clipPreferences.setClipComponents(*dstClip_, getDefaultOutputClipComponents());
     }
+    // a test hook, as NoOp's Set Field Order: outputFieldingTest, which exists only in a host that
+    // lets a plug-in set the output fielding (kOfxImageEffectPropSetableFielding), sets it to
+    // lower (1) or upper (2); forceOutputFieldingTest does it in any host, which HostSupport ignores
+    // when the host says 0, and may also set both (3), a value that a field order can't have
+    int fielding = fetchIntParam("forceOutputFieldingTest")->getValue();
+    if (fielding == 0 && paramExists("outputFieldingTest")) {
+      fielding = fetchIntParam("outputFieldingTest")->getValue();
+    }
+    if (fielding != 0) {
+      clipPreferences.setOutputFielding(fielding == 1 ? OFX::eFieldLower :
+                                        fielding == 2 ? OFX::eFieldUpper : OFX::eFieldBoth);
+    }
+    // a test hook: forceOutputFrameRateTest, when positive, sets the output frame rate, which
+    // HostSupport ignores when the host's kOfxImageEffectPropSetableFrameRate is 0
+    const double frameRate = fetchDoubleParam("forceOutputFrameRateTest")->getValue();
+    if (frameRate > 0.) {
+      clipPreferences.setOutputFrameRate(frameRate);
+    }
 #ifdef OFX_EXTENSIONS_NATRON
     // a test hook: outputFormatTest 2 sets the output format (kOfxImageClipPropFormat, a Natron
     // extension), which the render then reports
@@ -328,20 +360,27 @@ public :
     return true;
   }
 
-#ifdef OFX_EXTENSIONS_NUKE
-  /* a test hook of the host: identityPlaneTest sends the plane that isIdentity gets
-     (kOfxImageEffectPropIdentityPlane, the image-plane extension's), "none" if it gets none or an
-     empty one, as a message; never an identity */
+  /* test hooks of the host, as messages, never an identity: fieldTest sends the field that
+     isIdentity gets; identityPlaneTest (the image-plane extension) the plane it gets
+     (kOfxImageEffectPropIdentityPlane), "none" if it gets none or an empty one */
   virtual bool isIdentity(const OFX::IsIdentityArguments &args, OFX::Clip *& /*identityClip*/,
-                          double & /*identityTime*/, int & /*identityView*/, std::string & /*identityPlane*/)
+                          double & /*identityTime*/
+#ifdef OFX_EXTENSIONS_NUKE
+                          , int & /*identityView*/, std::string & /*identityPlane*/
+#endif
+                          )
   {
+    if (fetchBooleanParam("fieldTest")->getValue()) {
+      sendMessage(OFX::Message::eMessageMessage, "", std::string("isIdentity field: ") + fieldText(args.fieldToRender));
+    }
+#ifdef OFX_EXTENSIONS_NUKE
     if (fetchBooleanParam("identityPlaneTest")->getValue()) {
       sendMessage(OFX::Message::eMessageMessage, "",
                   "identity plane: " + (args.plane.empty() ? std::string("none") : args.plane));
     }
+#endif
     return false;
   }
-#endif
 
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
@@ -641,6 +680,19 @@ void GenericTestPlugin::render(const OFX::RenderArguments &args)
       setPersistentMessage(OFX::Message::eMessageError, "", "render: paramGetValue isn't the value at the render's time");
     }
   }
+  // a test hook of the host: fieldTest sends, at each render, the field to render, the field
+  // order of the Source, Extra and Output clips, and the field of the Source image
+  if (fetchBooleanParam("fieldTest")->getValue()) {
+    OFX::auto_ptr<OFX::Image> src(srcClip_->isConnected() ? srcClip_->fetchImage(args.time) : NULL);
+    OFX::Clip* extra = fetchClip("Extra");
+    std::ostringstream text;
+    text << "render field: " << fieldText(args.fieldToRender)
+         << "; field order: Source " << fieldText(srcClip_->getFieldOrder())
+         << ", Extra " << fieldText(extra->getFieldOrder())
+         << ", Output " << fieldText(dstClip_->getFieldOrder())
+         << "; Source image field: " << (src.get() ? fieldText(src->getField()) : "-");
+    sendMessage(OFX::Message::eMessageMessage, "", text.str());
+  }
 #ifdef OFX_EXTENSIONS_NATRON
   // a test hook: outputFormatTest 1 or 2 sends the output clip's format as a message, at each render
   if (fetchIntParam("outputFormatTest")->getValue() != 0) {
@@ -859,6 +911,51 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   identityPlaneTest->setAnimates(false);
   identityPlaneTest->setIsSecret(true);
 #endif
+
+  // test_field_order.py: messages with the field that isIdentity and render get, the clips' field
+  // orders and the Source image's field (hostDemo --field-order and --field-to-render)
+  BooleanParamDescriptor* fieldTest = desc.defineBooleanParam("fieldTest");
+  fieldTest->setLabels("Field Test", "Field Test", "Field Test");
+  fieldTest->setHint("Send the field to render, the field orders of the clips and the field of the "
+                     "Source image as messages, in isIdentity and render.");
+  fieldTest->setAnimates(false);
+  fieldTest->setIsSecret(true);
+
+  // test_field_order.py: as NoOp's Set Field Order, only in a host with
+  // kOfxImageEffectPropSetableFielding 1 (hostDemo --setable-fielding): 1 or 2 sets the output
+  // fielding to lower or upper in getClipPreferences
+  if (getImageEffectHostDescription()->supportsSetableFielding) {
+    IntParamDescriptor* outputFieldingTest = desc.defineIntParam("outputFieldingTest");
+    outputFieldingTest->setLabels("Output Fielding Test", "Output Fielding Test", "Output Fielding Test");
+    outputFieldingTest->setHint("0: leave the output fielding; 1: set it to lower; 2: set it to upper, in "
+                                "the clip preferences.");
+    outputFieldingTest->setRange(0, 2);
+    outputFieldingTest->setAnimates(false);
+    outputFieldingTest->setIsSecret(true);
+    desc.addClipPreferencesSlaveParam(*outputFieldingTest);
+  }
+  // the same in any host: test_field_order.py checks that HostSupport ignores it, with a warning,
+  // when the host's kOfxImageEffectPropSetableFielding is 0
+  IntParamDescriptor* forceOutputFieldingTest = desc.defineIntParam("forceOutputFieldingTest");
+  forceOutputFieldingTest->setLabels("Force Output Fielding Test", "Force Output Fielding Test",
+                                     "Force Output Fielding Test");
+  forceOutputFieldingTest->setHint("As Output Fielding Test, whatever the host's kOfxImageEffectPropSetableFielding; "
+                                   "3 sets both, which isn't a field order.");
+  forceOutputFieldingTest->setRange(0, 3);
+  forceOutputFieldingTest->setAnimates(false);
+  forceOutputFieldingTest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*forceOutputFieldingTest);
+  // test_hostdemo_cli.py, test_output_frame_rate.py: when positive, the output frame rate that
+  // getClipPreferences sets, whatever the host's kOfxImageEffectPropSetableFrameRate
+  DoubleParamDescriptor* forceOutputFrameRateTest = desc.defineDoubleParam("forceOutputFrameRateTest");
+  forceOutputFrameRateTest->setLabels("Force Output Frame Rate Test", "Force Output Frame Rate Test",
+                                      "Force Output Frame Rate Test");
+  forceOutputFrameRateTest->setHint("When positive, the output frame rate that the clip preferences set, whatever "
+                                    "the host's kOfxImageEffectPropSetableFrameRate.");
+  forceOutputFrameRateTest->setRange(0., 1000.);
+  forceOutputFrameRateTest->setAnimates(false);
+  forceOutputFrameRateTest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*forceOutputFrameRateTest);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");
