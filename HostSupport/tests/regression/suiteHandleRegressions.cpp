@@ -1086,9 +1086,12 @@ namespace Regression {
   /// listed last, took the bundle of "OFXPlugins", listed first (no separator check), and "n/OFX",
   /// listed last, the bundle of "n/OFX/sub", listed first (the last match); and getPluginById()
   /// and getPluginsByID() kept the copy confirmed first, which, from a plug-in cache written with
-  /// another path order (the third case), is not the first entry's. Each case copies the bundle
-  /// of the plug-in (bundlePath) into the first and the second entries, and checks that the
-  /// first copy wins. The entries go before those of OFX_PLUGIN_PATH (which holds the original).
+  /// another path order (the third case), is not the first entry's. A non-recursive entry above
+  /// the second entry, listed before the first, ranked the second entry's bundle as its own,
+  /// although only the second entry's scan finds it (the fourth case): the rank is now the first
+  /// entry whose scan found the bundle. Each case copies the bundle of the plug-in (bundlePath)
+  /// into the first and the second entries, and checks that the first copy wins. The entries go
+  /// before those of OFX_PLUGIN_PATH (which holds the original).
   void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId)
   {
     RegressionSection section;
@@ -1109,11 +1112,13 @@ namespace Regression {
       const char *what;
       const char *first, *second, *third; ///< the entries, in plug-in path order; the third holds no copy
       bool reversedCache; ///< read a cache that a scan with the first two entries swapped wrote
+      const char *nonRecursive; ///< if not null, an entry before the others, scanned non-recursively, holding no copy
     };
     const Case cases[] = {
-      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false },
-      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false },
-      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true },
+      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false, nullptr },
+      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false, nullptr },
+      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true, nullptr },
+      { "a non-recursive entry above a later one", "b", "a/sub", "c", false, "a" },
     };
     std::error_code ec; // (a failure fails the checks below, without an exception)
     // (unique: two builds may run their checks at the same time)
@@ -1121,7 +1126,7 @@ namespace Regression {
     int n = 0;
     for (const Case &c : cases) {
       const fs::path dir = root / std::to_string(n++);
-      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / c.second, third = dir / fs::path(c.third).make_preferred();
+      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / fs::path(c.second).make_preferred(), third = dir / fs::path(c.third).make_preferred();
       bool copied = true;
       for (const fs::path &d : { first, second, third }) {
         fs::create_directories(d, ec);
@@ -1153,6 +1158,9 @@ namespace Regression {
         other.cache.prependFileToPath(toUtf8(third));
         other.cache.prependFileToPath(toUtf8(second));
         other.cache.prependFileToPath(toUtf8(first));
+        if (c.nonRecursive) {
+          other.cache.prependFileToPath(toUtf8(dir / c.nonRecursive), false);
+        }
         other.cache.scanPluginFiles();
         for (const auto &it : other.effects.getPluginsByIDMajor()) {
           if (it.first.getId() == pluginId) {

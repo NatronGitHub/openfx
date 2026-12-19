@@ -459,7 +459,7 @@ namespace OFX {
 
       /// is p the copy that pluginsByIDMajor holds for its identifier and major version? Of two
       /// plug-ins with the same identifier and version, confirmPlugin() keeps there the one of
-      /// the earlier plug-in path entry (pluginPathRank()), or a static one: getPluginById() and
+      /// the earlier plug-in path entry (PluginBinary::getPathRank()), or a static one: getPluginById() and
       /// getPluginsByID() return the same copy (Natron#1385)
       static bool isRankedCopy(const std::map<MajorPlugin, ImageEffectPlugin *> &pluginsByIDMajor, ImageEffectPlugin *p)
       {
@@ -676,35 +676,7 @@ namespace OFX {
         }
       }
 
-      /// the index of the first plug-in path entry that holds the bundle bundlePath (the
-      /// entry, then a directory separator, as PluginCache::scanDirectory() makes the bundle
-      /// paths; or the entry itself), or the number of entries if none does (last). Two
-      /// plug-ins with the same identifier and version: the one with the lower rank wins, the
-      /// plug-in path order (identifiers "should be unique among all plug-ins",
-      /// ofxPluginStruct.rst). Natron#1385: the last entry that was a string prefix of the
-      /// bundle path was taken, so "/a/OFX" held "/a/OFXPlugins/x.ofx.bundle", and a nested entry
-      /// listed after its parent took the bundles the parent had found first.
-      static int pluginPathRank(const std::string &bundlePath, const std::list<std::string> &pluginPath)
-      {
-        const auto isSeparator = [](char c) {
-#ifdef WINDOWS
-          return c == '/' || c == '\\';
-#else
-          return c == '/';
-#endif
-        };
-        int rank = 0;
-        for (const std::string &entry : pluginPath) {
-          if (!entry.empty() && bundlePath.compare(0, entry.size(), entry) == 0 &&
-              (bundlePath.size() == entry.size() || isSeparator(bundlePath[entry.size()]) || isSeparator(entry.back()))) {
-            return rank;
-          }
-          ++rank;
-        }
-        return rank;
-      }
-
-      void PluginCache::confirmPlugin(Plugin *p, const std::list<std::string>& pluginPath) {
+      void PluginCache::confirmPlugin(Plugin *p, const std::list<std::string>& /*pluginPath*/) {
         ImageEffectPlugin *plugin = dynamic_cast<ImageEffectPlugin*>(p);
         if (!plugin) {
           return;
@@ -722,10 +694,9 @@ namespace OFX {
             if (plugin->getBinary()->isStaticallyLinkedPlugin()) {
               _pluginsByIDMajor[maj] = plugin;
             } else if (!otherPlugin->getBinary()->isStaticallyLinkedPlugin()) {
-              // the plug-in whose bundle is in the earlier plug-in path entry wins
-              const int thisRank = pluginPathRank(plugin->getBinary()->getBundlePath(), pluginPath);
-              const int otherRank = pluginPathRank(otherPlugin->getBinary()->getBundlePath(), pluginPath);
-              if (thisRank < otherRank) {
+              // the plug-in found by the earlier plug-in path entry wins: the path order
+              // (identifiers "should be unique among all plug-ins", ofxPluginStruct.rst)
+              if (plugin->getBinary()->getPathRank() < otherPlugin->getBinary()->getPathRank()) {
                 _pluginsByIDMajor[maj] = plugin;
               }
             }
