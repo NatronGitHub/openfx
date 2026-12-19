@@ -476,9 +476,10 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   fielding, which getClipPreferences gets, is then that of the first fielded connected input, by clip name ("if any of
   the input clips are fielded, so will the output clip", ofxClipPreferences.rst), and the output clip's
   kOfxImageClipPropFieldOrder is its fielding after that action (the host's kOfxImageEffectPropSetableFielding is 0,
-  so a plug-in may not change it: HostSupport keeps the default when a plug-in sets another, with a warning;
-  `--setable-fielding` sets it to 1, for the plug-ins that change the output fielding only in such a host, such as
-  NoOp, and then uses the plug-in cache file `hostDemoPluginCache-setable-fielding.xml`; HostSupport still keeps
+  so a plug-in may not change it: HostSupport keeps the default when a plug-in sets another, with a warning, and does
+  the same with the output frame rate, since kOfxImageEffectPropSetableFrameRate is 0 too; `--setable-fielding` sets
+  kOfxImageEffectPropSetableFielding to 1, for the plug-ins that change the output fielding only in such a host, such
+  as NoOp, and then uses the plug-in cache file `hostDemoPluginCache-setable-fielding.xml`; HostSupport still keeps
   the default, with a warning, when a plug-in sets a value that isn't a field order). `--field-to-render` sets
   kOfxImageEffectPropFieldToRender of the isIdentity and render actions (default none). The images of a fielded clip
   have kOfxImagePropField the field to render, none included; those of an unfielded clip none. hostDemo extracts no

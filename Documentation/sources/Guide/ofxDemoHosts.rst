@@ -525,8 +525,11 @@ fielding after that action. hostDemo's
 :c:macro:`kOfxImageEffectPropSetableFielding` is 0, "the plugin may not
 change the fielding of the output clip": HostSupport then keeps the
 default fielding when a plug-in sets another, and prints a warning that
-names the plug-in. ``--setable-fielding`` sets it to 1, "a
-plugin is able to change the output clip's fielding in the
+names the plug-in. Its :c:macro:`kOfxImageEffectPropSetableFrameRate` is
+0 too, and HostSupport keeps the default output frame rate in the same
+way. ``--setable-fielding`` sets
+:c:macro:`kOfxImageEffectPropSetableFielding` to 1, "a plugin is able
+to change the output clip's fielding in the
 :c:macro:`kOfxImageEffectActionGetClipPreferences` action", for the
 plug-ins that change it only in such a host (NoOp's Set Field Order, for
 example); the plug-in cache file is then

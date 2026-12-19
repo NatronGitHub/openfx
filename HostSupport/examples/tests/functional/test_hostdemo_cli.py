@@ -792,6 +792,22 @@ def _clip_preferences_warnings(p: subprocess.CompletedProcess) -> list[str]:
     return [x for x in p.stderr.splitlines() if "kOfxImageEffectActionGetClipPreferences in" in x]
 
 
+def test_output_frame_rate_needs_setable_frame_rate(tmp_path, hosts):
+    """hostDemo's kOfxImageEffectPropSetableFrameRate is 0, "in which case the plugin may not change the frame rate of
+    the output clip" (ofxImageEffect.h): Tester's forceOutputFrameRateTest sets 50, HostSupport keeps the default, 25,
+    and prints one warning, the same in both hosts (with 1: HostSupport/python/tests/regression/
+    test_output_frame_rate.py)."""
+    s, i, sd, _ = compare(tmp_path, hosts, [*Q, "-p", TESTER, "--frames", "0", "--report", "r.json", "-o", "out",
+                                            "-s", "forceOutputFrameRateTest=50"])
+    assert s.returncode == 0, s.stderr
+    assert json.loads((sd / "r.json").read_text())["clipPreferences"]["outputFrameRate"] == 25
+    warning = (f"OFX: warning: {TESTER} 1.0: kOfxImageEffectActionGetClipPreferences: the host's "
+               'kOfxImageEffectPropSetableFrameRate is 0, "the plugin may not change the frame rate of the output '
+               'clip" (ofxImageEffect.h), ignored: kOfxImageEffectPropFrameRate 50')
+    warnings = [[x for x in p.stderr.splitlines() if "kOfxImageEffectPropSetableFrameRate" in x] for p in (s, i)]
+    assert warnings[0] == warnings[1] == [warning], (s.stderr, i.stderr)
+
+
 @pytest.mark.parametrize("requested", [False, True], ids=["default", "requested"])
 @pytest.mark.parametrize("source, extra, output", [("ramp#alpha", "ramp", ALPHA), ("ramp#alpha", "none", ALPHA),
                                                    ("ramp", "ramp#alpha", RGBA)])

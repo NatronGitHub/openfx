@@ -327,6 +327,12 @@ public :
       clipPreferences.setOutputFielding(fielding == 1 ? OFX::eFieldLower :
                                         fielding == 2 ? OFX::eFieldUpper : OFX::eFieldBoth);
     }
+    // a test hook: forceOutputFrameRateTest, when positive, sets the output frame rate, which
+    // HostSupport ignores when the host's kOfxImageEffectPropSetableFrameRate is 0
+    const double frameRate = fetchDoubleParam("forceOutputFrameRateTest")->getValue();
+    if (frameRate > 0.) {
+      clipPreferences.setOutputFrameRate(frameRate);
+    }
 #ifdef OFX_EXTENSIONS_NATRON
     // a test hook: outputFormatTest 2 sets the output format (kOfxImageClipPropFormat, a Natron
     // extension), which the render then reports
@@ -939,6 +945,17 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   forceOutputFieldingTest->setAnimates(false);
   forceOutputFieldingTest->setIsSecret(true);
   desc.addClipPreferencesSlaveParam(*forceOutputFieldingTest);
+  // test_hostdemo_cli.py, test_output_frame_rate.py: when positive, the output frame rate that
+  // getClipPreferences sets, whatever the host's kOfxImageEffectPropSetableFrameRate
+  DoubleParamDescriptor* forceOutputFrameRateTest = desc.defineDoubleParam("forceOutputFrameRateTest");
+  forceOutputFrameRateTest->setLabels("Force Output Frame Rate Test", "Force Output Frame Rate Test",
+                                      "Force Output Frame Rate Test");
+  forceOutputFrameRateTest->setHint("When positive, the output frame rate that the clip preferences set, whatever "
+                                    "the host's kOfxImageEffectPropSetableFrameRate.");
+  forceOutputFrameRateTest->setRange(0., 1000.);
+  forceOutputFrameRateTest->setAnimates(false);
+  forceOutputFrameRateTest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*forceOutputFrameRateTest);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");
