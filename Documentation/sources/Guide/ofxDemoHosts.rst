@@ -495,8 +495,9 @@ HostSupport's multi-thread suite (``OfxMultiThreadSuiteV1``) reports one
 CPU by default, so a plug-in's ``multiThread()`` runs its function on the
 render's thread only. ``--threads N`` is a test hook that sets the suite's
 thread count to N, an integer from 1 to 4294967295 (the largest unsigned
-int); the default is 1. ``multiThreadNumCPUs()`` then gives N, and
-``multiThread(func, nThreads)`` runs func on min(nThreads, N) threads:
+int), of which at most 1024 are used; the default is 1.
+``multiThreadNumCPUs()`` then gives min(N, 1024), and
+``multiThread(func, nThreads)`` runs func on at most that many threads:
 "*nThreads* can be more than the value returned by multiThreadNumCPUs,
 however the threads will be limited to the number of CPUs returned by
 multiThreadNumCPUs" (``ofxMultiThread.h``). During a GPU render the suite
@@ -855,11 +856,11 @@ at exit) gives them back to ``stderr``. An exception of the hook goes to
 
 The plug-ins' multi-thread suite (HostSupport's own) has one thread, unless
 ``ofxh.set_num_threads(n)`` says more (``ofxh.num_threads()`` reads it): then
-``multiThread()`` runs the plug-in's function on up to ``n`` threads, the
-action's thread and new ones. The actions run without the GIL, and each
-callback takes it, so the plug-in's threads may call back into Python (a
-Python parameter's ``get()``, ``get_image()``): the callbacks run one at a
-time.
+``multiThread()`` runs the plug-in's function on up to min(``n``, 1024)
+threads, the action's thread and new ones. The actions run without the GIL,
+and each callback takes it, so the plug-in's threads may call back into
+Python (a Python parameter's ``get()``, ``get_image()``): the callbacks run
+one at a time.
 
 Rendering from Tests: ``ofxhost.render()``
 ------------------------------------------

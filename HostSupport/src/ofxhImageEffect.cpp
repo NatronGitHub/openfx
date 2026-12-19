@@ -5255,7 +5255,7 @@ namespace OFX {
 
       void setNumThreads(unsigned int n)
       {
-        gNumThreads = std::max(n, 1u);
+        gNumThreads = std::clamp(n, 1u, kMaxNumThreads);
       }
 
       unsigned int getNumThreads()
