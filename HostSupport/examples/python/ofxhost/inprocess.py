@@ -53,10 +53,11 @@ from .rects import MAX_IMAGE_PIXELS, fits, intersect, is_empty, scale_pair, to_p
 from .specs import (BEGIN_EDIT, CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONTEXTS_EXPECTED, DUMP_PARAMS, END_EDIT,
                     FORMAT_CONFLICT, FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED,
                     STRCHOICE_CONFLICT, STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec, SpecError, View,
-                    check_extra_args, frame_named_twice, from_components, gpu_build_error, gpu_init_options, gpu_made,
-                    gpu_option, gpu_option_error, gpu_renderer_error, input_spec, not_found, parse_bool, parse_double,
-                    parse_gpu_flag, parse_gpu_renderer, parse_host_components, parse_int, parse_n, parse_threads,
-                    pattern, resolve_spec, set_token_error, threads_error, valid_scale, valid_window)
+                    check_extra_args, field_order_arg, field_to_render_error, frame_named_twice, from_components,
+                    gpu_build_error, gpu_init_options, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error,
+                    input_spec, not_found, parse_bool, parse_double, parse_gpu_flag, parse_gpu_renderer,
+                    parse_host_components, parse_int, parse_n, parse_threads, pattern, resolve_spec, set_token_error,
+                    threads_error, valid_scale, valid_window)
 
 __all__ = ["render", "describe", "shutdown", "session", "ensure_host", "Session", "Job", "run_job", "json_safe",
            "capture_enabled"]
@@ -214,6 +215,16 @@ class _Instance(ofxh.ImageEffectInstance):
         if run.job.nonfinite_inputs:
             self.output_nan_bits = NONFINITE_UNWRITTEN_BITS
 
+    @property
+    def default_output_fielding(self):
+        # hostDemo's getDefaultOutputFielding(): progressive (none), unless --field-order makes an input fielded:
+        # "if any of the input clips are fielded, so will the output clip" (ofxClipPreferences.rst), with the field
+        # order of the first fielded connected input, by clip name
+        for _, clip in sorted(self.clips.items()):
+            if not clip.is_output and clip.connected and clip.field_order != "none":
+                return clip.field_order
+        return "none"
+
     def view_name(self, index):
         """hostDemo's getViewName: "main" for a single view, else "left" and "right", or the names of --views
         (index < view_count: ofxh refuses the others)."""
@@ -314,6 +325,18 @@ class _Clip(ofxh.ClipInstance):
     unmapped_frame_range = frame_range
 
     @property
+    def field_order(self):
+        # progressive (none), or the input's --field-order; the output's: its fielding (the clip preferences)
+        if self.is_output:
+            return self.instance.output_fielding or "none"
+        return self.run.job.field_orders.get(self.name, "none")
+
+    def _image_field(self) -> str:
+        """hostDemo's getImageField(): kOfxImagePropField of the clip's images, none if the clip is unfielded, else
+        the field to render, none included (no field is extracted: the images are full frames)."""
+        return "none" if self.field_order == "none" else self.run.job.field_to_render
+
+    @property
     def components_present(self):
         # --multiplane: the colour plane, then the other planes of an input (sorted, as hostDemo's map);
         # else HostSupport's (and none on a disconnected input)
@@ -361,7 +384,7 @@ class _Clip(ofxh.ClipInstance):
         rod = to_pixels(rod_c, rs, self.aspect_ratio)
         if self.is_output:
             b = self._checked(self._output_bounds(rod, rs), time, depth, comps)
-            return ofxh.ImageData(self.new_image(b), b, rod=rod)
+            return ofxh.ImageData(self.new_image(b), b, rod=rod, field=self._image_field())
         b = self._input_bounds(rod_c, rod, rs, bounds)
         if b is None:
             return None
@@ -372,11 +395,11 @@ class _Clip(ofxh.ClipInstance):
             rgba = pattern(self.planes[plane], time, view, b, rod, rs, vegas=_VEGAS,
                            view_count=len(run.job.views or ()))
             return ofxh.ImageData(np.ascontiguousarray(to_depth(rgba, depth, "rgba")[..., :2]), b, rod=rod,
-                                  **self._transform())
+                                  field=self._image_field(), **self._transform())
         b = self._checked(b, time, depth, comps)
         rgba = pattern(self.spec, time, view, b, rod, rs, vegas=_VEGAS, view_count=len(run.job.views or ()))
         pixels = to_depth(from_components(rgba, self.spec.components), depth, comps)
-        return ofxh.ImageData(pixels, b, rod=rod, **self._transform())
+        return ofxh.ImageData(pixels, b, rod=rod, field=self._image_field(), **self._transform())
 
     def _transform(self) -> dict:
         """hostDemo's --transform-edges=N: an input image's identity transform (kFnOfxPropMatrix2D) and N
@@ -659,6 +682,8 @@ class _Extra:
     gpu_accept_software: bool = True  # (--gpu-no-software: False)
     strchoice: bool = False  # --strchoice
     threads: int | None = None  # --threads N (None: not given)
+    field_orders: dict = dataclasses.field(default_factory=dict)  # --field-order Clip=VALUE: clip -> short name
+    field_to_render: str = "none"  # --field-to-render
 
 
 def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra:
@@ -668,8 +693,8 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
     extra_args' (specs.set_token_error()), as hostDemo checks its whole -s sequence.
 
     --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, -m MAJOR, -s ASSIGNMENT (before the params'),
-    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N, --gpu=MODE and
-    --gpu-renderer=BACKEND:ID
+    --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., --threads N, --field-order CLIP=VALUE
+    (repeatable), --field-to-render VALUE, --gpu=MODE and --gpu-renderer=BACKEND:ID
     (refused as hostDemo refuses them: with --ofx14, or where ofxh was built without that API), and ofxhost's own
     --gpu-no-software (with --gpu=opengl or --gpu=opencl).
     """
@@ -721,6 +746,15 @@ def _extra(extra_args: Sequence[str], assignments: Sequence[str] = ()) -> _Extra
                 if comps is None:
                     raise _Usage(f'Error: invalid components "{v}", {COMPONENTS_EXPECTED}')
                 x.components = comps
+            elif a == "--field-order":
+                error = field_order_arg(v, x.field_orders)
+                if error:
+                    raise _Usage(error)
+            elif a == "--field-to-render":
+                error = field_to_render_error(v)
+                if error:
+                    raise _Usage(error)
+                x.field_to_render = v
             else:
                 x.report = v
         i += 1
@@ -758,6 +792,8 @@ class Job:
     transform with N; None: neither. strchoice: hostDemo's --strchoice (see ensure_host()). unconnected_frame_range:
     hostDemo's --unconnected-frame-range=X1,X2, the frame range of the disconnected inputs (None: 0 to 25, as the
     others). par: hostDemo's --par=X, the pixel aspect ratio of the project and of every clip (None: 768/720).
+    field_orders: hostDemo's --field-order Clip=VALUE, {clip: none, lower or upper} (the others: none).
+    field_to_render: hostDemo's --field-to-render (none, both, lower or upper), of the isIdentity and render actions.
     nonfinite_inputs: hostDemo's --nonfinite-inputs (the input specs, already read, may hold inf and NaN; the float
     outputs are filled with the NaN pfm.NONFINITE_UNWRITTEN_BITS, which alone marks unwritten pixels). quiet:
     hostDemo's --quiet: True (the default, as in render() and in an isolated render, which passes --quiet) logs
@@ -798,6 +834,8 @@ class Job:
     strchoice: bool = False  # hostDemo's --strchoice
     unconnected_frame_range: tuple[float, float] | None = None  # hostDemo's --unconnected-frame-range=X1,X2
     par: float | None = None  # hostDemo's --par=X
+    field_orders: dict = dataclasses.field(default_factory=dict)  # hostDemo's --field-order Clip=VALUE
+    field_to_render: str = "none"  # hostDemo's --field-to-render
     nonfinite_inputs: bool = False  # hostDemo's --nonfinite-inputs
     quiet: bool = True  # hostDemo's --quiet (False: without it)
     threads: int | None = None  # hostDemo's --threads N (None: the current count)
@@ -1057,6 +1095,7 @@ def _render_frame(run: _Run, inst, out_clip, t: float, view: int, sequential: bo
         clip.view = view
     r["time"] = t
     r["view"] = view
+    r["fieldToRender"] = _ofx("field", run.job.field_to_render)
     r["renderScale"] = list(rs)
     inst.timeline_goto_time(t)  # (paramGetValue gives the values at that time)
     r["params"] = _keyed_params(inst, t)
@@ -1142,7 +1181,7 @@ def _frame_queries(run: _Run, inst, t: float, av: int, render_window, r: dict) -
     par = inst.project_pixel_aspect_ratio
     # (the binding's default plane: the colour plane, or none in a host without the image-plane extension's plane
     # suite, as --ofx14 and --ofx11, which hide it: as hostDemo)
-    st, idr = run.call2("isIdentity", inst.is_identity_action, t, render_window, rs, "none", av)
+    st, idr = run.call2("isIdentity", inst.is_identity_action, t, render_window, rs, run.job.field_to_render, av)
     id_j = r["isIdentity"] = _action(st)
     run.check(st, f"is identity action failed at time {_g(t)}")
     identity = int(st) == ofxh.Stat.OK
@@ -1199,7 +1238,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
     errors = run.image_errors
 
     def render(opengl: bool, opencl: str = "", metal: str = "", cuda: bool = False):
-        return run.call2("render", inst.render_action, t, render_window, run.job.scale, "none",
+        return run.call2("render", inst.render_action, t, render_window, run.job.scale, run.job.field_to_render,
                          sequential=sequential, interactive_render=False, draft=False,
                          view=view if (_NUKE or _VEGAS) else 0, n_views=run.n_views if _VEGAS else 1,
                          opengl=opengl, opencl=opencl, metal=metal, cuda=cuda)
@@ -1474,6 +1513,13 @@ def _connect_inputs(run: _Run, inst, report: dict) -> None:
             clip.spec = spec
         else:
             clip.planes[plane] = spec
+    for name in sorted(run.job.field_orders) if not failed else ():
+        clip = clips.get(name)
+        if clip is None or clip.is_output:
+            run.err(f'Error: the plug-in has no input clip named "{name}" (--field-order). Its clips are:' +
+                    "".join(" " + c for c in clips))
+            failed = True
+            break
     for name, clip in clips.items():
         if not clip.is_output:
             j = report["inputs"][name] = {
@@ -1481,7 +1527,7 @@ def _connect_inputs(run: _Run, inst, report: dict) -> None:
                 "isMask": clip.is_mask,
                 "unmappedDepth": _ofx("depth", run.job.depth) if clip.connected else kOfxBitDepthNone,
                 "unmappedComponents": _ofx("components", clip.spec.components) if clip.connected else
-                kOfxImageComponentNone}
+                kOfxImageComponentNone, "fieldOrder": _ofx("field", clip.field_order)}
             if run.job.multiplane:
                 # (its -i Clip@Plane=spec, by plane, as hostDemo's map)
                 j["planes"] = {p: spec.text for c, p, spec in sorted(run.job.planes, key=lambda x: x[1]) if c == name}
@@ -1841,7 +1887,8 @@ def render(bundle_paths, plugin_id: str, context: str = "filter", inputs: Mappin
                       fmt=x.format or ("ppm" if x.prefix is not None else None),
                       prefix=x.prefix if x.prefix is not None else OUTPUT_PREFIX, out_dir=out_dir, gpu=x.gpu,
                       gpu_renderer=x.gpu_renderer, gpu_accept_software=x.gpu_accept_software,
-                      strchoice=x.strchoice, threads=x.threads)
+                      strchoice=x.strchoice, threads=x.threads, field_orders=x.field_orders,
+                      field_to_render=x.field_to_render)
             ret, report, outputs = run_job(dirs, job)
             if x.report is not None:
                 ret = _write_report(os.path.join(out_dir, x.report), report, ret)

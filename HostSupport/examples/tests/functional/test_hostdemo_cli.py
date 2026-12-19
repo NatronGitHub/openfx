@@ -337,6 +337,7 @@ def test_help(tmp_path, hosts):
                 "--multiplane", "-i Clip@Plane=spec", "--components c,...", "--keep-components=WHICH", "--parametric",
                 "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice", "[~first,last]",
                 "--unconnected-frame-range=X1,X2", "--nonfinite-inputs", "--par=X", "--threads N",
+                "--field-order Clip=none|lower|upper", "--field-to-render none|both|lower|upper",
                 "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 

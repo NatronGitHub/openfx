@@ -178,6 +178,16 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)
   --threads N        a test hook: the number of threads of the multi-thread suite
                      (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1
+  --field-order Clip=none|lower|upper  a test hook: the field order of an input clip
+                     (kOfxImageClipPropFieldOrder; repeatable, one per clip; default: none). The
+                     output's default fielding is that of the first fielded connected input, by
+                     clip name. The images of a fielded clip have kOfxImagePropField the field to
+                     render (none included), the others none; hostDemo extracts no field:
+                     the images stay full frames, whatever kOfxImageClipPropFieldExtraction
+  --field-to-render none|both|lower|upper  a test hook: kOfxImageEffectPropFieldToRender of the
+                     isIdentity and render actions (default: none), at every --frames time:
+                     hostDemo doesn't render each field (t and t+0.5) by itself, whatever
+                     kOfxImageEffectPluginPropFieldRenderTwiceAlways
 Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they
 are unloaded after the scan, and loaded again at their first use). OFXHOST_PRELOAD: libraries
 to load first (os.pathsep-separated).
@@ -187,7 +197,7 @@ Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 
 """
 
 _VALUE_OPTIONS = ("-p", "-m", "-c", "-o", "-s", "-d", "-i", "--format", "--report", "--describe", "--components",
-                  "--frames", "--scale", "--window", "--threads")
+                  "--frames", "--scale", "--window", "--threads", "--field-order", "--field-to-render")
 # the options without a value: (the key in _parse()'s result, its value); --no-cache is a no-op
 _FLAGS = {"--no-std-paths": ("std_paths", False), "--quiet": ("quiet", True),
           "--allow-unwritten": ("allow_unwritten", True), "--query": ("query", True), "--ofx14": ("ofx14", True),
@@ -485,6 +495,15 @@ def _parse_value(o: dict, arg: str, v: str, seen: set) -> None:
         o["frames"] = _parse_frames(v)
     elif arg == "--scale":
         o["scale"] = _parse_scale(v)
+    elif arg == "--field-order":
+        error = specs.field_order_arg(v, o["field_orders"])
+        if error:
+            _fail(error)
+    elif arg == "--field-to-render":
+        error = specs.field_to_render_error(v)
+        if error:
+            _fail(error)
+        o["field_to_render"] = v
     else:  # --window
         o["window"] = _parse_window(v)
 
@@ -501,7 +520,8 @@ def _parse(argv: list[str], prog: str) -> dict:
          "window": None, "query": False, "components": specs.HOST_COMPONENTS, "gpu_renderer": "",
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
          "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None,
-         "strchoice": False, "unconnected_frame_range": None, "par": None, "threads": 1,
+         "strchoice": False, "unconnected_frame_range": None, "par": None, "threads": 1, "field_orders": {},
+         "field_to_render": "none",
          # (--nonfinite-inputs, wherever it is: the -i files are read when they are parsed)
          "nonfinite_inputs": "--nonfinite-inputs" in argv}
     seen: set = set()
@@ -729,6 +749,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
                      parametric=o["parametric"], transform_edges=o["transform_edges"],
                      strchoice=o["strchoice"], unconnected_frame_range=o["unconnected_frame_range"], par=o["par"],
+                     field_orders=o["field_orders"], field_to_render=o["field_to_render"],
                      nonfinite_inputs=o["nonfinite_inputs"], quiet=o["quiet"], threads=o["threads"])
         ret, report, _ = ip.run_job(dirs, job)
         if o["report"] and not _write_json(o["report"], report):

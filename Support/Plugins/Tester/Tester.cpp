@@ -23,6 +23,20 @@
 #include "../include/ofxsProcessing.H"
 #include "../include/ofxsRenderMessage.H"
 
+/** @brief the short name of a field (none, both, lower, upper, single or doubled), for the fieldTest messages */
+static const char* fieldText(OFX::FieldEnum field)
+{
+  switch (field) {
+  case OFX::eFieldNone: return "none";
+  case OFX::eFieldBoth: return "both";
+  case OFX::eFieldLower: return "lower";
+  case OFX::eFieldUpper: return "upper";
+  case OFX::eFieldSingle: return "single";
+  case OFX::eFieldDoubled: return "doubled";
+  }
+  return "?";
+}
+
 static const OfxPointD kBoxSize = {5, 5};
 
 template <class T> 
@@ -328,20 +342,27 @@ public :
     return true;
   }
 
-#ifdef OFX_EXTENSIONS_NUKE
-  /* a test hook of the host: identityPlaneTest sends the plane that isIdentity gets
-     (kOfxImageEffectPropIdentityPlane, the image-plane extension's), "none" if it gets none or an
-     empty one, as a message; never an identity */
+  /* test hooks of the host, as messages, never an identity: fieldTest sends the field that
+     isIdentity gets; identityPlaneTest (the image-plane extension) the plane it gets
+     (kOfxImageEffectPropIdentityPlane), "none" if it gets none or an empty one */
   virtual bool isIdentity(const OFX::IsIdentityArguments &args, OFX::Clip *& /*identityClip*/,
-                          double & /*identityTime*/, int & /*identityView*/, std::string & /*identityPlane*/)
+                          double & /*identityTime*/
+#ifdef OFX_EXTENSIONS_NUKE
+                          , int & /*identityView*/, std::string & /*identityPlane*/
+#endif
+                          )
   {
+    if (fetchBooleanParam("fieldTest")->getValue()) {
+      sendMessage(OFX::Message::eMessageMessage, "", std::string("isIdentity field: ") + fieldText(args.fieldToRender));
+    }
+#ifdef OFX_EXTENSIONS_NUKE
     if (fetchBooleanParam("identityPlaneTest")->getValue()) {
       sendMessage(OFX::Message::eMessageMessage, "",
                   "identity plane: " + (args.plane.empty() ? std::string("none") : args.plane));
     }
+#endif
     return false;
   }
-#endif
 
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
@@ -641,6 +662,19 @@ void GenericTestPlugin::render(const OFX::RenderArguments &args)
       setPersistentMessage(OFX::Message::eMessageError, "", "render: paramGetValue isn't the value at the render's time");
     }
   }
+  // a test hook of the host: fieldTest sends, at each render, the field to render, the field
+  // order of the Source, Extra and Output clips, and the field of the Source image
+  if (fetchBooleanParam("fieldTest")->getValue()) {
+    OFX::auto_ptr<OFX::Image> src(srcClip_->isConnected() ? srcClip_->fetchImage(args.time) : NULL);
+    OFX::Clip* extra = fetchClip("Extra");
+    std::ostringstream text;
+    text << "render field: " << fieldText(args.fieldToRender)
+         << "; field order: Source " << fieldText(srcClip_->getFieldOrder())
+         << ", Extra " << fieldText(extra->getFieldOrder())
+         << ", Output " << fieldText(dstClip_->getFieldOrder())
+         << "; Source image field: " << (src.get() ? fieldText(src->getField()) : "-");
+    sendMessage(OFX::Message::eMessageMessage, "", text.str());
+  }
 #ifdef OFX_EXTENSIONS_NATRON
   // a test hook: outputFormatTest 1 or 2 sends the output clip's format as a message, at each render
   if (fetchIntParam("outputFormatTest")->getValue() != 0) {
@@ -859,6 +893,15 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   identityPlaneTest->setAnimates(false);
   identityPlaneTest->setIsSecret(true);
 #endif
+
+  // test_field_order.py: messages with the field that isIdentity and render get, the clips' field
+  // orders and the Source image's field (hostDemo --field-order and --field-to-render)
+  BooleanParamDescriptor* fieldTest = desc.defineBooleanParam("fieldTest");
+  fieldTest->setLabels("Field Test", "Field Test", "Field Test");
+  fieldTest->setHint("Send the field to render, the field orders of the clips and the field of the "
+                     "Source image as messages, in isIdentity and render.");
+  fieldTest->setAnimates(false);
+  fieldTest->setIsSecret(true);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

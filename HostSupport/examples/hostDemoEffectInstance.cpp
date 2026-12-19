@@ -123,9 +123,17 @@ namespace MyHost {
   /// and  might be mapped (if the host allows such a thing)
   const std::string &MyEffectInstance::getDefaultOutputFielding() const
   {
-    /// our clip is pretending to be progressive PAL SD, so return kOfxImageFieldNone
-    static const std::string v(kOfxImageFieldNone);
-    return v;    
+    /// our clip is pretending to be progressive PAL SD (kOfxImageFieldNone), unless --field-order
+    /// makes an input fielded: "if any of the input clips are fielded, so will the output clip"
+    /// (ofxClipPreferences.rst, "Specifying Fielding"), with the field order of the first fielded
+    /// connected input, by clip name
+    static const std::string none(kOfxImageFieldNone);
+    for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = _clips.begin(); it != _clips.end(); ++it) {
+      if (!it->second->isOutput() && it->second->getConnected() && it->second->getFieldOrder() != kOfxImageFieldNone) {
+        return it->second->getFieldOrder();
+      }
+    }
+    return none;
   }
 
   OfxStatus MyEffectInstance::recordMessage(const char* kind, const char* type, const char* id,

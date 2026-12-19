@@ -813,7 +813,7 @@ namespace MyHost {
     // row bytes
     setIntProperty(kOfxImagePropRowBytes, _rowBytes);
 
-    setStringProperty(kOfxImagePropField, kOfxImageFieldNone);
+    setStringProperty(kOfxImagePropField, clip.getImageField());
     if (plane) {
       // a plane's components, and no alpha
       setStringProperty(kOfxImageEffectPropComponents, plane->components);
@@ -910,6 +910,7 @@ namespace MyHost {
     , _outputImage(NULL)
     , _input()
     , _unmappedDepth(kOfxBitDepthByte)
+    , _fieldOrder(kOfxImageFieldNone)
 #if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
     , _view(0)
 #endif
@@ -1063,9 +1064,24 @@ namespace MyHost {
   ///  - kOfxImageFieldUpper - the clip material is fielded, with image rows line 1,3,5.... occurring first in a frame
   const std::string &MyClipInstance::getFieldOrder() const
   {
-    /// our clip is pretending to be progressive PAL SD, so return kOfxImageFieldNone
-    static const std::string v(kOfxImageFieldNone);
-    return v;
+    /// our clip is pretending to be progressive PAL SD (kOfxImageFieldNone), unless --field-order
+    /// sets that input's; the output's is its fielding, from the clip preferences
+    static const std::string none(kOfxImageFieldNone);
+    if (isOutput()) {
+      return _effect->getOutputFielding().empty() ? none : _effect->getOutputFielding();
+    }
+    return _fieldOrder;
+  }
+
+  const std::string& MyClipInstance::getImageField() const
+  {
+    // kOfxImagePropField (ofxImageEffect.h): kOfxImageFieldNone "the image is an unfielded
+    // frame", kOfxImageFieldBoth "the image is fielded and contains both interlaced fields",
+    // kOfxImageFieldLower and ...Upper "the image is fielded and contains a single field". A
+    // fielded clip's images have the field to render, none included ("there are no fields to deal
+    // with, all images are full frame"), as the Support library's debug builds check
+    static const std::string none(kOfxImageFieldNone);
+    return getFieldOrder() == kOfxImageFieldNone ? none : _effect->getFieldToRender();
   }
         
   // Connected -

@@ -21,6 +21,7 @@ pytestmark = pytest.mark.usefixtures("tmp_cwd")
 INVERT = "net.sf.openfx.invertPlugin"
 BASIC = "net.sf.openfx.basicPlugin"
 GPUGAIN = "com.OpenFXSample.GPUGain"  # its clips support RGBA, RGB and Alpha
+TESTER = "net.sf.openfx.GenericTestPlugin"
 
 
 def _gains(value):
@@ -169,6 +170,23 @@ def test_output_files_and_report(sample_plugins, tmp_path, fmt):
             p = np.array([[int(c) for c in line.split()] for line in text[5:] if line]).reshape(6, 8, 3)
             assert np.array_equal(p, np.round(r.outputs[key][..., :3] * 255).astype(int))
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(json.dumps(r.report))
+
+
+@pytest.mark.parametrize("isolate", [False, True], ids=["in-process", "isolated"])
+def test_field_hooks_in_extra_args(sample_plugins, isolate):
+    """hostDemo's --field-order and --field-to-render in extra_args, in this process and isolated: Tester (fieldTest)
+    gets the Source's field order and the field to render, the output's default fielding is the Source's, and the
+    report has them (the two hosts' runs: HostSupport/examples/tests/functional/test_field_order.py)."""
+    r = ofxhost.render(sample_plugins, TESTER, params={"fieldTest": True}, frames=[0], isolate=isolate,
+                       extra_args=["--field-order", "Source=upper", "--field-to-render", "upper"])
+    assert r.report["clipPreferences"]["outputFielding"] == "OfxFieldUpper"
+    assert r.report["inputs"]["Source"]["fieldOrder"] == "OfxFieldUpper"
+    assert {x["fieldToRender"] for x in r.report["renders"]} == {"OfxFieldUpper"}
+    assert ("render field: upper; field order: Source upper, Extra none, Output upper; Source image field: upper"
+            in [m["text"] for m in r.report["messages"]])
+    with pytest.raises(ofxhost.RenderError) as e:
+        ofxhost.render(sample_plugins, TESTER, frames=[0], isolate=isolate, extra_args=["--field-to-render", "odd"])
+    assert 'Error: invalid field to render "odd", expected none, both, lower or upper' in e.value.stderr
 
 
 def test_output_files_failure(sample_plugins, tmp_path):
