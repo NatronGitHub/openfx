@@ -18,7 +18,10 @@ On Windows, the main thread of `python.exe` reserves about 2 MB in the python.or
 its threads 8 MB: a plug-in that keeps large buffers on the stack may overflow it there. ofxhost's command lines
 (`ofxhost`, `ofxhost-minimal`, `python -m ofxhost.hostdemo`) and the worker processes of `isolate=True` and of the
 batch mode run their work on a new thread with an 8 MB stack, but on macOS, where they stay on the caller's thread
-(Python's threads and the main thread have 16 MB there). A script that calls ofxh (or
+(Python's threads and the main thread have 16 MB there). Except `ofxhost-minimal`, which makes no OpenGL context, they
+return only once that thread has ended in the system, after the libraries' thread-local destructors (a GL driver's) have
+run. Python 3.13's `Thread.join()` waits for that; with older Pythons on Linux, they wait for the thread's `/proc` entry
+to go, for at most 5 s, when `/proc` is available. A script that calls ofxh (or
 `ofxhost.render()` without `isolate`) runs on its own thread: call ofxh, `ofxh.init()` and every render, from one
 thread started after `threading.stack_size(8 << 20)` (ofxh must be called from a single thread, which can be any
 thread), as `minimal.py`'s `main()` does. The threads that ofxh starts for the multi-thread suite already have 8 MB.
