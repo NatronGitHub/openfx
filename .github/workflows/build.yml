@@ -275,18 +275,23 @@ jobs:
               g++ -std=$std -fsyntax-only -Wall -Werror $D -Iinclude -IHostSupport/include all.cpp
             done
           done
-      - name: The C API headers compile as C (C99, C11; all extension flag sets)
+      - name: The C API headers compile as C, together and each on its own (C99, C11; all extension flag sets)
         run: |
           # the OFX API headers are pure C (upstream CONTRIBUTING.md); the C++ helpers in include/
-          # say so with '#error "... is C++"' and are left out
+          # say so with '#error "... is C++"' and are left out. A plug-in may include any of them
+          # first: each one includes what it uses (SF.11)
+          c_hdrs=$(cd include && grep -L '^#error ".* is C++"' *.h nuke/*.h tuttle/*.h)
           { echo '#include "ofxCore.h"'; echo '#include "ofxImageEffect.h"'
-            for h in $(cd include && grep -L '^#error ".* is C++"' *.h); do echo "#include \"$h\""; done
-            echo '#include "nuke/fnOfxExtensions.h"'; echo '#include "nuke/camera.h"'
-            echo '#include "tuttle/ofxReadWrite.h"'; } > all.c
+            for h in $c_hdrs; do echo "#include \"$h\""; done; } > all.c
           for std in c99 c11; do
             for D in "" "$OFX_EXT_D"; do
               echo "== $std $D"
               gcc -x c -std=$std -fsyntax-only -pedantic -Wall -Wstrict-prototypes -Werror $D -Iinclude all.c
+              for h in $c_hdrs; do
+                # (the typedef: macro-only headers would leave an empty translation unit, which -pedantic refuses)
+                printf '#include "%s"\ntypedef int ofx_header_check;\n' "$h" | gcc -x c -std=$std -fsyntax-only -pedantic -Wall -Wstrict-prototypes -Werror $D -Iinclude - \
+                  || { echo "::error::include/$h does not compile on its own ($std $D)"; exit 1; }
+              done
             done
           done
       - name: Each HostSupport, Support and contrib/colour header compiles on its own (C++17, C++20; no extensions, all of them)

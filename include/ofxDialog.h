@@ -7,6 +7,7 @@
 
 #include "ofxCore.h"
 #include "ofxProperty.h"
+#include "ofxImageEffect.h"
 
 #ifdef __cplusplus
 extern "C" {
