@@ -523,21 +523,25 @@ that getClipPreferences gets is the field order of the first fielded
 connected input, by clip name, and the output clip's field order is the
 fielding after that action. hostDemo's
 :c:macro:`kOfxImageEffectPropSetableFielding` is 0, "the plugin may not
-change the fielding of the output clip", but HostSupport takes the value
-that a plug-in sets anyway. ``--setable-fielding`` sets it to 1, "a
+change the fielding of the output clip": HostSupport then keeps the
+default fielding when a plug-in sets another, and prints a warning that
+names the plug-in. ``--setable-fielding`` sets it to 1, "a
 plugin is able to change the output clip's fielding in the
 :c:macro:`kOfxImageEffectActionGetClipPreferences` action", for the
 plug-ins that change it only in such a host (NoOp's Set Field Order, for
 example); the plug-in cache file is then
 ``hostDemoPluginCache-setable-fielding.xml``, since a plug-in may
-describe itself differently. ``--field-to-render
+describe itself differently. HostSupport still keeps the default, with
+the same warning, when a plug-in sets a value that isn't a field order
+(none, lower or upper). ``--field-to-render
 none|both|lower|upper`` sets the field to render of the isIdentity and
 render actions, the two actions that take it.
 
 The images follow the specification's :c:macro:`kOfxImagePropField`:
 none, "the image is an unfielded frame", for an unfielded clip; for a
-fielded clip, the field to render, or both, "the image is fielded and
-contains both interlaced fields", when that is none. hostDemo models no
+fielded clip, the field to render, none included ("there are no fields
+to deal with, all images are full frame"), as the Support library's
+debug builds check. hostDemo models no
 more than these properties: it extracts no field, so the images stay full
 frames whatever the clip's :c:macro:`kOfxImageClipPropFieldExtraction`,
 and it renders each ``--frames`` time once, whatever the plug-in's

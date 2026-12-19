@@ -6,13 +6,13 @@ messages and errors in both.
 --field-order sets an input's kOfxImageClipPropFieldOrder; the output's default fielding is the field order of the
 first fielded connected input, by clip name ("if any of the input clips are fielded, so will the output clip",
 ofxClipPreferences.rst). --field-to-render sets kOfxImageEffectPropFieldToRender of isIdentity and render. The images
-of a fielded clip have kOfxImagePropField the field to render (both when that is none), those of an unfielded clip
-none. Tester's fieldTest param sends what the plug-in sees as messages; the Field sample (Support/Plugins/Field)
-renders differently for each field. The runs keep the image field and the field to render equal on the Source, as
-a host does: the Support library's debug builds fail a render whose Source image has another field
-(checkBadRenderScaleOrField()). --setable-fielding sets the host's kOfxImageEffectPropSetableFielding to 1 (default
+of a fielded clip have kOfxImagePropField the field to render, none included, those of an unfielded clip none, so
+that the Support library's debug check passes (checkBadRenderScaleOrField(): the image field is the field to
+render). Tester's fieldTest param sends what the plug-in sees as messages; the Field sample (Support/Plugins/Field)
+renders differently for each field. --setable-fielding sets the host's kOfxImageEffectPropSetableFielding to 1 (default
 0), so that a plug-in may change the output fielding in getClipPreferences: Tester's outputFieldingTest, defined only
-then, does it, as NoOp's Set Field Order. The hooks are core OFX: no extension needed.
+then, does it, as NoOp's Set Field Order; without it, HostSupport ignores the output fielding that a plug-in sets
+anyway (forceOutputFieldingTest), with a warning. The hooks are core OFX: no extension needed.
 """
 
 import pytest
@@ -116,6 +116,51 @@ def test_setable_fielding_output(tmp_path, hosts, value, source, field, output):
     assert s.returncode == 0, s.stderr
     assert read_json(sd / "r.json")["clipPreferences"]["outputFielding"] == OFX_FIELD[output]
     assert any(f"Output {output};" in m for m in _messages(s.stdout) if m.startswith("render field")), s.stdout
+
+
+SETABLE_WARNING = (f'OFX: warning: {TESTER} 1.0: kOfxImageEffectActionGetClipPreferences: the host\'s '
+                   'kOfxImageEffectPropSetableFielding is 0, "the plugin may not change the fielding of the output '
+                   'clip" (ofxImageEffect.h), ignored: kOfxImageClipPropFieldOrder OfxFieldUpper')
+
+
+@pytest.mark.parametrize("setable, orders, output", [
+    (False, [], "none"),
+    (False, ["Source=lower"], "lower"),
+    (True, ["Source=lower"], "upper"),
+], ids=["ignored", "ignored-fielded", "setable"])
+def test_output_fielding_needs_setable_fielding(tmp_path, hosts, setable, orders, output):
+    """A plug-in that sets the output fielding in a host whose kOfxImageEffectPropSetableFielding is 0 ("the plugin
+    may not change the fielding of the output clip", ofxImageEffect.h; Tester's forceOutputFieldingTest): HostSupport
+    keeps the default fielding (the Source's) and prints one warning, the same in both hosts; with --setable-fielding,
+    the plug-in's fielding, without a warning."""
+    args = [*Q, "-p", TESTER, "--frames", "0", "--report", "r.json", "-o", "out", "-s", "fieldTest=1", "-s",
+            "forceOutputFieldingTest=2", "--field-to-render", "lower" if orders else "none"]
+    args += ["--setable-fielding"] if setable else []
+    for o in orders:
+        args += ["--field-order", o]
+    s, i, sd, _ = compare(tmp_path, hosts, args)
+    assert s.returncode == 0, s.stderr
+    assert read_json(sd / "r.json")["clipPreferences"]["outputFielding"] == OFX_FIELD[output]
+    assert any(f"Output {output};" in m for m in _messages(s.stdout) if m.startswith("render field")), s.stdout
+    warnings = [[x for x in p.stderr.splitlines() if "kOfxImageEffectPropSetableFielding" in x] for p in (s, i)]
+    assert warnings[0] == warnings[1] == ([] if setable else [SETABLE_WARNING]), (s.stderr, i.stderr)
+
+
+def test_output_fielding_must_be_a_field_order(tmp_path, hosts):
+    """With --setable-fielding, an output fielding that isn't a field order (Tester's forceOutputFieldingTest=3 sets
+    both; kOfxImageClipPropFieldOrder "must be one of kOfxImageFieldNone, kOfxImageFieldLower, kOfxImageFieldUpper",
+    ofxImageEffect.h): HostSupport keeps the default, the Source's, and prints one warning, the same in both hosts."""
+    s, i, sd, _ = compare(tmp_path, hosts, [*Q, "--setable-fielding", "-p", TESTER, "--frames", "0", "--report",
+                                            "r.json", "-o", "out", "-s", "fieldTest=1", "-s",
+                                            "forceOutputFieldingTest=3", "--field-order", "Source=lower",
+                                            "--field-to-render", "lower"])
+    assert s.returncode == 0, s.stderr
+    assert read_json(sd / "r.json")["clipPreferences"]["outputFielding"] == "OfxFieldLower"
+    warning = (f"OFX: warning: {TESTER} 1.0: kOfxImageEffectActionGetClipPreferences: kOfxImageClipPropFieldOrder "
+               '"must be one of kOfxImageFieldNone, kOfxImageFieldLower, kOfxImageFieldUpper" (ofxImageEffect.h), '
+               "ignored: kOfxImageClipPropFieldOrder OfxFieldBoth")
+    warnings = [[x for x in p.stderr.splitlines() if "kOfxImageClipPropFieldOrder" in x] for p in (s, i)]
+    assert warnings[0] == warnings[1] == [warning], (s.stderr, i.stderr)
 
 
 def test_unfielded_run_unchanged(tmp_path, hosts):

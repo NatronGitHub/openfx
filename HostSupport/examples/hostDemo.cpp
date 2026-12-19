@@ -1015,7 +1015,8 @@ static void usage(const char* prog)
     "                     hostDemo doesn't render each field (t and t+0.5) by itself, whatever\n"
     "                     kOfxImageEffectPluginPropFieldRenderTwiceAlways\n"
     "  --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in\n"
-    "                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0)\n"
+    "                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0, when\n"
+    "                     HostSupport ignores what they set, with a warning)\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";

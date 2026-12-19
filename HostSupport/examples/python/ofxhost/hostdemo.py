@@ -189,7 +189,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      hostDemo doesn't render each field (t and t+0.5) by itself, whatever
                      kOfxImageEffectPluginPropFieldRenderTwiceAlways
   --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in
-                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0)
+                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0, when
+                     HostSupport ignores what they set, with a warning)
 Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they
 are unloaded after the scan, and loaded again at their first use). OFXHOST_PRELOAD: libraries
 to load first (os.pathsep-separated).

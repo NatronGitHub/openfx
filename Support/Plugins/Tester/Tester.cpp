@@ -317,12 +317,15 @@ public :
     }
     // a test hook, as NoOp's Set Field Order: outputFieldingTest, which exists only in a host that
     // lets a plug-in set the output fielding (kOfxImageEffectPropSetableFielding), sets it to
-    // lower (1) or upper (2)
-    if (paramExists("outputFieldingTest")) {
-      const int fielding = fetchIntParam("outputFieldingTest")->getValue();
-      if (fielding != 0) {
-        clipPreferences.setOutputFielding(fielding == 1 ? OFX::eFieldLower : OFX::eFieldUpper);
-      }
+    // lower (1) or upper (2); forceOutputFieldingTest does it in any host, which HostSupport ignores
+    // when the host says 0, and may also set both (3), a value that a field order can't have
+    int fielding = fetchIntParam("forceOutputFieldingTest")->getValue();
+    if (fielding == 0 && paramExists("outputFieldingTest")) {
+      fielding = fetchIntParam("outputFieldingTest")->getValue();
+    }
+    if (fielding != 0) {
+      clipPreferences.setOutputFielding(fielding == 1 ? OFX::eFieldLower :
+                                        fielding == 2 ? OFX::eFieldUpper : OFX::eFieldBoth);
     }
 #ifdef OFX_EXTENSIONS_NATRON
     // a test hook: outputFormatTest 2 sets the output format (kOfxImageClipPropFormat, a Natron
@@ -925,6 +928,17 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
     outputFieldingTest->setIsSecret(true);
     desc.addClipPreferencesSlaveParam(*outputFieldingTest);
   }
+  // the same in any host: test_field_order.py checks that HostSupport ignores it, with a warning,
+  // when the host's kOfxImageEffectPropSetableFielding is 0
+  IntParamDescriptor* forceOutputFieldingTest = desc.defineIntParam("forceOutputFieldingTest");
+  forceOutputFieldingTest->setLabels("Force Output Fielding Test", "Force Output Fielding Test",
+                                     "Force Output Fielding Test");
+  forceOutputFieldingTest->setHint("As Output Fielding Test, whatever the host's kOfxImageEffectPropSetableFielding; "
+                                   "3 sets both, which isn't a field order.");
+  forceOutputFieldingTest->setRange(0, 3);
+  forceOutputFieldingTest->setAnimates(false);
+  forceOutputFieldingTest->setIsSecret(true);
+  desc.addClipPreferencesSlaveParam(*forceOutputFieldingTest);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

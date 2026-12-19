@@ -3583,7 +3583,28 @@ namespace OFX {
                      _context + ": " + rule + ", ignored:" + ignored);
         }
         _outputFrameRate           = outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate);
-        _outputFielding            = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+        // kOfxImageEffectPropSetableFielding "0 - in which case the plugin may not change the fielding
+        // of the output clip", and kOfxImageClipPropFieldOrder "must be one of kOfxImageFieldNone,
+        // kOfxImageFieldLower, kOfxImageFieldUpper" (ofxImageEffect.h): otherwise the default stays,
+        // with a warning once per plug-in and value
+        const std::string fielding = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+        if (fielding != _outputFielding) {
+          std::string rule;
+          if (gImageEffectHost->getProperties().getIntProperty(kOfxImageEffectPropSetableFielding) == 0) {
+            rule = "the host's kOfxImageEffectPropSetableFielding is 0, \"the plugin may not change the fielding of "
+                   "the output clip\"";
+          } else if (fielding != kOfxImageFieldNone && fielding != kOfxImageFieldLower && fielding != kOfxImageFieldUpper) {
+            rule = "kOfxImageClipPropFieldOrder \"must be one of kOfxImageFieldNone, kOfxImageFieldLower, "
+                   "kOfxImageFieldUpper\"";
+          }
+          if (rule.empty()) {
+            _outputFielding = fielding;
+          } else if (firstTimeFor(_plugin, "output fielding " + fielding)) {
+            logMessage(LogLevel::Warning, "OFX: warning: " + pluginName(_plugin) +
+                       ": kOfxImageEffectActionGetClipPreferences: " + rule + " (ofxImageEffect.h), ignored: "
+                       "kOfxImageClipPropFieldOrder " + fielding);
+          }
+        }
         _outputPreMultiplication   = outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication);
         _continuousSamples = outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) != 0;
         _frameVarying      = outArgs.getIntProperty(kOfxImageEffectFrameVarying) != 0;
