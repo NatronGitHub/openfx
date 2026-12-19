@@ -170,6 +170,30 @@ def test_output_format(tmp_path, hosts, facts, value, clip, suffix, expected):
     assert set(_messages(sd)) == set(_messages(idir)) == {f"output format: {expected}"}
 
 
+@pytest.mark.parametrize("profile, plane", [([], "uk.co.thefoundry.OfxImagePlaneColour"), (["--ofx14"], "none"),
+                                            (["--ofx11"], "none")], ids=["default", "ofx14", "ofx11"])
+def test_identity_plane(tmp_path, hosts, facts, profile, plane):
+    """The plane that isIdentity gets (kOfxImageEffectPropIdentityPlane, the image-plane extension's), as Tester's
+    identityPlaneTest sends it, in both: the colour plane, and none with --ofx14 and --ofx11, as in an OFX 1.4 host,
+    which has no image-plane extension (before #599, the colour plane in every profile). (It can't tell an absent
+    plane from an empty one: the Support library reads both as "".)"""
+    if not facts.nuke:
+        pytest.skip("built without OFX_EXTENSIONS_NUKE (no identity plane)")
+    s, _, sd, idir = compare(tmp_path, hosts, _args(TESTER, *profile, "-s", "identityPlaneTest=1", "--frames", "0",
+                                                    "--query"))
+    assert s.returncode == 0, s.stderr
+    assert set(_messages(sd)) == set(_messages(idir)) == {f"identity plane: {plane}"}
+
+
+def test_identity_without_plane(tmp_path, hosts):
+    """An identity without a plane: Basic at its defaults is an identity on Source, also with --ofx14 (no
+    kOfxImageEffectPropIdentityPlane in inArgs or outArgs), in both hosts (the reports are compared)."""
+    s, _, sd, _ = compare(tmp_path, hosts, _args(BASIC, "--ofx14", "--frames", "0", "--query"))
+    assert s.returncode == 0, s.stderr
+    identity = strict_json((sd / "r.json").read_text())["renders"][0]["isIdentity"]
+    assert identity["identity"] is True and identity["clip"] == "Source", identity
+
+
 def test_progress(tmp_path, hosts):
     """The progress records (the report comparison checks each field): Tester calls progressStart, progressUpdate
     and progressEnd in each render; the same records in both (#207, after #206)."""

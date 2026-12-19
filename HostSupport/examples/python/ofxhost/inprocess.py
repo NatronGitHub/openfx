@@ -1131,6 +1131,8 @@ def _frame_queries(run: _Run, inst, t: float, av: int, render_window, r: dict) -
     """
     rs = run.job.scale
     par = inst.project_pixel_aspect_ratio
+    # (the binding's default plane: the colour plane, or none in a host without the image-plane extension's plane
+    # suite, as --ofx14 and --ofx11, which hide it: as hostDemo)
     st, idr = run.call2("isIdentity", inst.is_identity_action, t, render_window, rs, "none", av)
     id_j = r["isIdentity"] = _action(st)
     run.check(st, f"is identity action failed at time {_g(t)}")

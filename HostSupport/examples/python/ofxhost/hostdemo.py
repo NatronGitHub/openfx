@@ -86,13 +86,13 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --describe file.json  describe the plug-in as JSON (no instance, no render)
   --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,
                      no OfxSetHost, no StrChoice or Bytes params, no Choice param enums or clip
-                     format, one view
+                     format, no isIdentity plane, one view
   --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties
                      (API version 1.1) and suites, no interact suite, message suite V2 that refuses
                      persistent messages, no tiles, no multi-resolution,
                      no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no
                      kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults,
-                     no Choice param enums or clip format, one view
+                     no Choice param enums or clip format, no isIdentity plane, one view
   --opengl-describe  with --describe only: say the host supports OpenGL render
                      (kOfxImageEffectPropOpenGLRenderSupported "true"), to describe OpenGL-only plug-ins
   --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):

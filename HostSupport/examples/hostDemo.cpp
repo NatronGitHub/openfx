@@ -915,13 +915,13 @@ static void usage(const char* prog)
     "  --describe file.json  describe the plug-in as JSON (no instance, no render)\n"
     "  --ofx14            be an OFX 1.4 host: only the OFX 1.4 host properties and suites,\n"
     "                     no OfxSetHost, no StrChoice or Bytes params, no Choice param enums or clip\n"
-    "                     format, one view\n"
+    "                     format, no isIdentity plane, one view\n"
     "  --ofx11            be an OFX 1.1 host such as VEGAS Pro: only the OFX 1.1 host properties\n"
     "                     (API version 1.1) and suites, no interact suite, message suite V2 that refuses\n"
     "                     persistent messages, no tiles, no multi-resolution,\n"
     "                     no overlays, byte and float depths, a single clip PAR, no OfxSetHost, no\n"
     "                     kOfxImageEffectInstancePropSequentialRender, as --no-normalised-defaults,\n"
-    "                     no Choice param enums or clip format, one view\n"
+    "                     no Choice param enums or clip format, no isIdentity plane, one view\n"
     "  --opengl-describe  with --describe only: say the host supports OpenGL render\n"
     "                     (kOfxImageEffectPropOpenGLRenderSupported \"true\"), to describe OpenGL-only plug-ins\n"
     "  --components c,... the host's supported components (kOfxImageEffectPropSupportedComponents):\n"
@@ -1625,7 +1625,11 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     std::string idClip;
 #ifdef OFX_EXTENSIONS_NUKE
     int idView = view;
-    std::string idPlane = kFnOfxImagePlaneColour;
+    // the colour plane, or none (an empty plane: no kOfxImageEffectPropIdentityPlane) in a host
+    // without the image-plane extension's plane suite, as --ofx14 and --ofx11, which hide it (an
+    // OFX 1.4 host has none); the same rule as the Python binding's is_identity_action()
+    std::string idPlane =
+      OFX::Host::ImageEffect::gImageEffectHost->fetchSuite(kFnOfxImageEffectPlaneSuite, 2) ? kFnOfxImagePlaneColour : "";
 #endif
     stat = instance->isIdentityAction(idTime, kOfxImageFieldNone, renderWindow, renderScale,
 #ifdef OFX_EXTENSIONS_NUKE
