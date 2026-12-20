@@ -58,6 +58,7 @@ ofxhost-hostdemo = "ofxhost.hostdemo:main"
 
 [project.urls]
 Homepage = "https://github.com/NatronGitHub/openfx"
+Documentation = "https://natron-openfx.readthedocs.io/en/latest/"
 
 [tool.scikit-build]
 minimum-version = "0.11"
