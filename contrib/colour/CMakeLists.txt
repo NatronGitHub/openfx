@@ -36,7 +36,9 @@ if(OFX_BUILD_COLOUR_TESTS)
   add_test(NAME colour_convert_build
            COMMAND ${_ofx_pcons}
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  set_tests_properties(colour_convert_build PROPERTIES FIXTURES_SETUP colour_convert)
+  # OpenColorIO and its dependencies are built from source: allow 40 min, under
+  # the 45-min limit of the extended workflow's step, so that ctest reports a timeout
+  set_tests_properties(colour_convert_build PROPERTIES FIXTURES_SETUP colour_convert TIMEOUT 2400)
   add_test(NAME colour_convert_vs_ocio
            COMMAND ${_ofx_pcons} test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)

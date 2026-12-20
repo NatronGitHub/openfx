@@ -247,14 +247,14 @@ jobs:
       - name: contrib/colour against OpenColorIO (OFX_BUILD_COLOUR_TESTS)
         id: colour
         if: matrix.colour && (success() || failure())
-        timeout-minutes: 20
+        timeout-minutes: 45
         env:
           # pcons picks clang first; use the compiler of the other steps
           CC: gcc
           CXX: g++
         run: |
           # colour_convert_build builds the test program with pcons (through uvx), which fetches
-          # OpenColorIO and GoogleTest with Conan and builds them (several minutes: no Conan cache);
+          # OpenColorIO and GoogleTest with Conan and builds them (up to about half an hour: no Conan cache);
           # colour_convert_vs_ocio runs it. A tree of its own, without HostSupport, the examples
           # or the install: the tests build nothing of openfx but the header
           pip install uv "conan>=2,<3"

@@ -1,13 +1,16 @@
 # Dependencies for the ofxColourConvert.h unit tests.
 #
-# opencolorio is the reference implementation we validate against. Version
-# 2.3.x matches the config the OFX native colourspaces are based on
-# (ofx-native-v1.5_aces-v1.3_ocio-v2.3), so its built-in studio config and
-# matrices line up with the header.
+# opencolorio is the reference implementation we validate against. The tests
+# use its built-in studio config studio-config-v2.1.0_aces-v1.3_ocio-v2.3, the
+# config the OFX native colourspaces are based on
+# (ofx-native-v1.5_aces-v1.3_ocio-v2.3), which later OpenColorIO versions
+# still ship. NatronGitHub fork: 2.6.0 (the VFX Reference Platform's CY2027
+# lists 2.6.x), because 2.3's OpenColorIO.h uses uint8_t without including
+# <cstdint>, which breaks its build with GCC 15.
 #
 # gtest is the test harness.
 [requires]
-opencolorio/2.3.2
+opencolorio/2.6.0
 gtest/1.15.0
 
 [options]
