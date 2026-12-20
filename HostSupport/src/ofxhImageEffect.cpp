@@ -9,6 +9,7 @@
 #include <cassert>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring> // strcmp
 #include <mutex>
 #include <set>
 #include <string>
@@ -943,6 +944,91 @@ namespace OFX {
       }
 #endif
 
+      namespace {
+        /// an action argument that the host must offer (hostOffersActionArg()): what it needs
+        struct OfferedArg {
+          const char *prop;
+          const char *suite;     ///< the host's fetchSuite() gives this suite, at suiteVersion
+          int suiteVersion;
+          const char *hostProp;  ///< or (no suite) the host descriptor has this property, whatever its value
+        };
+
+        /// the offered action arguments. The host profiles of the sample hosts
+        /// (ofxhHostProfiles.h) remove the host properties of OFX 1.5 from the descriptor, and
+        /// those of OFX 1.2 to 1.4 with OFX 1.1: an argument is passed to a host whose
+        /// descriptor has the host property of its feature
+        constexpr OfferedArg kOfferedActionArgs[] = {
+          // OFX 1.5 GPU renders ("all 0 or missing" without a GPU API, ofxGPURender.h)
+          { kOfxImageEffectPropOpenCLEnabled, nullptr, 0, kOfxImageEffectPropOpenCLRenderSupported },
+          { kOfxImageEffectPropOpenCLCommandQueue, nullptr, 0, kOfxImageEffectPropOpenCLRenderSupported },
+          { kOfxImageEffectPropCudaEnabled, nullptr, 0, kOfxImageEffectPropCudaRenderSupported },
+          { kOfxImageEffectPropCudaStream, nullptr, 0, kOfxImageEffectPropCudaStreamSupported },
+          { kOfxImageEffectPropMetalEnabled, nullptr, 0, kOfxImageEffectPropMetalRenderSupported },
+          { kOfxImageEffectPropMetalCommandQueue, nullptr, 0, kOfxImageEffectPropMetalRenderSupported },
+          { kOfxImageEffectPropMetalTextureEnabled, nullptr, 0, kOfxImageEffectPropMetalTextureSupported },
+          // OFX 1.5.1, as kOfxImageEffectPropCPURenderSupported ("introduced: 1.5.1")
+          { kOfxImageEffectPropThumbnailRender, nullptr, 0, kOfxImageEffectPropCPURenderSupported },
+          { kOfxImageEffectPropNoSpatialAwareness, nullptr, 0, kOfxImageEffectPropCPURenderSupported },
+          // OFX 1.2 to 1.4 (an OFX 1.1 host has none)
+          { kOfxImageEffectPropSequentialRenderStatus, nullptr, 0, kOfxImageEffectInstancePropSequentialRender },
+          { kOfxImageEffectPropInteractiveRenderStatus, nullptr, 0, kOfxImageEffectInstancePropSequentialRender },
+          { kOfxImageEffectPropOpenGLEnabled, nullptr, 0, kOfxImageEffectPropOpenGLRenderSupported },
+          { kOfxImageEffectPropRenderQualityDraft, nullptr, 0, kOfxImageEffectPropRenderQualityDraft },
+#     ifdef OFX_EXTENSIONS_NUKE
+          // the views are in the plane suite V2 ("adds support for views", fnOfxExtensions.h)
+          { kFnOfxImageEffectPropView, kFnOfxImageEffectPlaneSuite, 2, nullptr },
+          { kOfxImageEffectPropRenderPlanes, kFnOfxImageEffectPlaneSuite, 2, nullptr },
+          { kOfxImageEffectPropIdentityPlane, kFnOfxImageEffectPlaneSuite, 2, nullptr },
+#     endif
+#     ifdef OFX_EXTENSIONS_VEGAS
+          // the stereoscopic suite stands for the whole Vegas extension, render quality included
+          { kOfxImageEffectPropRenderView, kOfxVegasStereoscopicImageEffectSuite, 1, nullptr },
+          { kOfxImageEffectPropViewsToRender, kOfxVegasStereoscopicImageEffectSuite, 1, nullptr },
+          { kOfxImageEffectPropRenderQuality, kOfxVegasStereoscopicImageEffectSuite, 1, nullptr },
+#     endif
+#     ifdef OFX_EXTENSIONS_NATRON
+          { kNatronOfxImageEffectPropOpenGLContextData, nullptr, 0, kNatronOfxHostIsNatron },
+          { kNatronOfxPropPickerColour, nullptr, 0, kNatronOfxHostIsNatron },
+          { kOfxInteractPropScreenPixelRatio, nullptr, 0, kNatronOfxHostIsNatron },
+          { kNatronOfxInteractPropDrawSuiteShadows, nullptr, 0, kNatronOfxHostIsNatron },
+          { kNatronOfxImageEffectPropTransformEdges, nullptr, 0, kNatronOfxImageEffectHostPropSupportsTransformEdges },
+#     endif
+        };
+
+        bool hostOffers(const OfferedArg &arg)
+        {
+          if (arg.suite) {
+            return gImageEffectHost->fetchSuite(arg.suite, arg.suiteVersion) != nullptr;
+          }
+          return gImageEffectHost->getProperties().fetchProperty(arg.hostProp) != nullptr;
+        }
+      }
+
+      bool hostOffersActionArg(const char *prop)
+      {
+        if (!gImageEffectHost || !prop) {
+          return true;
+        }
+        for (const OfferedArg &arg : kOfferedActionArgs) {
+          if (std::strcmp(prop, arg.prop) == 0) {
+            return hostOffers(arg);
+          }
+        }
+        return true;
+      }
+
+      void removeUnofferedActionArgs(Property::Set &args)
+      {
+        if (!gImageEffectHost) {
+          return;
+        }
+        for (const OfferedArg &arg : kOfferedActionArgs) {
+          if (args.fetchProperty(arg.prop) && !hostOffers(arg)) {
+            args.removeProperty(arg.prop);
+          }
+        }
+      }
+
       static const Property::PropSpec effectInstanceStuff[] = {
         /* name                                 type                   dim.   r/o    default value */
         { kOfxImageEffectPropContext,           Property::eString,     1, true, "" },
@@ -1374,14 +1460,18 @@ namespace OFX {
             OfxPlugin* ofxPlugin = pHandle->getOfxPlugin();
             if(ofxPlugin){
               
+              // the arguments the host doesn't offer are left out (an OFX 1.4 host passes no
+              // extension or OFX 1.5 argument), before the host application's own (setCustomInArgs())
               OfxPropertySetHandle inHandle = 0;
               if(inArgs) {
+                removeUnofferedActionArgs(*inArgs);
                 setCustomInArgs(action, *inArgs);
                 inHandle = inArgs->getHandle();
               }
               
               OfxPropertySetHandle outHandle = 0;
               if(outArgs) {
+                removeUnofferedActionArgs(*outArgs);
                 setCustomOutArgs(action, *outArgs);
                 outHandle = outArgs->getHandle();
               }
@@ -1661,12 +1751,22 @@ namespace OFX {
         };
 
         Property::Set outArgs(outStuff);
+#       ifdef OFX_EXTENSIONS_NATRON
+        // "outArgs is redundant and set to NULL" (ofxGPURender.h): the context data is Natron's
+        // extension, for the hosts that offer it
+        const bool natronContextData = hostOffersActionArg(kNatronOfxImageEffectPropOpenGLContextData);
+        if (!natronContextData) {
+          contextData = NULL;
+        }
+#       else
+        const bool natronContextData = false;
+#       endif
 
 #       ifdef OFX_DEBUG_ACTIONS
           std::cout << "OFX: "<<(void*)this<<"->"<<kOfxActionOpenGLContextAttached<<"()"<<std::endl;
 #       endif
-        OfxStatus st = mainEntry(kOfxActionOpenGLContextAttached,this->getHandle(), 0, &outArgs);
-        if(st == kOfxStatOK || st == kOfxStatReplyDefault) {
+        OfxStatus st = mainEntry(kOfxActionOpenGLContextAttached,this->getHandle(), 0, natronContextData ? &outArgs : 0);
+        if(natronContextData && (st == kOfxStatOK || st == kOfxStatReplyDefault)) {
 #        ifdef OFX_EXTENSIONS_NATRON
           contextData = outArgs.getPointerProperty(kNatronOfxImageEffectPropOpenGLContextData);
 #        endif
@@ -1700,6 +1800,10 @@ namespace OFX {
 
 #ifdef OFX_EXTENSIONS_NATRON
         inArgs.setPointerProperty(kNatronOfxImageEffectPropOpenGLContextData, contextData);
+        // "inArgs is redundant and set to NULL" (ofxGPURender.h), as in contextAttachedAction()
+        const bool natronContextData = hostOffersActionArg(kNatronOfxImageEffectPropOpenGLContextData);
+#else
+        const bool natronContextData = false;
 #endif
 
 #       ifdef OFX_DEBUG_ACTIONS
@@ -1709,7 +1813,7 @@ namespace OFX {
 #       endif
         std::cout << ")" <<std::endl;
 #       endif
-        OfxStatus st = mainEntry(kOfxActionOpenGLContextDetached,this->getHandle(),&inArgs,0);
+        OfxStatus st = mainEntry(kOfxActionOpenGLContextDetached,this->getHandle(),natronContextData ? &inArgs : 0,0);
 #       ifdef OFX_DEBUG_ACTIONS
           std::cout << "OFX: "<<(void*)this<<"->"<<kOfxActionOpenGLContextDetached<<"()->"<<StatStr(st)<<std::endl;
 #       endif
@@ -3043,8 +3147,11 @@ namespace OFX {
           time = outArgs.getDoubleProperty(kOfxPropTime);
           clip = outArgs.getStringProperty(kOfxPropName);
 #ifdef OFX_EXTENSIONS_NUKE
-          view = outArgs.getIntProperty(kFnOfxImageEffectPropView);
-          if (hasPlane) {
+          // (not in outArgs if the host doesn't offer the views and planes: hostOffersActionArg())
+          if (outArgs.fetchProperty(kFnOfxImageEffectPropView)) {
+            view = outArgs.getIntProperty(kFnOfxImageEffectPropView);
+          }
+          if (hasPlane && outArgs.fetchProperty(kOfxImageEffectPropIdentityPlane)) {
             plane = outArgs.getStringProperty(kOfxImageEffectPropIdentityPlane);
           }
 #endif

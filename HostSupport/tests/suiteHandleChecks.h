@@ -15,6 +15,7 @@
 #include <cstring>
 #include <list>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -35,10 +36,53 @@
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"
 #endif
+#ifdef OFX_EXTENSIONS_VEGAS
+#include "ofxSonyVegas.h"
+#endif
 
 namespace SuiteHandleChecks {
 
   using namespace OFX::Host;
+
+  /// the action arguments that the host must offer (ImageEffect::hostOffersActionArg()), which
+  /// TestEffectInstance records (offeredInArgs, offeredOutArgs); ends with NULL
+  inline const char *const kOfferedArgs[] = {
+    kOfxImageEffectPropOpenCLEnabled, kOfxImageEffectPropOpenCLCommandQueue, kOfxImageEffectPropCudaEnabled,
+    kOfxImageEffectPropCudaStream, kOfxImageEffectPropMetalEnabled, kOfxImageEffectPropMetalCommandQueue,
+    kOfxImageEffectPropMetalTextureEnabled, kOfxImageEffectPropThumbnailRender, kOfxImageEffectPropNoSpatialAwareness,
+    kOfxImageEffectPropSequentialRenderStatus, kOfxImageEffectPropInteractiveRenderStatus,
+    kOfxImageEffectPropOpenGLEnabled, kOfxImageEffectPropRenderQualityDraft,
+#ifdef OFX_EXTENSIONS_NUKE
+    kFnOfxImageEffectPropView, kOfxImageEffectPropRenderPlanes, kOfxImageEffectPropIdentityPlane,
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    kOfxImageEffectPropRenderView, kOfxImageEffectPropViewsToRender, kOfxImageEffectPropRenderQuality,
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+    kNatronOfxImageEffectPropOpenGLContextData, kNatronOfxImageEffectPropTransformEdges,
+    kNatronOfxPropPickerColour, kOfxInteractPropScreenPixelRatio, kNatronOfxInteractPropDrawSuiteShadows,
+#endif
+    NULL
+  };
+
+  /// those of kOfferedArgs that an OFX 1.4 host offers too (an OFX 1.1 host offers none): the
+  /// OFX 1.2 to 1.4 render arguments
+  inline const char *const kOFX14OfferedArgs[] = {
+    kOfxImageEffectPropSequentialRenderStatus, kOfxImageEffectPropInteractiveRenderStatus,
+    kOfxImageEffectPropOpenGLEnabled, kOfxImageEffectPropRenderQualityDraft, NULL
+  };
+
+  /// the kOfferedArgs that args has
+  inline std::set<std::string> offeredArgsOf(const Property::Set &args)
+  {
+    std::set<std::string> found;
+    for (const char *const *p = kOfferedArgs; *p; ++p) {
+      if (args.fetchProperty(*p)) {
+        found.insert(*p);
+      }
+    }
+    return found;
+  }
 
   /// the checks and failures of the functional checks [0] and of the regression checks [1]
   inline int gChecks[2] = { 0, 0 };
@@ -124,8 +168,11 @@ namespace SuiteHandleChecks {
   ///   suite as a plug-in would, just before the plug-in's action: outputDepthWrite (none if empty),
   ///   with its status in outputDepthWriteStatus;
   /// - the kOfxActionSyncPrivateData actions sent to the plug-in: syncs;
+  /// - the offered arguments (kOfferedArgs) of each action, recorded host-side as the
+  ///   thumbnail argument: offeredInArgs and offeredOutArgs, by action, and whether the
+  ///   action got inArgs and outArgs (not NULL): hasInArgs and hasOutArgs;
   /// - with the Natron extension, a transform action answered in place of the plug-in
-  ///   (transformReply): it writes transformEdgesReply (unless -1) as
+  ///   (transformReply): after the plug-in's action, it writes transformEdgesReply (unless -1) as
   ///   kNatronOfxImageEffectPropTransformEdges in the outArgs, through the property suite as a
   ///   plug-in would, with its status in transformEdgesWriteStatus
   class TestEffectInstance : public MyHost::MyEffectInstance {
@@ -134,6 +181,10 @@ namespace SuiteHandleChecks {
     std::map<std::string, std::string> thumbnailArg;
     std::map<std::string, std::string> unlicensedArg;
     std::map<std::string, GPUArgs> gpuArgs;
+    std::map<std::string, std::set<std::string>> offeredInArgs;
+    std::map<std::string, std::set<std::string>> offeredOutArgs;
+    std::map<std::string, bool> hasInArgs;
+    std::map<std::string, bool> hasOutArgs;
     std::string unlicensedBehaviour;
     int abortValue; ///< what abort() returns; -1: it throws
     std::string outputDepthWrite;
@@ -151,8 +202,15 @@ namespace SuiteHandleChecks {
       if (action && std::string(action) == kOfxActionSyncPrivateData) {
         ++syncs;
       }
+      if (action) {
+        hasInArgs[action] = inArgs != NULL;
+        hasOutArgs[action] = outArgs != NULL;
+      }
 #ifdef OFX_EXTENSIONS_NATRON
       if (transformReply && action && std::string(action) == kFnOfxImageEffectActionGetTransform && outArgs) {
+        // the outArgs as the plug-in gets them (Instance::mainEntry() leaves out the arguments
+        // that the host doesn't offer), whatever the plug-in answers
+        MyHost::MyEffectInstance::mainEntry(action, handle, inArgs, outArgs);
         const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
         transformEdgesWriteStatus = transformEdgesReply == -1 ? kOfxStatOK :
           ps->propSetInt(outArgs->getHandle(), kNatronOfxImageEffectPropTransformEdges, 0, transformEdgesReply);
@@ -167,6 +225,7 @@ namespace SuiteHandleChecks {
     virtual void setCustomOutArgs(const std::string &action, Property::Set &outArgs)
     {
       MyHost::MyEffectInstance::setCustomOutArgs(action, outArgs);
+      offeredOutArgs[action] = offeredArgsOf(outArgs);
       if (action == kOfxImageEffectActionGetClipPreferences && !outputDepthWrite.empty()) {
         const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
         outputDepthWriteStatus = ps->propSetString(outArgs.getHandle(), "OfxImageClipPropDepth_Output", 0, outputDepthWrite.c_str());
@@ -207,6 +266,7 @@ namespace SuiteHandleChecks {
     virtual void setCustomInArgs(const std::string &action, Property::Set &inArgs)
     {
       MyHost::MyEffectInstance::setCustomInArgs(action, inArgs);
+      offeredInArgs[action] = offeredArgsOf(inArgs);
       thumbnailArg[action] = inArgs.fetchProperty(kOfxImageEffectPropThumbnailRender) ?
         inArgs.getStringProperty(kOfxImageEffectPropThumbnailRender) : std::string();
       unlicensedArg[action] = inArgs.fetchProperty(kOfxImageEffectPropBehaviourWhenUnlicensed) ?

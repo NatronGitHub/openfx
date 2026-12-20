@@ -225,13 +225,26 @@ StrChoice and Bytes parameters can't be defined (``paramDefine`` returns
 :c:macro:`kOfxStatErrUnknown`), Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum` (a Natron extension on them: OFX 1.5
 defines it for StrChoice parameters only), clips have no
-:c:macro:`kOfxImageClipPropFormat` (a Natron extension), the isIdentity
-action gets no ``kOfxImageEffectPropIdentityPlane`` in its arguments (the
-image-plane extension's), and one view is rendered: even in the stereo
-builds (the Nuke or Vegas extension), the output files have no ``l`` or
-``r`` suffix (``<prefix>.<t>``), and the keys of
-``RenderResult.outputs`` are plain times, not ``(t, "l")`` or
-``(t, "r")``. It uses its own
+:c:macro:`kOfxImageClipPropFormat` (a Natron extension), and one view is
+rendered: even in the stereo builds (the Nuke or Vegas extension), the
+output files have no ``l`` or ``r`` suffix (``<prefix>.<t>``), and the
+keys of ``RenderResult.outputs`` are plain times, not ``(t, "l")`` or
+``(t, "r")``. The actions get no argument that the host doesn't offer: no
+view (``kFnOfxImageEffectPropView``) and no plane
+(``kOfxImageEffectPropRenderPlanes``, ``kOfxImageEffectPropIdentityPlane``)
+of the Nuke extensions, no render view, views to render or render quality
+of the Vegas extensions, no OpenGL context data or transform edges of the
+Natron extensions, and none of the OFX 1.5 arguments (the GPU render
+arguments other than OpenGL's, the thumbnail render, the render without
+spatial awareness; the interacts' draw context stays, since plug-ins read
+it only with the draw suite, which this host doesn't offer); the OpenGL
+context actions get no arguments at all, as the OFX specification says. HostSupport passes an argument only to a host
+that offers it: for the Nuke views and planes, a host with the plane suite
+V2; for the Vegas arguments, the Vegas stereoscopic suite, which stands
+for the whole Vegas extension; for the others, a host descriptor that has
+the host property of their feature (the Natron host properties, the OFX
+1.5 GPU render properties, :c:macro:`kOfxImageEffectPropCPURenderSupported`).
+It uses its own
 plug-in cache file, ``hostDemoPluginCache-ofx14.xml``, because a plug-in
 may describe itself differently to an OFX 1.4 host. The report's
 ``host.profile`` is ``"ofx14"`` (else ``"default"``). ``python -m
@@ -263,8 +276,11 @@ descriptors and instances no
 :c:macro:`kOfxImageEffectInstancePropSequentialRender`, which other hosts
 lack on the descriptor. As with ``--ofx14``, Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum`, clips no
-:c:macro:`kOfxImageClipPropFormat`, and isIdentity gets no
-``kOfxImageEffectPropIdentityPlane``. One view is rendered. As in every
+:c:macro:`kOfxImageClipPropFormat`, and the actions get no argument that
+the host doesn't offer; nor, since the host descriptor lacks their host
+properties, the OFX 1.2 to 1.4 render arguments: no sequential or
+interactive render status (OFX 1.2), no OpenGL enabled flag (OFX 1.3) and
+no draft render (OFX 1.4). One view is rendered. As in every
 profile, a plug-in may set the clip depths and pixel aspect ratios in its
 clip preferences only if both the host and the plug-in support multiple
 clip depths and pixel aspect ratios: otherwise hostDemo refuses the

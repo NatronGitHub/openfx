@@ -155,6 +155,7 @@ namespace {
 #ifdef OFX_EXTENSIONS_NATRON
   double gDrawScreenPixelRatio = 0.; ///< kOfxInteractPropScreenPixelRatio in the draw action's inArgs
 #endif
+  std::set<std::string> gDrawArgs; ///< the offered arguments (kOfferedArgs) in the draw action's inArgs
 
   /// the interact's entry point: in kOfxInteractActionDraw, use the DrawSuite with the draw
   /// context, with the descriptor's handle and with NULL
@@ -166,8 +167,10 @@ namespace {
     ++gDraws;
     void *context = reinterpret_cast<Property::Set *>(inArgs)->getPointerProperty(kOfxInteractPropDrawContext);
     gDrawContextIsHandle = context != NULL && context == handle && handle == gDrawInteractHandle;
+    gDrawArgs = offeredArgsOf(*reinterpret_cast<Property::Set *>(inArgs));
 #ifdef OFX_EXTENSIONS_NATRON
-    gDrawScreenPixelRatio = reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio);
+    gDrawScreenPixelRatio = gDrawArgs.count(kOfxInteractPropScreenPixelRatio) ?
+      reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio) : 0.;
 #endif
     // the base Instance doesn't implement the DrawSuite: "kOfxStatErrMissingHostFeature" means
     // that the call reached the instance
@@ -240,6 +243,38 @@ namespace {
     check("kOfxInteractPropScreenPixelRatio not on the interact instance",
           inst.getProperties().fetchProperty(kOfxInteractPropScreenPixelRatio, true) == NULL);
 #endif
+    std::set<std::string> drawArgs;
+#ifdef OFX_EXTENSIONS_NUKE
+    drawArgs.insert(kFnOfxImageEffectPropView);
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+    drawArgs.insert({ kOfxInteractPropScreenPixelRatio, kNatronOfxPropPickerColour, kNatronOfxInteractPropDrawSuiteShadows });
+#endif
+    check("the draw action's extension arguments (the view, the screen pixel ratio, the picker colour, the shadows)",
+          gDrawArgs == drawArgs);
+
+    // an OFX 1.4 host (hostDemo --ofx14) offers no extension: the interact actions get none of
+    // their arguments, and the draw still works
+    ImageEffect::Host *host = ImageEffect::gImageEffectHost;
+    TestHost ofx14;
+    ofx14.restrictToOFX14();
+    ImageEffect::gImageEffectHost = &ofx14;
+    {
+      TestInteract ofx14Inst(desc);
+      gDrawInteractHandle = ofx14Inst.getHandle();
+      gDrawArgs = drawArgs;
+      const OfxStatus ofx14DrawStatus = ofx14Inst.drawAction(0., renderScale
+#ifdef OFX_EXTENSIONS_NUKE
+                                                             , 0
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+                                                             , NULL
+#endif
+                                                             );
+      check("ofx14: drawAction = kOfxStatOK, with no extension argument (no view, screen pixel ratio, picker colour or shadows)",
+            ofx14DrawStatus == kOfxStatOK && gDraws == 2 && gDrawContextIsHandle && gDrawArgs.empty());
+    }
+    ImageEffect::gImageEffectHost = host;
     gDrawInteractHandle = gDrawDescriptorHandle = NULL;
   }
 
@@ -332,6 +367,172 @@ namespace {
     check("choice order: reset with the options", choiceOrder(ps, ih).empty());
     ps->propSetString(ih, kOfxParamPropChoiceOption, 0, "A");
     check("choice order: then the default again", choiceOrder(ps, ih) == Order(1, 0));
+  }
+
+  /// the offered arguments of the actions (kOfferedArgs, ImageEffect::hostOffersActionArg()): the
+  /// default host (hostDemo's) offers the extensions it is built with and OFX 1.5, and passes
+  /// their arguments; an OFX 1.4 host (hostDemo --ofx14) offers neither, and passes only the OFX
+  /// 1.2 to 1.4 render arguments (kOFX14OfferedArgs); an OFX 1.1 host (--ofx11) passes none of
+  /// them: no view or plane (Nuke), no render view, views to render or render quality (Vegas), no
+  /// OpenGL context data (Natron), whose kOfxActionOpenGLContextAttached and Detached get "inArgs
+  /// is redundant and set to NULL", "outArgs is redundant and set to NULL" (ofxGPURender.h), no
+  /// GPU, thumbnail or no-spatial-awareness argument (OFX 1.5)
+  void checkOfferedArgs(TestEffectInstance &instance)
+  {
+    typedef std::set<std::string> Args;
+    // OFX 1.5 and 1.2 to 1.4, in Begin/EndSequenceRender and Render
+    Args gpu = { kOfxImageEffectPropOpenCLEnabled, kOfxImageEffectPropOpenCLCommandQueue, kOfxImageEffectPropCudaEnabled,
+                 kOfxImageEffectPropMetalEnabled, kOfxImageEffectPropMetalCommandQueue,
+                 kOfxImageEffectPropMetalTextureEnabled, kOfxImageEffectPropThumbnailRender,
+                 kOfxImageEffectPropSequentialRenderStatus, kOfxImageEffectPropInteractiveRenderStatus,
+                 kOfxImageEffectPropRenderQualityDraft };
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    gpu.insert(kOfxImageEffectPropOpenGLEnabled);
+#endif
+    Args timed = { kOfxImageEffectPropThumbnailRender }, identityOut;
+#ifdef OFX_EXTENSIONS_NUKE
+    timed.insert(kFnOfxImageEffectPropView);
+    gpu.insert(kFnOfxImageEffectPropView);
+    identityOut.insert({ kFnOfxImageEffectPropView, kOfxImageEffectPropIdentityPlane });
+#endif
+    Args identityIn = timed;
+    identityIn.insert(identityOut.begin(), identityOut.end());
+#if defined(OFX_SUPPORTS_OPENGLRENDER) && defined(OFX_EXTENSIONS_NATRON)
+    const Args openGL = { kNatronOfxImageEffectPropOpenGLContextData };
+    gpu.insert(kNatronOfxImageEffectPropOpenGLContextData);
+#endif
+    const Args end = gpu;
+    Args begin = gpu, rendered = gpu;
+    begin.insert(kOfxImageEffectPropNoSpatialAwareness);
+    rendered.insert(kOfxImageEffectPropNoSpatialAwareness);
+#ifdef OFX_EXTENSIONS_NUKE
+    rendered.insert(kOfxImageEffectPropRenderPlanes);
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    rendered.insert({ kOfxImageEffectPropRenderView, kOfxImageEffectPropViewsToRender, kOfxImageEffectPropRenderQuality });
+#endif
+    Args ofx14Args;
+    for (const char *const *a = kOFX14OfferedArgs; *a; ++a) {
+      ofx14Args.insert(*a);
+    }
+    enum class Profile { Default, OFX14, OFX11 };
+    ImageEffect::Host *host = ImageEffect::gImageEffectHost;
+    TestHost ofx14, ofx11;
+    ofx14.restrictToOFX14();
+    ofx11.restrictToOFX11();
+    const struct { const char *name; ImageEffect::Host *host; Profile profile; } profiles[] = {
+      { "default", host, Profile::Default }, { "ofx14", &ofx14, Profile::OFX14 }, { "ofx11", &ofx11, Profile::OFX11 },
+    };
+    const OfxPointD renderScale = { 1., 1. };
+    for (const auto &p : profiles) {
+      ImageEffect::gImageEffectHost = p.host;
+      instance.offeredInArgs.clear();
+      instance.offeredOutArgs.clear();
+      const std::string what = std::string(p.name) + ": the offered arguments of ";
+      // the arguments of the default host, those of them that the profile offers
+      auto expect = [&](const Args &args) {
+        Args e;
+        for (const std::string &a : args) {
+          if (p.profile == Profile::Default || (p.profile == Profile::OFX14 && ofx14Args.count(a))) {
+            e.insert(a);
+          }
+        }
+        return e;
+      };
+
+      // hostOffersActionArg(), and removeUnofferedActionArgs() on a set with every offered
+      // argument (the interacts' too) and another one
+      Property::Set all;
+      Args allArgs;
+      bool offers = ImageEffect::hostOffersActionArg(kOfxPropTime);
+      for (const char *const *a = kOfferedArgs; *a; ++a) {
+        offers = offers && ImageEffect::hostOffersActionArg(*a) == (expect(Args{ *a }).size() == 1);
+        all.createProperty(Property::PropSpec{ *a, Property::eInt, 1, true, "0" });
+        allArgs.insert(*a);
+      }
+      all.createProperty(Property::PropSpec{ kOfxPropTime, Property::eDouble, 1, true, "0" });
+      ImageEffect::removeUnofferedActionArgs(all);
+      check(what + "hostOffersActionArg() (another argument: true), removeUnofferedActionArgs() (another one stays)",
+            offers && offeredArgsOf(all) == expect(allArgs) && all.fetchProperty(kOfxPropTime) != nullptr);
+
+      beginEndSequenceRender(&instance);
+      render(&instance);
+      check(what + "BeginSequenceRender, Render and EndSequenceRender",
+            instance.offeredInArgs[kOfxImageEffectActionBeginSequenceRender] == expect(begin) &&
+            instance.offeredInArgs[kOfxImageEffectActionRender] == expect(rendered) &&
+            instance.offeredInArgs[kOfxImageEffectActionEndSequenceRender] == expect(end));
+
+      OfxRectD rod = { 0., 0., 0., 0. };
+      instance.getRegionOfDefinitionAction(0., renderScale,
+#ifdef OFX_EXTENSIONS_NUKE
+                                           0,
+#endif
+                                           rod);
+      check(what + "GetRegionOfDefinition", instance.offeredInArgs[kOfxImageEffectActionGetRegionOfDefinition] == expect(timed));
+
+      OfxTime time = 0.;
+      std::string clip;
+#ifdef OFX_EXTENSIONS_NUKE
+      int view = 0;
+      std::string plane = kFnOfxImagePlaneColour;
+#endif
+      instance.isIdentityAction(time, kOfxImageFieldNone, OfxRectI{ 0, 0, 16, 16 }, renderScale,
+#ifdef OFX_EXTENSIONS_NUKE
+                                view, plane,
+#endif
+                                clip);
+      check(what + "IsIdentity (inArgs and outArgs), the colour plane asked for",
+            instance.offeredInArgs[kOfxImageEffectActionIsIdentity] == expect(identityIn) &&
+            instance.offeredOutArgs[kOfxImageEffectActionIsIdentity] == expect(identityOut));
+
+#ifdef OFX_EXTENSIONS_NATRON
+      // the transform action's outArgs, where a plug-in writes its edge handling: with no
+      // kNatronOfxImageEffectPropTransformEdges in them, the write fails and the edges are none
+      instance.transformReply = true;
+      instance.transformEdgesReply = kNatronOfxImageEffectPropTransformEdgesExtend;
+      std::string transformClip;
+      double m[9] = { 0. };
+      int edges = -1;
+      const OfxStatus transformStatus =
+        instance.getTransformAction(1., kOfxImageFieldNone, renderScale, false, 0, transformClip, m, &edges);
+      instance.transformReply = false;
+      instance.transformEdgesReply = -1;
+      const bool transformEdges = p.profile == Profile::Default;
+      check(what + "GetTransform's outArgs: kNatronOfxImageEffectPropTransformEdges " +
+            (transformEdges ? "written and passed" : "absent, its write kOfxStatErrUnknown, and the edges none"),
+            transformStatus == kOfxStatOK && transformClip == kOfxImageEffectSimpleSourceClipName &&
+            instance.offeredOutArgs[kFnOfxImageEffectActionGetTransform] ==
+              (transformEdges ? Args{ kNatronOfxImageEffectPropTransformEdges } : Args()) &&
+            (transformEdges ? instance.transformEdgesWriteStatus == kOfxStatOK && edges == kNatronOfxImageEffectPropTransformEdgesExtend :
+                              instance.transformEdgesWriteStatus == kOfxStatErrUnknown && edges == kNatronOfxImageEffectPropTransformEdgesNone));
+#endif
+
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+      const bool natron = p.profile == Profile::Default &&
+# ifdef OFX_EXTENSIONS_NATRON
+        true;
+      void *contextData = &instance; // (not NULL: Attached sets it)
+      instance.contextAttachedAction(contextData);
+      instance.contextDetachedAction(NULL);
+      check(what + "OpenGLContextAttached: no context data without the extension",
+            natron || contextData == NULL);
+# else
+        false;
+      instance.contextAttachedAction();
+      instance.contextDetachedAction();
+# endif
+      check(what + "OpenGLContextAttached (outArgs) and OpenGLContextDetached (inArgs): " +
+            (natron ? "the context data" : "NULL"),
+            instance.hasOutArgs[kOfxActionOpenGLContextAttached] == natron &&
+            instance.hasInArgs[kOfxActionOpenGLContextDetached] == natron
+# ifdef OFX_EXTENSIONS_NATRON
+            && (!natron || (instance.offeredOutArgs[kOfxActionOpenGLContextAttached] == openGL &&
+                            instance.offeredInArgs[kOfxActionOpenGLContextDetached] == openGL))
+# endif
+            );
+#endif
+    }
+    ImageEffect::gImageEffectHost = host;
   }
 
   /// the inArgs of the sequence render and render actions (#203, #209): kOfxImageEffectPropThumbnailRender
@@ -1563,6 +1764,7 @@ namespace {
 #ifdef OFX_EXTENSIONS_NATRON
         checkTransformEdges(host, *test);
 #endif
+        checkOfferedArgs(*test);
       } else {
         Regression::abort(host, descriptor, nullptr);
       }
