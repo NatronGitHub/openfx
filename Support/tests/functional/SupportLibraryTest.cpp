@@ -34,6 +34,10 @@
   - OFX::EndSequenceRenderArguments' frameRange and frameStep, from the inArgs of
     kOfxImageEffectActionEndSequenceRender through a plug-in's entry point, or 0 if the host
     omits them (#443);
+  - the arguments of the extensions that an OFX 1.4 host doesn't pass, through a plug-in's entry
+    point: without them, a render gets view 0 and the colour plane (Nuke and Vegas views, Nuke
+    planes), and the OpenGL context actions get NULL inArgs and outArgs (Natron's context data:
+    contextAttached(false), contextDetached(NULL)); with them, the host's values (#601);
   - ImageEffect::getDefaultOutputClipComponents() follows each context's rules, as HostSupport's
     default clip preferences: the Source's components in the filter, paint and retimer contexts,
     the union of SourceFrom's and SourceTo's in the transition context, whatever the optional
@@ -109,6 +113,9 @@
 #include "ofxsMultiThread.h"
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+#include "ofxGPURender.h" // kOfxActionOpenGLContextAttached
 #endif
 
 namespace OFX {
@@ -699,6 +706,16 @@ namespace {
   }
   OfxStatus fakeGetInt(OfxPropertySetHandle h, const char* name, int idx, int* v) { return fakeGet(fakeProps(h).ints, name, idx, v); }
   OfxStatus fakeGetDouble(OfxPropertySetHandle h, const char* name, int idx, double* v) { return fakeGet(fakeProps(h).doubles, name, idx, v); }
+  OfxStatus fakeGetIntN(OfxPropertySetHandle h, const char* name, int count, int* v)
+  {
+    for (int i = 0; i < count; ++i) {
+      const OfxStatus st = fakeGetInt(h, name, i, &v[i]);
+      if (st != kOfxStatOK) {
+        return st;
+      }
+    }
+    return kOfxStatOK;
+  }
   OfxStatus fakeGetDoubleN(OfxPropertySetHandle h, const char* name, int count, double* v)
   {
     for (int i = 0; i < count; ++i) {
@@ -740,6 +757,7 @@ namespace {
     suite.propGetInt = fakeGetInt;
     suite.propGetDouble = fakeGetDouble;
     suite.propGetDoubleN = fakeGetDoubleN;
+    suite.propGetIntN = fakeGetIntN;
     suite.propGetPointer = fakeGetPointer;
     suite.propGetDimension = fakeGetDimension;
     return suite;
@@ -810,6 +828,110 @@ namespace {
                std::string(c.what) + ": endSequenceRender called");
         report(got.frameRange.min == c.min && got.frameRange.max == c.max && got.frameStep == c.step, __FILE__,
                __LINE__, std::string(c.what) + ": frameRange and frameStep");
+      }
+    }
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+
+  // an effect instance that keeps the arguments of its last render, and what its last
+  // contextAttached and contextDetached got
+  class ExtensionArgsEffect : public OFX::ImageEffect {
+  public:
+    explicit ExtensionArgsEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {}
+    void render(const OFX::RenderArguments& args) override { last = args; }
+    void* contextAttached(bool createContextData) override
+    {
+      attached = createContextData ? 1 : 0;
+      return &last; // (any data: the host passes it back only if it takes it)
+    }
+    void contextDetached(void* contextData) override { detached = contextData; }
+    OFX::RenderArguments last = {};
+    int attached = -1;
+    void* detached = &attached;
+  };
+
+  // The arguments of the extensions that an OFX 1.4 host doesn't pass: the render's view and planes
+  // (Nuke: kFnOfxImageEffectPropView, kOfxImageEffectPropRenderPlanes, "If empty, this can be
+  // assumed that the plane kFnOfxImagePlaneColour should be rendered at least"), Vegas' render view
+  // (kOfxImageEffectPropRenderView), and Natron's OpenGL context data
+  // (kNatronOfxImageEffectPropOpenGLContextData), whose actions then get "inArgs is redundant and
+  // set to NULL", "outArgs is redundant and set to NULL" (ofxGPURender.h). Without them a render
+  // gets view 0 and the colour plane, contextAttached(false) and contextDetached(NULL), without an
+  // exception; with them, the host's. Through the entry point of testLazyRegistration's plug-in.
+  void testExtensionArgFallbacks()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true;
+    FakePropSet effectProps;
+    effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+    OfxPlugin* plugin = OfxGetPlugin(0);
+    CHECK(plugin != nullptr);
+    if (plugin) {
+      OfxImageEffectHandle handle = fakeEffect(effectProps);
+      ExtensionArgsEffect effect(handle);
+      for (bool extensions : { false, true }) {
+        const std::string what = extensions ? "a host with the extensions: " : "an OFX 1.4 host: ";
+        FakePropSet inArgs;
+        inArgs.doubles[kOfxPropTime] = { 0. };
+        inArgs.doubles[kOfxImageEffectPropRenderScale] = { 1., 1. };
+        inArgs.ints[kOfxImageEffectPropRenderWindow] = { 0, 0, 8, 8 };
+        inArgs.strings[kOfxImageEffectPropFieldToRender] = { kOfxImageFieldNone };
+        if (extensions) {
+#ifdef OFX_EXTENSIONS_NUKE
+          inArgs.ints[kFnOfxImageEffectPropView] = { 1 };
+          inArgs.strings[kOfxImageEffectPropRenderPlanes] = { kFnOfxImagePlaneBackwardMotionVector };
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+          inArgs.ints[kOfxImageEffectPropRenderView] = { 1 };
+#endif
+        }
+        effect.last = OFX::RenderArguments();
+        const OfxStatus st = plugin->mainEntry(kOfxImageEffectActionRender, handle, fakeHandle(inArgs), nullptr);
+        CHECK(st == kOfxStatOK);
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+        report(effect.last.renderView == (extensions ? 1 : 0), __FILE__, __LINE__, what + "the render view");
+#endif
+#ifdef OFX_EXTENSIONS_NUKE
+        const std::list<std::string> planes = { extensions ? kFnOfxImagePlaneBackwardMotionVector : kFnOfxImagePlaneColour };
+        report(effect.last.planes == planes, __FILE__, __LINE__, what + "the render planes");
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+        FakePropSet glArgs;
+# ifdef OFX_EXTENSIONS_NATRON
+        void* data = &effect;
+        glArgs.pointers[kNatronOfxImageEffectPropOpenGLContextData] = nullptr;
+        // (a host with the extension: a context data property, in which the plug-in puts its data)
+        const bool natron = extensions;
+# else
+        void* data = nullptr;
+        const bool natron = false;
+# endif
+        OfxPropertySetHandle args = natron ? fakeHandle(glArgs) : nullptr;
+        effect.attached = -1;
+        const OfxStatus attached = plugin->mainEntry(kOfxActionOpenGLContextAttached, handle, nullptr, args);
+        report((attached == kOfxStatOK || attached == kOfxStatReplyDefault) && effect.attached == (natron ? 1 : 0),
+               __FILE__, __LINE__, what + "contextAttached(" + (natron ? "true" : "false") + ")");
+# ifdef OFX_EXTENSIONS_NATRON
+        if (natron) {
+          report(glArgs.pointers[kNatronOfxImageEffectPropOpenGLContextData] == &effect.last, __FILE__, __LINE__,
+                 what + "contextAttached's data in the outArgs");
+          glArgs.pointers[kNatronOfxImageEffectPropOpenGLContextData] = data;
+        }
+# endif
+        const OfxStatus detached = plugin->mainEntry(kOfxActionOpenGLContextDetached, handle, args, nullptr);
+        report((detached == kOfxStatOK || detached == kOfxStatReplyDefault) && effect.detached == (natron ? data : nullptr),
+               __FILE__, __LINE__, what + "contextDetached(" + (natron ? "the inArgs' data" : "NULL") + ")");
+#endif
       }
     }
     OFX::gHostDescriptionHasInit = savedHostInit;
@@ -2298,6 +2420,7 @@ int main()
   testEditBlock();
   testLazyRegistration();
   testEndSequenceRenderArguments(); // (after testLazyRegistration: its plug-in)
+  testExtensionArgFallbacks(); // (after testLazyRegistration: its plug-in)
   testDefaultOutputClipComponents();
   testDefaultBitdepth();
   testPropertyDefaults();

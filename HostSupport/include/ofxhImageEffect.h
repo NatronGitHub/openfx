@@ -279,6 +279,49 @@ namespace OFX {
       bool hostSupportsKeyModifiers();
 #endif
 
+      /// does gImageEffectHost offer the action argument prop? A host passes only the arguments of
+      /// the features it offers: an OFX 1.4 host (hostDemo --ofx14, ofxh's profile "ofx14") passes
+      /// none of the extensions and of OFX 1.5 (but kOfxInteractPropDrawContext, see below), an OFX
+      /// 1.1 host (--ofx11, "ofx11") none of OFX 1.2 to 1.4 either. True for another prop, and without gImageEffectHost. The arguments, and
+      /// what the host offers for them:
+      /// - Nuke views and planes (kFnOfxImageEffectPropView, kOfxImageEffectPropRenderPlanes,
+      ///   kOfxImageEffectPropIdentityPlane): fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+      /// - Vegas views and render quality (kOfxImageEffectPropRenderView,
+      ///   kOfxImageEffectPropViewsToRender, kOfxImageEffectPropRenderQuality):
+      ///   fetchSuite(kOfxVegasStereoscopicImageEffectSuite, 1), which stands for the whole Vegas
+      ///   extension;
+      /// - the others: the host descriptor has a property, whatever its value:
+      ///   - Natron's OpenGL context data (kNatronOfxImageEffectPropOpenGLContextData) and interact
+      ///     arguments (kNatronOfxPropPickerColour, kOfxInteractPropScreenPixelRatio,
+      ///     kNatronOfxInteractPropDrawSuiteShadows): kNatronOfxHostIsNatron (the Natron
+      ///     extension's host properties);
+      ///   - Natron's kNatronOfxImageEffectPropTransformEdges:
+      ///     kNatronOfxImageEffectHostPropSupportsTransformEdges (the host application decides
+      ///     whether it reads the plug-in's);
+      ///   - the OFX 1.5 GPU render arguments: their API's render support property
+      ///     (kOfxImageEffectPropOpenCLEnabled and kOfxImageEffectPropOpenCLCommandQueue:
+      ///     kOfxImageEffectPropOpenCLRenderSupported; kOfxImageEffectPropCudaEnabled:
+      ///     kOfxImageEffectPropCudaRenderSupported; kOfxImageEffectPropCudaStream:
+      ///     kOfxImageEffectPropCudaStreamSupported; kOfxImageEffectPropMetalEnabled and
+      ///     kOfxImageEffectPropMetalCommandQueue: kOfxImageEffectPropMetalRenderSupported;
+      ///     kOfxImageEffectPropMetalTextureEnabled: kOfxImageEffectPropMetalTextureSupported);
+      ///   - kOfxImageEffectPropThumbnailRender and kOfxImageEffectPropNoSpatialAwareness (OFX
+      ///     1.5.1): kOfxImageEffectPropCPURenderSupported (OFX 1.5.1);
+      ///   - kOfxImageEffectPropSequentialRenderStatus and
+      ///     kOfxImageEffectPropInteractiveRenderStatus (OFX 1.2):
+      ///     kOfxImageEffectInstancePropSequentialRender; kOfxImageEffectPropOpenGLEnabled (OFX
+      ///     1.3): kOfxImageEffectPropOpenGLRenderSupported; kOfxImageEffectPropRenderQualityDraft
+      ///     (OFX 1.4): the host's kOfxImageEffectPropRenderQualityDraft.
+      /// kOfxImageEffectPropBehaviourWhenUnlicensed is passed only by a host application that
+      /// sets it (Instance::getBehaviourWhenUnlicensed()). kOfxInteractPropDrawContext (OFX 1.5)
+      /// stays: plug-ins read it only with the DrawSuite, which an OFX 1.4 host doesn't offer.
+      bool hostOffersActionArg(const char *prop);
+
+      /// remove from args (an action's inArgs or outArgs) the props that gImageEffectHost doesn't
+      /// offer (hostOffersActionArg()): Instance::mainEntry() does it in
+      /// every action of an image effect instance, and Interact::Instance in its arguments
+      void removeUnofferedActionArgs(Property::Set &args);
+
       ////////////////////////////////////////////////////////////////////////////////
       /// base class to both effect descriptors and instances
       class Base {
@@ -1194,7 +1237,8 @@ namespace OFX {
         // is identity. plane (OFX_EXTENSIONS_NUKE only): in: the plane to test
         // (kOfxImageEffectPropIdentityPlane); out: the identity's plane. An empty plane models a
         // host without the image-plane extension (e.g. an OFX 1.4 host): the property is left out
-        // of inArgs and outArgs, and plane stays empty.
+        // of inArgs and outArgs, and plane stays empty. Also on a host that doesn't offer the
+        // views and planes (hostOffersActionArg()), whatever plane, and view then stays as it is.
         virtual OfxStatus isIdentityAction(OfxTime     &time,
                                            const std::string &  field,
                                            const OfxRectI  &renderRoI,

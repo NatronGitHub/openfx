@@ -5429,14 +5429,17 @@ namespace OFX {
 
       bool createContextData = false;
 #ifdef OFX_EXTENSIONS_NATRON
-      createContextData = outArgs.propGetDimension(kNatronOfxImageEffectPropOpenGLContextData, false) > 0; // don't throw if the host does not support it
+      // "outArgs is redundant and set to NULL" (ofxGPURender.h) on a host without Natron's
+      // context data; don't throw if the host does not support it
+      createContextData = outArgs.propSetHandle() != NULL &&
+        outArgs.propGetDimension(kNatronOfxImageEffectPropOpenGLContextData, false) > 0;
 #endif
 
       // and call the plugin client code
       [[maybe_unused]] void* v = effectInstance->contextAttached(createContextData);
 
 #ifdef OFX_EXTENSIONS_NATRON
-      if(v) {
+      if(v && createContextData) {
         outArgs.propSetPointer(kNatronOfxImageEffectPropOpenGLContextData, v, false); // don't throw if the host does not support it
       }
 #endif
@@ -5450,7 +5453,8 @@ namespace OFX {
       ImageEffect *effectInstance = retrieveImageEffectPointer(handle);
 
 #ifdef OFX_EXTENSIONS_NATRON
-      void* contextData = inArgs.propGetPointer(kNatronOfxImageEffectPropOpenGLContextData, false);
+      // "inArgs is redundant and set to NULL" (ofxGPURender.h) on a host without Natron's context data
+      void* contextData = inArgs.propSetHandle() ? inArgs.propGetPointer(kNatronOfxImageEffectPropOpenGLContextData, false) : NULL;
 #else
       void* contextData = NULL;
 #endif

@@ -186,6 +186,9 @@ namespace OFX {
 #ifdef kOfxInteractPropViewportSize // removed in OFX 1.4
         _argProperties.setGetHook(kOfxInteractPropViewportSize,this);
 #endif
+        // the arguments the host doesn't offer (an OFX 1.4 host passes no extension argument):
+        // setting them later does nothing
+        ImageEffect::removeUnofferedActionArgs(_argProperties);
       }
 
       Instance::~Instance()
