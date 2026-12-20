@@ -611,7 +611,7 @@ PyHost::PyHost(nb::object py, RefPtr ref)
   _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 0);
   _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 0);
   _properties.setIntProperty(kOfxParamHostPropSupportsStringAnimation, 0);
-  // as hostDemo: the C++ parameters have keys (Curve), held for choices and booleans
+  // as hostDemo: the C++ parameters have keys (CurveExample::Curve), held for choices and booleans
   _properties.setIntProperty(kOfxParamHostPropSupportsChoiceAnimation, 1);
   _properties.setIntProperty(kOfxParamHostPropSupportsBooleanAnimation, 1);
   _properties.setIntProperty(kOfxParamHostPropSupportsCustomAnimation, 0);

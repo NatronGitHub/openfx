@@ -4,14 +4,14 @@
 #ifndef OFXH_CURVE_EXAMPLE_H
 #define OFXH_CURVE_EXAMPLE_H
 
-/// The curve math of HostSupport's examples, header-only: a curve is a list of keys (time, value)
-/// in time order, interpolated between two keys and constant before the first key and after the
-/// last one, with the key bookkeeping of the KeyframeParam functions (find, set and delete a key
-/// within kKeyTimeEpsilon) and the option-ID table of string choices. It is the sample
-/// implementation of
+/// The curve math of HostSupport's examples, header-only: the keys of a curve, a list of
+/// (time, value) in time order, interpolated between two keys and constant before the first key
+/// and after the last one, with the key bookkeeping of the KeyframeParam functions (find, set and
+/// delete a key within kKeyTimeEpsilon) and the option-ID table of string choices. It is the
+/// sample implementation of
 /// - animated parameters (paramGetValueAtTime, paramGetDerivative, paramGetIntegral of
-///   ofxParam.h): hostDemo's parameters (MyCurve) and the Python host's (ofxh) use it, with
-///   one value per dimension;
+///   ofxParam.h): the class Curve, which hostDemo's parameters and the Python host's (ofxh) use,
+///   with one value per dimension;
 /// - the curves of the example parametric parameter suite (ofxhParametricParamExample.h), with
 ///   one value per key, smooth (eSmooth).
 /// A real host has its own curves (e.g. Natron's, with their interpolation modes and tangents), and
@@ -22,10 +22,14 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "ofxCore.h" // OfxStatus
+#include "ofxhUtilities.h" // OFX::IsNaN, OFX::IsInfinite
 
 namespace OFX {
   namespace Host {
@@ -265,6 +269,151 @@ namespace OFX {
         }
         return sum * sign;
       }
+
+      /// The value of an animatable parameter (integer, double, boolean, choice, colour, 2D and 3D;
+      /// the string choices of the hosts that animate them), with the KeyframeParam functions of
+      /// ofxParam.h: a constant value, or keys, set with paramSetValueAtTime. Between keys, the
+      /// values are interpolated linearly (eLinear), linearly then rounded (integers,
+      /// eLinearRounded), or held until the next key (booleans and choices, eConstant); before the
+      /// first key and after the last one, they are those of the first and last keys.
+      /// paramSetValue on a parameter with keys sets the key at the current time, which the
+      /// constructor's callback gives (the host's timeLineGetTime(): hostDemo and ofxh set it to
+      /// the time of the current action), and which a curve without keys doesn't ask for. A
+      /// parameter that doesn't animate has no keys: paramSetValueAtTime sets its value.
+      class Curve {
+      public:
+        using Keys = CurveExample::Keys<std::vector<double>>; ///< by increasing time
+        using TimeFunction = std::function<double()>;
+
+        /// defaultValue: one value per dimension. animates: false for a parameter without keys
+        /// (kOfxParamPropAnimates=0, or a type of parameter that the host doesn't animate).
+        Curve(TimeFunction currentTime, Interpolation interpolation, std::vector<double> defaultValue, bool animates)
+          : _currentTime(std::move(currentTime))
+          , _interpolation(interpolation)
+          , _animates(animates)
+          , _value(std::move(defaultValue))
+        {
+        }
+
+        void getCurrent(double *v) const
+        {
+          if (_keys.empty()) {
+            std::copy(_value.begin(), _value.end(), v); // (without asking the current time)
+            return;
+          }
+          get(_currentTime(), v);
+        }
+
+        void get(OfxTime time, double *v) const
+        {
+          for (std::size_t k = 0; k < _value.size(); ++k) {
+            v[k] = _keys.empty() ? _value[k] : value(_keys, time, _interpolation, k);
+          }
+        }
+
+        /// kOfxStatErrValue if a value is not finite: an infinite key time or value would give
+        /// inf/inf, inf-inf or 0*inf (NaN) in the interpolation, the derivative and the integral
+        OfxStatus set(const double *v)
+        {
+          if (!allFinite(v)) {
+            return kOfxStatErrValue;
+          }
+          if (_keys.empty()) {
+            _value.assign(v, v + _value.size());
+            return kOfxStatOK;
+          }
+          return set(_currentTime(), v); // a parameter with keys: the key at the current time
+        }
+
+        /// kOfxStatErrValue if the time or a value is not finite
+        OfxStatus set(OfxTime time, const double *v)
+        {
+          if (!isFinite(time) || !allFinite(v)) {
+            return kOfxStatErrValue;
+          }
+          if (!_animates) {
+            _value.assign(v, v + _value.size());
+            return kOfxStatOK;
+          }
+          setKey(_keys, time, std::vector<double>(v, v + _value.size()));
+          return kOfxStatOK;
+        }
+
+        void derive(OfxTime time, double *v) const
+        {
+          for (std::size_t k = 0; k < _value.size(); ++k) {
+            v[k] = derivative(_keys, time, _interpolation, k);
+          }
+        }
+
+        /// the integral of the (piecewise linear or piecewise constant) curve from time1 to time2;
+        /// kOfxStatErrValue if a bound is not finite (an infinite interval gives inf-inf or 0*inf)
+        OfxStatus integrate(OfxTime time1, OfxTime time2, double *v) const
+        {
+          if (!isFinite(time1) || !isFinite(time2)) {
+            std::fill(v, v + _value.size(), 0.);
+            return kOfxStatErrValue;
+          }
+          for (std::size_t k = 0; k < _value.size(); ++k) {
+            v[k] = _keys.empty() ? _value[k] * (time2 - time1) : integral(_keys, time1, time2, _interpolation, k);
+          }
+          return kOfxStatOK;
+        }
+
+        OfxStatus getNumKeys(unsigned int &nKeys) const
+        {
+          nKeys = static_cast<unsigned int>(_keys.size());
+          return kOfxStatOK;
+        }
+
+        OfxStatus getKeyTime(int nth, OfxTime &time) const
+        {
+          if (nth < 0 || nth >= static_cast<int>(_keys.size())) {
+            return kOfxStatErrBadIndex; // "the nthKey does not exist"
+          }
+          time = _keys[nth].first;
+          return kOfxStatOK;
+        }
+
+        /// direction == 0: the key at time (within kKeyTimeEpsilon); > 0: the next key after
+        /// time; < 0: the previous key before time
+        OfxStatus getKeyIndex(OfxTime time, int direction, int &index) const
+        {
+          index = keyIndex(_keys, time, direction); // "set to -1 if no key was found"
+          return index < 0 ? kOfxStatFailed : kOfxStatOK; // kOfxStatFailed: "the search failed to find a key"
+        }
+
+        OfxStatus deleteKey(OfxTime time)
+        {
+          // the last key: its value stays
+          return CurveExample::deleteKey(_keys, time, _value) ? kOfxStatOK
+                                                              : kOfxStatErrBadIndex; // "no key at the given time"
+        }
+
+        OfxStatus deleteAllKeys()
+        {
+          if (!_keys.empty()) {
+            getCurrent(&_value[0]); // the value at the current time stays
+            _keys.clear();
+          }
+          return kOfxStatOK;
+        }
+
+        const Keys &getKeys() const { return _keys; }
+        int getDimension() const { return static_cast<int>(_value.size()); }
+        bool getAnimates() const { return _animates; }
+
+      private:
+        // (bit tests, which -ffast-math doesn't remove)
+        static bool isFinite(double v) { return !OFX::IsNaN(v) && !OFX::IsInfinite(v); }
+        bool allFinite(const double *v) const { return std::all_of(v, v + _value.size(), isFinite); }
+
+        TimeFunction _currentTime;
+        Interpolation _interpolation;
+        bool _animates;
+        std::vector<double> _value; // without keys; its size is the dimension
+        Keys _keys;
+      };
     }
   }
 }

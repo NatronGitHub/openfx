@@ -1,5 +1,6 @@
-"""Parameters: ofxh's C++ parameters (stored values, keys and linear interpolation, as hostDemo's
-MyCurve), the Python parameters (ofxh.Param, made by new_param()), project loads and push buttons.
+"""Parameters: ofxh's C++ parameters (stored values, keys and linear interpolation: the curve class
+CurveExample::Curve, which hostDemo's parameters share), the Python parameters (ofxh.Param, made by
+new_param()), project loads and push buttons.
 
 The plug-in is the Support Tester (GenericTest): its keysTest button checks the keys, the
 interpolation, the derivative and the integral through the parameter suite, and messageText and
@@ -65,7 +66,7 @@ class Value(ofxh.Param):
 
 
 class Curve(Value):
-    """A Python 1D double parameter with keys, as ofxh's C++ parameters (hostDemo's MyCurve):
+    """A Python 1D double parameter with keys, as ofxh's C++ parameters (CurveExample::Curve):
     linear interpolation, the derivative and integral of the piecewise linear curve, and the key
     times within 1e-4 are the same key."""
 
@@ -204,7 +205,7 @@ def test_keys_test_of_the_plugin(plugin_dir, keys_double):
 
 
 def test_set_param_at_times(plugin_dir):
-    """set_param() and get_param() at times, on ofxh's C++ parameters (as hostDemo's MyCurve): linear interpolation of
+    """set_param() and get_param() at times, on ofxh's C++ parameters (CurveExample::Curve): linear interpolation of
     doubles, integers interpolated then rounded, booleans and choices held until the next key, colours per component;
     without a time, a parameter with keys gets a key at the current time; a parameter that doesn't animate has no
     keys; a choice index out of range is kOfxStatErrValue; strings don't animate. (#197)"""

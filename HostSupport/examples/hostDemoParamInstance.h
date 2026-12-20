@@ -75,44 +75,16 @@ namespace MyHost {
   };
 
   /// The value of an animatable parameter (integer, double, boolean, choice, colour, 2D and 3D):
-  /// a constant value, or keys, set with paramSetValueAtTime (or hostDemo's -s name@t=value).
-  /// Between keys, values are interpolated linearly (eLinear), linearly then rounded (integers,
-  /// eLinearRounded), or held until the next key (booleans and choices, eConstant); before the
-  /// first key and after the last one, they are those of the first and last keys: the curve math
-  /// of HostSupport's examples (ofxhCurveExample.h), which the Python host's parameters share.
-  /// paramSetValue on a parameter with keys sets the key at the current time (the time of the
-  /// action, see MyEffectInstance::timeLineGetTime()). A parameter that doesn't animate
-  /// (kOfxParamPropAnimates=0) has no keys: paramSetValueAtTime sets its value.
-  class MyCurve {
+  /// the curve of HostSupport's examples (OFX::Host::CurveExample::Curve, ofxhCurveExample.h),
+  /// which the Python host's parameters share, at the time of MyEffectInstance::timeLineGetTime()
+  /// (the time of the current action).
+  class MyCurve : public OFX::Host::CurveExample::Curve {
   public:
-    typedef OFX::Host::CurveExample::Keys<std::vector<double> > Keys; ///< by increasing time
     /// hostAnimates: false if the host doesn't animate this type of parameter (no keys, whatever
     /// kOfxParamPropAnimates)
     MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
             OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue,
             bool hostAnimates = true);
-    void getCurrent(double* v) const;
-    void get(OfxTime time, double* v) const;
-    OfxStatus set(const double* v); ///< kOfxStatErrValue if a value is not finite
-    OfxStatus set(OfxTime time, const double* v); ///< kOfxStatErrValue if the time or a value is not finite
-    void derive(OfxTime time, double* v) const;
-    OfxStatus integrate(OfxTime time1, OfxTime time2, double* v) const; ///< kOfxStatErrValue if a bound is not finite
-    OfxStatus getNumKeys(unsigned int& nKeys) const;
-    OfxStatus getKeyTime(int nth, OfxTime& time) const;
-    OfxStatus getKeyIndex(OfxTime time, int direction, int& index) const;
-    OfxStatus deleteKey(OfxTime time);
-    OfxStatus deleteAllKeys();
-    const Keys& getKeys() const { return _keys; }
-    int getDimension() const { return static_cast<int>(_dimension); }
-    bool getAnimates() const { return _animates; }
-  private:
-    OfxTime currentTime() const;
-    MyEffectInstance* _effect;
-    std::size_t _dimension;
-    OFX::Host::CurveExample::Interpolation _interpolation;
-    bool _animates;
-    std::vector<double> _value; // without keys
-    Keys _keys;
   };
 
   // the KeyframeParam functions of the animatable parameters, and access to their curve

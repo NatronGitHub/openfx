@@ -785,7 +785,7 @@ void bindDescriptors(nb::module_ &m);
 
 // ---------------------------------------------------------------------------------------------
 // Parameters (ofxhPythonParams.cpp): the C++ parameters that store their value (with keys and
-// linear interpolation, as hostDemo's MyCurve), and the Python parameters (ofxh.Param)
+// interpolation, the curve that hostDemo's parameters share), and the Python parameters (ofxh.Param)
 
 /// the spatial default of a double parameter in canonical coordinates (for normalised
 /// defaults, kOfxParamPropDefaultCoordinateSystem), with this project size and offset
