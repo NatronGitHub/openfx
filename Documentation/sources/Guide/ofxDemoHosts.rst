@@ -33,11 +33,14 @@ Both are also example code for host authors: they show which HostSupport
 classes a host derives from, and the order in which a host calls the
 actions.
 
-The reference for the file formats, the input specifications, the JSON
-documents and the ``ofxhost`` API is
+This chapter is the reference for hostDemo's host profiles and test hooks,
+which ``python -m ofxhost.hostdemo`` shares: each has its section below,
+with what the Python host takes for it. The reference for the file
+formats, the input specifications, the JSON documents and the ``ofxhost``
+API is
 `HostSupport/examples/python/README.md
-<https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md>`__.
-This chapter is an overview, and points to the sections of that file.
+<https://github.com/NatronGitHub/openfx/blob/master/HostSupport/examples/python/README.md>`__,
+and this chapter points to the sections of that file.
 
 
 Building the Demo Hosts
@@ -212,17 +215,28 @@ An OFX 1.4 Host: ``--ofx14``
 
 Plug-ins should still work in hosts that only implement OFX 1.4. With
 ``--ofx14``, hostDemo behaves as such a host: the host descriptor has
-only the OFX 1.4 host properties, ``fetchSuite`` returns only the OFX 1.4
-suites, ``OfxSetHost`` is not called, StrChoice and Bytes parameters
-can't be defined, Choice parameters have no
+only the OFX 1.4 host properties (reading another one, such as
+:c:macro:`kOfxParamHostPropSupportsStrChoice`,
+:c:macro:`kOfxImageEffectPropCPURenderSupported`, the colour management
+or the Natron properties, gives :c:macro:`kOfxStatErrUnknown`),
+``fetchSuite`` returns only the OFX 1.4 suites (no draw suite, OpenCL
+program suite, plane or Vegas suites), ``OfxSetHost`` is not called,
+StrChoice and Bytes parameters can't be defined (``paramDefine`` returns
+:c:macro:`kOfxStatErrUnknown`), Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum` (a Natron extension on them: OFX 1.5
 defines it for StrChoice parameters only), clips have no
 :c:macro:`kOfxImageClipPropFormat` (a Natron extension), the isIdentity
 action gets no ``kOfxImageEffectPropIdentityPlane`` in its arguments (the
-image-plane extension's), and one view is rendered. It uses its own
+image-plane extension's), and one view is rendered: even in the stereo
+builds (the Nuke or Vegas extension), the output files have no ``l`` or
+``r`` suffix (``<prefix>.<t>``), and the keys of
+``RenderResult.outputs`` are plain times, not ``(t, "l")`` or
+``(t, "r")``. It uses its own
 plug-in cache file, ``hostDemoPluginCache-ofx14.xml``, because a plug-in
 may describe itself differently to an OFX 1.4 host. The report's
-``host.profile`` is ``"ofx14"``.
+``host.profile`` is ``"ofx14"`` (else ``"default"``). ``python -m
+ofxhost.hostdemo`` takes the same option, and ``ofxhost.render()`` takes
+it in ``extra_args``.
 
 An OFX 1.1 Host: ``--ofx11``
 ----------------------------
@@ -230,23 +244,50 @@ An OFX 1.1 Host: ``--ofx11``
 Some hosts still implement OFX 1.1: VEGAS Pro, for one (openfx-misc's
 ``README-hosts.txt``). With ``--ofx11``, hostDemo behaves as such a host:
 the host descriptor has only the OFX 1.1 host properties, and API version
-1.1; it has no tiles, no multi-resolution (every plug-in's inputs are
-cropped and padded, see above), no overlays, byte and float
+1.1 (no :c:macro:`kOfxPropVersion`,
+:c:macro:`kOfxImageEffectInstancePropSequentialRender` or
+:c:macro:`kOfxPropHostOSHandle`); it has no tiles, no multi-resolution
+(every plug-in's inputs are cropped and padded, see above), no overlays
+or custom interacts, byte and float
 depths only (``-d short`` is an error), and a single clip pixel aspect
-ratio. ``fetchSuite`` returns the OFX 1.1 suites but the interact suite,
-which VEGAS lacks, plus the message suite V2, which VEGAS Pro 12 lists; it
-refuses persistent messages, as DaVinci Resolve and Fusion 2026 do.
+ratio (:c:macro:`kOfxImageEffectPropSupportsMultipleClipPARs` 0).
+``fetchSuite`` returns the OFX 1.1 suites but the interact suite,
+which VEGAS lacks, plus the message suite V2, which VEGAS Pro 12 lists
+(no progress suite V2, parametric parameter, OpenGL render or dialog
+suite); it refuses persistent messages (:c:macro:`kOfxStatFailed`, and
+they are not in the report), as DaVinci Resolve and Fusion 2026 do.
 ``OfxSetHost`` is not called. The double
 parameters have no :c:macro:`kOfxParamPropDefaultCoordinateSystem` (OFX
-1.2), and the plug-in descriptors and instances no
+1.2; as with ``--no-normalised-defaults``, below), and the plug-in
+descriptors and instances no
 :c:macro:`kOfxImageEffectInstancePropSequentialRender`, which other hosts
 lack on the descriptor. As with ``--ofx14``, Choice parameters have no
 :c:macro:`kOfxParamPropChoiceEnum`, clips no
 :c:macro:`kOfxImageClipPropFormat`, and isIdentity gets no
-``kOfxImageEffectPropIdentityPlane``. One view is rendered. It uses its own
+``kOfxImageEffectPropIdentityPlane``. One view is rendered. As in every
+profile, a plug-in may set the clip depths and pixel aspect ratios in its
+clip preferences only if both the host and the plug-in support multiple
+clip depths and pixel aspect ratios: otherwise hostDemo refuses the
+write. The option can't be combined with ``--ofx14``, ``--multiplane``,
+``--opengl-describe`` or ``--gpu=opengl``. It uses its own
 plug-in cache file, ``hostDemoPluginCache-ofx11.xml``, and the report's
 ``host.profile`` is ``"ofx11"``. ``python -m ofxhost.hostdemo`` takes the
-same option (``ofxh.init(profile="ofx11")``).
+same option (``ofxh.init(profile="ofx11")``); ``ofxhost.render()``
+doesn't take it in ``extra_args``.
+
+Normalised Parameter Defaults: ``--no-normalised-defaults``
+-----------------------------------------------------------
+
+``--no-normalised-defaults`` makes hostDemo a host without normalised
+parameter defaults, a host from before OFX 1.2 or one that ignores them:
+the double parameter descriptors have no
+:c:macro:`kOfxParamPropDefaultCoordinateSystem`, so a plug-in's set of it
+fails (:c:macro:`kOfxStatErrUnknown`), the Support library's
+``supportsDefaultCoordinateSystem()`` is false, and the defaults are taken
+as canonical coordinates. The report's ``params`` then show the values
+such a host gives. ``python -m ofxhost.hostdemo`` takes the same option
+(``ofxh.init(normalised_defaults=False)``), and ``ofxhost.render()`` takes
+it in ``extra_args``.
 
 The Host's Components: ``--components``
 ---------------------------------------
@@ -255,12 +296,17 @@ hostDemo's host descriptor lists RGBA and Alpha in
 :c:macro:`kOfxImageEffectPropSupportedComponents`. ``--components
 rgba,rgb,alpha`` (distinct ``rgba``, ``rgb`` or ``alpha``, in order) sets
 that list, so that a plug-in which offers an RGB output only to a host
-that supports RGB can be tested. The images themselves may have any of the
-three components, whatever the list. A list other than the default uses
-its own plug-in cache file, e.g.
+that supports RGB (the generators of openfx-supportext, for example) can
+be tested: it then gets an RGB output, which the report's
+``clipPreferences.clips.Output.components`` shows, and which is written
+as a PF file (PFM) or a PPM. Only what a plug-in reads changes: the
+images themselves may have any of the
+three components, whatever the list. A list other than the default
+(``rgba,alpha``) uses its own plug-in cache file, e.g.
 ``hostDemoPluginCache-components-rgba-rgb-alpha.xml``, because a plug-in
 may describe itself differently to such a host. ``python -m
-ofxhost.hostdemo`` takes the same option.
+ofxhost.hostdemo`` takes the same option, and ``ofxhost.render()`` takes
+it in ``extra_args``.
 
 Ignored Component Requests: ``--keep-components``
 -------------------------------------------------
@@ -276,11 +322,76 @@ Source's; in the transition context, the union of SourceFrom's and
 SourceTo's), the inputs keep their source's (as the clip supports them: no
 remap, not even HostSupport's default remap of an optional input to the
 components of the other inputs), or both. The clips'
-:c:macro:`kOfxImageClipPropComponents` and the images say what the host
+:c:macro:`kOfxImageClipPropComponents`, the images and the report's
+``clipPreferences.clips`` say what the host
 delivers, so a plug-in can be tested for how it handles such a host. The
 option has no effect on the plug-in cache. Both hosts override
 ``ImageEffect::Host::keepClipComponents()`` for it: ``python -m
-ofxhost.hostdemo`` takes the same option (``ofxh.init(keep_components=...)``).
+ofxhost.hostdemo`` takes the same option (``ofxh.init(keep_components=...)``);
+``ofxhost.render()`` doesn't take it in ``extra_args``.
+
+Multi-Plane Inputs: ``--multiplane``
+------------------------------------
+
+``--multiplane`` (builds with ``OFX_EXTENSIONS_NUKE``; not with
+``--ofx14`` or ``--ofx11``) makes hostDemo a multi-plane host, as Nuke is:
+the host descriptor has ``kFnOfxImageEffectPropMultiPlanar`` 1, with the
+plane suite (V1 and V2) that HostSupport implements. ``-i
+Clip@Plane=spec`` gives an input an extra plane: ``Plane`` is
+``ForwardMotionVector``, ``BackMotionVector``, ``StereoDisparityLeft`` or
+``StereoDisparityRight`` (the ``kFnOfxImagePlane*`` names without
+``uk.co.thefoundry.OfxImagePlane``), and ``spec`` any ``-i`` spec but
+``none``: the plane's two components (u, v or x, y) are the first two of
+the spec's pattern or file, at the clip's depth, over the clip's region
+of definition. A plug-in fetches it with ``clipGetImagePlane`` (an image
+of ``kFnOfxImageComponentMotionVectors`` or
+``kFnOfxImageComponentStereoDisparity`` components, opaque); a plane that
+isn't given gives no image. ``kFnOfxImageEffectPropComponentsPresent``
+lists "the planes present" (``nuke/fnOfxExtensions.h``): the colour plane,
+then the given ones. Before each render, hostDemo calls the plug-in's
+GetClipComponents action, and the report gives the planes it needs and its
+pass-through clip; hostDemo still renders the colour plane only (the
+output has no other plane). There are no dynamic choices
+(``kNatronOfxParamHostPropSupportsDynamicChoices`` stays 0), so the
+multi-plane plug-ins of openfx-supportext see a "V1" host, with the
+built-in planes only. The option has its own plug-in cache file,
+``hostDemoPluginCache-multiplane.xml``.
+
+``python -m ofxhost.hostdemo`` takes the same option, on the multi-plane
+support of the ``ofxh`` module (builds with the Nuke extension): a host
+on ``ofxh`` lists an input's planes in
+``ClipInstance.components_present``, gets
+``get_image(..., plane="BackMotionVector")`` for those (the short names of
+``-i``; ``ofxh.ofx_name("plane", ...)`` gives the OFX ones), and returns
+(H, W, 2) arrays; ``ImageEffectInstance.get_clip_components_action()``
+runs the GetClipComponents action. ``ofxhost.render()`` doesn't take the
+option in ``extra_args``.
+
+Views: ``--views``
+------------------
+
+``--views=name[:WxH],...`` (builds with ``OFX_EXTENSIONS_NUKE``; not with
+``--ofx14`` or ``--ofx11``, which have one view) renders these views
+instead of left and right, e.g. ``--views=left,right,center:400x300``: 1
+to 7 views, with distinct names (ignoring the case) of letters, digits
+and ``_``, starting with a letter. The plug-in gets their names and
+number (the plane suite V2's ``getViewName`` and ``getViewCount``,
+``nuke/fnOfxExtensions.h``), each time and view is rendered, in order,
+into ``<prefix>.<t><name>`` (e.g. ``out.0center.pfm``), and the report's
+renders have their ``view`` index (the clips are set to each view before
+its actions, as in every run). The default input pattern has the colour
+of its view, times its grey level: red, cyan, green, magenta, blue,
+yellow and white, and black for an index that isn't one of the views;
+without ``--views`` it stays grey, or red and cyan in the Vegas builds.
+``:WxH`` sets the region of definition of the inputs in that view to (0,
+0, W, H) in canonical coordinates (W and H integers in [1, 1000000]; the
+default is 768x576), except for ``rod:`` and ``file:`` inputs, which keep
+theirs, and for a plug-in without multiple resolutions, whose inputs all
+have the project frame as their region of definition (as without
+``--views``). An index that isn't one of the views gets the default
+768x576. The project and the clips' format stay PAL SD. This is for the
+tests of multi-view plug-ins. ``python -m ofxhost.hostdemo`` takes the
+same option; ``ofxhost.render()`` doesn't take it in ``extra_args``.
 
 The View Parameters: ``--view-params``
 --------------------------------------
@@ -293,12 +404,20 @@ hostDemo doesn't have them: ``paramDefine`` returns
 Integer and an Integer2D parameter (the Support library's
 ``defineViewChooserParam`` and ``defineViewPairParam`` return NULL).
 With ``--view-params`` (builds with ``OFX_EXTENSIONS_NUKE``), hostDemo
-has them: integer parameters (one and two dimensions) whose type is the
+has them: ``paramDefine`` accepts them with the properties of an Integer
+and an Integer2D parameter (``Host::supportsNukeViewParams()``), and the
+instances are integer parameters (one and two dimensions) whose type is the
 view type, which ``--describe`` and the report give, and which ``-s``
-sets as integers. This also works with ``--ofx14`` and ``--ofx11`` (the
+sets as integers. Without the option, the Tester plug-in defines its
+fallback, an Integer and an Integer2D parameter of the same names. This
+also works with ``--ofx14`` and ``--ofx11`` (the
 view parameters are parameter types of the extension, not host
-properties or suites). The plug-in cache file is the same. ``python -m
-ofxhost.hostdemo`` takes the same option (``ofxh.init(view_params=True)``).
+properties or suites). The plug-in cache file is the same: the
+parameters are described in
+:c:macro:`kOfxImageEffectActionDescribeInContext`, which the cache doesn't
+keep. ``python -m
+ofxhost.hostdemo`` takes the same option (``ofxh.init(view_params=True)``);
+``ofxhost.render()`` doesn't take it in ``extra_args``.
 
 Parametric Parameters: ``--parametric``
 ---------------------------------------
@@ -342,7 +461,8 @@ point and after the last one the curve is constant. The option works with
 ``--ofx14`` (OFX 1.4 has the suite), not with ``--ofx11`` (OFX 1.1 has no
 parametric parameters: a usage error). It is not the default, because the
 renders of plug-ins with an optional parametric parameter change with it
-(e.g. openfx-misc's tests expect their fallback curves). The plug-in cache
+(openfx-misc's ColorCorrect, Retime and TimeDissolve, whose tests expect
+their fallback curves). The plug-in cache
 file is the same. ``python -m ofxhost.hostdemo`` takes the same option
 (``ofxh.init(parametric=False)`` without it); ofxh's own default is to
 offer the suite.
@@ -373,7 +493,8 @@ properties. The option is refused with ``--ofx14`` and ``--ofx11``
 (``hostDemoPluginCache-transform-edges.xml``: the plug-ins can read the
 host property when they describe themselves). ``python -m
 ofxhost.hostdemo`` takes the same option (``ofxh.ImageData``'s
-``transform`` and ``transform_edges``).
+``transform`` and ``transform_edges``). ``ofxhost.render()`` doesn't take it in
+``extra_args``.
 
 Choice Params as StrChoice Params: ``--strchoice``
 --------------------------------------------------
@@ -407,6 +528,25 @@ the plug-ins can read the host properties when they describe
 themselves). ``python -m ofxhost.hostdemo`` takes the same option, and
 ``ofxhost.render()`` and ``ofxhost.describe()`` take it in
 ``extra_args``.
+
+Clip Formats: ``%x1,y1,x2,y2``
+------------------------------
+
+A clip's format (:c:macro:`kOfxImageClipPropFormat`, a Natron extension)
+is, for a ``file:`` input, the file's pixel bounds at render scale 1.
+``%x1,y1,x2,y2`` after the file's name and its ``@x1,y1`` offset
+(``file:in.pfm@10,10%0,0,720,576``) is a test hook that sets another one,
+the format of a cropped or padded image: in pixels at render scale 1,
+whatever ``--scale`` and ``@x1,y1`` are, four integers with x1 < x2 and
+y1 < y2 in [-1000000, 1000000]. A ``%...`` that isn't four integers is
+part of the file name, as is one before ``@x1,y1``, and a plane (``-i
+Clip@Plane=spec``) refuses it: a plane has its clip's format. The
+property is the Natron extension's, so the hook needs a build with it,
+and is refused with ``--ofx14`` and ``--ofx11``. The report gives each
+clip's ``format`` in its ``clipPreferences``. ``python -m
+ofxhost.hostdemo`` and ``ofxhost.render()`` take it too, with the same
+checks, and so do the graph host's ``file:`` inputs, which have no OFX
+1.4 profile (without the Natron extension, their format is not read).
 
 Clip Frame Ranges: ``~first,last`` and ``--unconnected-frame-range``
 --------------------------------------------------------------------
@@ -460,7 +600,8 @@ on the command line). The output images are then filled with one NaN bit
 pattern, ``0x7fc0cdcd``, and only that pattern marks an unwritten pixel: a
 NaN that the plug-in wrote, whatever its bits (one it copied from an
 input, or the default NaN that an operation such as inf - inf makes), is
-a value. An input file may hold no NaN with that payload, whatever its
+a value, which the report's ``nan`` counts. Only that pattern causes the
+unwritten-pixels error (or the warning, with ``--allow-unwritten``). An input file may hold no NaN with that payload, whatever its
 sign and quiet bit (``0x7f80cdcd``, ``0xffc0cdcd``...): converting a
 signalling NaN, as the input path's float to double to float conversion
 and any arithmetic do, quiets it, and a negation or ``fabs()`` changes its
@@ -481,7 +622,8 @@ the pixel aspect ratio of the project
 (:c:macro:`kOfxImageEffectPropProjectPixelAspectRatio`) and so of every
 clip and image (:c:macro:`kOfxImagePropPixelAspectRatio`): a file input's
 region of definition is its pixels at that PAR, the renders are in pixels
-at that PAR, and the default input's format is 768/X pixels wide. A
+at that PAR, and the default input's format is 768/X pixels wide
+(rounded). A
 per-clip value would break the rule above for any two connected inputs.
 Both hooks are core OFX, so they work with ``--ofx14`` and ``--ofx11``.
 Without them, the renders, the report and the plug-in cache files don't
@@ -572,8 +714,8 @@ these actions, such as a plug-in that shows or enables some of its
 parameters while it is edited. Each takes effect at its place in the
 sequence of ``-s`` parameters (and ``name=value`` arguments), which are
 set in order after the create instance action: ``-s @begin-edit`` sends
-the begin action after the parameters before it and before those after
-it, and ``-s @end-edit`` sends the end action. hostDemo models one
+the begin action, at time 0, after the parameters before it and before
+those after it, and ``-s @end-edit`` sends the end action. hostDemo models one
 editor: ``@begin-edit`` while an edit is open and ``@end-edit`` without
 one are usage errors. An edit still open at the end of the run, after
 the renders or after a failure, gets the end action before the final
@@ -597,12 +739,27 @@ tokens also work with ``--ofx14`` and ``--ofx11``. ``python -m
 ofxhost.hostdemo`` takes them too (the ``ofxh`` instance's
 ``begin_instance_edit_action()`` and ``end_instance_edit_action()``).
 
+Plug-ins Kept Loaded: ``OFX_HOSTDEMO_KEEP_LOADED=1``
+----------------------------------------------------
+
+By default, as in a run that uses the plug-in cache, hostDemo's scan of a
+plug-in binary sends :c:macro:`kOfxActionLoad`,
+:c:macro:`kOfxActionDescribe` and :c:macro:`kOfxActionUnload`, then
+unloads the binary, and the first use of the plug-in loads it again. The
+environment variable ``OFX_HOSTDEMO_KEEP_LOADED=1`` makes hostDemo keep
+the plug-ins that the scan found loaded
+(``Host::keepPluginsLoadedAfterScan()``): they get one
+:c:macro:`kOfxActionLoad` and :c:macro:`kOfxActionDescribe`, and
+:c:macro:`kOfxActionUnload` at exit. ``python -m ofxhost.hostdemo`` reads
+the same variable (``ofxh.init(keep_loaded=True)``).
+
 OpenGL Rendering: ``--gpu=opengl``
 ----------------------------------
 
 With ``--gpu=opengl`` (builds with ``OFX_HOSTSUPPORT_OPENGL``), both hosts
 render on an offscreen OpenGL context of ``openfx::HostSupportOpenGL`` (see
-:ref:`hostSupportGuide`): EGL on Linux (Mesa's llvmpipe in CI), CGL on
+:ref:`hostSupportGuide`): EGL or GLX on Linux (EGL on Mesa's llvmpipe in
+CI), CGL on
 macOS, WGL on Windows (built by the Windows CI job, which runs the
 library's checks on WGL but not ``--gpu=opengl``). The host descriptor then says the host supports OpenGL render, and
 a plug-in that can (:c:macro:`kOfxImageEffectPropOpenGLRenderSupported`
@@ -622,7 +779,12 @@ disabled" (``ofxGPURender.h``). The report's renders then have ``openGL``
 (OpenGL rendered the frame) and ``cpuRetry``. GPUGain
 (``Support/Plugins/GPUGain``) has an OpenGL path for its scales in
 [0, 1], which gives the CPU render's pixels, and returns
-:c:macro:`kOfxStatGPURenderFailed` for the others.
+:c:macro:`kOfxStatGPURenderFailed` for the others. ``python -m
+ofxhost.hostdemo`` takes the option, and ``ofxhost.render()`` takes it in
+``extra_args``; the ``ofxh`` module's ``init(opengl=True)``,
+``render_mode()``, ``opengl=True`` on the render actions (refused unless
+``render_mode()`` is ``"opengl"``), ``opengl_result`` and
+``opengl_error`` are what they use.
 
 OpenCL Rendering: ``--gpu=opencl``
 ----------------------------------
@@ -635,19 +797,26 @@ descriptor then sets :c:macro:`kOfxImageEffectPropOpenCLRenderSupported`
 (Images) too if the device has images. A plug-in that supports Buffers
 (``"true"``) renders with OpenCL Buffers; one that supports
 only Images renders with OpenCL Images if its clips are RGBA; the others
-render on the CPU. The actions then get
+render on the CPU. Without a device, the hosts warn and render on the CPU
+if the plug-in can. The actions then get
 :c:macro:`kOfxImageEffectPropOpenCLEnabled` 1 and
 :c:macro:`kOfxImageEffectPropOpenCLCommandQueue`, and the images of
 ``clipGetImage`` are OpenCL buffers or images, copied from the CPU ones; the
 output is copied back. After a failure (an image that couldn't be copied,
 :c:macro:`kOfxStatGPURenderFailed`, :c:macro:`kOfxStatGPUOutOfMemory` or
 :c:macro:`kOfxStatErrMemory`), the frame is rendered again on the CPU if
-:c:macro:`kOfxImageEffectPropCPURenderSupported` isn't ``"false"``: "If a
+the plug-in can render there (see the rule below): "If a
 call using OpenCL rendering fails, the host may re-attempt using CPU buffers
 instead" (``ofxGPURender.h``). The report's renders then have ``openCL`` and
 ``cpuRetry``. Not with ``--ofx14`` or ``--ofx11``: OpenCL render is OFX 1.5.
 GPUGain, built with ``OFX_SUPPORTS_OPENCLRENDER``, has OpenCL Buffers and
-Images kernels.
+Images kernels. In Python, the ``ofxh`` module's ``opencl_devices()``,
+``init(opencl=True, opencl_device=(platform, device))``,
+``opencl_device()``, ``render_mode(opencl=True, prefer_images=...)``
+(``"opencl-buffers"``, ``"opencl-images"``, ``"cpu"`` or ``"none"``),
+``opencl="buffers"`` or ``"images"`` on the render actions (refused unless
+``render_mode()`` is that mode), ``opencl_result`` and ``opencl_error`` are
+what ``ofxhost`` uses.
 
 Metal Rendering: ``--gpu=metal``
 --------------------------------
@@ -662,15 +831,23 @@ that supports Metal buffers (``"true"``) gets them, with
 :c:macro:`kOfxImageEffectPropMetalCommandQueue`, one that supports Metal
 textures only gets textures if its clips are RGBA or Alpha
 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled` 1), and the others render
-on the CPU. The CPU retry and its rule are those of ``--gpu=opencl``. The
-report's renders then have ``metal`` and ``cpuRetry``. Not with ``--ofx14``
+on the CPU. Without a Metal device, the hosts warn and render on the CPU
+if the plug-in can. The CPU retry and its rule are those of
+``--gpu=opencl``. The report's renders then have ``metal`` and ``cpuRetry``. Not with ``--ofx14``
 or ``--ofx11``: Metal render is OFX 1.5. GPUGain has a Metal kernel on macOS
-(``OFX_EXAMPLE_GPUGAIN_METAL``, on by default).
+(``OFX_EXAMPLE_GPUGAIN_METAL``, on by default). In Python: the ``ofxh``
+module's ``metal_devices()``, ``init(metal=True, metal_device=index)``,
+``metal_device()``, ``render_mode(metal=True, prefer_textures=...)``
+(``"metal-buffers"``, ``"metal-textures"``, ``"cpu"`` or ``"none"``),
+``metal="buffers"`` or ``"textures"`` on the render actions (refused
+unless ``render_mode()`` is that mode), ``metal_result`` and
+``metal_error``.
 
 CUDA Rendering: ``--gpu=cuda``
 ------------------------------
 
-With ``--gpu=cuda`` (builds with ``OFX_HOSTSUPPORT_CUDA``), both hosts render
+With ``--gpu=cuda`` (builds with ``OFX_HOSTSUPPORT_CUDA``, on Linux and
+Windows; the CUDA driver is loaded at run time), both hosts render
 on the first CUDA device of ``openfx::HostSupportCUDA``, as with
 ``--gpu=opencl``: the host descriptor sets
 :c:macro:`kOfxImageEffectPropCudaRenderSupported` and
@@ -683,7 +860,11 @@ render on the CPU. The CPU retry and its rule are those of
 ``--gpu=opencl``. The report's renders then have ``cuda`` and ``cpuRetry``.
 Not with ``--ofx14`` or ``--ofx11``: CUDA render is OFX 1.5. GPUGain has a
 CUDA kernel when it is built with ``OFX_SUPPORTS_CUDARENDER`` (it needs the
-CUDA toolkit; not on macOS).
+CUDA toolkit; not on macOS). In Python: the ``ofxh`` module's
+``cuda_devices()``, ``init(cuda=True, cuda_device=index)``,
+``cuda_device()``, ``render_mode(cuda=True)`` (``"cuda"``, ``"cpu"`` or
+``"none"``), ``cuda=True`` on the render actions, ``cuda_result`` and
+``cuda_error``.
 
 Only :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` has a ``"needed"``
 value. On the CUDA, CUDA stream, Metal buffer and OpenCL Buffers
@@ -691,7 +872,10 @@ properties, a plug-in's ``"needed"`` is ``"true"``, with a warning.
 
 A plug-in that can't render on the CPU
 (:c:macro:`kOfxImageEffectPropCPURenderSupported` ``"false"``, or OpenGL
-``"needed"``: ``ImageEffect::canRenderOnCPU()``) renders only with a GPU
+``"needed"``, unless the plug-in itself set
+:c:macro:`kOfxImageEffectPropCPURenderSupported` to ``"true"``, which
+allows CPU renders with a warning: ``ImageEffect::canRenderOnCPU()``)
+renders only with a GPU
 API it can use, in the render actions; its other actions, such as
 :c:macro:`kOfxActionInstanceChanged`, get CPU images. A plug-in whose
 :c:macro:`kOfxImageEffectPropCPURenderSupported` is ``"false"`` and that
@@ -713,19 +897,27 @@ Choosing and Listing GPU Devices
 --------------------------------
 
 ``--gpu-renderers`` lists the OpenGL renderers, one per line: ``BACKEND:ID``,
-a tab, then the renderer, vendor, version, GLSL version and video memory.
-The renderers are EGL devices, CGL renderers, the GPUs of
+a tab, then the renderer, vendor, version, GLSL version and video memory
+("Unknown" if the driver doesn't say). The renderers are EGL devices, CGL renderers, the GPUs of
 ``WGL_NV_gpu_affinity`` or ``WGL_AMD_gpu_association``, or a backend's
 default (``-1``). ``--gpu-renderer=BACKEND:ID``, with ``--gpu=opengl``, makes
 the OpenGL context on that renderer (e.g. ``--gpu-renderer=egl-device:1``);
 if it can't be made, it is an error (status 1, no report), not a fallback
-to the CPU.
+to the CPU. In Python: ``ofxh.opengl_renderers(backends)``, and
+``ofxh.init(opengl=True, opengl_backends=[...], opengl_renderer=id)``;
+``ofxhost.render()`` takes ``--gpu-renderer=BACKEND:ID`` in
+``extra_args``.
 
 ``--gpu-devices`` lists the OpenGL renderers (as ``--gpu-renderers``) and
-the OpenCL, Metal (macOS) and CUDA (not macOS, which has no CUDA driver)
-devices of the APIs the host was built with, "(none)" for an empty list
-(with the reason on stderr, but for OpenGL, whose listing gives none), and
-exits. Both listings come after the checks of ``--report``,
+the OpenCL (``PLATFORM:DEVICE``), Metal (macOS) and CUDA (not macOS, which
+has no CUDA driver; both by index) devices of the APIs the host was built
+with, under a heading per API ("OpenGL renderers:", "OpenCL devices:",
+"Metal devices:", "CUDA devices:"), one per line, "  (none)" under an
+empty heading (with the reason on stderr, but for OpenGL, whose listing
+gives none), and exits. Each entry is ``ID<TAB>description``: programs
+should read only the id, as the description is for people and may change;
+a script that needs the details should use ``list_gpus.py --json``
+(below). Both listings come after the checks of ``--report``,
 ``--opengl-describe`` and ``--gpu-renderer``, and of whether the host was
 built with OpenGL, and before the other checks. With ``--gpu=opencl``,
 ``--gpu=metal`` and ``--gpu=cuda``, the hosts render on the first GPU (else
@@ -735,6 +927,22 @@ does (``opencl_device``, ``metal_device``, ``cuda_device`` or
 ``cuda_uuid``), with the ids of these lists.
 ``HostSupport/examples/python/list_gpus.py`` lists them on ``ofxh``, with
 the ``ofxh.init()`` arguments that choose each (``--json``: as JSON).
+
+``--gpu-no-software``, with ``--gpu=opengl`` or ``--gpu=opencl``, is the
+Python host's only (``python -m ofxhost.hostdemo``, and
+``ofxhost.render()`` in ``extra_args``; hostDemo has none): it refuses the software OpenGL renderers (``"software"`` in
+``ofxh.opengl_renderers()``, e.g. Mesa's llvmpipe) and the OpenCL devices
+that aren't GPUs (``"gpu"`` False in ``ofxh.opencl_devices()``, e.g.
+PoCL's), as a GUI host's choice of GPU rendering does. Without a hardware
+one there is no context or device: the host warns, doesn't say it
+supports that API, and the plug-ins render on the CPU (one that needs the
+API fails its describe action with
+:c:macro:`kOfxStatErrMissingHostFeature`, ``ofxGPURender.h``). With
+``--gpu-renderer=BACKEND:ID`` on a software renderer, it is an error
+(status 1, no report). Metal and CUDA devices are GPUs: with
+``--gpu=metal``, ``--gpu=cuda`` or without ``--gpu``, the option is a
+usage error. In Python: ``ofxh.init(opengl_accept_software=False)`` and
+``ofxh.init(opencl_accept_software=False)``.
 
 The Code, as an Example Host
 ----------------------------

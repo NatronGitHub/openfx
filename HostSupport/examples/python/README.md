@@ -195,25 +195,10 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   `file:Out.0.pfm+Out.0.alpha.pfm@x1,y1#premult`. PF gives (r,g,b,1), Pf gives r=g=b=a=value; the values are converted
   to the clip's depth (clamped to [0,1] for byte and short) and components. Malformed files
   are rejected. The clip's format (`kOfxImageClipPropFormat`, a Natron extension) is the file's
-  pixel bounds at render scale 1; `%x1,y1,x2,y2` (a hostDemo test hook, with the Natron
-  extension, not with `--ofx14` or `--ofx11`) sets another one, in pixels at render scale 1
-  whatever `--scale` and `@x1,y1` are, integers with x1<x2 and y1<y2 in [-1000000,1000000]: the
-  format of a cropped or padded image. A `%...` that isn't four integers is part of the file
-  name, as is one before `@x1,y1`, and a plane (`-i Clip@Plane=spec`) refuses it: a plane has
-  its clip's format. `python -m ofxhost.hostdemo` and `ofxhost.render()` take it too, with the
-  same checks; so do the graph host's `file:` inputs, which have no OFX 1.4 profile (without
-  the Natron extension, their format is not read). The clip's frame range (kOfxImageEffectPropFrameRange and
-  kOfxImageEffectPropUnmappedFrameRange) is 0 to 25, as for the other inputs; `~first,last` (a hostDemo test hook, also
-  with `--ofx14` and `--ofx11`: the frame range is core OFX) sets another one, two finite numbers with first<=last.
-  The file is still the image at every time. A `~...` that isn't two numbers is part of the file name, and a plane
-  refuses it: a plane has its clip's frame range. `python -m ofxhost.hostdemo`, `ofxhost.render()` and the graph
-  host's spec inputs take it too.
+  pixel bounds at render scale 1, or `%x1,y1,x2,y2` ([Clip Formats](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#clip-formats-x1-y1-x2-y2)); its
+  frame range is 0 to 25, or `~first,last` ([Clip Frame Ranges](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#clip-frame-ranges-first-last-and-unconnected-frame-range)).
 - Any other `-i` spec but `none` may end with `~first,last` too, before its `#rgb`, `#alpha` or `#rgba`
-  (`ramp~1,10#rgb`): the clip's frame range, as for a file. The `default` input draws the time, so a test sees which
-  input frame the plug-in fetched (its grey level is the time at float depth: use `-d float` to read it). Give two
-  inputs disjoint ranges (`default~0,9` and `default~100,109`), and the fetched time also tells which input was
-  fetched, as an AppendClip test needs. An infinite input range, as `kOfxFlagInfiniteMin` and `kOfxFlagInfiniteMax` flag
-  infinite rectangles (the specification has no value for frame ranges), is `~-2147483648,2147483647`.
+  (`ramp~1,10#rgb`): the clip's frame range, as for a file ([Clip Frame Ranges](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#clip-frame-ranges-first-last-and-unconnected-frame-range)).
 - Any `-i` spec may end with `#rgb`, `#alpha` or `#rgba` (after `#premult`...): the input's
   components, i.e. the clip's unmapped components (what is connected to it; default RGBA). The
   clip preferences then give the clip's components: HostSupport's default is the closest one the
@@ -223,30 +208,6 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   file's value, 1 for a PF file without `+alpha.pfm`), and gives (a, a, a, a) to an RGBA clip, as
   Pf files. The report's input `unmappedComponents` and `spec` (with the suffix) say what was
   given. This lets a test cover the RGB-source code paths of a plug-in.
-- `--no-normalised-defaults` makes hostDemo a host without normalised parameter defaults (a host
-  from before OFX 1.2, or one that ignores them): the double param descriptors have no
-  kOfxParamPropDefaultCoordinateSystem, so a plug-in's set fails (kOfxStatErrUnknown), Support's
-  `supportsDefaultCoordinateSystem()` is false, and the defaults are taken as canonical
-  coordinates. The report's `params` then show the values such a host gives. In Python:
-  `extra_args=["--no-normalised-defaults"]` (`ofxh.init(normalised_defaults=False)`).
-- `--components c,...` sets the host descriptor's kOfxImageEffectPropSupportedComponents ("the
-  components supported by a clip or host"): distinct `rgba`, `rgb` or `alpha`, in order (default
-  `rgba,alpha`). Only what a plug-in reads changes: the inputs and outputs may have any of the
-  three, whatever it says. A plug-in that offers an RGB output only to a host that supports RGB
-  (e.g. SupportExt's generators) then gets an RGB output, which the report's
-  `clipPreferences.clips.Output.components` shows, and which is written as a PF file (PFM) or a
-  PPM.
-- With other `--components` than the default, hostDemo uses its own plug-in cache file, e.g.
-  hostDemoPluginCache-components-rgba-rgb-alpha.xml (a plug-in may describe itself differently to
-  such a host). In Python: `extra_args=["--components", "rgba,rgb,alpha"]`.
-- `--keep-components=output|inputs|all` makes hostDemo a host that ignores the components a plug-in
-  requests in getClipPreferences: the output keeps HostSupport's default (setDefaultClipPreferences(): the most
-  chromatic components of the connected inputs, RGBA if they mix Alpha and colour, RGBA without a connected input;
-  in the filter, paint and retimer contexts, the Source's; in the transition context, the union of SourceFrom's
-  and SourceTo's), the inputs those of their source (as the clip supports them: no remap, not even the default one
-  of an optional input), or both. kOfxImageClipPropComponents, the images and the report's `clipPreferences.clips`
-  say what hostDemo delivers. `python -m ofxhost.hostdemo` takes it too
-  (`ofxh.init(keep_components="output"|"inputs"|"all")`; `ofxhost.render()` doesn't take it in `extra_args`).
 - The other `-i` specs: `default` (a grey level t: black at t=0, white at t=1, with the time
   drawn in the reverse colour), `solid:r,g,b,a`, `ramp` (0 at the left to 1 at the right),
   `checker:N` (N-pixel squares of 0 and 1), `none` (disconnected, optional clips only).
@@ -270,251 +231,6 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
   current action (the render's time, or the time of the instanceChanged). String, Custom and
   Bytes parameters don't animate, and StrChoice parameters only with `--strchoice` (below).
   paramEditBegin and paramEditEnd succeed.
-- Instance edits (a test hook): `-s @begin-edit` sends kOfxActionBeginInstanceEdit and `-s @end-edit`
-  kOfxActionEndInstanceEdit at their place in the `-s` sequence (at time 0), after the parameters before them;
-  hostDemo models one editor, so `@begin-edit` while an edit is open and `@end-edit` without one are usage errors.
-  An edit still open at the end of the run (after the renders, or after a failure, a failed begin action included:
-  the end's precondition is that the begin "has been called", ofxCore.h) gets kOfxActionEndInstanceEdit before the
-  final report and kOfxActionDestroyInstance. The instance's kOfxPropIsInteractive is 1 from just before the begin
-  action to just after the end action, else 0. A failed instance edit action fails the run. `-s @dump-params` adds
-  the enabled and secret states of every parameter at that point to the report's `paramCheckpoints`. Any other
-  `-s @...` is a usage error (no parameter name starts with `@`). Also with `--ofx14` and `--ofx11`.
-  `python -m ofxhost.hostdemo` takes them too (the `ofxh` instance's `begin_instance_edit_action()` and
-  `end_instance_edit_action()`).
-- `--ofx14` makes hostDemo an OFX 1.4 host, to check that a plug-in still works in hosts
-  without OFX 1.5 and the extensions: the host descriptor has only the OFX 1.4 host properties
-  (reading another one, e.g. kOfxParamHostPropSupportsStrChoice, kOfxImageEffectPropCPURenderSupported,
-  the colour management or Natron properties, gives kOfxStatErrUnknown), fetchSuite gives only
-  the OFX 1.4 suites (no DrawSuite, OpenCL program suite, plane or Vegas suites),
-  OfxSetHost is not called, paramDefine of a StrChoice or Bytes param returns
-  kOfxStatErrUnknown, and one view is rendered: even in stereo (Nuke/Vegas extension) builds,
-  the output files have no l/r suffix (`<prefix>.<t>`), and the keys of `RenderResult.outputs`
-  are plain times, not `(t, "l"|"r")`. The report's `host.profile` is "ofx14" (else
-  "default"). It uses its own plug-in cache file, hostDemoPluginCache-ofx14.xml. In Python:
-  `extra_args=["--ofx14"]`.
-- `--gpu=opengl` renders with OpenGL the plug-ins that can (kOfxImageEffectPropOpenGLRenderSupported
-  "true" or "needed"), on an offscreen context of openfx::HostSupportOpenGL (EGL or GLX on Linux, CGL on
-  macOS, WGL on Windows; builds with `OFX_HOSTSUPPORT_OPENGL`): the host then says it supports OpenGL render. Without
-  a context it warns and renders on the CPU, and a plug-in that needs OpenGL fails. After an OpenGL
-  failure (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory, or an input texture
-  that couldn't be made), the frame is rendered again on the CPU if the plug-in can. In Python:
-  `extra_args=["--gpu=opengl"]`; the ofxh module's `init(opengl=True)`, `render_mode()`, `opengl=True`
-  on the render actions (refused unless `render_mode()` is "opengl"), `opengl_result` and
-  `opengl_error` are what ofxhost uses.
-- `--gpu-renderers` lists the OpenGL renderers, one per line: `BACKEND:ID`, a tab, then the renderer,
-  vendor, version, GLSL version and video memory ("Unknown" if the driver doesn't say). The renderers are
-  EGL devices, CGL renderers, the GPUs of `WGL_NV_gpu_affinity` or `WGL_AMD_gpu_association`, or a
-  backend's default (`-1`). `--gpu-renderer=BACKEND:ID`, with `--gpu=opengl`, makes the context on
-  that renderer, e.g. `--gpu-renderer=egl-device:1`. If that context can't be made, it is an error
-  (status 1, no report), not a fallback to the CPU. In Python: `extra_args=["--gpu=opengl",
-  "--gpu-renderer=BACKEND:ID"]`; `ofxh.opengl_renderers(backends)`, and `ofxh.init(opengl=True,
-  opengl_backends=[...], opengl_renderer=id)`.
-- `--gpu-devices` lists, under a heading per GPU API of the build ("OpenGL renderers:", "OpenCL devices:",
-  "Metal devices:" on macOS, "CUDA devices:" elsewhere: macOS has no CUDA driver), the OpenGL renderers as
-  `--gpu-renderers` does, then the OpenCL (`PLATFORM:DEVICE`), Metal and CUDA (index) devices, one per line,
-  with their facts ("  (none)" under an empty heading, and why on stderr, but for OpenGL), and exits. The ids of
-  OpenCL, Metal and CUDA are those of `ofxh.init()`: no hostDemo option takes them. Each entry is
-  `ID<TAB>description`: programs should read only the id, as the description is for people and may change;
-  scripts that need the details should use `list_gpus.py --json`.
-- `--gpu=opencl` renders with OpenCL the plug-ins that can, on an OpenCL device of
-  openfx::HostSupportOpenCL (the first GPU, else the first device; builds with `OFX_HOSTSUPPORT_OPENCL`):
-  the host then sets kOfxImageEffectPropOpenCLRenderSupported (Buffers) to "true", and
-  kOfxImageEffectPropOpenCLSupported (Images) too if the device has images. A plug-in that supports
-  Buffers ("true"; a stray "needed" is "true" too, with a warning) gets OpenCL buffers; one with Images only gets OpenCL images if its clips
-  are RGBA; the others render on the CPU if they can (else the render fails). Without a device it warns and
-  renders on the CPU if the plug-in can. After an
-  OpenCL failure (an image that couldn't be copied, kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory,
-  kOfxStatErrMemory), the frame is rendered again on the CPU if the plug-in can (ofxh's
-  `can_render_on_cpu()`: kOfxImageEffectPropCPURenderSupported isn't "false", and OpenGL isn't "needed"
-  unless the plug-in set the CPU to "true" itself). Not with `--ofx14`. In Python: `extra_args=["--gpu=opencl"]`; the ofxh module's
-  `opencl_devices()`, `init(opencl=True, opencl_device=(platform, device))`, `opencl_device()`,
-  `render_mode(opencl=True, prefer_images=...)` ("opencl-buffers", "opencl-images", "cpu" or "none"),
-  `opencl="buffers"` or `"images"` on the render actions (refused unless `render_mode()` is that mode),
-  `opencl_result` and `opencl_error` are what ofxhost uses.
-- `--gpu=metal` (macOS, builds with `OFX_HOSTSUPPORT_METAL`) does the same with Metal, on the system default
-  Metal device of openfx::HostSupportMetal: the host sets kOfxImageEffectPropMetalRenderSupported (buffers) and
-  kOfxImageEffectPropMetalTextureSupported (textures) to "true". A plug-in that supports buffers ("true", or
-  a stray "needed") gets Metal buffers; one with textures only gets Metal textures if its clips are RGBA or Alpha; the
-  others render on the CPU if they can (else the render fails). Not with `--ofx14`. In Python: `extra_args=["--gpu=metal"]`; the ofxh module's
-  `metal_devices()`, `init(metal=True, metal_device=index)`, `metal_device()`, `render_mode(metal=True,
-  prefer_textures=...)` ("metal-buffers", "metal-textures", "cpu" or "none"), `metal="buffers"` or `"textures"`
-  on the render actions (refused unless `render_mode()` is that mode), `metal_result` and `metal_error`.
-- `--gpu=cuda` (builds with `OFX_HOSTSUPPORT_CUDA`; the CUDA driver is loaded at run time, Linux and Windows)
-  does the same with CUDA device memory, on the first CUDA device of openfx::HostSupportCUDA: the host sets
-  kOfxImageEffectPropCudaRenderSupported and kOfxImageEffectPropCudaStreamSupported to "true", a plug-in that
-  supports CUDA ("true", or a stray "needed") gets CUDA memory, and a CUDA stream if it supports streams. Not with
-  `--ofx14`. In Python: `extra_args=["--gpu=cuda"]`; the ofxh module's `cuda_devices()`, `init(cuda=True,
-  cuda_device=index)`, `cuda_device()`, `render_mode(cuda=True)` ("cuda", "cpu" or "none"), `cuda=True` on the
-  render actions, `cuda_result` and `cuda_error`.
-- `--gpu-no-software`, with `--gpu=opengl` or `--gpu=opencl`, is the Python host's only (`ofxhost.hostdemo`
-  and `ofxhost.render()`'s `extra_args`; hostDemo has none): it
-  refuses the software OpenGL renderers (`"software"` in `ofxh.opengl_renderers()`, e.g. Mesa's llvmpipe) and
-  the OpenCL devices that aren't GPUs (`"gpu"` False in `ofxh.opencl_devices()`, e.g. PoCL's), as a GUI host's
-  choice of GPU rendering does. Without a hardware one there is no context or device: it warns, the host
-  doesn't say it supports that API, and the plug-ins render on the CPU (one that needs the API fails its
-  describe action with kOfxStatErrMissingHostFeature, ofxGPURender.h). With `--gpu-renderer=BACKEND:ID` on a
-  software renderer it is an error (status 1, no report). Metal and CUDA devices are GPUs: with `--gpu=metal`,
-  `--gpu=cuda` or without `--gpu` it is a usage error. In Python: `extra_args=["--gpu=opencl",
-  "--gpu-no-software"]`; the ofxh module's `init(opengl_accept_software=False)` and
-  `init(opencl_accept_software=False)`.
-- `--ofx11` (not with `--ofx14`, `--multiplane`, `--opengl-describe` or `--gpu=opengl`) makes hostDemo an OFX 1.1
-  host modelled on VEGAS Pro (openfx-misc's README-hosts.txt), to check that a plug-in still
-  works there: the host descriptor has only the OFX 1.1 host properties, and kOfxPropAPIVersion
-  1.1 (no kOfxPropVersion, kOfxImageEffectInstancePropSequentialRender or kOfxPropHostOSHandle),
-  no tiles, no multi-resolution (every plug-in's inputs are cropped and padded to the project
-  extent, as those of a plug-in that declares kOfxImageEffectPropSupportsMultiResolution 0 in
-  both hosts), no overlays or custom interacts, byte and float depths only
-  (`-d short` is an error), and kOfxImageEffectPropSupportsMultipleClipPARs 0; fetchSuite gives
-  the OFX 1.1 suites but the interact suite, and the message suite V2, which VEGAS Pro 12 lists
-  (no progress suite V2, parametric parameter, OpenGL render or dialog suite); its persistent
-  messages are refused (kOfxStatFailed, not in the report), as DaVinci Resolve and Fusion 2026
-  refuse them; OfxSetHost is not called; the plug-in descriptors and
-  instances have no kOfxImageEffectInstancePropSequentialRender, and the double params no
-  kOfxParamPropDefaultCoordinateSystem (as `--no-normalised-defaults`); one view is rendered, as
-  with `--ofx14`. As in every profile, a plug-in may only set the clip depths and PARs in its clip
-  preferences if both the host and the plug-in support multiple clip depths and PARs: otherwise
-  hostDemo refuses the write. The report's `host.profile` is "ofx11", and it uses its own plug-in
-  cache file, hostDemoPluginCache-ofx11.xml. `python -m ofxhost.hostdemo` takes it too
-  (`ofxh.init(profile="ofx11")`; `ofxhost.render()` doesn't take it in `extra_args`).
-- `--multiplane` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`; not with
-  `--ofx14`) makes hostDemo a multi-plane host, as Nuke is: the host descriptor has
-  kFnOfxImageEffectPropMultiPlanar 1, with the plane suite (V1 and V2) that HostSupport
-  implements. `-i Clip@Plane=spec` gives an input an extra plane: `Plane` is `ForwardMotionVector`,
-  `BackMotionVector`, `StereoDisparityLeft` or `StereoDisparityRight` (the kFnOfxImagePlane*
-  names without `uk.co.thefoundry.OfxImagePlane`), and `spec` any `-i` spec but `none`: the
-  plane's two components (u, v or x, y) are the first two of the spec's pattern or file, at the
-  clip's depth, over the clip's RoD. A plug-in fetches it with clipGetImagePlane (an image of
-  kFnOfxImageComponentMotionVectors or kFnOfxImageComponentStereoDisparity components, opaque);
-  a plane that isn't given gives no image. kFnOfxImageEffectPropComponentsPresent lists "the
-  planes present" (nuke/fnOfxExtensions.h): the colour plane, then the given ones. Before each
-  render, hostDemo calls the plug-in's GetClipComponents action, and reports the planes it needs
-  and its pass-through clip; it still renders the colour plane only (the output has no other
-  plane). It uses its own plug-in cache file, hostDemoPluginCache-multiplane.xml. ofxhost's
-  copy of the command line (`python -m ofxhost.hostdemo`, below) does the same, on the bindings'
-  multi-plane support (Nuke extension builds): a host on `ofxh` lists an input's planes in
-  `ClipInstance.components_present`, gets `get_image(..., plane="BackMotionVector")` (short names,
-  as `-i`; `ofxh.ofx_name("plane", ...)`) for those, and returns (H, W, 2) arrays, and
-  `ImageEffectInstance.get_clip_components_action()` runs the GetClipComponents action
-  (`ofxhost.render()` doesn't take `--multiplane` in `extra_args`). No dynamic
-  choices (kNatronOfxParamHostPropSupportsDynamicChoices stays 0): SupportExt's multi-plane
-  plug-ins see a "V1" host, with the built-in planes only.
-- `--views=name[:WxH],...` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`; not with `--ofx14` or
-  `--ofx11`, which have one view) renders these views instead of left and right, e.g.
-  `--views=left,right,center:400x300`: 1 to 7 views, with distinct names (ignoring the case) of letters, digits and
-  `_`, starting with a letter. The plug-in gets their names and number (the plane suite V2's getViewName and
-  getViewCount, nuke/fnOfxExtensions.h), each time and view is rendered, in order, into `<prefix>.<t><name>` (e.g.
-  `out.0center.pfm`), and the report's renders have their `view` index (the clips are set to each view before its
-  actions, as for every run: see `--frames` below). The default pattern has the colour of its view: red, cyan,
-  green, magenta, blue, yellow and white, times its grey level, and black for an index that isn't one of the views;
-  without `--views` it stays grey, or red and cyan in Vegas builds. `:WxH` sets the RoD of the inputs in that view
-  to (0, 0, W, H) in canonical coordinates (W and H integers in [1,1000000]; the default is 768x576), except for
-  `rod:` and `file:` inputs, which keep theirs, and for a plug-in without multiple resolutions, whose inputs all
-  have the project frame as their RoD (as without `--views`). An index that isn't one of the views gets the default
-  768x576. The project and the clips' format stay PAL SD. `python -m ofxhost.hostdemo` takes it too
-  (`ofxhost.render()` doesn't take it in `extra_args`). This is for the tests of multi-view plug-ins.
-- `--view-params` (hostDemo built with the Nuke extension, `OFX_EXTENSIONS_NUKE`) gives hostDemo the view params
-  of the Nuke extension: paramDefine accepts kFnOfxParamTypeViewChooser, a "1D int param", and
-  kFnOfxParamTypeViewPair, a "2D int param" (nuke/fnOfxExtensions.h), with the properties of an Integer and an
-  Integer2D param (`Host::supportsNukeViewParams()`), and hostDemo makes Integer and Integer2D instances for them.
-  `--describe` gives their own types, `-s` sets them as integers, and the report gives their values as integers.
-  Also with `--ofx14` and `--ofx11` (the view params are param types of the extension, not host properties or
-  suites). Without the option, paramDefine returns kOfxStatErrUnknown for them, and a plug-in defines its fallback
-  (Tester: an Integer and an Integer2D param of the same names). The plug-in cache file is the same (the params are
-  described in kOfxImageEffectActionDescribeInContext, which the cache doesn't keep). `python -m ofxhost.hostdemo`
-  takes it too (`ofxh.init(view_params=True)`; `ofxhost.render()` doesn't take it in `extra_args`).
-- `--parametric` (hostDemo's CMake build, with `OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE`; else an error) gives hostDemo
-  HostSupport's example parametric parameter suite (version 1, curves smooth between their control points, that
-  don't animate: Natron's smooth curves, with Catmull-Rom slopes, horizontal at a local extremum as this fork's
-  version 2 extension's kOfxHostParametricInterpolationSmooth says, shortened against overshoot as Natron does; the
-  line between two control points): its instances start with the curves the plug-in set on the descriptor,
-  `--describe` lists the param, and the report gives it with a null value. `-s name:c=x0,y0,x1,y1,...` sets the
-  control points of curve c (0 to kOfxParamPropParametricDimension - 1) of a parametric param, `-s name=x0,y0,...`
-  those of its only curve (an error for a param with several), and no points leave the curve without any (the
-  identity); a time (`name@t`) is an error. The report's instanceChanged entry names the param, not the curve. Also
-  with `--ofx14`; with `--ofx11` (OFX 1.1 has no parametric parameters) it is an error. Without it, paramDefine of a
-  parametric param returns kOfxStatErrUnsupported (kOfxStatErrUnknown with `--ofx11`), as before the option, so that
-  the renders of plug-ins with an optional parametric param (openfx-misc's ColorCorrect, Retime, TimeDissolve) don't
-  change. The plug-in cache file is the same. `python -m ofxhost.hostdemo` takes it too (without it,
-  `ofxh.init(parametric=False)`); ofxhost's own hosts offer the suite.
-- `--transform-edges=N` (hostDemo built with the Natron extension, `OFX_EXTENSIONS_NATRON`; not with `--ofx14` or
-  `--ofx11`, which have no extension) is a test hook for the plug-ins that read the folded edge handling of transforms
-  (ofxNatron.h): the host descriptor's kNatronOfxImageEffectHostPropSupportsTransformEdges is 1, and every input image
-  that accepts a transform (its clip sets kFnOfxImageEffectCanTransform) gets an identity kFnOfxPropMatrix2D and
-  kNatronOfxImageEffectPropTransformEdges N: 0 (none), 1 (black outside) or 2 (extend edges); any other N is an error.
-  A real host folds transforms and their edge handling; hostDemo folds nothing: it calls no
-  kFnOfxImageEffectActionGetTransform, and its own kFnOfxImageEffectCanTransform stays 0. The pixels don't change, so a
-  plug-in that ignores the two properties renders the same. With N = 2, render full frames: the plug-ins' regions of
-  interest may not include the edge strip, so a render of a `--window` can differ from a host that folds transforms.
-  The images of a GPU render (`--gpu=...`) don't get them. The plug-in cache file is
-  hostDemoPluginCache-transform-edges.xml (the plug-ins read the host property when they describe themselves).
-  `python -m ofxhost.hostdemo` takes it too (the images' `ofxh.ImageData(transform=..., transform_edges=N)`;
-  `ofxhost.render()` doesn't take it in `extra_args`).
-- `--strchoice` (hostDemo built with the Natron extension, `OFX_EXTENSIONS_NATRON`; not with `--ofx14` or `--ofx11`,
-  which have no StrChoice params) is a test hook for the plug-ins' choice params identified by option ID (the Support
-  library's `defineChoiceParamByID()`): the host descriptor's kNatronOfxParamHostPropRestoresChoiceAsStrChoice and
-  kOfxParamHostPropSupportsStrChoiceAnimation are 1, as in Natron, so these params are StrChoice params instead of
-  Choice params (kOfxParamHostPropSupportsStrChoice is 1 without the option too). Their values are option IDs:
-  `-s NAME=ID` sets one, and `--report` and `--describe` give its value and default as option IDs. An index or a
-  label isn't an option ID: it gives the default, with a warning on stderr, so a command line that sets these params
-  by index needs their IDs with the option. A StrChoice param that animates keeps keys, by option ID, held until the
-  next key, as a Choice param's: `-s NAME@T=ID` sets one, and so can the plug-in. The report gives its keys as
-  `[[time, ID]...]` and its value in each render, as for a Choice param. Without the option, StrChoice params don't
-  animate and have no keys in the report, as before. hostDemo loads no project. The plug-in cache file is
-  hostDemoPluginCache-strchoice.xml. `python -m ofxhost.hostdemo` takes it too, and so do `ofxhost.render()` and
-  `ofxhost.describe()` in `extra_args`.
-- `--unconnected-frame-range=X1,X2` is a test hook for the plug-ins whose time domain depends on their inputs: the
-  frame range of the disconnected inputs (`-i Clip=none`), any two finite numbers, X1>X2 included; without it, 0 to 25
-  as the connected ones. The OFX specification doesn't say what a host reports for a disconnected clip, so a test
-  chooses: `1,0` is an empty range, which a plug-in that wrongly uses a disconnected clip's range can't take for
-  frames; `0,0` is HostSupport's default value of the property; the project's range (hostDemo's timeline bounds, 0 to
-  25, the default) is what Natron gives (`OfxClipInstance::getFrameRange()` in
-  https://github.com/NatronGitHub/Natron/blob/RB-2.6/Engine/OfxClipInstance.cpp). Also with `--ofx14` and `--ofx11`;
-  the report and the plug-in cache file don't change. `python -m ofxhost.hostdemo` takes it too.
-- `--field-order Clip=none|lower|upper` and `--field-to-render none|both|lower|upper` are test hooks for the plug-ins
-  that handle fielded footage. `--field-order` (repeatable, one per input clip; an unknown clip or value is an error)
-  sets an input's kOfxImageClipPropFieldOrder (default none, hostDemo's progressive PAL). The output's default
-  fielding, which getClipPreferences gets, is then that of the first fielded connected input, by clip name ("if any of
-  the input clips are fielded, so will the output clip", ofxClipPreferences.rst), and the output clip's
-  kOfxImageClipPropFieldOrder is its fielding after that action (the host's kOfxImageEffectPropSetableFielding is 0,
-  so a plug-in may not change it: HostSupport keeps the default when a plug-in sets another, with a warning, and does
-  the same with the output frame rate, since kOfxImageEffectPropSetableFrameRate is 0 too; `--setable-fielding` sets
-  kOfxImageEffectPropSetableFielding to 1, for the plug-ins that change the output fielding only in such a host, such
-  as NoOp, and then uses the plug-in cache file `hostDemoPluginCache-setable-fielding.xml`; HostSupport still keeps
-  the default, with a warning, when a plug-in sets a value that isn't a field order). `--field-to-render` sets
-  kOfxImageEffectPropFieldToRender of the isIdentity and render actions (default none). The images of a fielded clip
-  have kOfxImagePropField the field to render, none included; those of an unfielded clip none. hostDemo extracts no
-  field and renders no field by itself: the images stay full frames whatever the clip's
-  kOfxImageClipPropFieldExtraction, and each `--frames` time gets one render whatever the plug-in's
-  kOfxImageEffectPluginPropFieldRenderTwiceAlways (for the two fields of frame 0 of lower-first material, run
-  `--frames 0 --field-to-render lower`, then `--frames 0.5 --field-to-render upper`). Also with `--ofx14` and
-  `--ofx11`. The report's inputs get `fieldOrder` and its renders `fieldToRender`; only `--setable-fielding` changes
-  the plug-in cache file. `python -m ofxhost.hostdemo` takes them too (`field_order` of the `ofxh` clips,
-  `default_output_fielding` of the instance, the `field` of the images), and so does `ofxhost.render()` in
-  `extra_args`.
-- `--nonfinite-inputs` is a test hook for the plug-ins that take inf and NaN inputs: the input files may hold
-  them (wherever the option is on the command line; without it they are refused, since a NaN marks the unwritten
-  output pixels). The float output images are then filled with the NaN 0x7fc0cdcd, and only that bit pattern marks
-  an unwritten pixel (it alone causes the unwritten-pixels error, or the warning with `--allow-unwritten`): a NaN
-  that the plug-in wrote, one it passed through or one an operation made (inf - inf), is a value, which the report's
-  `nan` counts. An input file may hold no NaN with that payload, whatever its sign and quiet bit (`0x7f80cdcd`,
-  `0xffc0cdcd`...): converting a signalling NaN (the input path's float to double to float conversion, or any
-  arithmetic) quiets it, and a negation or `fabs()` changes the sign, so the plug-in would write the sentinel. Use
-  `-d float`: byte and short inputs are clamped to [0, 1], a NaN giving 0. With `--gpu`, an
-  unwritten pixel is found only where the GPU API keeps the NaN's payload, which OpenGL, OpenCL, CUDA and Metal
-  don't promise. Also with `--ofx14` and `--ofx11`. `python -m ofxhost.hostdemo` takes it too (the `ofxh`
-  instance's `output_nan_bits`).
-- `--par=X` (0.01<=X<=100) is a test hook for the plug-ins that read the pixel aspect ratio: the PAR of the project
-  (kOfxImageEffectPropProjectPixelAspectRatio, default 768/720) and so of every clip and image
-  (kOfxImagePropPixelAspectRatio). hostDemo has no multiple clip PARs (kOfxImageEffectPropSupportsMultipleClipPARs
-  0: "all effect's input and output clips will always have the same pixel aspect ratio", ofxClipPreferences.rst), so
-  there is no per-clip value. A file input's RoD is its pixels at that PAR, the render window and the output are in
-  pixels at that PAR, and the default input's format is 768/X pixels wide (rounded). Also with `--ofx14` and
-  `--ofx11`. `python -m ofxhost.hostdemo` takes it too (the instance's `project_pixel_aspect_ratio`).
-- The environment variable `OFX_HOSTDEMO_KEEP_LOADED=1` makes hostDemo keep the plug-ins that
-  the scan found loaded (`Host::keepPluginsLoadedAfterScan()`): they get one kOfxActionLoad and
-  kOfxActionDescribe, and kOfxActionUnload at exit. By default (as in a run that uses the plug-in
-  cache), the scan sends kOfxActionLoad, kOfxActionDescribe and kOfxActionUnload, unloads the
-  binary, and the first use of the plug-in loads it again.
 - Times, scale and window: `--frames t0,t1,...` (default 0,1; any distinct finite times,
   fractional too, distinct to 12 significant digits) renders each time, in the given order, into
   `<prefix>.<t>[l|r]` (12 significant digits; `<prefix>.<t><name>` with `--views`). Before the actions of each
@@ -533,6 +249,55 @@ The module is installed with the package, by `pip install ./HostSupport/python` 
 - The images have the depth and components that getClipPreferences maps each clip to. The
   output image is filled with NaN (float) or 0xCD bytes before each render; unwritten float
   pixels fail the run unless `--allow-unwritten`.
+
+## hostDemo's options and test hooks
+
+The [Demo Hosts chapter](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html) of the openfx Guide is the reference for hostDemo's host profiles and test hooks,
+which `python -m ofxhost.hostdemo` shares (`hostDemo -h` lists them). In brief:
+
+- `-c generator`: renders a generator in the generator context
+  ([Running a Plug-in](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#running-a-plug-in)).
+- `--ofx14`: an OFX 1.4 host (its host properties and suites only, no StrChoice or Bytes params, one view)
+  ([An OFX 1.4 Host](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#an-ofx-1-4-host-ofx14)).
+- `--ofx11`: an OFX 1.1 host modelled on VEGAS Pro (no tiles, multi-resolution or overlays, byte and float depths
+  only) ([An OFX 1.1 Host](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#an-ofx-1-1-host-ofx11)).
+- `--no-normalised-defaults`: a host without normalised parameter defaults
+  ([Normalised Parameter Defaults](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#normalised-parameter-defaults-no-normalised-defaults)).
+- `--components c,...`: the components the host supports (default `rgba,alpha`)
+  ([The Host's Components](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#the-host-s-components-components)).
+- `--keep-components=output|inputs|all`: a host that ignores the components a plug-in requests in getClipPreferences
+  ([Ignored Component Requests](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#ignored-component-requests-keep-components)).
+- `--multiplane` and `-i Clip@Plane=spec`: a multi-plane host, as Nuke, with motion vector and disparity planes on
+  the inputs ([Multi-Plane Inputs](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#multi-plane-inputs-multiplane)).
+- `--views=name[:WxH],...`: renders these views instead of left and right ([Views](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#views-views)).
+- `--view-params`: the Nuke extension's view chooser and view pair params
+  ([The View Parameters](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#the-view-parameters-view-params)).
+- `--parametric` and `-s NAME[:C]=X0,Y0,...`: HostSupport's example parametric parameter suite, and the control
+  points of its curves ([Parametric Parameters](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#parametric-parameters-parametric)).
+- `--transform-edges=0|1|2`: an identity transform matrix and that edge handling on the input images that accept a
+  transform ([Folded Transform Edges](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#folded-transform-edges-transform-edges)).
+- `--strchoice`: the Support library's choice params by option ID become StrChoice params, set by option ID
+  ([Choice Params as StrChoice Params](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#choice-params-as-strchoice-params-strchoice)).
+- `%x1,y1,x2,y2` on a `file:` input: the clip's format ([Clip Formats](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#clip-formats-x1-y1-x2-y2)).
+- `~first,last` on an input, and `--unconnected-frame-range=X1,X2`: the frame ranges of the connected and the
+  disconnected inputs ([Clip Frame Ranges](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#clip-frame-ranges-first-last-and-unconnected-frame-range)).
+- `--nonfinite-inputs`: inf and NaN in the input files, with the NaN 0x7fc0cdcd marking the unwritten output pixels;
+  `--par=X`: the project's pixel aspect ratio
+  ([Non-Finite Inputs and Pixel Aspect Ratio](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#non-finite-inputs-and-pixel-aspect-ratio-nonfinite-inputs-and-par)).
+- `--threads N`: the multi-thread suite's thread count ([The Thread Count](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#the-thread-count-threads-n)).
+- `--field-order Clip=none|lower|upper`, `--field-to-render none|both|lower|upper` and `--setable-fielding`: fielded
+  clips ([Fielded Clips](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#fielded-clips-field-order-field-to-render-and-setable-fielding)).
+- `-s @begin-edit`, `-s @end-edit` and `-s @dump-params`: the instance edit actions, and checkpoints of the params'
+  enabled and secret states in the report
+  ([Instance Edits](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#instance-edits-s-begin-edit-s-end-edit-and-s-dump-params)).
+- `OFX_HOSTDEMO_KEEP_LOADED=1` (an environment variable): keeps the plug-ins loaded after the scan
+  ([Plug-ins Kept Loaded](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#plug-ins-kept-loaded-ofx-hostdemo-keep-loaded-1)).
+- `--gpu=opengl|opencl|metal|cuda`: renders with that GPU API the plug-ins that can
+  ([OpenGL](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#opengl-rendering-gpu-opengl), [OpenCL](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#opencl-rendering-gpu-opencl),
+  [Metal](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#metal-rendering-gpu-metal), [CUDA](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#cuda-rendering-gpu-cuda)).
+- `--gpu-renderers`, `--gpu-renderer=BACKEND:ID` and `--gpu-devices` list the GPU renderers and devices, and
+  choose the OpenGL renderer; `--gpu-no-software` (the Python host's only) refuses the software ones
+  ([Choosing and Listing GPU Devices](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#choosing-and-listing-gpu-devices)).
 
 ## hostDemo JSON
 
