@@ -28,6 +28,10 @@ def _messages(stdout: str) -> list:
     out = []
     for line in stdout.replace("OfxMessageMessage ", "\n").splitlines():
         line = line.strip()
+        # (debug builds of the Support library print the suite errors that it catches: here, at describe, the
+        # kOfxStatErrUnknown of Tester's view params in a host without their types, which then gets the Int fallbacks)
+        if line.startswith("Throwing suite exception! "):
+            continue
         if line and line not in out:
             out.append(line)
     return out
