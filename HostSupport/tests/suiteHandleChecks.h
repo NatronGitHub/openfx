@@ -23,6 +23,7 @@
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxParam.h"
+#include "ofxParametricParam.h"
 
 #include "ofxhImageEffect.h"
 #include "ofxhImageEffectAPI.h"
@@ -328,6 +329,8 @@ namespace SuiteHandleChecks {
     void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
                            OfxParamHandle descParam, OfxParamHandle instParam);
     void effectHandleMagic(MyHost::Host &host, OfxImageEffectHandle descriptor);
+    void handleMagic(MyHost::Host &host, const OfxParameterSuiteV1 *ps, OfxParamHandle instParam);
+    void parametricHandleMagic(const OfxParametricParameterSuiteV1 *pp, OfxPropertySetHandle paramProps);
     void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId);
   }
 

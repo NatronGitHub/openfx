@@ -4184,6 +4184,17 @@ namespace OFX {
         }
       }
       
+      /// Map a clip handle to a clip instance. The handle is ClipBase::getHandle(), the address of
+      /// the (polymorphic) ClipBase, so it is cast through ClipBase, as in effectHandleToInstance():
+      /// a reinterpret_cast to ClipInstance would also accept a descriptor. A NULL, descriptor or
+      /// other pointer (clipBaseFromHandle(), its magic number) gives NULL ("kOfxStatErrBadHandle -
+      /// the clip handle was invalid", ofxImageEffect.h).
+      static ClipInstance *clipHandleToInstance(OfxImageClipHandle handle)
+      {
+        ClipBase *clipBase = clipBaseFromHandle(handle);
+        return clipBase ? dynamic_cast<ClipInstance*>(clipBase) : NULL;
+      }
+
       static OfxStatus clipGetPropertySet(OfxImageClipHandle clip,
                                           OfxPropertySetHandle *propHandle){        
 #       ifdef OFX_DEBUG_PROPERTIES
@@ -4194,9 +4205,10 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(clip);
+        // any clip (its properties): an instance, or a descriptor
+        ClipBase *clipBase = clipBaseFromHandle(clip);
 
-        if (!clipInstance || !clipInstance->verifyMagic()) {
+        if (!clipBase) {
           *propHandle = NULL;
 
 #         ifdef OFX_DEBUG_PROPERTIES
@@ -4205,7 +4217,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        *propHandle = clipInstance->getPropHandle();
+        *propHandle = clipBase->getPropHandle();
 #       ifdef OFX_DEBUG_PROPERTIES
         std::cout << *propHandle << ' ' << StatStr(kOfxStatOK) << std::endl;
 #       endif
@@ -4233,9 +4245,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(h1);
+        ClipInstance *clipInstance = clipHandleToInstance(h1);
 
-        if (!clipInstance || !clipInstance->verifyMagic()) {
+        if (!clipInstance) {
           *h3 = NULL;
           return kOfxStatErrBadHandle;
         }
@@ -4278,9 +4290,9 @@ namespace OFX {
         if (!h3) {
           return kOfxStatErrBadHandle;
         }
-        ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(h1);
+        ClipInstance *clipInstance = clipHandleToInstance(h1);
 
-        if (!clipInstance || !clipInstance->verifyMagic()) {
+        if (!clipInstance) {
           *h3 = NULL;
 
           return kOfxStatErrBadHandle;
@@ -4385,9 +4397,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(clip);
+        ClipInstance *clipInstance = clipHandleToInstance(clip);
 
-        if (!clipInstance || !clipInstance->verifyMagic()) {
+        if (!clipInstance) {
           bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
 
           return kOfxStatErrBadHandle;
@@ -4478,9 +4490,9 @@ namespace OFX {
       
       static OfxStatus imageMemoryFree(OfxImageMemoryHandle memoryHandle){
         try {
-        Memory::Instance *memoryInstance = reinterpret_cast<Memory::Instance*>(memoryHandle);
+        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
 
-        if(memoryInstance && memoryInstance->verifyMagic()) {
+        if(memoryInstance) {
           if (memoryInstance->freeMem()) {
             delete memoryInstance;
           }
@@ -4501,9 +4513,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        Memory::Instance *memoryInstance = reinterpret_cast<Memory::Instance*>(memoryHandle);
+        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
 
-        if(memoryInstance && memoryInstance->verifyMagic()) {
+        if(memoryInstance) {
           memoryInstance->lock();          
           *returnedPtr = memoryInstance->getPtr();
 
@@ -4526,9 +4538,9 @@ namespace OFX {
       
       static OfxStatus imageMemoryUnlock(OfxImageMemoryHandle memoryHandle){
         try {
-        Memory::Instance *memoryInstance = reinterpret_cast<Memory::Instance*>(memoryHandle);
+        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
 
-        if(memoryInstance && memoryInstance->verifyMagic()){
+        if(memoryInstance){
           memoryInstance->unlock();
 
           return kOfxStatOK;
@@ -4576,8 +4588,8 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(clip);
-          if (!clipInstance || !clipInstance->verifyMagic()) {
+          ClipInstance *clipInstance = clipHandleToInstance(clip);
+          if (!clipInstance) {
             *imageHandle = NULL;
 
             return kOfxStatErrBadHandle;
@@ -4632,9 +4644,9 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(clip);
+          ClipInstance *clipInstance = clipHandleToInstance(clip);
 
-          if (!clipInstance || !clipInstance->verifyMagic()) {
+          if (!clipInstance) {
             bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
 
             return kOfxStatErrBadHandle;
@@ -4748,9 +4760,9 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ClipInstance *clipInstance = reinterpret_cast<ClipInstance*>(h1);
+        ClipInstance *clipInstance = clipHandleToInstance(h1);
 
-        if (!clipInstance || !clipInstance->verifyMagic()) {
+        if (!clipInstance) {
           *h3 = NULL;
           return kOfxStatErrBadHandle;
         }

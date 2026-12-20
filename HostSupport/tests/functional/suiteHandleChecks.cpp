@@ -2046,6 +2046,7 @@ namespace {
     }
     Param::Descriptor &d = *setDesc.getParams().find("curves")->second;
     d.getProperties().setIntProperty(kOfxParamPropParametricDimension, 2);
+    Regression::parametricHandleMagic(pp, props);
     const OfxParamHandle h = d.getHandle();
     double v = -1., key = -1.;
     int n = -1;
@@ -2268,6 +2269,7 @@ int main()
   ImageEffect::Descriptor effectDesc("/nonexistent", NULL);
   checkEffectInstance(host, effectDesc.getHandle());
   Regression::effectHandleMagic(host, effectDesc.getHandle());
+  Regression::handleMagic(host, ps, instParam);
 
   checkParametricStatuses(ps, setDesc);
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE

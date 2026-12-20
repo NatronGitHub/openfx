@@ -2552,10 +2552,10 @@ namespace OFX {
           *propertySet = NULL;
         }
 
-        // the handle is a BaseSet (getParamSetHandle()). Params are defined in a describe
-        // action, on a descriptor's set: an instance's set is "kOfxStatErrBadHandle - if the
-        // plugin handle was invalid" (a reinterpret_cast would use it as a SetDescriptor).
-        BaseSet *baseSet = reinterpret_cast<BaseSet*>(paramSet);
+        // the handle is a BaseSet (getParamSetHandle(), paramSetFromHandle()). Params are defined
+        // in a describe action, on a descriptor's set: an instance's set is "kOfxStatErrBadHandle -
+        // if the plugin handle was invalid" (a reinterpret_cast would use it as a SetDescriptor).
+        BaseSet *baseSet = paramSetFromHandle(paramSet);
         SetDescriptor *paramSetDescriptor = baseSet ? dynamic_cast<SetDescriptor*>(baseSet) : NULL;
 
         if (!paramSetDescriptor) {
@@ -2726,7 +2726,7 @@ namespace OFX {
           *propertySet = NULL;
         }
 
-        BaseSet *baseSet = reinterpret_cast<BaseSet*>(paramSet);
+        BaseSet *baseSet = paramSetFromHandle(paramSet);
 
         if (!baseSet) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -2848,7 +2848,7 @@ namespace OFX {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << "OFX: paramSetGetPropertySet - " << paramSet << ' ' << propHandle << " ...";
 #       endif
-        BaseSet *baseSet = reinterpret_cast<BaseSet*>(paramSet);
+        BaseSet *baseSet = paramSetFromHandle(paramSet);
 
         if (baseSet) {
           if (propHandle) {
@@ -2885,13 +2885,12 @@ namespace OFX {
       /// Map a param handle to a param instance. The handle is Base::getHandle(), the address
       /// of the (polymorphic) Param::Base, which may be a describe-time Param::Descriptor: the
       /// value, key and copy functions need an Instance, and get NULL for a NULL or a
-      /// describe-time (descriptor) handle ("kOfxStatErrBadHandle - if the parameter handle was
-      /// invalid"). Param::Base::verifyMagic() always returns true (there is no magic number):
-      /// any other pointer is undefined behaviour.
+      /// describe-time (descriptor) handle, or a pointer to something else (paramBaseFromHandle(),
+      /// its magic number) ("kOfxStatErrBadHandle - if the parameter handle was invalid").
       static Instance *paramHandleToInstance(OfxParamHandle paramHandle)
       {
-        Base *paramBase = reinterpret_cast<Base*>(paramHandle);
-        if (!paramBase || !paramBase->verifyMagic()) {
+        Base *paramBase = paramBaseFromHandle(paramHandle);
+        if (!paramBase) {
           return NULL;
         }
         return dynamic_cast<Instance*>(paramBase);
@@ -2904,9 +2903,9 @@ namespace OFX {
         std::cout << "OFX: paramGetPropertySet - " << param << ' ' << propHandle << " ...";
 #       endif
         // valid on a descriptor (in describe) as on an instance: the handle is a Param::Base
-        Base *paramBase = reinterpret_cast<Base*>(param);
-        
-        if(paramBase && paramBase->verifyMagic()){
+        Base *paramBase = paramBaseFromHandle(param);
+
+        if(paramBase){
           // get the param property set
           if (propHandle) {
             *propHandle = paramBase->getPropHandle();
@@ -3450,7 +3449,7 @@ namespace OFX {
 #       endif
         // the handle is a BaseSet (getParamSetHandle()); a descriptor's set (in describe) has no
         // undo/redo: "kOfxStatErrBadHandle - if the instance handle was invalid"
-        BaseSet *baseSet = reinterpret_cast<BaseSet*>(paramSet);
+        BaseSet *baseSet = paramSetFromHandle(paramSet);
         SetInstance *setInstance = baseSet ? dynamic_cast<SetInstance*>(baseSet) : NULL;
         if(!setInstance) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3486,7 +3485,7 @@ namespace OFX {
         std::cout << "OFX: paramEditEnd - " << paramSet << " ...";
 #       endif
         // see paramEditBeginImpl()
-        BaseSet *baseSet = reinterpret_cast<BaseSet*>(paramSet);
+        BaseSet *baseSet = paramSetFromHandle(paramSet);
         SetInstance *setInstance = baseSet ? dynamic_cast<SetInstance*>(baseSet) : NULL;
         if(!setInstance) {
 #         ifdef OFX_DEBUG_PARAMETERS

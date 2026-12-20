@@ -283,7 +283,7 @@ namespace OFX {
       /// base class to both effect descriptors and instances
       class Base {
         static constexpr int kMagic = 0x0fe1385e; ///< magic number for effect descriptors and instances
-        int _magic = kMagic; ///< to tell an effect handle from another pointer (first: the smallest offset)
+        const int _magic = kMagic; ///< to tell an effect handle from another pointer (first: the smallest offset)
 
       protected:
         Property::Set   _properties;
