@@ -56,8 +56,8 @@ namespace OFX {
         OfxStatus withCurve(OfxParamHandle handle, int curve, F f)
         {
           try {
-            Param::Base *param = reinterpret_cast<Param::Base *>(handle);
-            if (!param || !param->verifyMagic() || param->getType() != kOfxParamTypeParametric) {
+            Param::Base *param = Param::paramBaseFromHandle(handle);
+            if (!param || param->getType() != kOfxParamTypeParametric) {
               return kOfxStatErrBadHandle;
             }
             if (!isCurve(*param, curve)) {

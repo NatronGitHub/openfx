@@ -83,8 +83,9 @@ namespace OFX {
       
       /// base class for all params
       class Base {
+        static constexpr int kMagic = 0x0fa7a3e5; ///< magic number for param descriptors and instances
+        const int _magic = kMagic; ///< to tell a param handle from another pointer (first: the smallest offset)
 
-      private:
         Base();
       protected:
         std::string   _paramName;
@@ -98,8 +99,13 @@ namespace OFX {
         /// grab a handle on the parameter for passing to the C API
         OfxParamHandle getHandle() const;
 
-        virtual bool verifyMagic() { return true; }
-        
+        /// is this a param descriptor or instance, or another pointer that a plug-in passed as a
+        /// param handle? ("kOfxStatErrBadHandle - if the parameter handle was invalid",
+        /// ofxParam.h). Not virtual: it is called on that pointer, before anything is known of it,
+        /// as Property::Set::verifyMagic() (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR, ofxhPropertySuite.h).
+        /// A deleted param isn't detected.
+        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
+
         /// grab a handle on the properties of this parameter for the C api
         OfxPropertySetHandle getPropHandle() const;
 
@@ -181,6 +187,16 @@ namespace OFX {
         virtual void notify(const std::string &name, bool single, int num) OFX_EXCEPTION_SPEC;
       };
 
+      /// the param descriptor or instance of a handle that a plug-in passed (an OfxParamHandle,
+      /// Base::getHandle()), or NULL if the handle is NULL or not a param (its magic number): the
+      /// suite functions then return kOfxStatErrBadHandle. As ImageEffect::effectBaseFromHandle().
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+      inline Base *paramBaseFromHandle(OfxParamHandle handle)
+      {
+        Base *base = reinterpret_cast<Base *>(handle);
+        return base && base->verifyMagic() ? base : NULL;
+      }
+
       /// the Descriptor of a plugin parameter
       class Descriptor : public Base {
         Descriptor();
@@ -227,17 +243,39 @@ namespace OFX {
       
       /// base class to the param set instance and param set descriptor
       class BaseSet {
+        static constexpr int kMagic = 0x0fa7a5e7; ///< magic number for param set descriptors and instances
+        const int _magic = kMagic; ///< to tell a param set handle from another pointer (first: the smallest offset)
+
       public:
         virtual ~BaseSet();
 
         /// obtain a handle on this set for passing to the C api
         OfxParamSetHandle getParamSetHandle() const;
 
+        /// is this a param set, or another pointer that a plug-in passed as a param set handle?
+        /// (ofxParam.h: "kOfxStatErrBadHandle - if the plugin handle was invalid" for paramDefine
+        /// and paramGetHandle, "if the parameter handle was invalid" for paramSetGetPropertySet, "if
+        /// the instance handle was invalid" for paramEditBegin and paramEditEnd). Not virtual: it
+        /// is called on that pointer, before anything is known of it, as
+        /// Property::Set::verifyMagic() (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR, ofxhPropertySuite.h). A
+        /// deleted set isn't detected.
+        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
+
         /// get the property handle that lives with the set
         /// The plugin descriptor/instance that derives from
         /// this will provide this.
         virtual Property::Set &getParamSetProps() = 0;
       };
+
+      /// the param set of a handle that a plug-in passed (an OfxParamSetHandle,
+      /// BaseSet::getParamSetHandle()), or NULL if the handle is NULL or not a param set (its magic
+      /// number): the suite functions then return kOfxStatErrBadHandle. As paramBaseFromHandle().
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+      inline BaseSet *paramSetFromHandle(OfxParamSetHandle handle)
+      {
+        BaseSet *set = reinterpret_cast<BaseSet *>(handle);
+        return set && set->verifyMagic() ? set : NULL;
+      }
 
       /// a set of parameters
       class SetDescriptor : public BaseSet {

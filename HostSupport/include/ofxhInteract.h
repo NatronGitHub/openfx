@@ -28,16 +28,36 @@ namespace OFX {
       const void *GetDrawSuite(int version);
       
       class Base {
+        static constexpr int kMagic = 0x0f17e7ac; ///< magic number for interact descriptors and instances
+        const int _magic = kMagic; ///< to tell an interact handle from another pointer (first: the smallest offset)
+
       public:
         virtual ~Base() {
         }
 
         /// grab a handle on the parameter for passing to the C API
         OfxInteractHandle getHandle() {return (OfxInteractHandle)this;}
-        
+
+        /// is this an interact descriptor or instance, or another pointer that a plug-in passed as
+        /// an interact handle? Not virtual: it is called on that pointer, before anything is known
+        /// of it, as Property::Set::verifyMagic() (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR,
+        /// ofxhPropertySuite.h). A deleted interact isn't detected.
+        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
+
         /// get the property handle for this instance/descriptor
         virtual OfxPropertySetHandle getPropHandle() = 0;
       };
+
+      /// the interact descriptor or instance of a handle that a plug-in passed (an
+      /// OfxInteractHandle, Base::getHandle(), or an OfxDrawContextHandle, which is the same), or
+      /// NULL if the handle is NULL or not an interact (its magic number): the suite functions
+      /// then return kOfxStatErrBadHandle. As ImageEffect::effectBaseFromHandle().
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
+      inline Base *interactBaseFromHandle(void *handle)
+      {
+        Base *base = reinterpret_cast<Base *>(handle);
+        return base && base->verifyMagic() ? base : NULL;
+      }
 
       /// state the interact can be in
       enum State {

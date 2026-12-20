@@ -21,11 +21,15 @@
 
 #include "suiteHandleChecks.h"
 
+#include "ofxDrawSuite.h"
+#include "ofxInteract.h"
 #include "ofxMemory.h"
 #include "ofxMessage.h"
+#include "ofxParametricParam.h"
 #include "ofxProgress.h"
 #include "ofxTimeLine.h"
 #include "ofxhClip.h"
+#include "ofxhInteract.h"
 #include "ofxhMemory.h"
 #include "ofxhPluginAPICache.h"
 #include "ofxhPluginCache.h"
@@ -1222,6 +1226,189 @@ namespace Regression {
       }
     }
     fs::remove_all(root, ec);
+  }
+
+  /// #395: a param, param set, clip, image memory or interact handle that is not one (zeroed
+  /// memory; a property set handle, such as the one that paramDefine, clipDefine or clipGetHandle
+  /// returns, passed for the param or clip handle, or getPropertySet's for the param set; or a
+  /// handle of another type, such as the effect handle passed for its param set) is rejected by every suite function that takes one. Param::Base, ClipBase and
+  /// Memory::Instance had no magic number, and their verifyMagic() (a virtual call on that memory)
+  /// always returned true; Param::BaseSet and Interact::Base had no check at all. The statuses:
+  /// "kOfxStatErrBadHandle - if the parameter handle was invalid" (ofxParam.h; "if the plugin
+  /// handle was invalid" for paramDefine and paramGetHandle, "if the instance handle was invalid"
+  /// for paramEditBegin and paramEditEnd), "the clip handle was invalid" (clipGetImage, clipGetRegionOfDefinition,
+  /// ofxImageEffect.h), "kOfxStatErrBadHandle if the value of memoryHandle was not a valid pointer
+  /// returned by OfxImageEffectSuiteV1::imageMemoryAlloc" (imageMemoryFree, imageMemoryLock,
+  /// imageMemoryUnlock); ofxInteract.h lists none, so the interact suite gives kOfxStatErrBadHandle
+  /// as for NULL, and the DrawSuite kOfxStatFailed (ofxDrawSuite.h). Real handles still pass.
+  void handleMagic(MyHost::Host &host, const OfxParameterSuiteV1 *ps, OfxParamHandle instParam)
+  {
+    RegressionSection section;
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    const OfxInteractSuiteV1 *is = (const OfxInteractSuiteV1 *)Interact::GetSuite(1);
+    const OfxDrawSuiteV1 *draw = (const OfxDrawSuiteV1 *)Interact::GetDrawSuite(1);
+    check("handleMagic: the param, image effect, interact and draw suites", ps && ies && is && draw);
+    if (!ps || !ies || !is || !draw) {
+      return;
+    }
+    std::vector<unsigned char> zeroed(4096, 0);
+    Param::Descriptor paramDesc(kOfxParamTypeDouble, "d");
+    ImageEffect::ClipDescriptor clipDesc(kOfxImageEffectSimpleSourceClipName);
+    Interact::Descriptor interactDesc;
+    // each kind of handle, as zeroed memory and as a property set handle (that of a param, a clip
+    // and an interact descriptor)
+    TestSetDescriptor setDesc;
+    TestSetInstance setInst;
+    ImageEffect::Descriptor effectDesc("/nonexistent", NULL);
+    const struct {
+      const char *what;
+      void *notParam, *notParamSet, *notClip, *notMemory, *notInteract;
+    } foreign[] = {
+      { "zeroed memory", &zeroed[0], &zeroed[0], &zeroed[0], &zeroed[0], &zeroed[0] },
+      { "a property set", paramDesc.getPropHandle(), setDesc.getParamSetProps().getHandle(), clipDesc.getPropHandle(),
+        paramDesc.getPropHandle(), interactDesc.getPropHandle() },
+      // a real handle of another type: each magic number differs, at the same offset
+      { "another handle type", clipDesc.getHandle(), effectDesc.getHandle(), paramDesc.getHandle(), clipDesc.getHandle(),
+        paramDesc.getHandle() },
+    };
+    const OfxRectD region = { 0., 0., 1., 1. };
+    for (const auto &f : foreign) {
+      const std::string as = std::string("(") + f.what + ")";
+      OfxPropertySetHandle props = (OfxPropertySetHandle)&host; // not NULL: the function sets it to NULL
+      const OfxParamHandle p = (OfxParamHandle)f.notParam;
+      double d = 0., d2 = 0.;
+      unsigned int n = 0;
+      int index = 0;
+      check("paramGetPropertySet" + as + " = kOfxStatErrBadHandle", ps->paramGetPropertySet(p, &props) == kOfxStatErrBadHandle);
+      check("paramGetValue, paramGetValueAtTime, paramGetDerivative, paramGetIntegral" + as + " = kOfxStatErrBadHandle",
+            ps->paramGetValue(p, &d) == kOfxStatErrBadHandle && ps->paramGetValueAtTime(p, 0., &d) == kOfxStatErrBadHandle &&
+            ps->paramGetDerivative(p, 0., &d) == kOfxStatErrBadHandle && ps->paramGetIntegral(p, 0., 1., &d) == kOfxStatErrBadHandle);
+      check("paramSetValue, paramSetValueAtTime" + as + " = kOfxStatErrBadHandle",
+            ps->paramSetValue(p, 1.) == kOfxStatErrBadHandle && ps->paramSetValueAtTime(p, 0., 1.) == kOfxStatErrBadHandle);
+      check("paramGetNumKeys, paramGetKeyTime, paramGetKeyIndex" + as + " = kOfxStatErrBadHandle",
+            ps->paramGetNumKeys(p, &n) == kOfxStatErrBadHandle && ps->paramGetKeyTime(p, 0, &d2) == kOfxStatErrBadHandle &&
+            ps->paramGetKeyIndex(p, 0., 0, &index) == kOfxStatErrBadHandle);
+      check("paramDeleteKey, paramDeleteAllKeys" + as + " = kOfxStatErrBadHandle",
+            ps->paramDeleteKey(p, 0.) == kOfxStatErrBadHandle && ps->paramDeleteAllKeys(p) == kOfxStatErrBadHandle);
+      check("paramCopy" + as + " = kOfxStatErrBadHandle",
+            ps->paramCopy(instParam, p, 0., NULL) == kOfxStatErrBadHandle && ps->paramCopy(p, instParam, 0., NULL) == kOfxStatErrBadHandle);
+
+      const OfxParamSetHandle s = (OfxParamSetHandle)f.notParamSet;
+      OfxParamHandle ph = (OfxParamHandle)&host;
+      props = (OfxPropertySetHandle)&host;
+      check("paramDefine" + as + " = kOfxStatErrBadHandle, NULL",
+            ps->paramDefine(s, kOfxParamTypeDouble, "x", &props) == kOfxStatErrBadHandle && props == NULL);
+      props = (OfxPropertySetHandle)&host;
+      check("paramGetHandle" + as + " = kOfxStatErrBadHandle, NULL",
+            ps->paramGetHandle(s, "x", &ph, &props) == kOfxStatErrBadHandle && ph == NULL && props == NULL);
+      props = (OfxPropertySetHandle)&host;
+      check("paramSetGetPropertySet" + as + " = kOfxStatErrBadHandle", ps->paramSetGetPropertySet(s, &props) == kOfxStatErrBadHandle);
+      check("paramEditBegin, paramEditEnd" + as + " = kOfxStatErrBadHandle",
+            ps->paramEditBegin(s, "edit") == kOfxStatErrBadHandle && ps->paramEditEnd(s) == kOfxStatErrBadHandle);
+
+      const OfxImageClipHandle c = (OfxImageClipHandle)f.notClip;
+      props = (OfxPropertySetHandle)&host;
+      check("clipGetPropertySet" + as + " = kOfxStatErrBadHandle, NULL", ies->clipGetPropertySet(c, &props) == kOfxStatErrBadHandle && props == NULL);
+      props = (OfxPropertySetHandle)&host;
+      check("clipGetImage" + as + " = kOfxStatErrBadHandle, NULL", ies->clipGetImage(c, 0., &region, &props) == kOfxStatErrBadHandle && props == NULL);
+      OfxRectD rod = region;
+      check("clipGetRegionOfDefinition" + as + " = kOfxStatErrBadHandle", ies->clipGetRegionOfDefinition(c, 0., &rod) == kOfxStatErrBadHandle);
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+      const OfxImageEffectOpenGLRenderSuiteV1 *gl = (const OfxImageEffectOpenGLRenderSuiteV1 *)host.fetchSuite(kOfxOpenGLRenderSuite, 1);
+      props = (OfxPropertySetHandle)&host;
+      check("clipLoadTexture" + as + " = kOfxStatErrBadHandle, NULL",
+            gl && gl->clipLoadTexture(c, 0., NULL, &region, &props) == kOfxStatErrBadHandle && props == NULL);
+#endif
+#ifdef OFX_EXTENSIONS_NUKE
+      const FnOfxImageEffectPlaneSuiteV1 *planes1 = (const FnOfxImageEffectPlaneSuiteV1 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 1);
+      const FnOfxImageEffectPlaneSuiteV2 *planes2 = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+      props = (OfxPropertySetHandle)&host;
+      check("clipGetImagePlane V1" + as + " = kOfxStatErrBadHandle, NULL",
+            planes1 && planes1->clipGetImagePlane(c, 0., kFnOfxImagePlaneColour, &region, &props) == kOfxStatErrBadHandle && props == NULL);
+      props = (OfxPropertySetHandle)&host;
+      check("clipGetImagePlane V2" + as + " = kOfxStatErrBadHandle, NULL",
+            planes2 && planes2->clipGetImagePlane(c, 0., 0, kFnOfxImagePlaneColour, &region, &props) == kOfxStatErrBadHandle && props == NULL);
+      check("clipGetRegionOfDefinition V2 (view)" + as + " = kOfxStatErrBadHandle",
+            planes2 && planes2->clipGetRegionOfDefinition(c, 0., 0, &rod) == kOfxStatErrBadHandle);
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+      const OfxVegasStereoscopicImageSuiteV1 *stereo =
+        (const OfxVegasStereoscopicImageSuiteV1 *)host.fetchSuite(kOfxVegasStereoscopicImageEffectSuite, 1);
+      OfxRectD r = region;
+      props = (OfxPropertySetHandle)&host;
+      check("clipGetStereoscopicImage" + as + " = kOfxStatErrBadHandle, NULL",
+            stereo && stereo->clipGetStereoscopicImage(c, 0., 0, &r, &props) == kOfxStatErrBadHandle && props == NULL);
+#endif
+
+      const OfxImageMemoryHandle m = (OfxImageMemoryHandle)f.notMemory;
+      void *ptr = &host;
+      check("imageMemoryLock" + as + " = kOfxStatErrBadHandle, NULL", ies->imageMemoryLock(m, &ptr) == kOfxStatErrBadHandle && ptr == NULL);
+      check("imageMemoryUnlock" + as + " = kOfxStatErrBadHandle", ies->imageMemoryUnlock(m) == kOfxStatErrBadHandle);
+      check("imageMemoryFree" + as + " = kOfxStatErrBadHandle", ies->imageMemoryFree(m) == kOfxStatErrBadHandle);
+
+      const OfxInteractHandle i = (OfxInteractHandle)f.notInteract;
+      props = (OfxPropertySetHandle)&host;
+      check("interactSwapBuffers, interactRedraw" + as + " = kOfxStatErrBadHandle",
+            is->interactSwapBuffers(i) == kOfxStatErrBadHandle && is->interactRedraw(i) == kOfxStatErrBadHandle);
+      check("interactGetPropertySet" + as + " = kOfxStatErrBadHandle, NULL",
+            is->interactGetPropertySet(i, &props) == kOfxStatErrBadHandle && props == NULL);
+      check("DrawSuite setLineWidth" + as + " = kOfxStatFailed", draw->setLineWidth((OfxDrawContextHandle)i, 1.f) == kOfxStatFailed);
+    }
+
+    // the real handles still pass
+    OfxPropertySetHandle props = NULL;
+    check("paramGetPropertySet(param descriptor) = kOfxStatOK",
+          ps->paramGetPropertySet(paramDesc.getHandle(), &props) == kOfxStatOK && props == paramDesc.getPropHandle());
+    int v = -1;
+    check("paramGetValue(param instance) = kOfxStatOK", ps->paramGetValue(instParam, &v) == kOfxStatOK);
+    props = NULL;
+    check("paramSetGetPropertySet(param set descriptor) = kOfxStatOK",
+          ps->paramSetGetPropertySet(setDesc.getParamSetHandle(), &props) == kOfxStatOK && props == setDesc.getParamSetProps().getHandle());
+    props = NULL;
+    check("paramDefine(param set descriptor) = kOfxStatOK",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeDouble, "x", &props) == kOfxStatOK && props != NULL);
+    OfxParamHandle ph = NULL;
+    check("paramGetHandle(param set descriptor) = kOfxStatOK",
+          ps->paramGetHandle(setDesc.getParamSetHandle(), "x", &ph, NULL) == kOfxStatOK && ph != NULL);
+    check("paramEditBegin, paramEditEnd(param set instance) = kOfxStatOK",
+          ps->paramEditBegin(setInst.getParamSetHandle(), "edit") == kOfxStatOK && ps->paramEditEnd(setInst.getParamSetHandle()) == kOfxStatOK);
+    ImageEffect::ClipDescriptor clipDesc2(kOfxImageEffectSimpleSourceClipName);
+    OutOfMemoryClip clip(clipDesc2);
+    props = NULL;
+    check("clipGetPropertySet(clip instance) = kOfxStatOK",
+          ies->clipGetPropertySet(clip.getHandle(), &props) == kOfxStatOK && props == clip.getPropHandle());
+    props = NULL;
+    check("clipGetPropertySet(clip descriptor) = kOfxStatOK",
+          ies->clipGetPropertySet(clipDesc.getHandle(), &props) == kOfxStatOK && props == clipDesc.getPropHandle());
+    props = (OfxPropertySetHandle)&host;
+    check("clipGetImage(clip descriptor) = kOfxStatErrBadHandle, NULL",
+          ies->clipGetImage(clipDesc.getHandle(), 0., &region, &props) == kOfxStatErrBadHandle && props == NULL);
+    OfxImageMemoryHandle memory = NULL;
+    void *ptr = NULL;
+    check("imageMemoryAlloc, Lock, Unlock, Free(image memory) = kOfxStatOK",
+          ies->imageMemoryAlloc(NULL, 16, &memory) == kOfxStatOK && memory != NULL &&
+          ies->imageMemoryLock(memory, &ptr) == kOfxStatOK && ptr != NULL &&
+          ies->imageMemoryUnlock(memory) == kOfxStatOK && ies->imageMemoryFree(memory) == kOfxStatOK);
+    props = NULL;
+    check("interactGetPropertySet(interact descriptor) = kOfxStatOK",
+          is->interactGetPropertySet(interactDesc.getHandle(), &props) == kOfxStatOK && props == interactDesc.getPropHandle());
+  }
+
+  /// #395: the parametric param suite (HostSupport's example) rejects a param handle that is not
+  /// one, as the param suite ("kOfxStatErrBadHandle - if the parameter handle was invalid",
+  /// ofxParametricParam.h)
+  void parametricHandleMagic(const OfxParametricParameterSuiteV1 *pp, OfxPropertySetHandle paramProps)
+  {
+    RegressionSection section;
+    std::vector<unsigned char> zeroed(4096, 0);
+    const OfxParamHandle foreign[] = { (OfxParamHandle)&zeroed[0], (OfxParamHandle)paramProps };
+    for (OfxParamHandle p : foreign) {
+      int n = -1;
+      double v = -1.;
+      check("parametric: GetNControlPoints, GetValue(not a param) = kOfxStatErrBadHandle",
+            pp->parametricParamGetNControlPoints(p, 0, 0., &n) == kOfxStatErrBadHandle &&
+            pp->parametricParamGetValue(p, 0, 0., 0.5, &v) == kOfxStatErrBadHandle);
+    }
   }
 
 } // Regression
