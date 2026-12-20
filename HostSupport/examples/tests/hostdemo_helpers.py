@@ -73,12 +73,20 @@ _SUPPORT_DEBUG = re.compile(r'INFO: OFX Log is "[^\n]*", working directory is "[
                             r'|[^\n]*\[0x[0-9a-f]+\])\n)+')
 
 
+def _run_child(cmd, cwd, env, timeout=300, wrap=True, merge_stderr=False):
+    """The CompletedProcess of cmd (with wrap, child_cmd(cmd)), without stdin; with merge_stderr, stdout has its stdout
+    and stderr in the order it wrote them (stderr is None). A run killed by a signal fails the test."""
+    p = subprocess.run(child_cmd(cmd) if wrap else cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, text=True, errors="replace",
+                       timeout=timeout, stdin=subprocess.DEVNULL)
+    assert p.returncode >= 0, f"{cmd}: killed by signal {-p.returncode}\n{p.stdout if merge_stderr else p.stderr}"
+    return p
+
+
 def run(cmd, cwd, env, timeout=300, wrap=True):
-    """The CompletedProcess of cmd (with wrap, child_cmd(cmd)), without what Support's debug builds print on stdout
-    (which differs between runs); a run killed by a signal fails the test."""
-    p = subprocess.run(child_cmd(cmd) if wrap else cmd, cwd=cwd, env=env, capture_output=True, text=True,
-                       errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
-    assert p.returncode >= 0, f"{cmd}: killed by signal {-p.returncode}\n{p.stderr}"
+    """The CompletedProcess of cmd (_run_child()), without what Support's debug builds print on stdout (which
+    differs between runs)."""
+    p = _run_child(cmd, cwd, env, timeout, wrap)
     p.stdout = _SUPPORT_DEBUG.sub(r"\1", p.stdout)
     return p
 
@@ -147,10 +155,7 @@ def hostdemo(hosts, cwd, *args, options=None, env=None):
     variables. For the tests of hostDemo's own answers (test_hostdemo_alone.py), which need neither ofxh nor
     ofxhost."""
     cmd = [str(hosts.hostdemo), *(Q if options is None else options), *args]
-    p = subprocess.run(child_cmd(cmd), cwd=cwd, env=hosts.env(**(env or {})), stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
-    assert p.returncode >= 0, f"{cmd}: killed by signal {-p.returncode}\n{p.stdout}"
-    return p
+    return _run_child(cmd, cwd, hosts.env(**(env or {})), merge_stderr=True)
 
 
 def hostdemo_ok(hosts, cwd, *args, **kw):
@@ -210,8 +215,7 @@ def cachedemo(hosts, cwd) -> str:
     exe = hosts.hostdemo.with_name("cacheDemo" + hosts.hostdemo.suffix)
     if not os.access(exe, os.X_OK):
         skip_or_fail(f"no cacheDemo next to hostDemo ({exe})")
-    p = subprocess.run(child_cmd([str(exe)]), cwd=cwd, env=hosts.env(), stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    p = _run_child([str(exe)], cwd, hosts.env(), merge_stderr=True)
     assert p.returncode == 0, f"cacheDemo: exit status {p.returncode}\n{p.stdout}"
     return p.stdout
 

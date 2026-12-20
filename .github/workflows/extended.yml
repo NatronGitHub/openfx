@@ -254,7 +254,7 @@ jobs:
           CXX: g++
         run: |
           # colour_convert_build builds the test program with pcons (through uvx), which fetches
-          # OpenColorIO and GoogleTest with Conan and builds them (about 5 minutes);
+          # OpenColorIO and GoogleTest with Conan and builds them (several minutes: no Conan cache);
           # colour_convert_vs_ocio runs it. A tree of its own, without HostSupport, the examples
           # or the install: the tests build nothing of openfx but the header
           pip install uv "conan>=2,<3"

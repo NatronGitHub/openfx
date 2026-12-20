@@ -26,7 +26,6 @@
 #include "ofxhPluginCache.h"
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
-#include "ofxhUtilities.h" // IsNaN, IsInfinite
 
 // my host
 #include "hostDemoHostDescriptor.h"
@@ -171,130 +170,10 @@ namespace MyHost {
   MyCurve::MyCurve(MyEffectInstance* effect, const OFX::Host::Param::Descriptor& descriptor, int dimension,
                    OFX::Host::CurveExample::Interpolation interpolation, const double* defaultValue,
                    bool hostAnimates)
-    : _effect(effect)
-    , _dimension(static_cast<std::size_t>(dimension))
-    , _interpolation(interpolation)
-    , _animates(hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
-    , _value(defaultValue, defaultValue + dimension)
+    : OFX::Host::CurveExample::Curve([effect] { return effect ? effect->timeLineGetTime() : 0.; }, interpolation,
+                                     std::vector<double>(defaultValue, defaultValue + dimension),
+                                     hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
   {
-  }
-
-  OfxTime MyCurve::currentTime() const
-  {
-    return _effect ? _effect->timeLineGetTime() : 0.;
-  }
-
-  void MyCurve::getCurrent(double* v) const
-  {
-    get(currentTime(), v);
-  }
-
-  void MyCurve::get(OfxTime time, double* v) const
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = _keys.empty() ? _value[k] : OFX::Host::CurveExample::value(_keys, time, _interpolation, k);
-    }
-  }
-
-  // is v finite? (bit tests, which -ffast-math doesn't remove)
-  static bool isFinite(double v)
-  {
-    return !OFX::IsNaN(v) && !OFX::IsInfinite(v);
-  }
-
-  // non-finite values are refused (kOfxStatErrValue): an infinite key time or value would give
-  // inf/inf, inf-inf or 0*inf (NaN) in the interpolation, the derivative and the integral
-  OfxStatus MyCurve::set(const double* v)
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      if (!isFinite(v[k])) {
-        return kOfxStatErrValue;
-      }
-    }
-    if (_keys.empty()) {
-      _value.assign(v, v + _dimension);
-      return kOfxStatOK;
-    }
-    return set(currentTime(), v); // a parameter with keys: the key at the current time
-  }
-
-  OfxStatus MyCurve::set(OfxTime time, const double* v)
-  {
-    if (!isFinite(time)) {
-      return kOfxStatErrValue;
-    }
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      if (!isFinite(v[k])) {
-        return kOfxStatErrValue;
-      }
-    }
-    if (!_animates) {
-      _value.assign(v, v + _dimension);
-      return kOfxStatOK;
-    }
-    OFX::Host::CurveExample::setKey(_keys, time, std::vector<double>(v, v + _dimension));
-    return kOfxStatOK;
-  }
-
-  void MyCurve::derive(OfxTime time, double* v) const
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = OFX::Host::CurveExample::derivative(_keys, time, _interpolation, k);
-    }
-  }
-
-  // the integral of the (piecewise linear or piecewise constant) curve from time1 to time2
-  // (non-finite bounds are refused: an infinite interval gives inf-inf or 0*inf)
-  OfxStatus MyCurve::integrate(OfxTime time1, OfxTime time2, double* v) const
-  {
-    if (!isFinite(time1) || !isFinite(time2)) {
-      std::fill(v, v + _dimension, 0.);
-      return kOfxStatErrValue;
-    }
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = _keys.empty() ? _value[k] * (time2 - time1)
-                           : OFX::Host::CurveExample::integral(_keys, time1, time2, _interpolation, k);
-    }
-    return kOfxStatOK;
-  }
-
-  OfxStatus MyCurve::getNumKeys(unsigned int& nKeys) const
-  {
-    nKeys = (unsigned int)_keys.size();
-    return kOfxStatOK;
-  }
-
-  OfxStatus MyCurve::getKeyTime(int nth, OfxTime& time) const
-  {
-    if (nth < 0 || nth >= (int)_keys.size()) {
-      return kOfxStatErrBadIndex; // "the nthKey does not exist"
-    }
-    time = _keys[nth].first;
-    return kOfxStatOK;
-  }
-
-  // direction == 0: the key at time (within CurveExample::kKeyTimeEpsilon); > 0: the next key after time;
-  // < 0: the previous key before time
-  OfxStatus MyCurve::getKeyIndex(OfxTime time, int direction, int& index) const
-  {
-    index = OFX::Host::CurveExample::keyIndex(_keys, time, direction); // "set to -1 if no key was found"
-    return index < 0 ? kOfxStatFailed : kOfxStatOK; // kOfxStatFailed: "the search failed to find a key"
-  }
-
-  OfxStatus MyCurve::deleteKey(OfxTime time)
-  {
-    // the last key: its value stays
-    return OFX::Host::CurveExample::deleteKey(_keys, time, _value) ? kOfxStatOK
-                                                                   : kOfxStatErrBadIndex; // "no key at the given time"
-  }
-
-  OfxStatus MyCurve::deleteAllKeys()
-  {
-    if (!_keys.empty()) {
-      getCurrent(&_value[0]); // the value at the current time stays
-      _keys.clear();
-    }
-    return kOfxStatOK;
   }
 
   // Spatial double params may give their default in normalised coordinates

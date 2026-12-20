@@ -514,71 +514,104 @@ def test_file_format(tmp_path, hosts, facts):
                 "a plane has no %x1,y1,x2,y2 format") in errors(s)[0]
 
 
-def test_frame_range(tmp_path, hosts, facts):
-    """spec~first,last and --unconnected-frame-range=X1,X2, the test hooks that set an input clip's frame range
-    (kOfxImageEffectPropFrameRange; openfx-misc's tests of the plug-ins whose time domain depends on their inputs:
-    https://github.com/NatronGitHub/openfx/issues/590), in both hosts: the Tester plug-in's time domain in the general
-    context is the frame range of its optional Extra clip, connected or not, so the report shows it. By default 0 to
-    25; every spec but none takes a range (a file's before #premult, with %x1,y1,x2,y2 before it; the others' before
-    #rgb); X1>X2 is accepted (an empty range); --ofx14 and --ofx11 take both (the frame range is core OFX). The report
-    has the spec as given, and the renders are the same files (the file is the image at every time). A range with
-    first>last, on none or on a plane, a "~..." that isn't two numbers (part of a file name, or a bad spec) and a bad
-    --unconnected-frame-range are the same errors in both."""
-    files = [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
-    args = [*Q, "-p", TESTER, "-c", "general", "-d", "float", "--format", "pfm", "-o", "out", "--report", "r.json",
-            "--frames", "0"]
+# test_frame_range*: spec~first,last and --unconnected-frame-range=X1,X2, the test hooks that set an input clip's frame
+# range (kOfxImageEffectPropFrameRange; openfx-misc's tests of the plug-ins whose time domain depends on their inputs:
+# https://github.com/NatronGitHub/openfx/issues/590), in both hosts: the Tester plug-in's time domain in the general
+# context is the frame range of its optional Extra clip, connected or not, so the report shows it. Each case is one run
+# of both hosts.
+FRAME_RANGE_ARGS = [*Q, "-p", TESTER, "-c", "general", "-d", "float", "--format", "pfm", "-o", "out", "--report",
+                    "r.json", "--frames", "0"]
+# (spec of the Extra clip, its time domain, the extension it needs or None)
+FRAME_RANGE_CASES = [("file:in.pfm", [0, 25], None), ("none", [0, 25], None), ("file:in.pfm~4,4", [4, 4], None),
+                     ("file:in.pfm@3,4~-2.5,7", [-2.5, 7], None), ("ramp~2,9", [2, 9], None),
+                     ("default~-1,1#rgb", [-1, 1], None), ("solid:1,0,0,1~0,3", [0, 3], None),
+                     ("checker:4~1,2#alpha", [1, 2], None), ("rod:0,0,10,10~5,6", [5, 6], None),
+                     ("file:in.pfm@1,1%0,0,40,30~1,2#premult", [1, 2], "natron")]
+FRAME_RANGE_ERROR_CASES = [
+    (["-i", "Extra=file:in.pfm~3,2"], "invalid frame range, expected ~first,last with first<=last", None),
+    (["-i", "Extra=file:in.pfm~1,2,3"], "cannot open in.pfm~1,2,3", None),
+    (["-i", "Extra=file:in.pfm~2,3@3,4"], "cannot open in.pfm~2,3", None),
+    (["-i", "Extra=ramp~3,2"], "invalid frame range, expected ~first,last with first<=last", None),
+    (["-i", "Extra=ramp~1,x"], "unknown input type", None),
+    (["-i", "Extra=ramp#rgb~1,2"], "unknown input type", None),
+    (["-i", "Extra=none~1,2"], "none has no ~first,last frame range (see --unconnected-frame-range)", None),
+    (["--unconnected-frame-range=1"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)", None),
+    (["--unconnected-frame-range=0,nan"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)", None),
+    (["--multiplane", "-i", "Source@BackMotionVector=file:in.pfm~0,1"],
+     "a plane has no ~first,last frame range (it has the frame range of its clip)", "nuke"),
+    (["--multiplane", "-i", "Source@BackMotionVector=ramp~0,1"],
+     "a plane has no ~first,last frame range (it has the frame range of its clip)", "nuke")]
 
-    def time_domain(name, *more):
-        s, _, d, _ = compare(tmp_path / name, hosts, [*args, *more], files)
-        assert s.returncode == 0, s.stderr
-        return json.loads((d / "r.json").read_text()), output_files(d)
 
-    assert time_domain("default", "-i", "Extra=file:in.pfm")[0]["timeDomain"]["range"] == [0, 25]
-    assert time_domain("none", "-i", "Extra=none")[0]["timeDomain"]["range"] == [0, 25]
-    r, range_files = time_domain("range", "-i", "Extra=file:in.pfm@3,4~-2.5,7")
-    assert r["timeDomain"]["range"] == [-2.5, 7]
-    assert r["inputs"]["Extra"]["spec"] == "file:in.pfm@3,4~-2.5,7"
-    assert range_files == time_domain("shifted", "-i", "Extra=file:in.pfm@3,4")[1]
-    assert time_domain("single", "-i", "Extra=file:in.pfm~4,4")[0]["timeDomain"]["range"] == [4, 4]
-    others = [("ramp~2,9", [2, 9]), ("default~-1,1#rgb", [-1, 1]), ("solid:1,0,0,1~0,3", [0, 3]),
-              ("checker:4~1,2#alpha", [1, 2]), ("rod:0,0,10,10~5,6", [5, 6])]
-    if facts.natron:  # (%x1,y1,x2,y2 needs the Natron extension)
-        others.append(("file:in.pfm@1,1%0,0,40,30~1,2#premult", [1, 2]))
-    for k, (spec, expected) in enumerate(others):
-        r, _ = time_domain(f"other{k}", "-i", f"Extra={spec}")
-        assert r["timeDomain"]["range"] == expected, spec
-        assert r["inputs"]["Extra"]["spec"] == spec
-    for k, (value, expected) in enumerate((("1,0", [1, 0]), ("0,0", [0, 0]), ("-10,1e3", [-10, 1000]))):
-        r, _ = time_domain(f"unconnected{k}", "-i", "Extra=none", f"--unconnected-frame-range={value}")
-        assert r["timeDomain"]["range"] == expected
-        # (a connected clip keeps its range)
-        r, _ = time_domain(f"connected{k}", "-i", "Extra=file:in.pfm~2,3", f"--unconnected-frame-range={value}")
-        assert r["timeDomain"]["range"] == [2, 3]
-    for p in ("--ofx14", "--ofx11"):
-        for name, spec, expected in (("file", "file:in.pfm~1,2", [1, 2]), ("none", "none", [1, 0])):
-            (s, sd), (i, idir) = both(tmp_path / p.strip("-") / name, hosts,
-                                      [p, *args, "-i", f"Extra={spec}", "--unconnected-frame-range=1,0"], files)
-            assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
-            for d in (sd, idir):
-                assert json.loads((d / "r.json").read_text())["timeDomain"]["range"] == expected
-    cases = [(["-i", "Extra=file:in.pfm~3,2"], "invalid frame range, expected ~first,last with first<=last"),
-             (["-i", "Extra=file:in.pfm~1,2,3"], "cannot open in.pfm~1,2,3"),
-             (["-i", "Extra=file:in.pfm~2,3@3,4"], "cannot open in.pfm~2,3"),
-             (["-i", "Extra=ramp~3,2"], "invalid frame range, expected ~first,last with first<=last"),
-             (["-i", "Extra=ramp~1,x"], "unknown input type"),
-             (["-i", "Extra=ramp#rgb~1,2"], "unknown input type"),
-             (["-i", "Extra=none~1,2"], "none has no ~first,last frame range (see --unconnected-frame-range)"),
-             (["--unconnected-frame-range=1"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)"),
-             (["--unconnected-frame-range=0,nan"], "expected --unconnected-frame-range=X1,X2 (two finite numbers)")]
-    if facts.nuke:
-        cases += [(["--multiplane", "-i", f"Source@BackMotionVector={spec}"],
-                   "a plane has no ~first,last frame range (it has the frame range of its clip)")
-                  for spec in ("file:in.pfm~0,1", "ramp~0,1")]
-    for k, (a, msg) in enumerate(cases):
-        (s, _), (i, _) = both(tmp_path / "errors" / str(k), hosts, [*Q, "-c", "general", *a], files)
-        assert s.returncode == i.returncode == 1
-        assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
-        assert msg in errors(s)[0], errors(s)
+def frame_range_files():
+    """The input file of the test_frame_range* runs, (name, bytes) pairs."""
+    return [("in.pfm", encode_pfm(np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)))]
+
+
+def time_domain(tmp_path, hosts, *more):
+    """Run FRAME_RANGE_ARGS and more with both hosts (compare()), which must succeed: hostDemo's report and output
+    files."""
+    s, _, d, _ = compare(tmp_path, hosts, [*FRAME_RANGE_ARGS, *more], frame_range_files())
+    assert s.returncode == 0, s.stderr
+    return json.loads((d / "r.json").read_text()), output_files(d)
+
+
+def skip_without(facts, extension):
+    """Skip the test if the hosts were built without the extension it needs ("natron", "nuke" or None)."""
+    if extension == "natron" and not facts.natron:
+        pytest.skip("%x1,y1,x2,y2 needs OFX_EXTENSIONS_NATRON")
+    if extension == "nuke" and not facts.nuke:
+        pytest.skip("--multiplane needs OFX_EXTENSIONS_NUKE")
+
+
+@pytest.mark.parametrize("spec, expected, extension", FRAME_RANGE_CASES, ids=[c[0] for c in FRAME_RANGE_CASES])
+def test_frame_range(tmp_path, hosts, facts, spec, expected, extension):
+    """The time domain with each input spec: by default 0 to 25; every spec but none takes a range (a file's before
+    #premult, with %x1,y1,x2,y2 before it; the others' before #rgb). The report has the spec as given."""
+    skip_without(facts, extension)
+    r, _ = time_domain(tmp_path, hosts, "-i", f"Extra={spec}")
+    assert r["timeDomain"]["range"] == expected
+    assert r["inputs"]["Extra"]["spec"] == spec
+
+
+def test_frame_range_same_renders(tmp_path, hosts):
+    """A range changes no render: the file is the image at every time."""
+    assert (time_domain(tmp_path / "range", hosts, "-i", "Extra=file:in.pfm@3,4~-2.5,7")[1]
+            == time_domain(tmp_path / "shifted", hosts, "-i", "Extra=file:in.pfm@3,4")[1])
+
+
+@pytest.mark.parametrize("connected", [False, True], ids=["unconnected", "connected"])
+@pytest.mark.parametrize("value, expected", [("1,0", [1, 0]), ("0,0", [0, 0]), ("-10,1e3", [-10, 1000])],
+                         ids=["1,0", "0,0", "-10,1e3"])
+def test_unconnected_frame_range(tmp_path, hosts, value, expected, connected):
+    """--unconnected-frame-range=X1,X2 sets an unconnected clip's range (X1>X2 is accepted: an empty range); a
+    connected clip keeps its own."""
+    r, _ = time_domain(tmp_path, hosts, "-i", "Extra=file:in.pfm~2,3" if connected else "Extra=none",
+                       f"--unconnected-frame-range={value}")
+    assert r["timeDomain"]["range"] == ([2, 3] if connected else expected)
+
+
+@pytest.mark.parametrize("spec, expected", [("file:in.pfm~1,2", [1, 2]), ("none", [1, 0])], ids=["file", "none"])
+@pytest.mark.parametrize("profile", ["--ofx14", "--ofx11"])
+def test_frame_range_ofx14(tmp_path, hosts, profile, spec, expected):
+    """--ofx14 and --ofx11 take both hooks (the frame range is core OFX)."""
+    (s, sd), (i, idir) = both(tmp_path, hosts, [profile, *FRAME_RANGE_ARGS, "-i", f"Extra={spec}",
+                                                "--unconnected-frame-range=1,0"], frame_range_files())
+    assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+    for d in (sd, idir):
+        assert json.loads((d / "r.json").read_text())["timeDomain"]["range"] == expected
+
+
+@pytest.mark.parametrize("args, message, extension", FRAME_RANGE_ERROR_CASES,
+                         ids=[" ".join(c[0]) for c in FRAME_RANGE_ERROR_CASES])
+def test_frame_range_errors(tmp_path, hosts, facts, args, message, extension):
+    """A range with first>last, on none or on a plane, a "~..." that isn't two numbers (part of a file name, or a bad
+    spec) and a bad --unconnected-frame-range are the same errors in both."""
+    skip_without(facts, extension)
+    (s, _), (i, _) = both(tmp_path, hosts, [*Q, "-c", "general", *args], frame_range_files())
+    assert s.returncode == i.returncode == 1
+    assert errors(s)[:1] == errors(i)[:1] and errors(s), (s.stderr, i.stderr)
+    assert message in errors(s)[0], errors(s)
 
 
 def test_nonfinite_inputs(tmp_path, hosts, facts):

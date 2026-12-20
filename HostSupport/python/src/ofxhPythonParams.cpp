@@ -2,10 +2,10 @@
 //
 // Each parameter is either
 // - a C++ instance that stores its value (new_param() returned None, the default). The numeric
-//   ones (integer, double, boolean, choice, colours, 2D and 3D) have keys, interpolated as
-//   hostDemo's MyCurve (HostSupport/examples/hostDemoParamInstance.cpp), with the curve math of
-//   HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h): linearly (rounded for
-//   integers), held for booleans, choices and string choices (these only if the host descriptor's
+//   ones (integer, double, boolean, choice, colours, 2D and 3D) have keys, interpolated by the
+//   curve of HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h), which hostDemo's
+//   parameters share: linearly (rounded for integers), held for booleans, choices and string
+//   choices (these only if the host descriptor's
 //   kOfxParamHostPropSupportsStrChoiceAnimation is 1); strings, custom and bytes parameters
 //   don't animate. The value starts at the descriptor's default (kOfxParamPropDefault, with
 //   normalised spatial defaults converted to canonical coordinates, as hostDemo does);
@@ -28,7 +28,6 @@
 
 #include "ofxParametricParam.h"  // kOfxParamTypeParametric
 #include "ofxhCurveExample.h"  // the curve math of HostSupport's examples
-#include "ofxhUtilities.h"  // OFX::IsNaN, OFX::IsInfinite
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
 #include "ofxhParametricParamExample.h"  // HostSupport's example parametric parameter suite
 #endif
@@ -90,156 +89,22 @@ static std::vector<double> numericDefault(const P::Descriptor &d, const PyEffect
 }
 
 // ---------------------------------------------------------------------------------------------
-// Curve: the value of an animatable C++ parameter (as hostDemo's MyCurve)
-//
-// A constant value, or keys, set with paramSetValueAtTime (or set_param(name, value, time)).
-// Between keys, the values are interpolated linearly (eLinear), linearly then rounded (integers,
-// eLinearRounded), or held until the next key (booleans and choices, eConstant); before the first
-// key and after the last one, they are those of the first and last keys: the curve math of
-// HostSupport's examples (HostSupport/src/curves/ofxhCurveExample.h), the sample implementation of
-// animated parameters, which hostDemo's MyCurve uses too. paramSetValue on a parameter with keys
-// sets the key at the current time (the instance's timeLineGetTime(), which by default is the
-// time of the current action). A parameter that doesn't animate (kOfxParamPropAnimates=0) has no
-// keys: paramSetValueAtTime sets its value.
+// The value of an animatable C++ parameter: the curve of HostSupport's examples
+// (OFX::Host::CurveExample::Curve, HostSupport/src/curves/ofxhCurveExample.h), which hostDemo's
+// parameters share, at the instance's timeLineGetTime() (by default the time of the current
+// action; a curve without keys doesn't ask Python for it).
 
 namespace CE = OFX::Host::CurveExample;
 
-// (bit tests, which -ffast-math doesn't remove, as hostDemo)
-static bool isFinite(double v) { return !OFX::IsNaN(v) && !OFX::IsInfinite(v); }
-
-class Curve {
-public:
-  using Keys = CE::Keys<std::vector<double> >;
-
-  // hostAnimates: false if the host doesn't animate this type of parameter (no keys, whatever
-  // kOfxParamPropAnimates)
-  Curve(PyEffectInstance *effect, const P::Descriptor &descriptor, CE::Interpolation interpolation,
-        const std::vector<double> &defaultValue, bool hostAnimates = true)
-    : _effect(effect)
-    , _dimension(defaultValue.size())
-    , _interpolation(interpolation)
-    , _animates(hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0)
-    , _value(defaultValue)
-  {
-  }
-
-  void getCurrent(double *v) const
-  {
-    if (_keys.empty()) {
-      std::copy(_value.begin(), _value.end(), v);  // (without asking Python the current time)
-      return;
-    }
-    get(currentTime(), v);
-  }
-
-  void get(OfxTime time, double *v) const
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = _keys.empty() ? _value[k] : CE::value(_keys, time, _interpolation, k);
-    }
-  }
-
-  // non-finite values are refused (kOfxStatErrValue), as hostDemo
-  OfxStatus set(const double *v)
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      if (!isFinite(v[k])) {
-        return kOfxStatErrValue;
-      }
-    }
-    if (_keys.empty()) {
-      _value.assign(v, v + _dimension);
-      return kOfxStatOK;
-    }
-    return set(currentTime(), v);  // a parameter with keys: the key at the current time
-  }
-
-  OfxStatus set(OfxTime time, const double *v)
-  {
-    if (!isFinite(time)) {
-      return kOfxStatErrValue;
-    }
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      if (!isFinite(v[k])) {
-        return kOfxStatErrValue;
-      }
-    }
-    if (!_animates) {
-      _value.assign(v, v + _dimension);
-      return kOfxStatOK;
-    }
-    CE::setKey(_keys, time, std::vector<double>(v, v + _dimension));
-    return kOfxStatOK;
-  }
-
-  void derive(OfxTime time, double *v) const
-  {
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = CE::derivative(_keys, time, _interpolation, k);
-    }
-  }
-
-  // the integral of the (piecewise linear or piecewise constant) curve from time1 to time2
-  OfxStatus integrate(OfxTime time1, OfxTime time2, double *v) const
-  {
-    if (!isFinite(time1) || !isFinite(time2)) {
-      std::fill(v, v + _dimension, 0.);
-      return kOfxStatErrValue;
-    }
-    for (std::size_t k = 0; k < _dimension; ++k) {
-      v[k] = _keys.empty() ? _value[k] * (time2 - time1) : CE::integral(_keys, time1, time2, _interpolation, k);
-    }
-    return kOfxStatOK;
-  }
-
-  OfxStatus getNumKeys(unsigned int &nKeys) const
-  {
-    nKeys = static_cast<unsigned int>(_keys.size());
-    return kOfxStatOK;
-  }
-
-  OfxStatus getKeyTime(int nth, OfxTime &time) const
-  {
-    if (nth < 0 || nth >= static_cast<int>(_keys.size())) {
-      return kOfxStatErrBadIndex;  // "the nthKey does not exist"
-    }
-    time = _keys[nth].first;
-    return kOfxStatOK;
-  }
-
-  // direction == 0: the key at time (within CE::kKeyTimeEpsilon); > 0: the next key after time;
-  // < 0: the previous key before time
-  OfxStatus getKeyIndex(OfxTime time, int direction, int &index) const
-  {
-    index = CE::keyIndex(_keys, time, direction);  // "set to -1 if no key was found"
-    return index < 0 ? kOfxStatFailed : kOfxStatOK;  // kOfxStatFailed: "the search failed to find a key"
-  }
-
-  OfxStatus deleteKey(OfxTime time)
-  {
-    // the last key: its value stays
-    return CE::deleteKey(_keys, time, _value) ? kOfxStatOK : kOfxStatErrBadIndex;  // "no key at the given time"
-  }
-
-  OfxStatus deleteAllKeys()
-  {
-    if (!_keys.empty()) {
-      getCurrent(&_value[0]);  // the value at the current time stays
-      _keys.clear();
-    }
-    return kOfxStatOK;
-  }
-
-private:
-  OfxTime currentTime() const { return _effect ? _effect->timeLineGetTime() : 0.; }
-
-  PyEffectInstance *_effect;
-  std::size_t _dimension;
-  CE::Interpolation _interpolation;
-  bool _animates;
-  std::vector<double> _value;  // without keys
-  Keys _keys;  // by increasing time
-};
+// hostAnimates: false if the host doesn't animate this type of parameter (no keys, whatever
+// kOfxParamPropAnimates)
+static CE::Curve makeCurve(PyEffectInstance *effect, const P::Descriptor &descriptor, CE::Interpolation interpolation,
+                           std::vector<double> defaultValue, bool hostAnimates = true)
+{
+  return CE::Curve([effect] { return effect ? effect->timeLineGetTime() : 0.; }, interpolation,
+                   std::move(defaultValue),
+                   hostAnimates && descriptor.getProperties().getIntProperty(kOfxParamPropAnimates) != 0);
+}
 
 // ---------------------------------------------------------------------------------------------
 // The stored-value C++ parameters
@@ -248,14 +113,14 @@ private:
 // HostSupport parameter classes derive from Param::Base, and MSVC finds that class's injected name
 // Base before a template parameter of the same name, which the standard says it doesn't hide)
 
-/// an animatable stored parameter: its value is a Curve, which gives the KeyframeParam functions
+/// an animatable stored parameter: its value is a CE::Curve, which gives the KeyframeParam functions
 template <class HostParam> class CurveParam : public HostParam {
 public:
   CurveParam(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation, int n, bool isDouble)
-    : HostParam(d, e), _curve(e, d, interpolation, numericDefault(d, e, n, isDouble)) {}
+    : HostParam(d, e), _curve(makeCurve(e, d, interpolation, numericDefault(d, e, n, isDouble))) {}
   CurveParam(PyEffectInstance *e, P::Descriptor &d, CE::Interpolation interpolation,
              const std::vector<double> &defaultValue, bool hostAnimates)
-    : HostParam(d, e), _curve(e, d, interpolation, defaultValue, hostAnimates) {}
+    : HostParam(d, e), _curve(makeCurve(e, d, interpolation, defaultValue, hostAnimates)) {}
   OfxStatus getNumKeys(unsigned int &n) const override { return _curve.getNumKeys(n); }
   OfxStatus getKeyTime(int nth, OfxTime &t) const override { return _curve.getKeyTime(nth, t); }
   OfxStatus getKeyIndex(OfxTime t, int dir, int &i) const override { return _curve.getKeyIndex(t, dir, i); }
@@ -263,7 +128,7 @@ public:
   OfxStatus deleteAllKeys() override { return _curve.deleteAllKeys(); }
 
 protected:
-  Curve _curve;
+  CE::Curve _curve;
 };
 
 class StoredInteger : public CurveParam<P::IntegerInstance> {
