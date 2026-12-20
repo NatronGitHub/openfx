@@ -64,8 +64,9 @@ test.
 
 ## Notes
 
-- OCIO version is pinned to `2.3.2` in `conanfile.txt` to match the config the
-  OFX native colourspaces are derived from (`ofx-native-v1.5_aces-v1.3_ocio-v2.3`).
+- OCIO version is pinned to `2.6.0` in `conanfile.txt`. Its built-in config
+  `studio-config-v2.1.0_aces-v1.3_ocio-v2.3` is the one the OFX native
+  colourspaces are derived from (`ofx-native-v1.5_aces-v1.3_ocio-v2.3`).
 - The test resolves the built-in config
   `studio-config-v2.1.0_aces-v1.3_ocio-v2.3`, falling back to
   `studio-config-latest`. A colourspace absent from the linked OCIO version is
