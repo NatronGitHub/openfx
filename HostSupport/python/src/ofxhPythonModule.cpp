@@ -1690,8 +1690,9 @@ static void bindImageEffectInstance(nb::module_ &m)
        "gets it: int, float, bool, str, bytes, or a tuple for several dimensions (None for push buttons,\n"
        "groups and pages). A parametric parameter's (build_config OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE) is\n"
        "its curves, which don't animate: a list of one list of control points (key, value) per curve,\n"
-       "by increasing key (linear between them, constant outside them, the identity without any). A\n"
-       "Python parameter (ofxh.Param) gives what its get() returns.")
+       "by increasing key: smooth between them (piecewise cubic through the points, as Natron's smooth\n"
+       "curves; a line through two), constant outside them, the identity without any. A Python\n"
+       "parameter (ofxh.Param) gives what its get() returns.")
     .def("set_param", [](InstanceBase &s, const std::string &name, nb::handle value, std::optional<double> time) {
       checkThread("set_param()", true);
       OH::Param::Instance *p = s.get()->getParam(name);

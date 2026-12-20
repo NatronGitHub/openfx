@@ -52,7 +52,7 @@ function(_ofx_test name)
   endif()
   add_test(NAME ${name} COMMAND ${T_COMMAND} WORKING_DIRECTORY "${T_WORKING_DIRECTORY}")
   # TIMEOUT: a hung test fails after 15 minutes instead of holding its CI job until the job's
-  # timeout (the slowest test takes up to about 130 s in CI, in the UBSan Debug job; with
+  # timeout (the slowest test takes a few minutes in CI, in the UBSan Debug job; with
   # OFX_TEST_CHILD_WRAPPER, see py-hostdemo-cli below; pytest's faulthandler_timeout only dumps the
   # stacks)
   set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}" TIMEOUT 900)
