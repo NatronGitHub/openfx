@@ -15,13 +15,23 @@ CXXFLAGS = -g -I../../include -I../include $(CXXSTD)
 
 default : libOfxSupport.a
 
-libOfxSupport.a : libOfxSupport.a(ofxsMultiThread.o) \
-	libOfxSupport.a(ofxsInteract.o) \
-	libOfxSupport.a(ofxsDrawContextOpenGL.o) \
-	libOfxSupport.a(ofxsProperty.o) \
-	libOfxSupport.a(ofxsLog.o) \
-	libOfxSupport.a(ofxsCore.o) \
-	libOfxSupport.a(ofxsPropertyValidation.o) \
-	libOfxSupport.a(ofxsImageEffect.o) \
-	libOfxSupport.a(ofxsParams.o)
-	ranlib libOfxSupport.a
+# The objects, then one ar over them all: archive-member rules (libOfxSupport.a(x.o)) run one ar per
+# member on the same archive, and parallel make (make -j) then loses members or corrupts the archive
+OBJECTS = ofxsMultiThread.o \
+	ofxsInteract.o \
+	ofxsDrawContextOpenGL.o \
+	ofxsProperty.o \
+	ofxsLog.o \
+	ofxsCore.o \
+	ofxsPropertyValidation.o \
+	ofxsImageEffect.o \
+	ofxsParams.o
+
+libOfxSupport.a : $(OBJECTS)
+	rm -f $@
+	$(AR) $(ARFLAGS) $@ $(OBJECTS)
+	ranlib $@
+
+.PHONY : clean
+clean :
+	rm -f libOfxSupport.a $(OBJECTS)
