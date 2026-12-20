@@ -177,7 +177,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --par=X            a test hook: the pixel aspect ratio of the project, which every clip and
                      image has (no multiple clip PARs); 0.01<=X<=100, default 768/720 (PAL's)
   --threads N        a test hook: the number of threads of the multi-thread suite
-                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1
+                     (multiThreadNumCPUs; 1 during a GPU render); N>=1, default 1; at most
+                     1024 are used
   --field-order Clip=none|lower|upper  a test hook: the field order of an input clip
                      (kOfxImageClipPropFieldOrder; repeatable, one per clip; default: none). The
                      output's default fielding is that of the first fielded connected input, by

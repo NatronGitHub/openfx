@@ -2504,9 +2504,11 @@ namespace OFX {
      */
     PixelComponentEnum getDefaultOutputClipComponents();
     /** @brief The default depth of the clips, as the host's default clip preferences give it: the deepest depth of
-     the connected input clips that the plug-in has fetched (fetchClip()), the masks included, or float if none of
-     them is connected, mapped to one of the depths that the plug-in supports (kOfxImageEffectPropSupportedPixelDepths;
-     unmapped if the host doesn't give the instance that property)
+     the connected input clips with chromatic components (not a custom component type) that the plug-in has
+     fetched (fetchClip()), the masks included, or float if none of them is connected, mapped to the nearest of the
+     depths that the plug-in and the host support (kOfxImageEffectPropSupportedPixelDepths of the effect and of the
+     host description, if it lists any; half before short and byte for float; unmapped if the host doesn't give the
+     instance that property); none if the plug-in and the host share no depth
      */
     BitDepthEnum getDefaultBitdepth();
 

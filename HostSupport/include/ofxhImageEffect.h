@@ -261,13 +261,19 @@ namespace OFX {
       /// render actions with OpenGL: BeginSequenceRender, Render, EndSequenceRender), the suite
       /// reports 1 and runs func on the calling thread only: the plug-in's threads would have no
       /// GPU context or render scope.
-      /// Default 1, the suite of a single-threaded host. 0 is taken as 1. Process-wide; a call
+      /// Default 1, the suite of a single-threaded host. 0 is taken as 1, and a count above
+      /// kMaxNumThreads as kMaxNumThreads (multiThread() needs memory for each thread before it
+      /// starts any: a huge count would exhaust it; "This value may be less than the actual
+      /// number of CPUs on a machine", ofxMultiThread.h). Process-wide; a call
       /// during a render may or may not apply to it. The new threads have the stack size of
       /// Natron's render threads: 8 MB, or the platform's default for new threads if it is larger
       /// (on Linux, `ulimit -s`). Thread 0 runs on the calling thread's stack (a host's main
       /// thread: on Windows, link the host with an 8 MB stack reserve, as Natron.exe and hostDemo).
       void setNumThreads(unsigned int n);
       unsigned int getNumThreads();
+
+      /// the largest thread count of setNumThreads()
+      constexpr unsigned int kMaxNumThreads = 1024;
 #endif
 
 #ifdef OFX_EXTENSIONS_NATRON
@@ -1324,8 +1330,9 @@ namespace OFX {
           return false;
         }
         
-        /// find the best supported bit depth for the given one. Override this if you define
-        /// more depths
+        /// find the best supported bit depth for the given one: one that both the plug-in and the
+        /// host descriptor (kOfxImageEffectPropSupportedPixelDepths) support, or none if they
+        /// share no depth. Override this if you define more depths
         virtual const std::string &bestSupportedDepth(const std::string &depth) const;
 
         /// true if the plug-in's clip preferences may not change the components, depth and pixel

@@ -731,6 +731,17 @@ def test_threads(tmp_path, hosts):
             [f'Error: invalid thread count "{value}", expected --threads N with 1<=N<=4294967295']
 
 
+def test_threads_clamped(tmp_path, hosts):
+    """--threads 4294967295, the largest count, gives 1024 threads in both hosts (MultiThreadTest sees 1024 CPUs),
+    and the render finishes: the suite allocated memory for every thread first, until the machine swapped. (It
+    starts 1024 threads in each host: a few seconds.)"""
+    p, r, _ = compared_render(tmp_path / "threadsmax", hosts,
+                              ["-p", MULTITHREAD, "--frames", "0", "--threads", "4294967295"],
+                              {"Source": random_rgba(16, 24)})
+    assert p.returncode == 0, p.stderr
+    assert "MultiThreadTest: BeginSequenceRender: 1024 CPUs" in [m["text"] for m in r["messages"]]
+
+
 @pytest.mark.parametrize("keep", ["0", "1"])
 def test_keep_loaded(tmp_path, hosts, keep):
     """OFX_HOSTDEMO_KEEP_LOADED=1 (ofxh.init(keep_loaded=True)): the scanned plug-in stays loaded, so its

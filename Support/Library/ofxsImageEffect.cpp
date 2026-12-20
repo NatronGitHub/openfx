@@ -6,6 +6,7 @@
 #include "ofxsSupportPrivate.h"
 #include <algorithm> // for find, min, max
 #include <cstring> // for strlen
+#include <iterator> // next
 #include <set>
 #include <utility> // pair
 #include <vector>
@@ -3823,15 +3824,16 @@ namespace OFX {
   BitDepthEnum ImageEffect::getDefaultBitdepth()
   {
     // as HostSupport's default clip preferences: the deepest unmapped depth of the connected input
-    // clips that the plug-in has fetched (the masks included), float if none is connected, mapped to
-    // a depth that the plug-in supports. The supported depths are the effect's
+    // clips with chromatic components that the plug-in has fetched (the masks included; a custom
+    // component type keeps its own depth), float if none is connected, mapped to a depth that the
+    // plug-in and the host support. The supported depths are the effect's
     // (kOfxImageEffectPropSupportedPixelDepths, on the plug-in descriptor; the clips have none), which
     // a host may not give the instance: then the depth stays unmapped
     bool hasSetDepth = false;
     std::string deepestBitDepth = kOfxBitDepthNone;
     for (std::map<std::string, Clip *>::const_iterator it = _fetchedClips.begin(); it != _fetchedClips.end(); ++it) {
       const Clip *clip = it->second;
-      if (clip->getName() != kOfxImageEffectOutputClipName && clip->isConnected()) {
+      if (clip->getName() != kOfxImageEffectOutputClipName && connectedChromaticComponents(*clip) != kOfxImageComponentNone) {
         hasSetDepth = true;
         deepestBitDepth = FindDeepestBitDepth(deepestBitDepth,
                                               clip->getPropertySet().propGetString(kOfxImageClipPropUnmappedPixelDepth, 0));
@@ -3844,6 +3846,15 @@ namespace OFX {
     std::set<std::string> supportedPixelDepths;
     getSupportedPixelDepths(_effectProps, &supportedPixelDepths);
     if (!supportedPixelDepths.empty()) {
+      // only the depths that the host supports too ("the bit depths support by a plug-in or host",
+      // kOfxImageEffectPropSupportedPixelDepths), as HostSupport's bestSupportedDepth(); a host
+      // that lists none restricts nothing
+      const ImageEffectHostDescription *host = getImageEffectHostDescription();
+      if (host && !host->_supportedPixelDepths.empty()) {
+        for (std::set<std::string>::iterator d = supportedPixelDepths.begin(); d != supportedPixelDepths.end();) {
+          d = host->supportsBitDepth(mapStrToBitDepthEnum(*d)) ? std::next(d) : supportedPixelDepths.erase(d);
+        }
+      }
       deepestBitDepth = findBestSupportedPixelDepth(supportedPixelDepths, deepestBitDepth);
     }
     return mapStrToBitDepthEnum(deepestBitDepth);

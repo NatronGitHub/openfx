@@ -807,7 +807,10 @@ std::string PluginCache::seekPluginFile(const std::string &baseName) const {
 
 void PluginCache::scanPluginFiles()
 {
-  std::set<std::string> foundBinFiles;
+  // the binaries found on the path, each with its rank: the index of the first entry whose scan
+  // found it (a non-recursive entry doesn't find the binaries of its subdirectories, which another
+  // entry may)
+  std::map<std::string, int> foundBinFiles;
 
   // a scan (re)builds the lists of plug-in directories and of supported plug-ins, and those of the
   // image effect API caches: a second scan would otherwise add every plug-in again, and keep the
@@ -818,10 +821,14 @@ void PluginCache::scanPluginFiles()
     a->handler->clearConfirmedPlugins();
   }
   
-  for (std::list<std::string>::iterator paths= _pluginPath.begin();
-       paths != _pluginPath.end();
-       paths++) {
-    scanDirectory(foundBinFiles, *paths, _nonrecursePath.find(*paths) == _nonrecursePath.end());
+  int rank = 0;
+  for (const std::string &entry : _pluginPath) {
+    std::set<std::string> found;
+    scanDirectory(found, entry, _nonrecursePath.find(entry) == _nonrecursePath.end());
+    for (const std::string &f : found) {
+      foundBinFiles.emplace(f, rank); // (keeps an earlier entry's rank)
+    }
+    ++rank;
   }
 
 #ifdef OFX_USE_STATIC_PLUGINS
@@ -850,8 +857,10 @@ void PluginCache::scanPluginFiles()
   std::list<PluginBinary *>::iterator i=_binaries.begin();
   while (i!=_binaries.end()) {
     PluginBinary *pb = *i;
-    
-    if (!pb->isStaticallyLinkedPlugin() && foundBinFiles.find(pb->getFilePath()) == foundBinFiles.end()) {
+    // (the statically linked binary is not on the path: it keeps the rank 0)
+    const std::map<std::string, int>::const_iterator found = foundBinFiles.find(pb->getFilePath());
+
+    if (!pb->isStaticallyLinkedPlugin() && found == foundBinFiles.end()) {
       
       // the binary was in the cache, but was not on the path
       
@@ -863,6 +872,10 @@ void PluginCache::scanPluginFiles()
       
     } else {
       
+      if (found != foundBinFiles.end()) {
+        pb->_pathRank = found->second;
+      }
+
       bool binChanged = pb->hasBinaryChanged();
       
       // the binary was in the cache, but the binary has changed and thus we need to reload

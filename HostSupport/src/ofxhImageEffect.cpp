@@ -3701,39 +3701,57 @@ namespace OFX {
         static const std::string halfs(kOfxBitDepthHalf);
         static const std::string floats(kOfxBitDepthFloat);
 
+        // a depth that both the plug-in and the host support: "Indicates the bit depths support by a
+        // plug-in or host" (kOfxImageEffectPropSupportedPixelDepths, on the plug-in and the host
+        // descriptors); a host that lists none restricts nothing
+        const Property::Set *hostProps = gImageEffectHost ? &gImageEffectHost->getProperties() : nullptr;
+        const auto supported = [this, hostProps](const std::string &d) {
+          return isPixelDepthSupported(d) &&
+                 (!hostProps || hostProps->getDimension(kOfxImageEffectPropSupportedPixelDepths) == 0 ||
+                  hostProps->findStringPropValueIndex(kOfxImageEffectPropSupportedPixelDepths, d) != -1);
+        };
+
         if(depth == none)
           return none;
 
-        if(isPixelDepthSupported(depth))
+        if(supported(depth))
           return depth;
         
+        // the same fallbacks as Support's getDefaultBitdepth(): the nearest supported depth, half
+        // before short and byte for float (it keeps more of a float image) where the host has half
         if(depth == floats) {
-          if(isPixelDepthSupported(shorts))
+          if(supported(halfs))
+            return halfs;
+          if(supported(shorts))
             return shorts;
-          if(isPixelDepthSupported(bytes))
+          if(supported(bytes))
             return bytes;
         }
           
         if(depth == halfs) {
-          if(isPixelDepthSupported(floats))
+          if(supported(floats))
             return floats;
-          if(isPixelDepthSupported(shorts))
+          if(supported(shorts))
             return shorts;
-          if(isPixelDepthSupported(bytes))
+          if(supported(bytes))
             return bytes;
         }
           
         if(depth == shorts) {
-          if(isPixelDepthSupported(floats))
+          if(supported(floats))
             return floats;
-          if(isPixelDepthSupported(bytes))
+          if(supported(halfs))
+            return halfs;
+          if(supported(bytes))
             return bytes;
         }
 
         if(depth == bytes) {
-          if(isPixelDepthSupported(shorts))
+          if(supported(shorts))
             return shorts;
-          if(isPixelDepthSupported(floats))
+          if(supported(halfs))
+            return halfs;
+          if(supported(floats))
             return floats;
         }
         
@@ -5237,7 +5255,7 @@ namespace OFX {
 
       void setNumThreads(unsigned int n)
       {
-        gNumThreads = std::max(n, 1u);
+        gNumThreads = std::clamp(n, 1u, kMaxNumThreads);
       }
 
       unsigned int getNumThreads()

@@ -282,6 +282,25 @@ def test_default_output_depth(plugin_dir, depth, expected):
         assert inst.clip("Output").pixel_depth == expected
 
 
+@pytest.mark.parametrize("depth, supported, expected", [
+    (None, (k.kOfxBitDepthByte, k.kOfxBitDepthHalf), "half"),
+    ("byte", (k.kOfxBitDepthHalf, k.kOfxBitDepthFloat), "half"),
+    ("short", (k.kOfxBitDepthByte, k.kOfxBitDepthHalf), "half"),
+    (None, (k.kOfxBitDepthHalf, k.kOfxBitDepthShort), "half"),
+], ids=["float", "byte", "short", "float-half-short"])
+def test_default_output_depth_fallback(plugin_dir, depth, supported, expected):
+    """A default depth that the plug-in doesn't support maps to the nearest one it supports, as Support's
+    getDefaultBitdepth() does (Support/tests/functional/SupportLibraryTest.cpp, testDefaultBitdepth): float
+    to half before short and byte (it gave byte here), byte to half before float, short to half before byte. Only
+    the depths that the host supports too are candidates: ofxh's host has half, so a plug-in with half and short
+    gets half (hostDemo's host has no half: suiteHandleChecks' hostDepths regression gives short there)."""
+    with _noise_without_input(plugin_dir, depth) as inst:
+        inst.props[k.kOfxImageEffectPropSupportedPixelDepths] = supported
+        assert inst.create_instance_action() in (ofxh.Stat.OK, ofxh.Stat.ReplyDefault)
+        assert inst.get_clip_preferences_action() == ofxh.Stat.OK
+        assert inst.clip("Output").pixel_depth == expected
+
+
 def test_default_output_depth_invalid(plugin_dir):
     """A default_output_depth that isn't a depth ("double") makes the create instance action fail (before the clip
     preferences): a CallbackError whose cause is a ValueError naming default_output_depth. (#207)"""

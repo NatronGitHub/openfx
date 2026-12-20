@@ -108,8 +108,8 @@ def _image(seed=0):
 
 
 def test_num_threads():
-    """set_num_threads(n) is what multiThreadNumCPUs() reports, 1 by default; n is any integer (a NumPy one too), n < 1
-    or above UINT_MAX is a ValueError, and a non-integer a TypeError. (From 2**63 on:
+    """set_num_threads(n) gives min(n, 1024), what multiThreadNumCPUs() reports, 1 by default; n is any integer (a
+    NumPy one too), n < 1 or above UINT_MAX is a ValueError, and a non-integer a TypeError. (From 2**63 on:
     regression/test_num_threads_range.py.)"""
     assert ofxh.num_threads() == 1
     ofxh.set_num_threads(4)
@@ -123,6 +123,14 @@ def test_num_threads():
     assert ofxh.num_threads() == 3
     ofxh.set_num_threads(4)
     assert ofxh.num_threads() == 4
+
+
+def test_num_threads_clamped():
+    """A count above 1024 (HostSupport's kMaxNumThreads) gives 1024: multiThread() allocates per thread before it
+    starts any, and with 4294967295 it allocated until the machine swapped."""
+    for n, expected in ((1024, 1024), (1025, 1024), (2**32 - 1, 1024)):
+        ofxh.set_num_threads(n)
+        assert ofxh.num_threads() == expected
 
 
 @pytest.mark.parametrize("threads", [1, 4])

@@ -924,6 +924,44 @@ namespace Regression {
 #endif
   }
 
+  /// the default clip depth (ImageEffect::Instance::bestSupportedDepth()) is a depth that both the
+  /// plug-in and the host support ("Indicates the bit depths support by a plug-in or host",
+  /// kOfxImageEffectPropSupportedPixelDepths). hostDemo's host supports byte, short and float, not
+  /// half: a float default on a plug-in that supports half and short is short (it was half, which
+  /// hostDemo can't make), and a half one on a byte, half and float plug-in is float. The plug-in's
+  /// depths are set on the instance, and restored after.
+  void hostDepths(ImageEffect::Instance *instance)
+  {
+    RegressionSection section;
+    Property::String *depths = instance->getProps().fetchStringProperty(kOfxImageEffectPropSupportedPixelDepths);
+    check("the instance's kOfxImageEffectPropSupportedPixelDepths", depths != NULL);
+    if (!depths) {
+      return;
+    }
+    std::vector<std::string> saved;
+    for (int i = 0; i < depths->getDimension(); ++i) {
+      saved.push_back(depths->getValue(i));
+    }
+    const struct { const char *depth; std::vector<const char *> plugin; const char *expected; } cases[] = {
+      { kOfxBitDepthFloat, { kOfxBitDepthHalf, kOfxBitDepthShort }, kOfxBitDepthShort },
+      { kOfxBitDepthHalf, { kOfxBitDepthByte, kOfxBitDepthHalf, kOfxBitDepthFloat }, kOfxBitDepthFloat },
+    };
+    for (const auto &c : cases) {
+      depths->setValueN(c.plugin.data(), (int)c.plugin.size());
+      const std::string got = instance->bestSupportedDepth(c.depth);
+      if (got != c.expected) {
+        std::printf("suiteHandleChecks: host depths: %s gives %s\n", c.depth, got.c_str());
+      }
+      check(std::string("host depths: ") + c.depth + " on a plug-in without it gives " + c.expected +
+            ", which hostDemo's host supports", got == c.expected);
+    }
+    std::vector<const char *> values;
+    for (const std::string &d : saved) {
+      values.push_back(d.c_str());
+    }
+    depths->setValueN(values.data(), (int)values.size());
+  }
+
   /// an image effect API cache whose newPlugin() throws, as when it runs out of memory
   class ThrowingEffectsCache : public ImageEffect::PluginCache {
   public:
@@ -1086,9 +1124,12 @@ namespace Regression {
   /// listed last, took the bundle of "OFXPlugins", listed first (no separator check), and "n/OFX",
   /// listed last, the bundle of "n/OFX/sub", listed first (the last match); and getPluginById()
   /// and getPluginsByID() kept the copy confirmed first, which, from a plug-in cache written with
-  /// another path order (the third case), is not the first entry's. Each case copies the bundle
-  /// of the plug-in (bundlePath) into the first and the second entries, and checks that the
-  /// first copy wins. The entries go before those of OFX_PLUGIN_PATH (which holds the original).
+  /// another path order (the third case), is not the first entry's. A non-recursive entry above
+  /// the second entry, listed before the first, ranked the second entry's bundle as its own,
+  /// although only the second entry's scan finds it (the fourth case): the rank is now the first
+  /// entry whose scan found the bundle. Each case copies the bundle of the plug-in (bundlePath)
+  /// into the first and the second entries, and checks that the first copy wins. The entries go
+  /// before those of OFX_PLUGIN_PATH (which holds the original).
   void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId)
   {
     RegressionSection section;
@@ -1109,11 +1150,13 @@ namespace Regression {
       const char *what;
       const char *first, *second, *third; ///< the entries, in plug-in path order; the third holds no copy
       bool reversedCache; ///< read a cache that a scan with the first two entries swapped wrote
+      const char *nonRecursive; ///< if not null, an entry before the others, scanned non-recursively, holding no copy
     };
     const Case cases[] = {
-      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false },
-      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false },
-      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true },
+      { "an entry that is a string prefix of an earlier one, without a separator", "OFXPlugins", "q", "OFX", false, nullptr },
+      { "an entry that holds an earlier one", "n/OFX/sub", "q", "n/OFX", false, nullptr },
+      { "a plug-in cache written with the first two entries swapped", "a", "b", "c", true, nullptr },
+      { "a non-recursive entry above a later one", "b", "a/sub", "c", false, "a" },
     };
     std::error_code ec; // (a failure fails the checks below, without an exception)
     // (unique: two builds may run their checks at the same time)
@@ -1121,7 +1164,7 @@ namespace Regression {
     int n = 0;
     for (const Case &c : cases) {
       const fs::path dir = root / std::to_string(n++);
-      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / c.second, third = dir / fs::path(c.third).make_preferred();
+      const fs::path first = dir / fs::path(c.first).make_preferred(), second = dir / fs::path(c.second).make_preferred(), third = dir / fs::path(c.third).make_preferred();
       bool copied = true;
       for (const fs::path &d : { first, second, third }) {
         fs::create_directories(d, ec);
@@ -1153,6 +1196,9 @@ namespace Regression {
         other.cache.prependFileToPath(toUtf8(third));
         other.cache.prependFileToPath(toUtf8(second));
         other.cache.prependFileToPath(toUtf8(first));
+        if (c.nonRecursive) {
+          other.cache.prependFileToPath(toUtf8(dir / c.nonRecursive), false);
+        }
         other.cache.scanPluginFiles();
         for (const auto &it : other.effects.getPluginsByIDMajor()) {
           if (it.first.getId() == pluginId) {

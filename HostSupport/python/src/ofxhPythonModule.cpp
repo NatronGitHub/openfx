@@ -3038,10 +3038,11 @@ static void bindFunctions(nb::module_ &m)
     OHIE::setNumThreads(static_cast<unsigned int>(value));
   }, "n"_a, nb::sig("def set_num_threads(n: int) -> None"),
         "The number of threads of the multi-thread suite (OfxMultiThreadSuiteV1, HostSupport's\n"
-        "OFX::Host::ImageEffect::setNumThreads()): multiThreadNumCPUs() gives n, and multiThread(func,\n"
-        "nThreads) runs func on min(nThreads, n) threads, the action's thread and new ones; during a GPU\n"
-        "render, on the action's thread only. The new threads have the stack size of Natron's render\n"
-        "threads: 8 MB, or the platform's default if it is larger. Default 1.\n"
+        "OFX::Host::ImageEffect::setNumThreads()): multiThreadNumCPUs() and num_threads() give\n"
+        "min(n, 1024) (kMaxNumThreads), and multiThread(func, nThreads) runs func on at most that many\n"
+        "threads, the action's thread and new ones; during a GPU render, on the action's thread only.\n"
+        "The new threads have the stack size of Natron's render threads: 8 MB, or the platform's default\n"
+        "if it is larger. Default 1.\n"
         "Process-wide, whether a host is initialized or not; not in an action or a callback. The plug-in's\n"
         "threads may call back into Python (the callbacks take the GIL; the actions run without it) and\n"
         "may call the bindings that run no action (see the module's docstring).");

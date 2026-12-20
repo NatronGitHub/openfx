@@ -224,6 +224,7 @@ namespace OFX {
       bool _setHostFailed;            ///< OfxSetHost returned kOfxStatFailed at the last load of the binary
       bool _scanRef;                  ///< loadPluginInfo() holds a reference to _binary, see releaseScanReference()
       int _loadGeneration;            ///< incremented each time _binary is loaded (dlopen)
+      int _pathRank = 0;              ///< see getPathRank()
 
     public :
 
@@ -334,6 +335,13 @@ namespace OFX {
       
       const std::string &getBundlePath() const {
         return _bundlePath;
+      }
+
+      /// the index, in the plug-in path, of the first entry whose scan found the binary, at the
+      /// latest PluginCache::scanPluginFiles() (0 for the statically linked binary). Of two
+      /// plug-ins with the same identifier and version, the one with the lower rank wins.
+      int getPathRank() const {
+        return _pathRank;
       }
       
       bool hasBinaryChanged() const {
