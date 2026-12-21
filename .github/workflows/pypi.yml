@@ -131,7 +131,7 @@ jobs:
           python -m pip install cibuildwheel==4.3.5 ${{ runner.os == 'macOS' && '"cmake>=3.21" ninja' || '' }}
       - name: MSVC environment (Windows, x64; cl, link and the SDK for the Ninja generator)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0 (Node 20: no Node 24 release yet)
+        uses: NatronGitHub/openfx-supportext/.github/actions/msvc-dev@0ec22c643ea35c90aae6627f7a7bb2bd47cb89eb # SupportExt's composite action (no Node.js), pinned to openfx-supportext#483's merge: earlier commits' archives lack .github/
       - name: MSVC tools (VS's bundled CMake and Ninja come first on PATH)
         if: runner.os == 'Windows'
         run: |
