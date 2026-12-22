@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <list>
+#include <map>
 #include <memory> // unique_ptr
 #include <set>
 #include <iostream>
@@ -470,7 +471,11 @@ namespace OFX {
 
       std::list<PluginCacheSupportedApi> _apiHandlers;
 
-      void scanDirectory(std::set<std::string> &foundBinFiles, const std::string &dir, bool recurse);
+      /// scan dir for binaries; foundBinIds has the identity of each binary found in this scan, with the path
+      /// it was found at, and a binary found again through another path is skipped; knownBinIds has the
+      /// identity of each binary already in the cache, with its path, which a new path to it reuses
+      void scanDirectory(std::set<std::string> &foundBinFiles, std::map<std::string, std::string> &foundBinIds,
+                         const std::map<std::string, std::string> &knownBinIds, const std::string &dir, bool recurse);
 
       bool _ignoreCache;
       std::string _cacheVersion;

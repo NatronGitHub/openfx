@@ -170,6 +170,58 @@ static std::vector<std::string> getArchDirs()
   return dirs;
 }
 
+/// The identity of the file at path, or an empty string if it is unknown: on POSIX, its device and inode
+/// (after symbolic links); on Windows, its volume serial number and its 128-bit file ID (FileIdInfo, Windows
+/// 8 and later; else the 64-bit file index of GetFileInformationByHandle(), which isn't unique on ReFS). A
+/// zero inode or file ID, which a file system without file IDs may report, is unknown. Two paths
+/// of the same binary, e.g. through a symbolic link or a path entry spelled "dir/.", have the same identity;
+/// on POSIX, the system loader maps such a binary once (glibc's and dyld's dlopen() identify a loaded
+/// library by its file).
+static std::string binaryFileId(const std::string &path)
+{
+#if defined (WINDOWS)
+  const HANDLE h = CreateFileW(OFX::utf8_to_utf16(path).c_str(), 0,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (h == INVALID_HANDLE_VALUE) {
+    return std::string();
+  }
+  std::string id;
+#if defined (_WIN32_WINNT) && _WIN32_WINNT >= 0x0602 // FILE_ID_INFO
+  FILE_ID_INFO idInfo;
+  if (GetFileInformationByHandleEx(h, FileIdInfo, &idInfo, sizeof(idInfo))) {
+    static const char hex[] = "0123456789abcdef";
+    bool zero = true;
+    std::string fileId;
+    for (const BYTE b : idInfo.FileId.Identifier) {
+      zero = zero && b == 0;
+      fileId += hex[b >> 4];
+      fileId += hex[b & 15];
+    }
+    if (!zero) {
+      id = std::to_string(idInfo.VolumeSerialNumber) + ":" + fileId;
+    }
+    CloseHandle(h);
+    return id;
+  }
+#endif
+  BY_HANDLE_FILE_INFORMATION info;
+  if (GetFileInformationByHandle(h, &info) && (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0)) {
+    id = std::to_string(info.dwVolumeSerialNumber) + ":" + std::to_string(info.nFileIndexHigh) + ":" +
+         std::to_string(info.nFileIndexLow);
+  }
+  CloseHandle(h);
+  return id;
+#else
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0 || st.st_ino == 0) {
+    return std::string();
+  }
+  return std::to_string(static_cast<unsigned long long>(st.st_dev)) + ":" +
+         std::to_string(static_cast<unsigned long long>(st.st_ino));
+#endif
+}
+
 /// does the plug-in binary at this path exist?
 static bool binaryExists(const std::string &path)
 {
@@ -656,7 +708,9 @@ void PluginCache::setPluginHostPath(const std::string &hostId) {
 #endif
 }
 
-void PluginCache::scanDirectory(std::set<std::string> &foundBinFiles, const std::string &dir, bool recurse)
+void PluginCache::scanDirectory(std::set<std::string> &foundBinFiles, std::map<std::string, std::string> &foundBinIds,
+                                const std::map<std::string, std::string> &knownBinIds, const std::string &dir,
+                                bool recurse)
 {
 #ifdef CACHE_DEBUG
   printf("looking in %s for plugins\n", dir.c_str());
@@ -737,8 +791,40 @@ void PluginCache::scanDirectory(std::set<std::string> &foundBinFiles, const std:
           binpath = firstExisting;
         }
 
+        // A binary found earlier in this scan through another path (a symbolic link, a path entry given
+        // twice under two spellings) is skipped: on POSIX the loader maps it once, so its plug-ins would
+        // be loaded and described twice, through the same OfxPlugin structures, and unloaded twice, the
+        // second time through a structure that the plug-in may have deleted in the first
+        // kOfxActionUnload (the Support library does). A cached entry of the skipped path is dropped
+        // below, as a binary no longer on the path. A binary already in the cache under another path (a
+        // rescan whose path entries changed order) keeps that path: a new PluginBinary for it would load
+        // and describe its plug-ins again, and deleting the old one would unload them under the new one.
+        bool sameBinaryAsFound = false;
+        if (!binpath.empty()) {
+          const std::string fileId = binaryFileId(binpath);
+          if (!fileId.empty()) {
+            const auto known = knownBinIds.find(fileId);
+            // (a path that is in the cache itself keeps its own entry: an old cache may hold two spellings)
+            if (known != knownBinIds.end() && known->second != binpath &&
+                foundBinIds.find(fileId) == foundBinIds.end() &&
+                _knownBinFiles.find(binpath) == _knownBinFiles.end()) {
+              logMessage(LogLevel::Debug,
+                         "OFX: " + binpath + " is the binary " + known->second + ", in the cache: keeping its path");
+              binpath = known->second;
+            }
+            const auto ins = foundBinIds.emplace(fileId, binpath);
+            if (!ins.second && ins.first->second != binpath) {
+              sameBinaryAsFound = true;
+              logMessage(LogLevel::Debug,
+                         "OFX: " + binpath + " is the binary " + ins.first->second + ", found already: ignoring it");
+            }
+          }
+        }
+
         if (binpath.empty()) {
           // unknown host architecture: there is no binary we could load
+        } else if (sameBinaryAsFound) {
+          // see above
         } else if (_knownBinFiles.find(binpath) == _knownBinFiles.end()) {
 #ifdef CACHE_DEBUG
           printf("found non-cached binary %s\n", binpath.c_str());
@@ -769,12 +855,12 @@ void PluginCache::scanDirectory(std::set<std::string> &foundBinFiles, const std:
 #endif
         }
         // insert the final path in the list of found files
-        if (!binpath.empty()) {
+        if (!binpath.empty() && !sameBinaryAsFound) {
           foundBinFiles.insert(binpath);
         }
       } else {
         if (isdir && (recurse && !name.empty() && name[name.size() - 1] != '.')) {
-          scanDirectory(foundBinFiles, dir + DIRSEP + name, recurse);
+          scanDirectory(foundBinFiles, foundBinIds, knownBinIds, dir + DIRSEP + name, recurse);
         }
       }
 #if defined(WINDOWS)
@@ -821,10 +907,22 @@ void PluginCache::scanPluginFiles()
     a->handler->clearConfirmedPlugins();
   }
   
+  // the identities of the binaries found (binaryFileId()), each with the path it was first found at
+  std::map<std::string, std::string> foundBinIds;
+  // the identities of the binaries already in the cache that still exist, each with its path
+  std::map<std::string, std::string> knownBinIds;
+  for (const PluginBinary *pb : _binaries) {
+    if (!pb->isStaticallyLinkedPlugin()) {
+      const std::string fileId = binaryFileId(pb->getFilePath());
+      if (!fileId.empty()) {
+        knownBinIds.emplace(fileId, pb->getFilePath());
+      }
+    }
+  }
   int rank = 0;
   for (const std::string &entry : _pluginPath) {
     std::set<std::string> found;
-    scanDirectory(found, entry, _nonrecursePath.find(entry) == _nonrecursePath.end());
+    scanDirectory(found, foundBinIds, knownBinIds, entry, _nonrecursePath.find(entry) == _nonrecursePath.end());
     for (const std::string &f : found) {
       foundBinFiles.emplace(f, rank); // (keeps an earlier entry's rank)
     }

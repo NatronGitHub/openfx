@@ -1791,6 +1791,7 @@ namespace {
     }
     if (!bundlePath.empty()) {
       Regression::pluginPathRank(host, bundlePath, pluginId);
+      Regression::aliasedBinaryRescan(host, bundlePath, pluginId);
     }
     Regression::scanThrows(host);
   }

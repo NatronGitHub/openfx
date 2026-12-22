@@ -97,7 +97,10 @@ effect cache, read the old cache, scan, and write the cache back. In
 -  ``registerInCache()`` tells the ``PluginCache`` which API cache
    handles plug-ins of the ``OfxImageEffectPluginAPI`` API.
 -  ``scanPluginFiles()`` walks the plug-in path. ``dirty()`` says
-   whether the cache changed and should be written.
+   whether the cache changed and should be written. A binary reached
+   through two paths (the same directory under two spellings, or a
+   symbolic link) is the same file, so it is scanned once, under the
+   first path that reaches it, and a later scan keeps that path.
 -  ``PluginCache::clearPluginCache()``, before the host exits, unloads
    the plug-ins and deletes the cache. Call it after every instance is
    deleted, while the ``Host`` object and the image effect cache still
