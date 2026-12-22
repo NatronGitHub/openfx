@@ -297,11 +297,9 @@ namespace OFX {
 
         void getCurrent(double *v) const
         {
-          if (_keys.empty()) {
-            std::copy(_value.begin(), _value.end(), v); // (without asking the current time)
-            return;
-          }
-          get(_currentTime(), v);
+          // (without asking the current time when there are no keys; through get()'s loop, not std::copy,
+          // whose memcpy of a runtime size GCC 13's -Warray-bounds flags when v is a single double)
+          get(_keys.empty() ? 0. : _currentTime(), v);
         }
 
         void get(OfxTime time, double *v) const
