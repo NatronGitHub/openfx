@@ -1228,6 +1228,62 @@ namespace Regression {
     fs::remove_all(root, ec);
   }
 
+  /// Natron#2863: a binary reached through two paths (the directory and "<dir>/.") is one binary, scanned once.
+  /// A rescan whose path lists the second spelling first keeps the binary, and its plug-in, under the
+  /// path in the cache: a new PluginBinary would load and describe the plug-in again, and deleting the
+  /// old one would send kOfxActionUnload under the new one.
+  void aliasedBinaryRescan(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId)
+  {
+    RegressionSection section;
+    namespace fs = std::filesystem;
+    const auto toUtf8 = [](const fs::path &p) {
+#if defined(WINDOWS)
+      return OFX::utf16_to_utf8(p.wstring());
+#else
+      return p.string();
+#endif
+    };
+#if defined(WINDOWS)
+    const fs::path bundle(OFX::utf8_to_utf16(bundlePath));
+#else
+    const fs::path bundle(bundlePath);
+#endif
+    std::error_code ec; // (a failure fails the checks below, without an exception)
+    // (unique: two builds may run their checks at the same time)
+    const fs::path dir = fs::temp_directory_path(ec) / ("suiteHandleChecks-alias-" + std::to_string(std::random_device()()));
+    fs::create_directories(dir, ec);
+    bool copied = !ec;
+    fs::copy(bundle, dir / bundle.filename(), fs::copy_options::recursive, ec);
+    copied = copied && !ec;
+    check("aliased binary: the copy of the bundle", copied);
+    if (copied) {
+      int n = -1; // the copies of the plug-in that the directory and OFX_PLUGIN_PATH give
+      {
+        ScratchCache once(host);
+        once.cache.prependFileToPath(toUtf8(dir));
+        once.cache.scanPluginFiles();
+        n = countPlugins(once.cache.getPlugins(), pluginId);
+      }
+      ScratchCache other(host);
+      other.cache.prependFileToPath(toUtf8(dir));
+      other.cache.addFileToPath(toUtf8(dir / "."));
+      other.cache.scanPluginFiles();
+      ImageEffect::ImageEffectPlugin *const first = other.effects.getPluginById(pluginId);
+      const std::string firstBundle = first ? first->getBinary()->getBundlePath() : std::string();
+      check("aliased binary: the directory and <dir>/. give the plug-in once, under the directory",
+            first != NULL && countPlugins(other.cache.getPlugins(), pluginId) == n &&
+            firstBundle == toUtf8(dir / bundle.filename()));
+      // the path is now <dir>/., <dir>, (OFX_PLUGIN_PATH), <dir>/.
+      other.cache.prependFileToPath(toUtf8(dir / "."));
+      other.cache.scanPluginFiles();
+      ImageEffect::ImageEffectPlugin *const second = other.effects.getPluginById(pluginId);
+      check("aliased binary: a rescan with <dir>/. first keeps the plug-in and its path",
+            second == first && countPlugins(other.cache.getPlugins(), pluginId) == n &&
+            second != NULL && second->getBinary()->getBundlePath() == firstBundle);
+    }
+    fs::remove_all(dir, ec);
+  }
+
   /// #395: a param, param set, clip, image memory or interact handle that is not one (zeroed
   /// memory; a property set handle, such as the one that paramDefine, clipDefine or clipGetHandle
   /// returns, passed for the param or clip handle, or getPropertySet's for the param set; or a

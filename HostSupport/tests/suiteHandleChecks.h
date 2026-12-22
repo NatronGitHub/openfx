@@ -393,6 +393,7 @@ namespace SuiteHandleChecks {
     void handleMagic(MyHost::Host &host, const OfxParameterSuiteV1 *ps, OfxParamHandle instParam);
     void parametricHandleMagic(const OfxParametricParameterSuiteV1 *pp, OfxPropertySetHandle paramProps);
     void pluginPathRank(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId);
+    void aliasedBinaryRescan(MyHost::Host &host, const std::string &bundlePath, const std::string &pluginId);
   }
 
 } // SuiteHandleChecks
