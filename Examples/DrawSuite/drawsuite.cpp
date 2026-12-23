@@ -77,6 +77,7 @@
 #include "ofxMemory.h"
 #include "ofxMultiThread.h"
 #include "ofxDrawSuite.h"
+#include "ofxKeySyms.h"
 
 #include "../include/ofxUtilities.H" // example support utils
 #include "../include/ofxuFont5x7.H" // bitmap font, for the V1 (OpenGL) label
@@ -126,11 +127,15 @@ struct MyInteractData {
   OfxParamHandle pointParam;
   OfxParamHandle invalidArgsParam;
   std::string lastReport; // the last DrawSuite check report printed on stderr
+  OfxPointD dragStart;   // the pen position of the pen down that started the drag
+  int shiftKeysDown;     // Shift keys tracked from the key actions: bit 0 left, bit 1 right
 
   MyInteractData(OfxParamHandle pParam, OfxParamHandle iParam)
     : selected(false)
     , pointParam(pParam)
     , invalidArgsParam(iParam)
+    , dragStart{0., 0.}
+    , shiftKeysDown(0)
   {
   }
 };
@@ -141,6 +146,46 @@ getInteractData(OfxInteractHandle interactInstance)
 {
   void *dataV = ofxuGetInteractInstanceData(interactInstance);
   return (MyInteractData *) dataV;
+}
+
+// Is Shift down? Use kOfxInteractPropKeyModifiers (OFX 1.6) if the host passes it in this
+// action, else the Shift keys tracked from the key actions (hosts without it).
+static bool
+isShiftDown(MyInteractData *data, OfxPropertySetHandle inArgs)
+{
+  int modifiers = 0;
+  if(gPropHost->propGetInt(inArgs, kOfxInteractPropKeyModifiers, 0, &modifiers) == kOfxStatOK)
+    return (modifiers & kOfxKeyModifierShift) != 0;
+  return data->shiftKeysDown != 0;
+}
+
+// Track the Shift keys, for hosts that don't pass kOfxInteractPropKeyModifiers. Also request a
+// redraw when Shift changes, on all hosts, since the hint drawn depends on it and hosts don't have
+// to redraw interacts when only the modifiers change.
+static OfxStatus
+interactKey(OfxInteractHandle interactInstance, OfxPropertySetHandle inArgs, bool down)
+{
+  MyInteractData *data = getInteractData(interactInstance);
+  int keySym = 0;
+  gPropHost->propGetInt(inArgs, kOfxPropKeySym, 0, &keySym);
+  int bit = keySym == kOfxKey_Shift_L ? 1 : keySym == kOfxKey_Shift_R ? 2 : 0;
+  if(bit) {
+    if(down)
+      data->shiftKeysDown |= bit;
+    else
+      data->shiftKeysDown &= ~bit;
+    gInteractHost->interactRedraw(interactInstance);
+  }
+  // let the host handle the key too
+  return kOfxStatReplyDefault;
+}
+
+// the key up actions of the keys released after this go elsewhere
+static OfxStatus
+interactLoseFocus(OfxInteractHandle interactInstance)
+{
+  getInteractData(interactInstance)->shiftKeysDown = 0;
+  return kOfxStatOK;
 }
 
 // creation of an interact instance
@@ -452,7 +497,9 @@ interactDrawV2(OfxImageEffectHandle  /*pluginInstance*/,
   chk.check("setColour(V2 magenta)", gDrawSuite->setColour(context, &kV2Colour));
   {
     const OfxPointD pos = L.at(14, 6);
-    chk.check("drawText(label)", gDrawSuite->drawText(context, "V2 DrawSuite", &pos,
+    const char *label = isShiftDown(data, drawArgs) ? "V2 DrawSuite (Shift held: drag is constrained)"
+                                                    : "V2 DrawSuite (Shift+drag constrains)";
+    chk.check("drawText(label)", gDrawSuite->drawText(context, label, &pos,
                                                       kOfxDrawTextAlignmentLeft | kOfxDrawTextAlignmentBaseline));
   }
 
@@ -675,6 +722,14 @@ interactPenMotion(OfxImageEffectHandle  /*pluginInstance*/,
     OfxPointD penPos;
     gPropHost->propGetDoubleN(inArgs, kOfxInteractPropPenPosition, 2, &penPos.x);
 
+    // with Shift, constrain the motion to the horizontal or vertical axis through the drag start
+    if(isShiftDown(data, inArgs)) {
+      if(std::fabs(penPos.x - data->dragStart.x) > std::fabs(penPos.y - data->dragStart.y))
+        penPos.y = data->dragStart.y;
+      else
+        penPos.x = data->dragStart.x;
+    }
+
     // set the value of the 'point' param
     gParamHost->paramSetValue(data->pointParam, penPos.x, penPos.y);
     return kOfxStatOK;
@@ -703,6 +758,10 @@ interactPenDown(OfxImageEffectHandle  /*pluginInstance*/,
   gPropHost->propGetDoubleN(inArgs, kOfxInteractPropPenPosition, 2, penPos);
   if(std::fabs(x - penPos[0]) < 5 * pixelScale[0] && std::fabs(y - penPos[1]) < 5 * pixelScale[1]) {
     data->selected = true;
+    // constrain relative to where the pen went down (not to the point itself, which is up to
+    // 5 pixels away), so that the point doesn't jump when Shift is pressed
+    data->dragStart.x = penPos[0];
+    data->dragStart.y = penPos[1];
     return kOfxStatOK;
   }
   return kOfxStatReplyDefault;
@@ -761,6 +820,16 @@ overlayMain(InteractDrawFunc drawFunc, const char *action, const void *handle, O
     }
     else if(strcmp(action, kOfxInteractActionPenUp) == 0) {
       return interactPenUp(pluginInstance, interact, inArgs);
+    }
+    else if(strcmp(action, kOfxInteractActionKeyDown) == 0 ||
+            strcmp(action, kOfxInteractActionKeyRepeat) == 0) {
+      return interactKey(interact, inArgs, true);
+    }
+    else if(strcmp(action, kOfxInteractActionKeyUp) == 0) {
+      return interactKey(interact, inArgs, false);
+    }
+    else if(strcmp(action, kOfxInteractActionLoseFocus) == 0) {
+      return interactLoseFocus(interact);
     }
     return kOfxStatReplyDefault;
   }

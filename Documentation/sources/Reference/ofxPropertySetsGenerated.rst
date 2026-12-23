@@ -226,6 +226,7 @@ These property sets represent collections of properties associated with various 
 - :ref:`OfxImageEffectPropSupportsOverlays <prop_OfxImageEffectPropSupportsOverlays>` - Type: bool, Dimension: 1 (doc: :c:macro:`kOfxImageEffectPropSupportsOverlays`)
 - :ref:`OfxImageEffectPropSupportsTiles <prop_OfxImageEffectPropSupportsTiles>` - Type: bool, Dimension: 1 (doc: :c:macro:`kOfxImageEffectPropSupportsTiles`)
 - :ref:`OfxImageEffectPropTemporalClipAccess <prop_OfxImageEffectPropTemporalClipAccess>` - Type: bool, Dimension: 1 (doc: :c:macro:`kOfxImageEffectPropTemporalClipAccess`)
+- :ref:`OfxInteractHostPropSupportsKeyModifiers <prop_OfxInteractHostPropSupportsKeyModifiers>` - Type: bool, Dimension: 1 (doc: :c:macro:`kOfxInteractHostPropSupportsKeyModifiers`)
 - :ref:`OfxParamHostPropMaxPages <prop_OfxParamHostPropMaxPages>` - Type: int, Dimension: 1 (doc: :c:macro:`kOfxParamHostPropMaxPages`)
 - :ref:`OfxParamHostPropMaxParameters <prop_OfxParamHostPropMaxParameters>` - Type: int, Dimension: 1 (doc: :c:macro:`kOfxParamHostPropMaxParameters`)
 - :ref:`OfxParamHostPropPageRowColumnCount <prop_OfxParamHostPropPageRowColumnCount>` - Type: int, Dimension: 2 (doc: :c:macro:`kOfxParamHostPropPageRowColumnCount`)
@@ -958,7 +959,7 @@ Actions Property Sets
 ---------------------
 
 Actions in OFX have input and output property sets that are used to pass data between the host and plugin.
-For each action, the required input properties (passed from host to plugin) and output properties (set by the plugin for the host to read) are documented.
+For each action, the input properties (passed from host to plugin; those that the host may omit are marked optional) and output properties (set by the plugin for the host to read) are documented.
 
 **Actions Quick Reference**
 
@@ -1029,7 +1030,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxPropChangeReason <prop_OfxPropChangeReason>` - Type: enum, Dimension: 1 (:c:macro:`kOfxPropChangeReason`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 .. _action_OfxActionBeginInstanceEdit:
 
@@ -1099,7 +1100,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 .. _action_OfxActionLoad:
 
@@ -1155,43 +1156,43 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropInteractiveRenderStatus <prop_OfxImageEffectPropInteractiveRenderStatus>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropInteractiveRenderStatus`)
 
-- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`)
+- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`)
+- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`)
+- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`)
+- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`)
+- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`)
+- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`)
+- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`)
+- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`)
+- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`)
+- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`)
+- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`)
+- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`)
+- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`)
+- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`)
+- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`)
+- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`) (optional)
 
-- :ref:`OfxImageEffectPropNoSpatialAwareness <prop_OfxImageEffectPropNoSpatialAwareness>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropNoSpatialAwareness`)
+- :ref:`OfxImageEffectPropNoSpatialAwareness <prop_OfxImageEffectPropNoSpatialAwareness>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropNoSpatialAwareness`) (optional)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
-- :ref:`OfxImageEffectPropBehaviourWhenUnlicensed <prop_OfxImageEffectPropBehaviourWhenUnlicensed>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropBehaviourWhenUnlicensed`)
+- :ref:`OfxImageEffectPropBehaviourWhenUnlicensed <prop_OfxImageEffectPropBehaviourWhenUnlicensed>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropBehaviourWhenUnlicensed`) (optional)
 
 .. _action_OfxImageEffectActionDescribeInContext:
 
@@ -1221,37 +1222,37 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropInteractiveRenderStatus <prop_OfxImageEffectPropInteractiveRenderStatus>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropInteractiveRenderStatus`)
 
-- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`)
+- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`)
+- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`)
+- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`)
+- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`)
+- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`)
+- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`)
+- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`)
+- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`)
+- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`)
+- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`)
+- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`)
+- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`)
+- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`)
+- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`)
+- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`)
+- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`) (optional)
 
 .. _action_OfxImageEffectActionGetClipPreferences:
 
@@ -1279,7 +1280,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxPropTime <prop_OfxPropTime>` - Type: double, Dimension: 1 (:c:macro:`kOfxPropTime`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 .. _action_OfxImageEffectActionGetOutputColourspace:
 
@@ -1305,7 +1306,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 **Output Arguments**
 
@@ -1324,7 +1325,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRegionOfInterest <prop_OfxImageEffectPropRegionOfInterest>` - Type: double, Dimension: 4 (:c:macro:`kOfxImageEffectPropRegionOfInterest`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 .. _action_OfxImageEffectActionGetTimeDomain:
 
@@ -1350,7 +1351,7 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
 **Output Arguments**
 
@@ -1377,45 +1378,45 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropInteractiveRenderStatus <prop_OfxImageEffectPropInteractiveRenderStatus>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropInteractiveRenderStatus`)
 
-- :ref:`OfxImageEffectPropRenderQualityDraft <prop_OfxImageEffectPropRenderQualityDraft>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropRenderQualityDraft`)
+- :ref:`OfxImageEffectPropRenderQualityDraft <prop_OfxImageEffectPropRenderQualityDraft>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropRenderQualityDraft`) (optional)
 
-- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`)
+- :ref:`OfxImageEffectPropCudaEnabled <prop_OfxImageEffectPropCudaEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`)
+- :ref:`OfxImageEffectPropCudaRenderSupported <prop_OfxImageEffectPropCudaRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`)
+- :ref:`OfxImageEffectPropCudaStream <prop_OfxImageEffectPropCudaStream>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStream`) (optional)
 
-- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`)
+- :ref:`OfxImageEffectPropCudaStreamSupported <prop_OfxImageEffectPropCudaStreamSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropCudaStreamSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`)
+- :ref:`OfxImageEffectPropMetalCommandQueue <prop_OfxImageEffectPropMetalCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`)
+- :ref:`OfxImageEffectPropMetalEnabled <prop_OfxImageEffectPropMetalEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`)
+- :ref:`OfxImageEffectPropMetalRenderSupported <prop_OfxImageEffectPropMetalRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`)
+- :ref:`OfxImageEffectPropMetalTextureEnabled <prop_OfxImageEffectPropMetalTextureEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropMetalTextureEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`)
+- :ref:`OfxImageEffectPropOpenCLCommandQueue <prop_OfxImageEffectPropOpenCLCommandQueue>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLCommandQueue`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`)
+- :ref:`OfxImageEffectPropOpenCLEnabled <prop_OfxImageEffectPropOpenCLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`)
+- :ref:`OfxImageEffectPropOpenCLImage <prop_OfxImageEffectPropOpenCLImage>` - Type: pointer, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLImage`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`)
+- :ref:`OfxImageEffectPropOpenCLRenderSupported <prop_OfxImageEffectPropOpenCLRenderSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLRenderSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`)
+- :ref:`OfxImageEffectPropOpenCLSupported <prop_OfxImageEffectPropOpenCLSupported>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenCLSupported`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`)
+- :ref:`OfxImageEffectPropOpenGLEnabled <prop_OfxImageEffectPropOpenGLEnabled>` - Type: bool, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLEnabled`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`)
+- :ref:`OfxImageEffectPropOpenGLTextureIndex <prop_OfxImageEffectPropOpenGLTextureIndex>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureIndex`) (optional)
 
-- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`)
+- :ref:`OfxImageEffectPropOpenGLTextureTarget <prop_OfxImageEffectPropOpenGLTextureTarget>` - Type: int, Dimension: 1 (:c:macro:`kOfxImageEffectPropOpenGLTextureTarget`) (optional)
 
-- :ref:`OfxImageEffectPropNoSpatialAwareness <prop_OfxImageEffectPropNoSpatialAwareness>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropNoSpatialAwareness`)
+- :ref:`OfxImageEffectPropNoSpatialAwareness <prop_OfxImageEffectPropNoSpatialAwareness>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropNoSpatialAwareness`) (optional)
 
-- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`)
+- :ref:`OfxImageEffectPropThumbnailRender <prop_OfxImageEffectPropThumbnailRender>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropThumbnailRender`) (optional)
 
-- :ref:`OfxImageEffectPropBehaviourWhenUnlicensed <prop_OfxImageEffectPropBehaviourWhenUnlicensed>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropBehaviourWhenUnlicensed`)
+- :ref:`OfxImageEffectPropBehaviourWhenUnlicensed <prop_OfxImageEffectPropBehaviourWhenUnlicensed>` - Type: enum, Dimension: 1 (:c:macro:`kOfxImageEffectPropBehaviourWhenUnlicensed`) (optional)
 
 .. _action_OfxInteractActionDraw:
 
@@ -1436,6 +1437,8 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
+
 .. _action_OfxInteractActionGainFocus:
 
 **OfxInteractActionGainFocus**
@@ -1452,6 +1455,8 @@ For each action, the required input properties (passed from host to plugin) and 
 - :ref:`OfxPropTime <prop_OfxPropTime>` - Type: double, Dimension: 1 (:c:macro:`kOfxPropTime`)
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
+
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
 
 .. _action_OfxInteractActionKeyDown:
 
@@ -1470,6 +1475,8 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
+
 .. _action_OfxInteractActionKeyRepeat:
 
 **OfxInteractActionKeyRepeat**
@@ -1486,6 +1493,8 @@ For each action, the required input properties (passed from host to plugin) and 
 - :ref:`OfxPropTime <prop_OfxPropTime>` - Type: double, Dimension: 1 (:c:macro:`kOfxPropTime`)
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
+
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
 
 .. _action_OfxInteractActionKeyUp:
 
@@ -1504,6 +1513,8 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
 
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
+
 .. _action_OfxInteractActionLoseFocus:
 
 **OfxInteractActionLoseFocus**
@@ -1520,6 +1531,8 @@ For each action, the required input properties (passed from host to plugin) and 
 - :ref:`OfxPropTime <prop_OfxPropTime>` - Type: double, Dimension: 1 (:c:macro:`kOfxPropTime`)
 
 - :ref:`OfxImageEffectPropRenderScale <prop_OfxImageEffectPropRenderScale>` - Type: double, Dimension: 2 (:c:macro:`kOfxImageEffectPropRenderScale`)
+
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
 
 .. _action_OfxInteractActionPenDown:
 
@@ -1544,6 +1557,8 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxInteractPropPenPressure <prop_OfxInteractPropPenPressure>` - Type: double, Dimension: 1 (:c:macro:`kOfxInteractPropPenPressure`)
 
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
+
 .. _action_OfxInteractActionPenMotion:
 
 **OfxInteractActionPenMotion**
@@ -1567,6 +1582,8 @@ For each action, the required input properties (passed from host to plugin) and 
 
 - :ref:`OfxInteractPropPenPressure <prop_OfxInteractPropPenPressure>` - Type: double, Dimension: 1 (:c:macro:`kOfxInteractPropPenPressure`)
 
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
+
 .. _action_OfxInteractActionPenUp:
 
 **OfxInteractActionPenUp**
@@ -1589,6 +1606,8 @@ For each action, the required input properties (passed from host to plugin) and 
 - :ref:`OfxInteractPropPenViewportPosition <prop_OfxInteractPropPenViewportPosition>` - Type: int, Dimension: 2 (:c:macro:`kOfxInteractPropPenViewportPosition`)
 
 - :ref:`OfxInteractPropPenPressure <prop_OfxInteractPropPenPressure>` - Type: double, Dimension: 1 (:c:macro:`kOfxInteractPropPenPressure`)
+
+- :ref:`OfxInteractPropKeyModifiers <prop_OfxInteractPropKeyModifiers>` - Type: int, Dimension: 1 (:c:macro:`kOfxInteractPropKeyModifiers`) (optional)
 
 .. _action_kOfxActionOpenGLContextDetached:
 
