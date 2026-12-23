@@ -1674,6 +1674,11 @@ public:
         return *this;
     }
 
+    ImageEffectHost& setInteractHostPropSupportsKeyModifiers(bool value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractHostPropSupportsKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
     ImageEffectHost& setParamHostPropSupportsStringAnimation(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamHostPropSupportsStringAnimation>(value, 0, error_if_missing);
         return *this;
@@ -1840,6 +1845,11 @@ public:
         return *this;
     }
 
+    InteractActionDraw_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
 };
 
 // Property set accessor for: InteractActionGainFocus_InArgs
@@ -1890,6 +1900,11 @@ public:
         return *this;
     }
 
+    InteractActionGainFocus_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
 };
 
 // Property set accessor for: InteractActionKeyDown_InArgs
@@ -1925,6 +1940,11 @@ public:
     // Set all values from an initializer list (e.g., {1, 2})
     InteractActionKeyDown_InArgs& setRenderScale(std::initializer_list<double> values, bool error_if_missing = true) {
         props_.setAll<PropId::OfxImageEffectPropRenderScale>(values, error_if_missing);
+        return *this;
+    }
+
+    InteractActionKeyDown_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -1966,6 +1986,11 @@ public:
         return *this;
     }
 
+    InteractActionKeyRepeat_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
 };
 
 // Property set accessor for: InteractActionKeyUp_InArgs
@@ -2001,6 +2026,11 @@ public:
     // Set all values from an initializer list (e.g., {1, 2})
     InteractActionKeyUp_InArgs& setRenderScale(std::initializer_list<double> values, bool error_if_missing = true) {
         props_.setAll<PropId::OfxImageEffectPropRenderScale>(values, error_if_missing);
+        return *this;
+    }
+
+    InteractActionKeyUp_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -2051,6 +2081,11 @@ public:
     // Set all values from an initializer list (e.g., {1, 2})
     InteractActionLoseFocus_InArgs& setRenderScale(std::initializer_list<double> values, bool error_if_missing = true) {
         props_.setAll<PropId::OfxImageEffectPropRenderScale>(values, error_if_missing);
+        return *this;
+    }
+
+    InteractActionLoseFocus_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -2131,6 +2166,11 @@ public:
         return *this;
     }
 
+    InteractActionPenDown_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
 };
 
 // Property set accessor for: InteractActionPenMotion_InArgs
@@ -2208,6 +2248,11 @@ public:
         return *this;
     }
 
+    InteractActionPenMotion_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
+        return *this;
+    }
+
 };
 
 // Property set accessor for: InteractActionPenUp_InArgs
@@ -2282,6 +2327,11 @@ public:
 
     InteractActionPenUp_InArgs& setInteractPropPenPressure(double value, bool error_if_missing = true) {
         props_.set<PropId::OfxInteractPropPenPressure>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    InteractActionPenUp_InArgs& setInteractPropKeyModifiers(int value, bool error_if_missing = false) {
+        props_.set<PropId::OfxInteractPropKeyModifiers>(value, 0, error_if_missing);
         return *this;
     }
 

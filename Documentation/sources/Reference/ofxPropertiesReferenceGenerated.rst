@@ -105,16 +105,6 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractColourPicking`.
 
-.. _prop_NatronOfxInteractHostPropSupportsKeyModifiers:
-
-**NatronOfxInteractHostPropSupportsKeyModifiers**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxInteractHostPropSupportsKeyModifiers`
-- **Type**: bool
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractHostPropSupportsKeyModifiers`.
-
 .. _prop_NatronOfxInteractPropDrawSuiteShadows:
 
 **NatronOfxInteractPropDrawSuiteShadows**
@@ -485,6 +475,18 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Used in Property Sets**: :ref:`ClipDescriptor <propset_ClipDescriptor>` (plugin), :ref:`ClipInstance <propset_ClipInstance>` (host), :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Doc**: For detailed doc, see :c:macro:`kOfxImageEffectPropTemporalClipAccess`.
+
+.. _prop_OfxInteractHostPropSupportsKeyModifiers:
+
+**OfxInteractHostPropSupportsKeyModifiers**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kOfxInteractHostPropSupportsKeyModifiers`
+- **Type**: bool
+- **Dimension**: 1
+- **Used in Property Sets**: :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
+- **Introduced in**: version 1.6
+- **Doc**: For detailed doc, see :c:macro:`kOfxInteractHostPropSupportsKeyModifiers`.
 
 .. _prop_OfxInteractPropHasAlpha:
 
@@ -1965,16 +1967,6 @@ Integer Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropTransformEdges`.
 
-.. _prop_NatronOfxInteractPropKeyModifiers:
-
-**NatronOfxInteractPropKeyModifiers**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxInteractPropKeyModifiers`
-- **Type**: int
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractPropKeyModifiers`.
-
 .. _prop_NatronOfxParamHostPropSupportsDynamicChoices:
 
 **NatronOfxParamHostPropSupportsDynamicChoices**
@@ -2211,6 +2203,17 @@ Integer Properties
 - **Type**: int
 - **Dimension**: 2
 - **Doc**: For detailed doc, see :c:macro:`kOfxInteractPropCursorHotSpot`.
+
+.. _prop_OfxInteractPropKeyModifiers:
+
+**OfxInteractPropKeyModifiers**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kOfxInteractPropKeyModifiers`
+- **Type**: int
+- **Dimension**: 1
+- **Introduced in**: version 1.6
+- **Doc**: For detailed doc, see :c:macro:`kOfxInteractPropKeyModifiers`.
 
 .. _prop_OfxInteractPropPenViewportPosition:
 

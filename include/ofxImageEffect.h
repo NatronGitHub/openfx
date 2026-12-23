@@ -2151,6 +2151,7 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropSetableFrameRate
       - OfxImageEffectPropSetableFielding
       - OfxParamHostPropSupportsCustomInteract
+      - OfxInteractHostPropSupportsKeyModifiers | host_optional=true
       - OfxParamHostPropSupportsStringAnimation
       - OfxParamHostPropSupportsChoiceAnimation
       - OfxParamHostPropSupportsBooleanAnimation

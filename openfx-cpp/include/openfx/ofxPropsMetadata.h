@@ -131,120 +131,120 @@ enum class PropId {
   OfxImagePropRegionOfDefinition, // 83
   OfxImagePropRowBytes, // 84
   OfxImagePropUniqueIdentifier, // 85
-  OfxInteractPropBackgroundColour, // 86
-  OfxInteractPropBitDepth, // 87
-  OfxInteractPropDrawContext, // 88
-  OfxInteractPropHasAlpha, // 89
-  OfxInteractPropPenPosition, // 90
-  OfxInteractPropPenPressure, // 91
-  OfxInteractPropPenViewportPosition, // 92
-  OfxInteractPropPixelScale, // 93
-  OfxInteractPropSlaveToParam, // 94
-  OfxInteractPropSuggestedColour, // 95
-  OfxInteractPropViewport, // 96
-  OfxParamHostPropMaxPages, // 97
-  OfxParamHostPropMaxParameters, // 98
-  OfxParamHostPropPageRowColumnCount, // 99
-  OfxParamHostPropSupportsBooleanAnimation, // 100
-  OfxParamHostPropSupportsChoiceAnimation, // 101
-  OfxParamHostPropSupportsCustomAnimation, // 102
-  OfxParamHostPropSupportsCustomInteract, // 103
-  OfxParamHostPropSupportsParametricAnimation, // 104
-  OfxParamHostPropSupportsStrChoice, // 105
-  OfxParamHostPropSupportsStrChoiceAnimation, // 106
-  OfxParamHostPropSupportsStringAnimation, // 107
-  OfxParamInterpType, // 108
-  OfxParamPropAnimates, // 109
-  OfxParamPropCacheInvalidation, // 110
-  OfxParamPropCanUndo, // 111
-  OfxParamPropChoiceEnum, // 112
-  OfxParamPropChoiceOption, // 113
-  OfxParamPropChoiceOrder, // 114
-  OfxParamPropColourManagement, // 115
-  OfxParamPropCustomCallbackV1, // 116
-  OfxParamPropCustomValue, // 117
-  OfxParamPropDataPtr, // 118
-  OfxParamPropDefault, // 119
-  OfxParamPropDefaultCoordinateSystem, // 120
-  OfxParamPropDigits, // 121
-  OfxParamPropDimensionLabel, // 122
-  OfxParamPropDisplayMax, // 123
-  OfxParamPropDisplayMin, // 124
-  OfxParamPropDoubleType, // 125
-  OfxParamPropEnabled, // 126
-  OfxParamPropEvaluateOnChange, // 127
-  OfxParamPropGroupOpen, // 128
-  OfxParamPropHasHostOverlayHandle, // 129
-  OfxParamPropHint, // 130
-  OfxParamPropIncrement, // 131
-  OfxParamPropInteractMinimumSize, // 132
-  OfxParamPropInteractPreferedSize, // 133
-  OfxParamPropInteractSize, // 134
-  OfxParamPropInteractSizeAspect, // 135
-  OfxParamPropInteractV1, // 136
-  OfxParamPropInterpolationAmount, // 137
-  OfxParamPropInterpolationTime, // 138
-  OfxParamPropIsAnimating, // 139
-  OfxParamPropIsAutoKeying, // 140
-  OfxParamPropMax, // 141
-  OfxParamPropMin, // 142
-  OfxParamPropPageChild, // 143
-  OfxParamPropParent, // 144
-  OfxParamPropPersistant, // 145
-  OfxParamPropPluginMayWrite, // 146
-  OfxParamPropScriptName, // 147
-  OfxParamPropSecret, // 148
-  OfxParamPropShowTimeMarker, // 149
-  OfxParamPropStringFilePathExists, // 150
-  OfxParamPropStringMode, // 151
-  OfxParamPropType, // 152
-  OfxPluginPropFilePath, // 153
-  OfxPluginPropParamPageOrder, // 154
-  OfxPropAPIVersion, // 155
-  OfxPropChangeReason, // 156
-  OfxPropEffectInstance, // 157
-  OfxPropHostOSHandle, // 158
-  OfxPropIcon, // 159
-  OfxPropInstanceData, // 160
-  OfxPropIsInteractive, // 161
-  OfxPropLabel, // 162
-  OfxPropLongLabel, // 163
-  OfxPropName, // 164
-  OfxPropParamSetNeedsSyncing, // 165
-  OfxPropPluginDescription, // 166
-  OfxPropShortLabel, // 167
-  OfxPropTime, // 168
-  OfxPropType, // 169
-  OfxPropVersion, // 170
-  OfxPropVersionLabel, // 171
-  OfxImageClipPropDisplayTimeOffset, // 172 (orig name: OfxImageClipPropDisplayTimeOffset)
-  OfxParamPropUseHostOverlayHandle, // 173 (orig name: OfxParamPropUseHostOverlayHandle)
-  OfxPropKeyString, // 174 (orig name: OfxPropKeyString)
-  OfxPropKeySym, // 175 (orig name: OfxPropKeySym)
+  OfxInteractHostPropSupportsKeyModifiers, // 86
+  OfxInteractPropBackgroundColour, // 87
+  OfxInteractPropBitDepth, // 88
+  OfxInteractPropDrawContext, // 89
+  OfxInteractPropHasAlpha, // 90
+  OfxInteractPropKeyModifiers, // 91
+  OfxInteractPropPenPosition, // 92
+  OfxInteractPropPenPressure, // 93
+  OfxInteractPropPenViewportPosition, // 94
+  OfxInteractPropPixelScale, // 95
+  OfxInteractPropSlaveToParam, // 96
+  OfxInteractPropSuggestedColour, // 97
+  OfxInteractPropViewport, // 98
+  OfxParamHostPropMaxPages, // 99
+  OfxParamHostPropMaxParameters, // 100
+  OfxParamHostPropPageRowColumnCount, // 101
+  OfxParamHostPropSupportsBooleanAnimation, // 102
+  OfxParamHostPropSupportsChoiceAnimation, // 103
+  OfxParamHostPropSupportsCustomAnimation, // 104
+  OfxParamHostPropSupportsCustomInteract, // 105
+  OfxParamHostPropSupportsParametricAnimation, // 106
+  OfxParamHostPropSupportsStrChoice, // 107
+  OfxParamHostPropSupportsStrChoiceAnimation, // 108
+  OfxParamHostPropSupportsStringAnimation, // 109
+  OfxParamInterpType, // 110
+  OfxParamPropAnimates, // 111
+  OfxParamPropCacheInvalidation, // 112
+  OfxParamPropCanUndo, // 113
+  OfxParamPropChoiceEnum, // 114
+  OfxParamPropChoiceOption, // 115
+  OfxParamPropChoiceOrder, // 116
+  OfxParamPropColourManagement, // 117
+  OfxParamPropCustomCallbackV1, // 118
+  OfxParamPropCustomValue, // 119
+  OfxParamPropDataPtr, // 120
+  OfxParamPropDefault, // 121
+  OfxParamPropDefaultCoordinateSystem, // 122
+  OfxParamPropDigits, // 123
+  OfxParamPropDimensionLabel, // 124
+  OfxParamPropDisplayMax, // 125
+  OfxParamPropDisplayMin, // 126
+  OfxParamPropDoubleType, // 127
+  OfxParamPropEnabled, // 128
+  OfxParamPropEvaluateOnChange, // 129
+  OfxParamPropGroupOpen, // 130
+  OfxParamPropHasHostOverlayHandle, // 131
+  OfxParamPropHint, // 132
+  OfxParamPropIncrement, // 133
+  OfxParamPropInteractMinimumSize, // 134
+  OfxParamPropInteractPreferedSize, // 135
+  OfxParamPropInteractSize, // 136
+  OfxParamPropInteractSizeAspect, // 137
+  OfxParamPropInteractV1, // 138
+  OfxParamPropInterpolationAmount, // 139
+  OfxParamPropInterpolationTime, // 140
+  OfxParamPropIsAnimating, // 141
+  OfxParamPropIsAutoKeying, // 142
+  OfxParamPropMax, // 143
+  OfxParamPropMin, // 144
+  OfxParamPropPageChild, // 145
+  OfxParamPropParent, // 146
+  OfxParamPropPersistant, // 147
+  OfxParamPropPluginMayWrite, // 148
+  OfxParamPropScriptName, // 149
+  OfxParamPropSecret, // 150
+  OfxParamPropShowTimeMarker, // 151
+  OfxParamPropStringFilePathExists, // 152
+  OfxParamPropStringMode, // 153
+  OfxParamPropType, // 154
+  OfxPluginPropFilePath, // 155
+  OfxPluginPropParamPageOrder, // 156
+  OfxPropAPIVersion, // 157
+  OfxPropChangeReason, // 158
+  OfxPropEffectInstance, // 159
+  OfxPropHostOSHandle, // 160
+  OfxPropIcon, // 161
+  OfxPropInstanceData, // 162
+  OfxPropIsInteractive, // 163
+  OfxPropLabel, // 164
+  OfxPropLongLabel, // 165
+  OfxPropName, // 166
+  OfxPropParamSetNeedsSyncing, // 167
+  OfxPropPluginDescription, // 168
+  OfxPropShortLabel, // 169
+  OfxPropTime, // 170
+  OfxPropType, // 171
+  OfxPropVersion, // 172
+  OfxPropVersionLabel, // 173
+  OfxImageClipPropDisplayTimeOffset, // 174 (orig name: OfxImageClipPropDisplayTimeOffset)
+  OfxParamPropUseHostOverlayHandle, // 175 (orig name: OfxParamPropUseHostOverlayHandle)
+  OfxPropKeyString, // 176 (orig name: OfxPropKeyString)
+  OfxPropKeySym, // 177 (orig name: OfxPropKeySym)
 #ifdef OFX_EXTENSIONS_NATRON
-  NatronOfxBooleanParamPropIsToggableButton, // 176
-  NatronOfxExtraCreatedPlanes, // 177
-  NatronOfxGroupParamPropIsDialog, // 178
-  NatronOfxHostIsNatron, // 179
-  NatronOfxImageEffectHostPropSupportsTransformEdges, // 180
-  NatronOfxImageEffectPropChannelSelector, // 181
-  NatronOfxImageEffectPropGroupId, // 182
-  NatronOfxImageEffectPropInViewerContextDefaultShortcuts, // 183
-  NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, // 184
-  NatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, // 185
-  NatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, // 186
-  NatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, // 187
-  NatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, // 188
-  NatronOfxImageEffectPropInViewerContextShortcutSymbol, // 189
-  NatronOfxImageEffectPropInstanceId, // 190
-  NatronOfxImageEffectPropOpenGLContextData, // 191
-  NatronOfxImageEffectPropProjectId, // 192
-  NatronOfxImageEffectPropTransformEdges, // 193
-  NatronOfxImageEffectSelectionRectangle, // 194
-  NatronOfxInteractColourPicking, // 195
-  NatronOfxInteractHostPropSupportsKeyModifiers, // 196
-  NatronOfxInteractPropDrawSuiteShadows, // 197
-  NatronOfxInteractPropKeyModifiers, // 198
+  NatronOfxBooleanParamPropIsToggableButton, // 178
+  NatronOfxExtraCreatedPlanes, // 179
+  NatronOfxGroupParamPropIsDialog, // 180
+  NatronOfxHostIsNatron, // 181
+  NatronOfxImageEffectHostPropSupportsTransformEdges, // 182
+  NatronOfxImageEffectPropChannelSelector, // 183
+  NatronOfxImageEffectPropGroupId, // 184
+  NatronOfxImageEffectPropInViewerContextDefaultShortcuts, // 185
+  NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, // 186
+  NatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, // 187
+  NatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, // 188
+  NatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, // 189
+  NatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, // 190
+  NatronOfxImageEffectPropInViewerContextShortcutSymbol, // 191
+  NatronOfxImageEffectPropInstanceId, // 192
+  NatronOfxImageEffectPropOpenGLContextData, // 193
+  NatronOfxImageEffectPropProjectId, // 194
+  NatronOfxImageEffectPropTransformEdges, // 195
+  NatronOfxImageEffectSelectionRectangle, // 196
+  NatronOfxInteractColourPicking, // 197
+  NatronOfxInteractPropDrawSuiteShadows, // 198
   NatronOfxPageParamPropInViewerContextIsToolbar, // 199
   NatronOfxParamHostPropRestoresChoiceAsStrChoice, // 200
   NatronOfxParamHostPropSupportsDynamicChoices, // 201
@@ -568,10 +568,12 @@ static constexpr PropType OfxImagePropPixelAspectRatio_types[] = {PropType::Doub
 static constexpr PropType OfxImagePropRegionOfDefinition_types[] = {PropType::Int};
 static constexpr PropType OfxImagePropRowBytes_types[] = {PropType::Int};
 static constexpr PropType OfxImagePropUniqueIdentifier_types[] = {PropType::String};
+static constexpr PropType OfxInteractHostPropSupportsKeyModifiers_types[] = {PropType::Bool};
 static constexpr PropType OfxInteractPropBackgroundColour_types[] = {PropType::Double};
 static constexpr PropType OfxInteractPropBitDepth_types[] = {PropType::Int};
 static constexpr PropType OfxInteractPropDrawContext_types[] = {PropType::Pointer};
 static constexpr PropType OfxInteractPropHasAlpha_types[] = {PropType::Bool};
+static constexpr PropType OfxInteractPropKeyModifiers_types[] = {PropType::Int};
 static constexpr PropType OfxInteractPropPenPosition_types[] = {PropType::Double};
 static constexpr PropType OfxInteractPropPenPressure_types[] = {PropType::Double};
 static constexpr PropType OfxInteractPropPenViewportPosition_types[] = {PropType::Int};
@@ -679,9 +681,7 @@ static constexpr PropType NatronOfxImageEffectPropProjectId_types[] = {PropType:
 static constexpr PropType NatronOfxImageEffectPropTransformEdges_types[] = {PropType::Int};
 static constexpr PropType NatronOfxImageEffectSelectionRectangle_types[] = {PropType::Double};
 static constexpr PropType NatronOfxInteractColourPicking_types[] = {PropType::Bool};
-static constexpr PropType NatronOfxInteractHostPropSupportsKeyModifiers_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxInteractPropDrawSuiteShadows_types[] = {PropType::Bool};
-static constexpr PropType NatronOfxInteractPropKeyModifiers_types[] = {PropType::Int};
 static constexpr PropType NatronOfxPageParamPropInViewerContextIsToolbar_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxParamHostPropRestoresChoiceAsStrChoice_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxParamHostPropSupportsDynamicChoices_types[] = {PropType::Int};
@@ -1000,6 +1000,8 @@ static inline constexpr PropDefsArray<PropDef> prop_defs = {
   openfx::span(prop_type_arrays::OfxImagePropRowBytes_types, 1), 1, openfx::span<const char* const>()},
 { "OfxImagePropUniqueIdentifier",
   openfx::span(prop_type_arrays::OfxImagePropUniqueIdentifier_types, 1), 1, openfx::span<const char* const>()},
+{ "OfxInteractHostPropSupportsKeyModifiers",
+  openfx::span(prop_type_arrays::OfxInteractHostPropSupportsKeyModifiers_types, 1), 1, openfx::span<const char* const>()},
 { "OfxInteractPropBackgroundColour",
   openfx::span(prop_type_arrays::OfxInteractPropBackgroundColour_types, 1), 3, openfx::span<const char* const>()},
 { "OfxInteractPropBitDepth",
@@ -1008,6 +1010,8 @@ static inline constexpr PropDefsArray<PropDef> prop_defs = {
   openfx::span(prop_type_arrays::OfxInteractPropDrawContext_types, 1), 1, openfx::span<const char* const>()},
 { "OfxInteractPropHasAlpha",
   openfx::span(prop_type_arrays::OfxInteractPropHasAlpha_types, 1), 1, openfx::span<const char* const>()},
+{ "OfxInteractPropKeyModifiers",
+  openfx::span(prop_type_arrays::OfxInteractPropKeyModifiers_types, 1), 1, openfx::span<const char* const>()},
 { "OfxInteractPropPenPosition",
   openfx::span(prop_type_arrays::OfxInteractPropPenPosition_types, 1), 2, openfx::span<const char* const>()},
 { "OfxInteractPropPenPressure",
@@ -1221,12 +1225,8 @@ static inline constexpr PropDefsArray<PropDef> prop_defs = {
   openfx::span(prop_type_arrays::NatronOfxImageEffectSelectionRectangle_types, 1), 4, openfx::span<const char* const>()},
 { "NatronOfxInteractColourPicking",
   openfx::span(prop_type_arrays::NatronOfxInteractColourPicking_types, 1), 1, openfx::span<const char* const>()},
-{ "NatronOfxInteractHostPropSupportsKeyModifiers",
-  openfx::span(prop_type_arrays::NatronOfxInteractHostPropSupportsKeyModifiers_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxInteractPropDrawSuiteShadows",
   openfx::span(prop_type_arrays::NatronOfxInteractPropDrawSuiteShadows_types, 1), 1, openfx::span<const char* const>()},
-{ "NatronOfxInteractPropKeyModifiers",
-  openfx::span(prop_type_arrays::NatronOfxInteractPropKeyModifiers_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxPageParamPropInViewerContextIsToolbar",
   openfx::span(prop_type_arrays::NatronOfxPageParamPropInViewerContextIsToolbar_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxParamHostPropRestoresChoiceAsStrChoice",
@@ -1543,10 +1543,12 @@ DEFINE_PROP_TRAITS(OfxImagePropPixelAspectRatio, double, false);
 DEFINE_PROP_TRAITS(OfxImagePropRegionOfDefinition, int, false);
 DEFINE_PROP_TRAITS(OfxImagePropRowBytes, int, false);
 DEFINE_PROP_TRAITS(OfxImagePropUniqueIdentifier, const char *, false);
+DEFINE_PROP_TRAITS(OfxInteractHostPropSupportsKeyModifiers, bool, false);
 DEFINE_PROP_TRAITS(OfxInteractPropBackgroundColour, double, false);
 DEFINE_PROP_TRAITS(OfxInteractPropBitDepth, int, false);
 DEFINE_PROP_TRAITS(OfxInteractPropDrawContext, void *, false);
 DEFINE_PROP_TRAITS(OfxInteractPropHasAlpha, bool, false);
+DEFINE_PROP_TRAITS(OfxInteractPropKeyModifiers, int, false);
 DEFINE_PROP_TRAITS(OfxInteractPropPenPosition, double, false);
 DEFINE_PROP_TRAITS(OfxInteractPropPenPressure, double, false);
 DEFINE_PROP_TRAITS(OfxInteractPropPenViewportPosition, int, false);
@@ -1654,9 +1656,7 @@ DEFINE_PROP_TRAITS(NatronOfxImageEffectPropProjectId, const char *, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectPropTransformEdges, int, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectSelectionRectangle, double, false);
 DEFINE_PROP_TRAITS(NatronOfxInteractColourPicking, bool, false);
-DEFINE_PROP_TRAITS(NatronOfxInteractHostPropSupportsKeyModifiers, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxInteractPropDrawSuiteShadows, bool, false);
-DEFINE_PROP_TRAITS(NatronOfxInteractPropKeyModifiers, int, false);
 DEFINE_PROP_TRAITS(NatronOfxPageParamPropInViewerContextIsToolbar, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxParamHostPropRestoresChoiceAsStrChoice, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxParamHostPropSupportsDynamicChoices, int, false);
@@ -1864,10 +1864,12 @@ static_assert(string_view("OfxImagePropPixelAspectRatio") == string_view(kOfxIma
 static_assert(string_view("OfxImagePropRegionOfDefinition") == string_view(kOfxImagePropRegionOfDefinition));
 static_assert(string_view("OfxImagePropRowBytes") == string_view(kOfxImagePropRowBytes));
 static_assert(string_view("OfxImagePropUniqueIdentifier") == string_view(kOfxImagePropUniqueIdentifier));
+static_assert(string_view("OfxInteractHostPropSupportsKeyModifiers") == string_view(kOfxInteractHostPropSupportsKeyModifiers));
 static_assert(string_view("OfxInteractPropBackgroundColour") == string_view(kOfxInteractPropBackgroundColour));
 static_assert(string_view("OfxInteractPropBitDepth") == string_view(kOfxInteractPropBitDepth));
 static_assert(string_view("OfxInteractPropDrawContext") == string_view(kOfxInteractPropDrawContext));
 static_assert(string_view("OfxInteractPropHasAlpha") == string_view(kOfxInteractPropHasAlpha));
+static_assert(string_view("OfxInteractPropKeyModifiers") == string_view(kOfxInteractPropKeyModifiers));
 static_assert(string_view("OfxInteractPropPenPosition") == string_view(kOfxInteractPropPenPosition));
 static_assert(string_view("OfxInteractPropPenPressure") == string_view(kOfxInteractPropPenPressure));
 static_assert(string_view("OfxInteractPropPenViewportPosition") == string_view(kOfxInteractPropPenViewportPosition));
@@ -1975,9 +1977,7 @@ static_assert(string_view("NatronOfxImageEffectPropProjectId") == string_view(kN
 static_assert(string_view("NatronOfxImageEffectPropTransformEdges") == string_view(kNatronOfxImageEffectPropTransformEdges));
 static_assert(string_view("NatronOfxImageEffectSelectionRectangle") == string_view(kNatronOfxImageEffectSelectionRectangle));
 static_assert(string_view("NatronOfxInteractColourPicking") == string_view(kNatronOfxInteractColourPicking));
-static_assert(string_view("NatronOfxInteractHostPropSupportsKeyModifiers") == string_view(kNatronOfxInteractHostPropSupportsKeyModifiers));
 static_assert(string_view("NatronOfxInteractPropDrawSuiteShadows") == string_view(kNatronOfxInteractPropDrawSuiteShadows));
-static_assert(string_view("NatronOfxInteractPropKeyModifiers") == string_view(kNatronOfxInteractPropKeyModifiers));
 static_assert(string_view("NatronOfxPageParamPropInViewerContextIsToolbar") == string_view(kNatronOfxParamPropInViewerContextIsInToolbar));
 static_assert(string_view("NatronOfxParamHostPropRestoresChoiceAsStrChoice") == string_view(kNatronOfxParamHostPropRestoresChoiceAsStrChoice));
 static_assert(string_view("NatronOfxParamHostPropSupportsDynamicChoices") == string_view(kNatronOfxParamHostPropSupportsDynamicChoices));

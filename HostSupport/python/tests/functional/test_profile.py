@@ -48,9 +48,13 @@ OFX15_HOST_PROPS = {
     k.kOfxImageEffectPropColourManagementStyle, k.kOfxImageEffectPropColourManagementAvailableConfigs,
 }
 # ... and those whose names start with "Ofx" but aren't in OFX 1.5.1 either: Metal texture support (upstream main,
-# after 1.5.1) and the cursors (a Natron extension: "extension: natron", ofxInteract.h). The other extensions'
-# names don't start with "Ofx" (Natron's, Nuke's, HostSupport's).
-LATER_OFX_HOST_PROPS = {k.kOfxImageEffectPropMetalTextureSupported, k.kOfxInteractHostPropSupportedCursors}
+# after 1.5.1), the keyboard modifiers (proposed for OFX 1.6: "@version added in version 1.6", ofxInteract.h) and
+# the cursors (a Natron extension: "extension: natron", ofxInteract.h). The other extensions' names don't start
+# with "Ofx" (Natron's, Nuke's, HostSupport's).
+LATER_OFX_HOST_PROPS = {
+    k.kOfxImageEffectPropMetalTextureSupported, k.kOfxInteractHostPropSupportsKeyModifiers,
+    k.kOfxInteractHostPropSupportedCursors,
+}
 # The suites of OFX 1.5: the DrawSuite ("@version Added in OpenFX 1.5", ofxDrawSuite.h) and the OpenCL program
 # suite (ofxGPURender.h of OFX_Release_1.5.1, not of 1.4)
 OFX15_SUITES = {(k.kOfxDrawSuite, 1), (k.kOfxOpenCLProgramSuite, 1)}

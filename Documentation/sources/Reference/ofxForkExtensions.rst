@@ -56,12 +56,6 @@ Natron-specific extensions, among them:
   host selection rectangle, right-click menus, undo/redo
   (``kNatronOfxImageEffectPropInViewerContextParamsOrder`` and related
   properties);
-- keyboard modifiers in the interact actions, of overlays and parameter
-  interacts (``kNatronOfxInteractPropKeyModifiers``,
-  ``kNatronOfxInteractHostPropSupportsKeyModifiers``), a mirror of the proposed
-  OFX 1.6 ``kOfxInteractPropKeyModifiers``; with the Support library, call
-  ``OFX::ImageEffect::getKeyModifiers()``, which tracks the modifier keys on
-  hosts without the extension;
 - drop shadows on DrawSuite elements (``kNatronOfxInteractPropDrawSuiteShadows``,
   in the inArgs of the draw action, 0 if absent): drawn by the host's
   DrawSuite implementation, and by the Support library's DrawSuite-to-OpenGL
@@ -107,6 +101,12 @@ a host-internal node) set the standard ``kOfxImageEffectPluginPropObsolete``.
 
 Plug-ins control the host cursor with the proposed :doc:`interact cursors
 <ofxInteractCursors>` extension.
+
+The in-viewer interface gets the keyboard modifiers of the interact actions
+from ``kOfxInteractPropKeyModifiers``, proposed for OFX 1.6 (see
+:ref:`InteractKeyModifiers`); with the Support library, call
+``OFX::ImageEffect::getKeyModifiers()``, which tracks the modifier keys on
+hosts that don't pass the property.
 
 Nuke (``include/nuke/``, ``OFX_EXTENSIONS_NUKE``)
 -------------------------------------------------

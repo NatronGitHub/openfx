@@ -166,10 +166,13 @@ namespace OFX {
         { kOfxPropPluginDescription,            Property::eString,     1, false, "" },
         { kOfxImageEffectPropSupportedContexts, Property::eString,     0, false, "" },
         { kOfxImageEffectPluginPropGrouping,    Property::eString,     1, false, "" },
+        { kOfxImageEffectPluginPropObsolete,    Property::eInt,        1, false, "0" },
+        { kOfxPluginPropParamPageOrder,         Property::eString,     0, false, "" },
         { kOfxImageEffectPluginPropSingleInstance, Property::eInt,     1, false, "0" },
         { kOfxImageEffectPluginRenderThreadSafety, Property::eString,  1, false, kOfxImageEffectRenderInstanceSafe },
         { kOfxImageEffectPluginPropHostFrameThreading, Property::eInt, 1, false, "1" },
         { kOfxImageEffectPluginPropOverlayInteractV1, Property::ePointer, 1, false, NULL },
+        { kOfxImageEffectPluginPropOverlayInteractV2, Property::ePointer, 1, false, NULL },
         { kOfxImageEffectPropSupportsMultiResolution, Property::eInt,  1, false, "1" } ,
         { kOfxImageEffectPropSupportsTiles,     Property::eInt,        1, false, "1" }, 
         { kOfxImageEffectPropTemporalClipAccess, Property::eInt,       1, false, "0" },
@@ -180,6 +183,9 @@ namespace OFX {
         { kOfxImageEffectPropClipPreferencesSlaveParam, Property::eString, 0, false, "" },
         { kOfxImageEffectInstancePropSequentialRender, Property::eInt, 1, false, "0" },
         { kOfxImageEffectPropRenderQualityDraft, Property::eInt, 1, false, "0" },
+        { kOfxImageEffectPropNoSpatialAwareness, Property::eString, 1, false, "false" },
+        { kOfxImageEffectPropColourManagementStyle, Property::eString, 1, false, kOfxImageEffectColourManagementNone },
+        { kOfxImageEffectPropColourManagementAvailableConfigs, Property::eString, 0, false, "" },
         { kOfxPluginPropFilePath, Property::eString, 1, true, ""},
         // OFX 1.3, required by the spec on every host: "false" unless the plug-in says otherwise
         { kOfxImageEffectPropOpenGLRenderSupported, Property::eString, 1, false, "false"},
@@ -227,17 +233,12 @@ namespace OFX {
         { kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, Property::eInt, 0, false, "" },
         { kOfxImageEffectPropRenderAllPlanes, Property::eInt, 1, false, "0"},
 #endif
-        // OFX 1.5 / 1.5.1 / next OFX release (after 1.5.1: kOfxImageEffectPluginPropObsolete,
-        // kOfxImageEffectPropMetalTextureSupported) plug-in descriptor properties, with their spec defaults.
+        // OFX 1.5 / 1.5.1 / next OFX release (after 1.5.1: kOfxImageEffectPropMetalTextureSupported)
+        // GPU plug-in descriptor properties, with their spec defaults.
         // These describe what the plug-in can do; they don't advertise any host capability.
-        { kOfxImageEffectPluginPropObsolete, Property::eInt, 1, false, "0" },
-        { kOfxImageEffectPluginPropOverlayInteractV2, Property::ePointer, 1, false, NULL },
         { kOfxImageEffectPropCPURenderSupported, Property::eString, 1, false, "true" },
         { kOfxImageEffectPropMetalTextureSupported, Property::eString, 1, false, "false" },
         { kOfxImageEffectPropOpenCLSupported, Property::eString, 1, false, "false" },
-        { kOfxImageEffectPropNoSpatialAwareness, Property::eString, 1, false, "false" }, // OFX 1.5.1
-        { kOfxImageEffectPropColourManagementStyle, Property::eString, 1, false, kOfxImageEffectColourManagementNone },
-        { kOfxImageEffectPropColourManagementAvailableConfigs, Property::eString, 0, false, "" },
         Property::propSpecEnd
       };
 
@@ -929,20 +930,13 @@ namespace OFX {
         Property::propSpecEnd
       };
 
-#ifdef OFX_EXTENSIONS_NATRON
       bool hostSupportsKeyModifiers()
       {
         if (!gImageEffectHost) {
           return false;
         }
-        const Property::Set &props = gImageEffectHost->getProperties();
-        return props.getIntProperty(kNatronOfxInteractHostPropSupportsKeyModifiers) != 0
-#  ifdef kOfxInteractHostPropSupportsKeyModifiers
-               || props.getIntProperty(kOfxInteractHostPropSupportsKeyModifiers) != 0
-#  endif
-               ;
+        return gImageEffectHost->getProperties().getIntProperty(kOfxInteractHostPropSupportsKeyModifiers) != 0;
       }
-#endif
 
       namespace {
         /// an action argument that the host must offer (hostOffersActionArg()): what it needs
@@ -5854,11 +5848,6 @@ namespace OFX {
         { kNatronOfxImageEffectPropHostMasking, Property::eInt, 1, true, "0" },
         { kNatronOfxImageEffectPropHostMixing, Property::eInt, 1, true, "0" },
         { kNatronOfxPropDescriptionIsMarkdown, Property::eInt, 1, true, "0" },
-        // extension 13 of ofxNatron.h. A host application that sets this to 1 should override
-        // Interact::Instance::supportsKeyModifiers() and getKeyModifiers() in all its interacts
-        // (overlay and parameter interacts); the interacts that don't get no property, and their
-        // plug-ins fall back to tracking the modifier keys
-        { kNatronOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
         // a host application that folds the edge handling of transforms sets this to 1, passes
         // transformEdges to Instance::getTransformAction(), and sets the folded
         // kNatronOfxImageEffectPropTransformEdges on the images next to kFnOfxPropMatrix2D
@@ -5866,10 +5855,12 @@ namespace OFX {
         // a host application that loads a Choice param saved in a project into a StrChoice param of
         // the same name, by option ID, sets this to 1
         { kNatronOfxParamHostPropRestoresChoiceAsStrChoice, Property::eInt, 1, true, "0" },
-#      ifdef kOfxInteractHostPropSupportsKeyModifiers
-        { kOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
-#      endif
 #    endif
+        // OFX 1.6. A host application that sets this to 1 must override
+        // Interact::Instance::supportsKeyModifiers() and getKeyModifiers() in all its interacts
+        // (overlay and parameter interacts) to conform to the spec; an interact that doesn't
+        // override them passes no property, so its plug-ins fall back to tracking the modifier keys
+        { kOfxInteractHostPropSupportsKeyModifiers, Property::eInt, 1, true, "0" },
         // OFX 1.5 / 1.5.1 / next OFX release (after 1.5.1: kOfxImageEffectPropMetalTextureSupported)
         // host capabilities, with "not supported" defaults (a host
         // application that implements one of these sets it on its host descriptor).
