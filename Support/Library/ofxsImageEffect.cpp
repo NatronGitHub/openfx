@@ -2798,9 +2798,7 @@ namespace OFX {
     , _effectProps(NULL)
     , _context(eContextNone)
     , _progressStartSuccess(false)
-#ifdef OFX_EXTENSIONS_NATRON
     , _modifierKeysDown(0)
-#endif
   {
     // get the property handle
     _effectProps = OFX::Private::fetchEffectProps(handle);
@@ -2898,77 +2896,90 @@ namespace OFX {
     _effectProps.propGetDoubleN(kNatronOfxImageEffectSelectionRectangle, &bounds.x1, 4, false);
     return bounds;
   }
+#endif
 
-  // Keyboard modifiers (extension 13 of ofxNatron.h). Main thread only, like the interact
+  // Keyboard modifiers (OFX 1.6 kOfxInteractPropKeyModifiers). Main thread only, like the interact
   // actions and kOfxActionInstanceChanged that update them, so no locking.
   namespace {
-    // the modifier key symbols, by kNatronOfxKeyModifier* bit (index 0: left, 1: right)
+    // the modifier key symbols, by kOfxKeyModifier* bit (index 0: left, 1: right)
     struct ModifierKeys {
       int modifier;
       int keySym[2];
     };
     const ModifierKeys gModifierKeys[] = {
-      { kNatronOfxKeyModifierShift,   { kOfxKey_Shift_L,   kOfxKey_Shift_R } },
-      { kNatronOfxKeyModifierControl, { kOfxKey_Control_L, kOfxKey_Control_R } },
-      { kNatronOfxKeyModifierAlt,     { kOfxKey_Alt_L,     kOfxKey_Alt_R } },
-      { kNatronOfxKeyModifierMeta,    { kOfxKey_Meta_L,    kOfxKey_Meta_R } },
+      { kOfxKeyModifierShift,   { kOfxKey_Shift_L,   kOfxKey_Shift_R } },
+      { kOfxKeyModifierControl, { kOfxKey_Control_L, kOfxKey_Control_R } },
+      { kOfxKeyModifierAlt,     { kOfxKey_Alt_L,     kOfxKey_Alt_R } },
+      { kOfxKeyModifierMeta,    { kOfxKey_Meta_L,    kOfxKey_Meta_R } },
     };
-    const int gNModifierKeys = (int)(sizeof(gModifierKeys) / sizeof(gModifierKeys[0]));
+    const int gNModifierKeys = static_cast<int>(sizeof(gModifierKeys) / sizeof(gModifierKeys[0]));
   }
 
   int ImageEffect::getKeyModifiers() const
   {
-    int modifiers = 0;
-    for (int i = 0; i < gNModifierKeys; ++i) {
-      if ( _modifierKeysDown & (3 << (2 * i)) ) {
-        modifiers |= gModifierKeys[i].modifier;
-      }
-    }
-    return modifiers;
+    return Private::keyModifiersFromKeys(_modifierKeysDown);
   }
 
   bool ImageEffect::updateKeyModifiers(const std::string &action, const PropertySet &props)
   {
-    int modifiers = 0;
-    if ( Private::fetchKeyModifiers(props, &modifiers) ) {
-      // the state given by the host. Keep the keys that are down consistent with it, so that
-      // tracking (if a later action doesn't carry the property) starts from it. The side of a
-      // modifier that the host reports is unknown, so it is recorded as the left key: on a host
-      // that passes the property in some actions but not in others, a later key up of the right
-      // key without the property doesn't clear that modifier (the next action with the property,
-      // or a kOfxInteractActionLoseFocus, does). That is acceptable for such mixed hosts.
+    return Private::updateKeyModifierKeys(&_modifierKeysDown, action, props);
+  }
+
+  namespace Private {
+    int keyModifiersFromKeys(int keysDown)
+    {
+      int modifiers = 0;
       for (int i = 0; i < gNModifierKeys; ++i) {
-        const int sides = 3 << (2 * i);
-        if ( !(modifiers & gModifierKeys[i].modifier) ) {
-          _modifierKeysDown &= ~sides;
-        } else if ( !(_modifierKeysDown & sides) ) {
-          _modifierKeysDown |= 1 << (2 * i); // the side is unknown: say left
+        if ( keysDown & (3 << (2 * i)) ) {
+          modifiers |= gModifierKeys[i].modifier;
         }
       }
-      return true;
+      return modifiers;
     }
-    if (action == kOfxInteractActionLoseFocus) {
-      // the key up events of the keys released after this are not sent to the interact
-      _modifierKeysDown = 0;
-    } else if (action == kOfxInteractActionKeyDown ||
-               action == kOfxInteractActionKeyRepeat ||
-               action == kOfxInteractActionKeyUp) {
-      const bool down = (action != kOfxInteractActionKeyUp);
-      const int keySym = props.propGetInt(kOfxPropKeySym, 0, false);
-      for (int i = 0; i < gNModifierKeys; ++i) {
-        for (int side = 0; side < 2; ++side) {
-          if (keySym == gModifierKeys[i].keySym[side]) {
-            const int bit = 1 << (2 * i + side);
-            if (down) {
-              _modifierKeysDown |= bit;
-            } else {
-              _modifierKeysDown &= ~bit;
+
+    bool updateKeyModifierKeys(int *keysDown, const std::string &action, const PropertySet &props)
+    {
+      int modifiers = 0;
+      if ( Private::fetchKeyModifiers(props, &modifiers) ) {
+        // the state given by the host. Keep the keys that are down consistent with it, so that
+        // tracking (if a later action doesn't carry the property) starts from it. The side of a
+        // modifier that the host reports is unknown, so it is recorded as the left key: on a host
+        // that passes the property in some actions but not in others, a later key up of the right
+        // key without the property doesn't clear that modifier (the next action with the property,
+        // or a kOfxInteractActionLoseFocus, does). That is acceptable for such mixed hosts.
+        for (int i = 0; i < gNModifierKeys; ++i) {
+          const int sides = 3 << (2 * i);
+          if ( !(modifiers & gModifierKeys[i].modifier) ) {
+            *keysDown &= ~sides;
+          } else if ( !(*keysDown & sides) ) {
+            *keysDown |= 1 << (2 * i); // the side is unknown: say left
+          }
+        }
+        return true;
+      }
+      if (action == kOfxInteractActionLoseFocus) {
+        // the key up events of the keys released after this are not sent to the interact
+        *keysDown = 0;
+      } else if (action == kOfxInteractActionKeyDown ||
+                 action == kOfxInteractActionKeyRepeat ||
+                 action == kOfxInteractActionKeyUp) {
+        const bool down = (action != kOfxInteractActionKeyUp);
+        const int keySym = props.propGetInt(kOfxPropKeySym, 0, false);
+        for (int i = 0; i < gNModifierKeys; ++i) {
+          for (int side = 0; side < 2; ++side) {
+            if (keySym == gModifierKeys[i].keySym[side]) {
+              const int bit = 1 << (2 * i + side);
+              if (down) {
+                *keysDown |= bit;
+              } else {
+                *keysDown &= ~bit;
+              }
             }
           }
         }
       }
+      return false;
     }
-    return false;
   }
 
   namespace Private {
@@ -2984,23 +2995,14 @@ namespace OFX {
         return false;
       }
       int value = 0;
-      bool found = false;
-#ifdef kOfxInteractPropKeyModifiers
-      // OFX 1.6: same bits as the Natron extension
-      found = gPropSuite->propGetInt(props.propSetHandle(), kOfxInteractPropKeyModifiers, 0, &value) == kOfxStatOK;
-#endif
-      if (!found) {
-        found = gPropSuite->propGetInt(props.propSetHandle(), kNatronOfxInteractPropKeyModifiers, 0, &value) == kOfxStatOK;
-      }
-      if (!found) {
+      if (gPropSuite->propGetInt(props.propSetHandle(), kOfxInteractPropKeyModifiers, 0, &value) != kOfxStatOK) {
         return false;
       }
-      *modifiers = value & (kNatronOfxKeyModifierShift | kNatronOfxKeyModifierControl |
-                            kNatronOfxKeyModifierAlt | kNatronOfxKeyModifierMeta);
+      *modifiers = value & (kOfxKeyModifierShift | kOfxKeyModifierControl |
+                            kOfxKeyModifierAlt | kOfxKeyModifierMeta);
       return true;
     }
   }
-#endif
 
   /** @brief size of the project */
   ////////////////////////////////////////////////////////////////////////////////
@@ -4543,6 +4545,7 @@ namespace OFX {
 
         // not in OFX 1.5.1, host optional
         gHostDescription.supportsMetalTexture = hostProps.propGetString(kOfxImageEffectPropMetalTextureSupported, 0, false) == "true";
+        gHostDescription.supportsInteractKeyModifiers = hostProps.propGetInt(kOfxInteractHostPropSupportsKeyModifiers, false) != 0;
         {
             std::string originStr = hostProps.propGetString(kOfxImageEffectHostPropNativeOrigin, false); // appeared in OFX 1.4
           if (originStr.empty()) {
@@ -4587,12 +4590,7 @@ namespace OFX {
         gHostDescription.restoresChoiceAsStrChoice  = hostProps.propGetInt(kNatronOfxParamHostPropRestoresChoiceAsStrChoice, false) != 0;
         gHostDescription.supportsCascadingChoices   = hostProps.propGetInt(kNatronOfxParamPropChoiceCascading, false) != 0;
         gHostDescription.supportsChannelSelector    = hostProps.propGetString(kNatronOfxImageEffectPropChannelSelector, false) == kOfxImageComponentRGBA;
-        gHostDescription.supportsInteractKeyModifiers = hostProps.propGetInt(kNatronOfxInteractHostPropSupportsKeyModifiers, false) != 0;
         gHostDescription.supportsTransformEdges     = hostProps.propGetInt(kNatronOfxImageEffectHostPropSupportsTransformEdges, false) != 0;
-#  ifdef kOfxInteractHostPropSupportsKeyModifiers
-        gHostDescription.supportsInteractKeyModifiers = gHostDescription.supportsInteractKeyModifiers ||
-                                                        hostProps.propGetInt(kOfxInteractHostPropSupportsKeyModifiers, false) != 0;
-#  endif
 
         gHostDescription.supportedCursors.clear();
         int nCursors = hostProps.propGetDimension(kOfxInteractHostPropSupportedCursors, false);

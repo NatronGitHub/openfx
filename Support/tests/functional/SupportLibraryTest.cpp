@@ -69,6 +69,13 @@
     suite or refuses the message (#514); an index out of range is kOfxStatErrValue, the options
     can't change), and the param set templates, which check the class
     of a param already defined or fetched (a StrChoice ChoiceParam isn't a StrChoiceParam);
+  - the keyboard modifiers of the interact actions (OFX 1.6 kOfxInteractPropKeyModifiers): the
+    host's value in the inArgs (its reserved bits masked) gives InteractArgs::keyModifiers and
+    the state of ImageEffect::getKeyModifiers(), isShiftDown(), isControlDown(), isAltDown() and
+    isMetaDown(), and of the same Interact helpers; without the property (kOfxStatErrUnknown),
+    the state is tracked from the key symbols of the key actions, left and right keys apart, and
+    kOfxInteractActionLoseFocus resets it; through the interact entry point, an overlay updates
+    the effect's state while a parameter interact of the same effect tracks its own;
   - with OFX_EXTENSIONS_NATRON, OFX::Clip::setLabels() writes the label first, so that a host
     whose label write resets the short and long labels (ofxCore.h, kOfxPropLabel) keeps them;
   - with OFX_EXTENSIONS_NATRON, the edge handling of folded transforms
@@ -834,6 +841,210 @@ namespace {
     OFX::gHostDescriptionHasInit = savedHostInit;
     OFX::Private::gPropSuite = savedProp;
     OFX::Private::gEffectSuite = savedEffect;
+  }
+
+  // an interact of a fake host: its handle is its property set, which fakeInteractGetPropertySet()
+  // gives
+  OfxStatus fakeInteractGetPropertySet(OfxInteractHandle interact, OfxPropertySetHandle* h)
+  {
+    *h = reinterpret_cast<OfxPropertySetHandle>(interact);
+    return kOfxStatOK;
+  }
+  class KeyModifiersInteract : public OFX::OverlayInteract {
+  public:
+    explicit KeyModifiersInteract(OfxInteractHandle h) : OFX::OverlayInteract(h) {}
+  };
+
+  // interacts created through the Support dispatch, which record the keyboard modifiers of the
+  // args of their last action
+  int gLastKeyModifiers = -1;
+  template <class BASE>
+  class RecordModifiers : public BASE {
+  public:
+    using BASE::BASE;
+    bool penDown(const OFX::PenArgs& args) override { gLastKeyModifiers = args.keyModifiers; return true; }
+    bool keyDown(const OFX::KeyArgs& args) override { gLastKeyModifiers = args.keyModifiers; return true; }
+    bool keyUp(const OFX::KeyArgs& args) override { gLastKeyModifiers = args.keyModifiers; return true; }
+    void loseFocus(const OFX::FocusArgs& args) override { gLastKeyModifiers = args.keyModifiers; }
+  };
+  class DispatchOverlay : public RecordModifiers<OFX::OverlayInteract> {
+  public:
+    DispatchOverlay(OfxInteractHandle h, OFX::ImageEffect*) : RecordModifiers<OFX::OverlayInteract>(h) {}
+  };
+  class DispatchParamInteract : public RecordModifiers<OFX::ParamInteract> {
+  public:
+    DispatchParamInteract(OfxInteractHandle h, OFX::ImageEffect* e, const std::string&)
+      : RecordModifiers<OFX::ParamInteract>(h, e) {}
+  };
+  class DispatchOverlayDescriptor
+    : public OFX::DefaultEffectOverlayDescriptor<DispatchOverlayDescriptor, DispatchOverlay> {};
+  class DispatchParamInteractDescriptor
+    : public OFX::DefaultParamInteractDescriptor<DispatchParamInteractDescriptor, DispatchParamInteract> {};
+
+  // The OFX 1.6 keyboard modifiers (kOfxInteractPropKeyModifiers, ofxInteract.h): "a plug-in must
+  // check that status in each action and, if the property is missing, fall back to tracking the
+  // modifier key symbols from the key actions it gets, and reset the tracked state on
+  // kOfxInteractActionLoseFocus". The Support library reads the property and tracks the keys
+  // without it: for the effect (Private::updateKeyModifiers(), which the interact dispatch calls
+  // before each overlay action) and its overlays, and separately for each parameter interact
+  // (Interact::getKeyModifiers()); InteractArgs has the host's value. The second part goes
+  // through the interact entry point.
+  void testKeyModifiers()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxInteractSuiteV1 interactSuite = OfxInteractSuiteV1();
+    interactSuite.interactGetPropertySet = fakeInteractGetPropertySet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    OfxInteractSuiteV1* savedInteract = OFX::Private::gInteractSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::Private::gInteractSuite = &interactSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+    {
+      FakePropSet effectProps;
+      effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+      OfxImageEffectHandle handle = fakeEffect(effectProps);
+      EndSequenceEffect effect(handle);
+      FakePropSet interactProps;
+      interactProps.pointers[kOfxPropEffectInstance] = handle;
+      KeyModifiersInteract interact(reinterpret_cast<OfxInteractHandle>(&interactProps));
+
+      // the inArgs of an interact action, with the modifiers if hostModifiers >= 0, and a key
+      // symbol if keySym != 0
+      auto action = [&](const char* name, int hostModifiers, int keySym) {
+        FakePropSet inArgs;
+        inArgs.doubles[kOfxPropTime] = { 0. };
+        inArgs.doubles[kOfxImageEffectPropRenderScale] = { 1., 1. };
+        if (hostModifiers >= 0) {
+          inArgs.ints[kOfxInteractPropKeyModifiers] = { hostModifiers };
+        }
+        if (keySym != 0) {
+          inArgs.ints[kOfxPropKeySym] = { keySym };
+        }
+        const OFX::PropertySet props(fakeHandle(inArgs));
+        const bool hasModifiers = OFX::Private::updateKeyModifiers(effect, name, props);
+        const OFX::InteractArgs args(props);
+        report(hasModifiers == (hostModifiers >= 0) && args.hasKeyModifiers == (hostModifiers >= 0), __FILE__,
+               __LINE__, std::string(name) + ": the host passes the modifiers or not");
+        return args.keyModifiers;
+      };
+      // the state of the effect, through all its getters and the interact's
+      auto state = [&](int expected, const char* what) {
+        const bool effectOK = effect.getKeyModifiers() == expected &&
+                              effect.isShiftDown() == ((expected & kOfxKeyModifierShift) != 0) &&
+                              effect.isControlDown() == ((expected & kOfxKeyModifierControl) != 0) &&
+                              effect.isAltDown() == ((expected & kOfxKeyModifierAlt) != 0) &&
+                              effect.isMetaDown() == ((expected & kOfxKeyModifierMeta) != 0);
+        const bool interactOK = interact.getKeyModifiers() == expected &&
+                                interact.isShiftDown() == effect.isShiftDown() &&
+                                interact.isControlDown() == effect.isControlDown() &&
+                                interact.isAltDown() == effect.isAltDown() &&
+                                interact.isMetaDown() == effect.isMetaDown();
+        report(effectOK && interactOK, __FILE__, __LINE__, std::string(what) + ": the modifiers' state");
+      };
+
+      state(0, "before any action");
+      // the host's value, without its reserved bits
+      const int fromHost = action(kOfxInteractActionPenDown, kOfxKeyModifierShift | kOfxKeyModifierAlt | 0x30, 0);
+      report(fromHost == (kOfxKeyModifierShift | kOfxKeyModifierAlt), __FILE__, __LINE__,
+             "InteractArgs::keyModifiers: the host's value, masked");
+      state(kOfxKeyModifierShift | kOfxKeyModifierAlt, "the host's value");
+      // a host without the property: lose focus resets the state, the key actions set it
+      action(kOfxInteractActionLoseFocus, -1, 0);
+      state(0, "lose focus without the property");
+      report(action(kOfxInteractActionKeyDown, -1, kOfxKey_Control_L) == 0, __FILE__, __LINE__,
+             "InteractArgs::keyModifiers: 0 without the property");
+      state(kOfxKeyModifierControl, "key down of Control_L");
+      action(kOfxInteractActionKeyDown, -1, kOfxKey_Control_R);
+      action(kOfxInteractActionKeyRepeat, -1, kOfxKey_Meta_R);
+      state(kOfxKeyModifierControl | kOfxKeyModifierMeta, "key down of Control_R, key repeat of Meta_R");
+      action(kOfxInteractActionKeyUp, -1, kOfxKey_Control_L);
+      state(kOfxKeyModifierControl | kOfxKeyModifierMeta, "key up of Control_L, Control_R still down");
+      action(kOfxInteractActionKeyUp, -1, kOfxKey_Control_R);
+      action(kOfxInteractActionKeyDown, -1, kOfxKey_a); // not a modifier
+      action(kOfxInteractActionPenMotion, -1, 0); // a pen action without the property keeps the state
+      state(kOfxKeyModifierMeta, "key up of Control_R, a key and a pen motion");
+      action(kOfxInteractActionLoseFocus, -1, 0);
+      state(0, "lose focus without the property, after tracking");
+    }
+    // Through the dispatch (the interact entry point), an overlay interact and a parameter
+    // interact of the same effect: the overlay updates the effect's state, the parameter interact
+    // has its own (tracked from the key actions it gets, reset by its own lose focus), and each
+    // action's args have the host's value, else that state.
+    {
+      FakePropSet effectProps;
+      effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+      OfxImageEffectHandle handle = fakeEffect(effectProps);
+      EndSequenceEffect effect(handle);
+      FakePropSet overlayProps;
+      overlayProps.pointers[kOfxPropEffectInstance] = handle;
+      FakePropSet paramProps;
+      paramProps.pointers[kOfxPropEffectInstance] = handle;
+      OfxPluginEntryPoint* overlayEntry = DispatchOverlayDescriptor().getMainEntry();
+      OfxPluginEntryPoint* paramEntry = DispatchParamInteractDescriptor().getMainEntry();
+      const void* overlay = &overlayProps;
+      const void* param = &paramProps;
+      report(overlayEntry(kOfxActionCreateInstance, overlay, nullptr, nullptr) == kOfxStatOK &&
+             paramEntry(kOfxActionCreateInstance, param, nullptr, nullptr) == kOfxStatOK,
+             __FILE__, __LINE__, "dispatch: create an overlay and a parameter interact");
+      // send an action, with the modifiers if hostModifiers >= 0; the args' keyModifiers
+      auto send = [&](OfxPluginEntryPoint* entry, const void* interact, const char* name, int hostModifiers,
+                      int keySym) {
+        FakePropSet inArgs;
+        inArgs.doubles[kOfxPropTime] = { 0. };
+        inArgs.doubles[kOfxImageEffectPropRenderScale] = { 1., 1. };
+        inArgs.doubles[kOfxInteractPropPixelScale] = { 1., 1. };
+        inArgs.doubles[kOfxInteractPropBackgroundColour] = { 0., 0., 0. };
+        inArgs.doubles[kOfxInteractPropPenPosition] = { 0., 0. };
+        inArgs.doubles[kOfxInteractPropPenPressure] = { 1. };
+        inArgs.ints[kOfxPropKeySym] = { keySym };
+        inArgs.strings[kOfxPropKeyString] = { "" };
+        if (hostModifiers >= 0) {
+          inArgs.ints[kOfxInteractPropKeyModifiers] = { hostModifiers };
+        }
+        gLastKeyModifiers = -1;
+        const OfxStatus st = entry(name, interact, fakeHandle(inArgs), nullptr);
+        return (st == kOfxStatOK || st == kOfxStatReplyDefault) ? gLastKeyModifiers : -2;
+      };
+      const int shift = kOfxKeyModifierShift;
+      const int control = kOfxKeyModifierControl;
+      // a host without the property
+      report(send(overlayEntry, overlay, kOfxInteractActionKeyDown, -1, kOfxKey_Shift_L) == shift &&
+             effect.getKeyModifiers() == shift, __FILE__, __LINE__,
+             "dispatch, tracking: an overlay's key down of Shift_L sets the effect's state");
+      report(send(paramEntry, param, kOfxInteractActionPenDown, -1, 0) == 0, __FILE__, __LINE__,
+             "dispatch, tracking: a parameter interact doesn't read the overlay's state");
+      report(send(paramEntry, param, kOfxInteractActionKeyDown, -1, kOfxKey_Control_L) == control &&
+             effect.getKeyModifiers() == shift, __FILE__, __LINE__,
+             "dispatch, tracking: a parameter interact tracks its own keys, not the effect's state");
+      report(send(paramEntry, param, kOfxInteractActionLoseFocus, -1, 0) == 0 &&
+             effect.getKeyModifiers() == shift, __FILE__, __LINE__,
+             "dispatch, tracking: a parameter interact's lose focus resets only its own state");
+      report(send(overlayEntry, overlay, kOfxInteractActionPenDown, -1, 0) == shift, __FILE__, __LINE__,
+             "dispatch, tracking: an overlay's pen down gets the effect's state");
+      report(send(overlayEntry, overlay, kOfxInteractActionLoseFocus, -1, 0) == 0 &&
+             effect.getKeyModifiers() == 0, __FILE__, __LINE__,
+             "dispatch, tracking: an overlay's lose focus resets the effect's state");
+      // a host that passes the property
+      report(send(paramEntry, param, kOfxInteractActionPenDown, kOfxKeyModifierAlt | 0x40, 0) == kOfxKeyModifierAlt &&
+             effect.getKeyModifiers() == 0, __FILE__, __LINE__,
+             "dispatch, host: a parameter interact gets the host's value, masked, and leaves the effect's state");
+      report(send(overlayEntry, overlay, kOfxInteractActionKeyUp, kOfxKeyModifierMeta, kOfxKey_Shift_L) ==
+             kOfxKeyModifierMeta && effect.getKeyModifiers() == kOfxKeyModifierMeta, __FILE__, __LINE__,
+             "dispatch, host: an overlay gets the host's value, which sets the effect's state");
+      report(overlayEntry(kOfxActionDestroyInstance, overlay, nullptr, nullptr) == kOfxStatOK &&
+             paramEntry(kOfxActionDestroyInstance, param, nullptr, nullptr) == kOfxStatOK,
+             __FILE__, __LINE__, "dispatch: destroy the interacts");
+    }
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+    OFX::Private::gInteractSuite = savedInteract;
   }
 
   // an effect instance that keeps the arguments of its last render, and what its last
@@ -2447,6 +2658,7 @@ int main()
   testLazyRegistration();
   testEndSequenceRenderArguments(); // (after testLazyRegistration: its plug-in)
   testExtensionArgFallbacks(); // (after testLazyRegistration: its plug-in)
+  testKeyModifiers();
   testDefaultOutputClipComponents();
   testDefaultBitdepth();
   testPropertyDefaults();

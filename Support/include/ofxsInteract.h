@@ -58,9 +58,13 @@ namespace OFX {
   /** @brief forward declaration */
   class ImageEffect;
 
+  class Interact;
   namespace Private {
     class DrawContextBackend; // ofxsSupportPrivate.h
     struct DrawArgsAccess;    // ofxsSupportPrivate.h
+    /** @brief Library side (OFX 1.6 keyboard modifiers): update the keyboard modifiers that a
+        parameter interact tracks itself before one of its actions, see Interact::getKeyModifiers() */
+    bool updateKeyModifiers(Interact &interact, const std::string &action, const PropertySet &props);
   }
 
   /** @brief Draws an overlay with the OFX 1.5 DrawSuite (OfxDrawSuiteV1), or with an OpenGL
@@ -234,18 +238,19 @@ namespace OFX {
 
     /**@brief pixel ratio of the screen (kOfxInteractPropScreenPixelRatio: the device pixels in a screen pixel), typically 2 for Retina screen. Should be used for functions using screen pixels such as glPointSize, glLineWidth, etc... It is 1 when the host doesn't set the property, or sets it to a value that is not > 0. */
     double          screenPixelRatio;
+#endif
 
-    /** @brief The keyboard modifiers, a bitmask of kNatronOfxKeyModifier* (ofxNatron.h, extension 13):
-        the host's kNatronOfxInteractPropKeyModifiers (or kOfxInteractPropKeyModifiers) if it passed
-        it in the inArgs of this action, else the value of ImageEffect::getKeyModifiers() for the
-        effect of the interact (the state tracked from the modifier key events of its overlays).
-        Only valid in the args built by the Support dispatch for an interact action (the
-        constructor sets it to 0) */
+    /** @brief The keyboard modifiers, a bitmask of kOfxKeyModifier* (OFX 1.6, ofxInteract.h):
+        the host's kOfxInteractPropKeyModifiers if it passed it in the inArgs of this action, else
+        the tracked state of Interact::getKeyModifiers() (for an overlay interact, the state of
+        its effect, tracked from the key actions of its overlays; for a parameter interact, the
+        state tracked from its own key actions). The tracked state is set by the Support dispatch
+        of the interact actions: args built elsewhere from inArgs hold the host's value, or 0 if
+        the host didn't pass it. */
     int             keyModifiers;
     /** @brief If true, the host passed the keyboard modifiers in the inArgs of this action
         (otherwise keyModifiers is the tracked state) */
     bool            hasKeyModifiers;
-#endif
   };
 
 
@@ -411,6 +416,12 @@ namespace OFX {
     std::list<Param *> _slaveParams;        /**< @brief List of params we are currently slaved to */
     ImageEffect *_effect;                   /**< @brief The instance we are associated with */
 
+  private:
+    friend bool Private::updateKeyModifiers(Interact &interact, const std::string &action, const PropertySet &props);
+    /** @brief the modifier keys that this interact tracks itself, if it is not an overlay
+        interact (see getKeyModifiers()): bit 2*i is the left key of modifier i, 2*i+1 the right one */
+    int _modifierKeysDown;
+
   public : 
     /** @brief ctor */
     Interact(OfxInteractHandle handle);
@@ -418,10 +429,25 @@ namespace OFX {
     /** @brief The effect instance this interact belongs to */
     ImageEffect *getEffect() const { return _effect; }
 
-#ifdef OFX_EXTENSIONS_NATRON
-    /** @brief The keyboard modifiers of the effect of this interact, see ImageEffect::getKeyModifiers() */
+    /** @brief The keyboard modifiers (OFX 1.6, see kOfxInteractPropKeyModifiers), a bitmask of
+        kOfxKeyModifier*, as of the last action of this interact.
+        - An overlay interact (OverlayInteract) returns ImageEffect::getKeyModifiers() for its
+          effect: the state of the last action of the effect's overlay interacts.
+        - Any other interact, such as a parameter interact, has its own state: the host's
+          kOfxInteractPropKeyModifiers if the host passed it in its last action, else the state
+          tracked from the key actions of the modifier keys that this interact received, cleared
+          by its kOfxInteractActionLoseFocus. It neither reads nor changes the effect's state.
+        It is 0 until the interact has seen an event. Main (UI) thread only. */
     int getKeyModifiers() const;
-#endif
+
+    /** @brief true if kOfxKeyModifierShift is set in getKeyModifiers() */
+    bool isShiftDown() const { return (getKeyModifiers() & kOfxKeyModifierShift) != 0; }
+    /** @brief true if kOfxKeyModifierControl is set in getKeyModifiers() (Cmd on macOS hosts built with Qt) */
+    bool isControlDown() const { return (getKeyModifiers() & kOfxKeyModifierControl) != 0; }
+    /** @brief true if kOfxKeyModifierAlt is set in getKeyModifiers() */
+    bool isAltDown() const { return (getKeyModifiers() & kOfxKeyModifierAlt) != 0; }
+    /** @brief true if kOfxKeyModifierMeta is set in getKeyModifiers() (the Control key on macOS hosts built with Qt) */
+    bool isMetaDown() const { return (getKeyModifiers() & kOfxKeyModifierMeta) != 0; }
 
     /** @brief virtual destructor */
     virtual ~Interact();

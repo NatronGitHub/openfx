@@ -59,6 +59,7 @@ namespace OFX {
   Interact::Interact(OfxInteractHandle handle)
     : _interactHandle(handle)
     , _effect(NULL)
+    , _modifierKeysDown(0)
   {
     // get the properties set on this handle
     OfxPropertySetHandle propHandle;
@@ -73,12 +74,20 @@ namespace OFX {
     _effect = retrieveEffectFromInteractHandle(handle);
   }
 
-#ifdef OFX_EXTENSIONS_NATRON
   int Interact::getKeyModifiers() const
   {
-    return _effect ? _effect->getKeyModifiers() : 0;
+    if ( dynamic_cast<const OverlayInteract *>(this) ) {
+      return _effect ? _effect->getKeyModifiers() : 0;
+    }
+    return OFX::Private::keyModifiersFromKeys(_modifierKeysDown);
   }
-#endif
+
+  namespace Private {
+    bool updateKeyModifiers(Interact &interact, const std::string &action, const PropertySet &props)
+    {
+      return updateKeyModifierKeys(&interact._modifierKeysDown, action, props);
+    }
+  }
 
   /** @brief virtual destructor */
   Interact::~Interact()
@@ -364,13 +373,11 @@ namespace OFX {
         screenPixelRatio = ratio;
       }
     }
-    // the dispatcher (interactMainEntry) updated the effect's state from these inArgs before
-    // building the args, see Private::updateKeyModifiers()
-    int hostModifiers = 0;
-    hasKeyModifiers = OFX::Private::fetchKeyModifiers(props, &hostModifiers); // the value: see the dispatcher
-    (void)hostModifiers;
-    keyModifiers = 0;
 #endif
+    // the host's value, or 0; the dispatcher (interactMainEntry) replaces it by the effect's state
+    // when the host doesn't pass it, see Private::updateKeyModifiers()
+    keyModifiers = 0;
+    hasKeyModifiers = OFX::Private::fetchKeyModifiers(props, &keyModifiers);
   }
 
   ////////////////////////////////////////////////////////////////////////////////
@@ -650,13 +657,13 @@ namespace OFX {
       if(!interact)
         return stat;
 
-#ifdef OFX_EXTENSIONS_NATRON
-      // extension 13 of ofxNatron.h: before the action, update the modifiers of the effect, only
-      // from its image effect overlay interacts (the property and the key tracking): the key
-      // events and loseFocus of a parameter interact (e.g. a parametric parameter's curve
-      // editor) must not clear or overwrite the state tracked by the overlay
-      // Only the nine interact actions touch the effect: not kOfxActionDestroyInstance, where the
-      // host may already have destroyed the effect of a parameter interact.
+      // OFX 1.6 keyboard modifiers: before the action, update the modifiers from the property, or
+      // else from the key actions. An overlay interact updates the state of its effect; any
+      // other interact (e.g. a parametric parameter's curve editor) updates its own state, so
+      // that its key events and loseFocus don't clear or overwrite the state of the overlays, and
+      // it doesn't read their state either (see Interact::getKeyModifiers()).
+      // Only the nine interact actions do this: not kOfxActionDestroyInstance, where the host may
+      // already have destroyed the effect of a parameter interact.
       ImageEffect *effect = interact->getEffect();
       const bool isInteractAction =
            ( action == kOfxInteractActionDraw ||
@@ -668,16 +675,18 @@ namespace OFX {
              action == kOfxInteractActionKeyRepeat ||
              action == kOfxInteractActionGainFocus ||
              action == kOfxInteractActionLoseFocus );
-      if ( isInteractAction && effect && inArgs.propSetHandle() && dynamic_cast<OverlayInteract *>(interact) ) {
-        OFX::Private::updateKeyModifiers(*effect, action, inArgs);
-      }
-      // the host's value in this action's inArgs (also for parameter interacts, which don't update
-      // the effect's state), else the effect's state
-      int keyModifiers = (isInteractAction && effect) ? effect->getKeyModifiers() : 0;
+      const bool isOverlay = dynamic_cast<OverlayInteract *>(interact) != NULL;
+      int keyModifiers = 0;
       if ( isInteractAction && inArgs.propSetHandle() ) {
+        if (!isOverlay) {
+          OFX::Private::updateKeyModifiers(*interact, action, inArgs);
+        } else if (effect) {
+          OFX::Private::updateKeyModifiers(*effect, action, inArgs);
+        }
+        // the host's value in this action's inArgs, else the tracked state
+        keyModifiers = interact->getKeyModifiers();
         OFX::Private::fetchKeyModifiers(inArgs, &keyModifiers);
       }
-#endif
 
       if(action == kOfxActionDestroyInstance) {
         delete interact;
@@ -686,9 +695,7 @@ namespace OFX {
       else if(action ==   kOfxInteractActionDraw) {
         // make the draw args
         DrawArgs drawArgs(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         drawArgs.keyModifiers = keyModifiers;
-#endif
         // the backend of drawArgs.getDrawContext()
         DrawArgsAccess::setOverlayRegistration(drawArgs, registration);
         if (registration != eOverlayRegistrationV2) {
@@ -705,71 +712,55 @@ namespace OFX {
 
         // make the draw args
         PenArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->penMotion(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionPenDown) {
         // make the draw args
         PenArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->penDown(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionPenUp) {
         // make the draw args
         PenArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->penUp(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionKeyDown) {
         // make the draw args
         KeyArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->keyDown(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionKeyUp) {
         // make the draw args
         KeyArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->keyUp(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionKeyRepeat) {
         // make the draw args
         KeyArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         if(interact->keyRepeat(args))
           stat = kOfxStatOK;
       }
       else if(action ==   kOfxInteractActionGainFocus) {
         // make the draw args
         FocusArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         interact->gainFocus(args);
       }
       else if(action ==   kOfxInteractActionLoseFocus) {
         // make the draw args
         FocusArgs args(inArgs);
-#ifdef OFX_EXTENSIONS_NATRON
         args.keyModifiers = keyModifiers;
-#endif
         interact->loseFocus(args);
       }
 

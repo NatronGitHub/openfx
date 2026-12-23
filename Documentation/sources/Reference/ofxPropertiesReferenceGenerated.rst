@@ -105,16 +105,6 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractColourPicking`.
 
-.. _prop_NatronOfxInteractHostPropSupportsKeyModifiers:
-
-**NatronOfxInteractHostPropSupportsKeyModifiers**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxInteractHostPropSupportsKeyModifiers`
-- **Type**: bool
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractHostPropSupportsKeyModifiers`.
-
 .. _prop_NatronOfxInteractPropDrawSuiteShadows:
 
 **NatronOfxInteractPropDrawSuiteShadows**
@@ -1966,16 +1956,6 @@ Integer Properties
 - **Type**: int
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropTransformEdges`.
-
-.. _prop_NatronOfxInteractPropKeyModifiers:
-
-**NatronOfxInteractPropKeyModifiers**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxInteractPropKeyModifiers`
-- **Type**: int
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxInteractPropKeyModifiers`.
 
 .. _prop_NatronOfxParamHostPropSupportsDynamicChoices:
 

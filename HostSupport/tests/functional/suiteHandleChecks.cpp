@@ -112,6 +112,14 @@ namespace {
     virtual OfxStatus redraw() { ++redraws; return kOfxStatOK; }
   };
 
+  /// an interact instance that passes the keyboard modifiers (OFX 1.6): Shift, and a reserved bit
+  class KeyModifiersInteract : public TestInteract {
+  public:
+    explicit KeyModifiersInteract(Interact::Descriptor &d) : TestInteract(d) {}
+    virtual bool supportsKeyModifiers() const { return true; }
+    virtual int getKeyModifiers() const { return kOfxKeyModifierShift | 0x40; }
+  };
+
   /// HostSupport's messages (setLogHook()) go to lines, and std::cerr to cerr (which must stay
   /// empty), while it lives
   struct LogCapture {
@@ -156,6 +164,7 @@ namespace {
   double gDrawScreenPixelRatio = 0.; ///< kOfxInteractPropScreenPixelRatio in the draw action's inArgs
 #endif
   std::set<std::string> gDrawArgs; ///< the offered arguments (kOfferedArgs) in the draw action's inArgs
+  int gDrawKeyModifiers = -1; ///< kOfxInteractPropKeyModifiers in the draw action's inArgs, -1 if absent
 
   /// the interact's entry point: in kOfxInteractActionDraw, use the DrawSuite with the draw
   /// context, with the descriptor's handle and with NULL
@@ -168,6 +177,8 @@ namespace {
     void *context = reinterpret_cast<Property::Set *>(inArgs)->getPointerProperty(kOfxInteractPropDrawContext);
     gDrawContextIsHandle = context != NULL && context == handle && handle == gDrawInteractHandle;
     gDrawArgs = offeredArgsOf(*reinterpret_cast<Property::Set *>(inArgs));
+    gDrawKeyModifiers = reinterpret_cast<Property::Set *>(inArgs)->fetchProperty(kOfxInteractPropKeyModifiers) ?
+      reinterpret_cast<Property::Set *>(inArgs)->getIntProperty(kOfxInteractPropKeyModifiers) : -1;
 #ifdef OFX_EXTENSIONS_NATRON
     gDrawScreenPixelRatio = gDrawArgs.count(kOfxInteractPropScreenPixelRatio) ?
       reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio) : 0.;
@@ -252,6 +263,46 @@ namespace {
 #endif
     check("the draw action's extension arguments (the view, the screen pixel ratio, the picker colour, the shadows)",
           gDrawArgs == drawArgs);
+    check("no kOfxInteractPropKeyModifiers from an interact without supportsKeyModifiers()", gDrawKeyModifiers == -1);
+
+    // ofxInteract.h: the host sets kOfxInteractPropKeyModifiers in the inArgs of the interact
+    // actions if it supports it, and then sets kOfxInteractHostPropSupportsKeyModifiers to 1.
+    // HostSupport declares it only when both the host property and the interact say so, and
+    // clears the reserved bits ("hosts must set them to 0")
+    {
+      Property::Set &hostProps = ImageEffect::gImageEffectHost->getProperties();
+      for (int hostSupports = 0; hostSupports < 2; ++hostSupports) {
+        hostProps.setIntProperty(kOfxInteractHostPropSupportsKeyModifiers, hostSupports);
+        KeyModifiersInteract keyInst(desc);
+        gDrawInteractHandle = keyInst.getHandle();
+        const OfxStatus keyDrawStatus = keyInst.drawAction(0., renderScale
+#ifdef OFX_EXTENSIONS_NUKE
+                                                           , 0
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+                                                           , NULL
+#endif
+                                                           );
+        check(hostSupports ? "kOfxInteractPropKeyModifiers in the draw action's inArgs, without the reserved bits"
+                           : "no kOfxInteractPropKeyModifiers without kOfxInteractHostPropSupportsKeyModifiers",
+              keyDrawStatus == kOfxStatOK && gDrawKeyModifiers == (hostSupports ? kOfxKeyModifierShift : -1));
+      }
+      // the host property alone is not enough: an interact without supportsKeyModifiers() passes
+      // no property ("an interact that doesn't override them passes no property", ofxhInteract.h)
+      hostProps.setIntProperty(kOfxInteractHostPropSupportsKeyModifiers, 1);
+      gDrawInteractHandle = instHandle;
+      const OfxStatus plainDrawStatus = inst.drawAction(0., renderScale
+#ifdef OFX_EXTENSIONS_NUKE
+                                                        , 0
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+                                                        , NULL
+#endif
+                                                        );
+      check("no kOfxInteractPropKeyModifiers from an interact without supportsKeyModifiers(), with the host property at 1",
+            plainDrawStatus == kOfxStatOK && gDrawKeyModifiers == -1);
+      hostProps.setIntProperty(kOfxInteractHostPropSupportsKeyModifiers, 0);
+    }
 
     // an OFX 1.4 host (hostDemo --ofx14) offers no extension: the interact actions get none of
     // their arguments, and the draw still works
@@ -272,7 +323,7 @@ namespace {
 #endif
                                                              );
       check("ofx14: drawAction = kOfxStatOK, with no extension argument (no view, screen pixel ratio, picker colour or shadows)",
-            ofx14DrawStatus == kOfxStatOK && gDraws == 2 && gDrawContextIsHandle && gDrawArgs.empty());
+            ofx14DrawStatus == kOfxStatOK && gDraws == 5 && gDrawContextIsHandle && gDrawArgs.empty());
     }
     ImageEffect::gImageEffectHost = host;
     gDrawInteractHandle = gDrawDescriptorHandle = NULL;

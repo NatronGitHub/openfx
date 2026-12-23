@@ -81,26 +81,32 @@ namespace OFX
   }
 }
 
-#ifdef OFX_EXTENSIONS_NATRON
 namespace OFX
 {
   class ImageEffect;
   class PropertySet;
   namespace Private
   {
-    /** @brief Library side (extension 13 of ofxNatron.h): update the keyboard modifiers of
+    /** @brief Library side (OFX 1.6 keyboard modifiers): update the keyboard modifiers of
         \p effect before an action of one of its overlay interacts.
         See ImageEffect::getKeyModifiers(). Returns true if \p props has the host's modifiers. */
     bool updateKeyModifiers(ImageEffect &effect, const std::string &action, const PropertySet &props);
-    /** @brief Library side (extension 13 of ofxNatron.h): get the host's keyboard modifiers from
-        the inArgs \p props of an interact action, without logging an error if they are missing:
-        kOfxInteractPropKeyModifiers if ofxInteract.h defines it (OFX 1.6) and the host sets it,
-        else kNatronOfxInteractPropKeyModifiers. Returns false if the host set neither. The value
-        is masked to the four kNatronOfxKeyModifier* bits (the other bits are reserved). */
+    /** @brief Library side (OFX 1.6 keyboard modifiers): get the host's keyboard modifiers,
+        kOfxInteractPropKeyModifiers, from the inArgs \p props of an interact action, without
+        logging an error if they are missing. Returns false if the host didn't set it. The value
+        is masked to the four kOfxKeyModifier* bits (the other bits are reserved). */
     bool fetchKeyModifiers(const PropertySet &props, int *modifiers);
+    /** @brief Library side (OFX 1.6 keyboard modifiers): update \p keysDown, the modifier keys
+        that are down (bit 2*i is the left key of modifier i, bit 2*i+1 the right one), before an
+        interact action: from the host's kOfxInteractPropKeyModifiers if \p props has it, else
+        from the key actions of the modifier keys, and cleared by kOfxInteractActionLoseFocus.
+        Returns true if \p props has the host's modifiers. */
+    bool updateKeyModifierKeys(int *keysDown, const std::string &action, const PropertySet &props);
+    /** @brief Library side: the kOfxKeyModifier* bitmask of the modifier keys \p keysDown, see
+        updateKeyModifierKeys() */
+    int keyModifiersFromKeys(int keysDown);
   }
 }
-#endif
 
 
 /** @brief The core 'OFX Support' namespace, used by plugin implementations. All code for these are defined in the common support libraries.
@@ -600,6 +606,9 @@ namespace OFX {
     std::vector<std::string> colourManagementAvailableConfigs; ///< kOfxImageEffectPropColourManagementAvailableConfigs on the host (OFX 1.5)
 
     bool supportsMetalTexture; ///< kOfxImageEffectPropMetalTextureSupported on the host (not in OFX 1.5.1); false if absent
+    /// does the host pass the keyboard modifiers (kOfxInteractHostPropSupportsKeyModifiers, OFX 1.6)?
+    /// Informative only: ImageEffect::getKeyModifiers() works on all hosts.
+    bool supportsInteractKeyModifiers;
 #ifdef OFX_EXTENSIONS_NATRON
     bool isNatron;
     bool supportsDynamicChoices;
@@ -609,10 +618,6 @@ namespace OFX {
     /// cursors the host can display for interacts (kOfxInteractHostPropSupportedCursors,
     /// proposed extension NatronGitHub/openfx#4); empty if the host doesn't support it
     std::vector<std::string> supportedCursors;
-
-    /// does the host pass the keyboard modifiers (kNatronOfxInteractHostPropSupportsKeyModifiers, extension 13
-    /// of ofxNatron.h)? Informative only: ImageEffect::getKeyModifiers() works on all hosts.
-    bool supportsInteractKeyModifiers;
 
     /// does the host read the edge handling that getTransform() reports, and fold it onto the
     /// images (kNatronOfxImageEffectHostPropSupportsTransformEdges)? See TransformArguments::transformEdges.
@@ -2106,11 +2111,9 @@ namespace OFX {
     /** @brief cached result of whether progress start succeeded. */
     bool _progressStartSuccess;
 
-#ifdef OFX_EXTENSIONS_NATRON
     /** @brief the modifier keys that are down (see getKeyModifiers()): bit 2*i is the left key
-        and bit 2*i+1 the right key of the i-th kNatronOfxKeyModifier* (Shift, Control, Alt, Meta) */
+        and bit 2*i+1 the right key of the i-th kOfxKeyModifier* (Shift, Control, Alt, Meta) */
     int _modifierKeysDown;
-#endif
 
     /** @brief the debug-build checks of the images (checkBadRenderScaleOrField(), checkBadRenderScale()
         and checkRenderScaleOne()) skip the image's render scale (Fusion, VEGAS). An exemption from
@@ -2206,21 +2209,21 @@ namespace OFX {
      parameter kNatronOfxParamSelectionRectangleState; it is (0,0,0,0) after a clear.
      */
     OfxRectD getSelectionRectangle() const;
+#endif
 
     /** @brief The state of the keyboard modifiers for this effect instance, a bitmask of
-        kNatronOfxKeyModifierShift, kNatronOfxKeyModifierControl, kNatronOfxKeyModifierAlt and
-        kNatronOfxKeyModifierMeta (extension 13 of ofxNatron.h).
+        kOfxKeyModifierShift, kOfxKeyModifierControl, kOfxKeyModifierAlt and
+        kOfxKeyModifierMeta (OFX 1.6, see kOfxInteractPropKeyModifiers).
 
         Plug-ins should call this instead of counting the modifier key events in their overlay
-        interact: it works the same on hosts with and without the extension. Call it from the
+        interact: it works the same on hosts with and without kOfxInteractPropKeyModifiers. Call it from the
         actions of the overlay interacts of this instance (also available as
         InteractArgs::keyModifiers) and from changedParam() called because of an overlay action,
         e.g. for the host selection rectangle (kNatronOfxParamSelectionRectangleState): the
         instanceChanged action gives no modifiers, so this is the state of the last overlay
         action, e.g. the pen down that started the rectangle (see extension 7 of ofxNatron.h).
         It returns the last state seen by this instance, not a live query of the keyboard:
-        - if the host passes kNatronOfxInteractPropKeyModifiers (or kOfxInteractPropKeyModifiers)
-          in the inArgs of an action of an overlay interact of this instance, the state is that value;
+        - if the host passes kOfxInteractPropKeyModifiers in the inArgs of an action of an overlay interact of this instance, the state is that value;
         - otherwise, it is tracked from the kOfxInteractActionKeyDown, kOfxInteractActionKeyRepeat
           and kOfxInteractActionKeyUp actions of the modifier keys (kOfxKey_Shift_L/R,
           kOfxKey_Control_L/R, kOfxKey_Alt_L/R, kOfxKey_Meta_L/R) received by the overlay interacts of
@@ -2232,31 +2235,30 @@ namespace OFX {
         Only valid on the main (UI) thread, where the host calls the interact actions and
         kOfxActionInstanceChanged: never call it from a render thread.
 
-        kNatronOfxKeyModifierControl is set while the key that the host reports as
+        kOfxKeyModifierControl is set while the key that the host reports as
         kOfxKey_Control_L/R is down, which is Cmd on macOS hosts built with Qt (e.g. Natron), and
-        kNatronOfxKeyModifierMeta is then the Control key.
+        kOfxKeyModifierMeta is then the Control key.
      */
     int getKeyModifiers() const;
 
-    /** @brief true if kNatronOfxKeyModifierShift is set in getKeyModifiers() */
-    bool isShiftDown() const { return (getKeyModifiers() & kNatronOfxKeyModifierShift) != 0; }
-    /** @brief true if kNatronOfxKeyModifierControl is set in getKeyModifiers() (Cmd on macOS hosts built with Qt) */
-    bool isControlDown() const { return (getKeyModifiers() & kNatronOfxKeyModifierControl) != 0; }
-    /** @brief true if kNatronOfxKeyModifierAlt is set in getKeyModifiers() */
-    bool isAltDown() const { return (getKeyModifiers() & kNatronOfxKeyModifierAlt) != 0; }
-    /** @brief true if kNatronOfxKeyModifierMeta is set in getKeyModifiers() (the Control key on macOS hosts built with Qt) */
-    bool isMetaDown() const { return (getKeyModifiers() & kNatronOfxKeyModifierMeta) != 0; }
+    /** @brief true if kOfxKeyModifierShift is set in getKeyModifiers() */
+    bool isShiftDown() const { return (getKeyModifiers() & kOfxKeyModifierShift) != 0; }
+    /** @brief true if kOfxKeyModifierControl is set in getKeyModifiers() (Cmd on macOS hosts built with Qt) */
+    bool isControlDown() const { return (getKeyModifiers() & kOfxKeyModifierControl) != 0; }
+    /** @brief true if kOfxKeyModifierAlt is set in getKeyModifiers() */
+    bool isAltDown() const { return (getKeyModifiers() & kOfxKeyModifierAlt) != 0; }
+    /** @brief true if kOfxKeyModifierMeta is set in getKeyModifiers() (the Control key on macOS hosts built with Qt) */
+    bool isMetaDown() const { return (getKeyModifiers() & kOfxKeyModifierMeta) != 0; }
 
   private:
     friend bool Private::updateKeyModifiers(ImageEffect &effect, const std::string &action, const PropertySet &props);
 
-    /** @brief update the keyboard modifiers from the host's kNatronOfxInteractPropKeyModifiers
+    /** @brief update the keyboard modifiers from the host's kOfxInteractPropKeyModifiers
         if \p props has it, else (interact actions only) from the modifier key events. Returns
         true if \p props has the property. Called through Private::updateKeyModifiers(). */
     bool updateKeyModifiers(const std::string &action, const PropertySet &props);
 
   public:
-#endif
 
     /** @brief Can this instance render on the CPU (kOfxImageEffectPropCPURenderSupported, OFX 1.5.1). Ignored by hosts that don't know it. */
     void setSupportsCPURender(bool v);
