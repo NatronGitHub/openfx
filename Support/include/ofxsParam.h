@@ -959,6 +959,10 @@ namespace OFX {
         /** @brief whether the menu should be cascading, and each option contains a slash-separated path to the item, defaults to false. */
         void setCascading(const bool v);
 
+        /** @brief whether the plugin keeps a selected option that its new options lack, so that the host may give it a
+            saved option that is missing (kNatronOfxParamPropChoiceKeepsMissingOption), defaults to false. */
+        void setKeepsMissingOption(const bool v);
+
 #endif
     };
 
