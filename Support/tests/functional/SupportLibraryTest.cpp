@@ -2133,6 +2133,9 @@ namespace {
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
       p.props[kNatronOfxParamPropChoiceCascading] = { "0" };
+      if (!str) {
+        p.props[kNatronOfxParamPropChoiceKeepsMissingOption] = { "0" };
+      }
 #endif
     }
     return p;
@@ -2416,6 +2419,9 @@ namespace {
 #ifdef OFX_EXTENSIONS_NATRON
         p->setCascading(true); // (HostSupport has it on StrChoice params too)
         CHECK(choiceProp("p", kNatronOfxParamPropChoiceCascading) == "1");
+        // a Choice param property only: on a StrChoice param, the host's kOfxStatErrUnknown doesn't throw
+        p->setKeepsMissingOption(true);
+        CHECK(choiceProp("p", kNatronOfxParamPropChoiceKeepsMissingOption) == (str ? "<none>" : "1"));
 #endif
       }
     }

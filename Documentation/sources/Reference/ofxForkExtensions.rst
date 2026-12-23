@@ -64,7 +64,10 @@ Natron-specific extensions, among them:
   plug-ins never draw shadows with DrawSuite calls (nor their own shadow loop
   around ``getDrawContext()`` calls), and OpenGL drawing code keeps its own;
 - dynamic choice parameters (``kNatronOfxParamHostPropSupportsDynamicChoices``,
-  ``kOfxParamPropChoiceEnum`` on Choice parameters, cascading menus);
+  ``kOfxParamPropChoiceEnum`` on Choice parameters, cascading menus, and
+  ``kNatronOfxParamPropChoiceKeepsMissingOption``, with which a plug-in that
+  keeps a selected option missing from its new options lets the host give it a
+  saved option that is missing);
 - Choice parameters restored as StrChoice parameters
   (``kNatronOfxParamHostPropRestoresChoiceAsStrChoice``, on the host
   descriptor): the host loads a Choice parameter saved in a project into a

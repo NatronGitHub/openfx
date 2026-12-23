@@ -259,6 +259,52 @@ This is a property on parameters of type ::kOfxParamTypeChoice, and tells the ch
  */
 #define kNatronOfxParamPropChoiceHostCanAddOptions "NatronOfxParamPropChoiceHostCanAddOptions"
 
+/** @brief Whether the plugin keeps a selected option that its new options lack, so that the host may give it a saved
+option that is missing.
+
+    - Type - int X 1
+    - Property Set - plugin parameter descriptor (read/write) and instance (read only)
+    - Default - 0
+    - Valid Values - 0 or 1
+
+This is a property on parameters of type ::kOfxParamTypeChoice that have option enums (::kOfxParamPropChoiceEnum) and
+whose options the plugin replaces on the instance, from its inputs for example (a layer menu). When the selected option
+is not among its new options (the input lost the layer), such a plugin reads the option at the index of the value and
+appends it after its new options, so that the menu keeps it selected and shows it as missing, rather than another
+option.
+
+With 1, when the host restores a saved value whose option, matched by its enum, is not among the current options of a
+parameter that is not animated (a project loaded before the plugin creates the instance, or a preset or a script applied
+to an existing instance), the host may append that option after the current options, with its enum as its label, and set
+the value to its index. It appends to ::kOfxParamPropChoiceOption and ::kOfxParamPropChoiceEnum, and to
+::kOfxParamPropChoiceLabelOption where the parameter has it; if the plugin set ::kOfxParamPropChoiceOrder, the host
+appends to it an order greater than all the others, so that the option is listed last (the same value twice is
+undefined). The value stays within 0 to N-1. The plugin may therefore read that index as the value. It is sure to keep
+that option if it sets its options on the instance, even to the same options, before the restoration has finished,
+reading that option and keeping it as above. The restoration finishes only after the host has sent
+::kOfxActionInstanceChanged for the restored values (on an instance that existed before the restoration) and then called
+::kOfxImageEffectActionGetClipPreferences on the instance, which it does even if no clip preferences slave parameter
+changed, so a plugin that sets its options in either action (as ::kNatronOfxParamHostPropSupportsDynamicChoices allows)
+keeps it. On an instance that it doesn't render because the user disabled it, the host may skip that call and end the
+restoration without it. If the plugin has not set its options when the restoration finishes, the host may remove the
+appended option again: the value is then what it would have been with 0 (the saved index if it is one of the options,
+else the default), and the host sends ::kOfxActionInstanceChanged if the value changed. The appended option may stay
+among the options when the plugin had set its options on the instance before the host appended it, or when the host may
+add its own options (::kNatronOfxParamPropChoiceHostCanAddOptions). Keyframes are restored as with 0.
+
+With 0, the host never appends a saved option that is missing: the value is one of the options that the plugin
+described or set, or that the host added under ::kNatronOfxParamPropChoiceHostCanAddOptions.
+
+A host that doesn't support this property returns ::kOfxStatErrUnknown when the plugin sets it, and the plugin then
+works as with 0.
+
+    @propdef
+    type: bool
+    dimension: 1
+    extension: natron
+*/
+#define kNatronOfxParamPropChoiceKeepsMissingOption "NatronOfxParamPropChoiceKeepsMissingOption"
+
 /** @brief
  The name of the standard Choice parameter that sets the output plane (channels) of a plugin (e.g. openfx-io's WriteOIIO).
  A host that supports user-created planes (Natron) uses this parameter as the output plane selector of the effect, and may add the planes created by the user to its options.

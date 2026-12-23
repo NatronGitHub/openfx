@@ -1440,6 +1440,12 @@ namespace OFX {
     _paramProps.propSetInt(kNatronOfxParamPropChoiceCascading, v, false);
   }
 
+  /** @brief whether the plugin keeps a selected option that its new options lack (kNatronOfxParamPropChoiceKeepsMissingOption), defaults to false. */
+  void ChoiceParamDescriptor::setKeepsMissingOption(const bool v)
+  {
+    _paramProps.propSetInt(kNatronOfxParamPropChoiceKeepsMissingOption, v, false);
+  }
+
 #endif
 
   ////////////////////////////////////////////////////////////////////////////////
