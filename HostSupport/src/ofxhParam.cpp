@@ -389,8 +389,9 @@ namespace OFX {
           { kOfxParamPropChoiceLabelOption, Property::eString,  0,    false,    "" },
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-          { kNatronOfxParamPropChoiceCascading,         Property::eInt, 1,    false,    "0"},
-          { kNatronOfxParamPropChoiceHostCanAddOptions, Property::eInt, 1,    false,    "0"},
+          { kNatronOfxParamPropChoiceCascading,          Property::eInt, 1,    false,    "0"},
+          { kNatronOfxParamPropChoiceHostCanAddOptions,  Property::eInt, 1,    false,    "0"},
+          { kNatronOfxParamPropChoiceKeepsMissingOption, Property::eInt, 1,    false,    "0"},
 #endif
           // OFX 1.5: UI order of the options (see ChoiceOrderHook)
           { kOfxParamPropChoiceOrder,    Property::eInt,       0,    false,    "" },
