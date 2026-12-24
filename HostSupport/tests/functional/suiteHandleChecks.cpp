@@ -1798,6 +1798,7 @@ namespace {
 
       snapshot = Regression::pluginCacheRescanAndRead(host, imageEffectPluginCache, *instance, pluginId);
       Regression::clips(instance);
+      Regression::defaultRegionOfDefinition(imageEffectPluginCache);
       Regression::hostDepths(instance);
       checkGPUPropertyInheritance(host, plugin);
 

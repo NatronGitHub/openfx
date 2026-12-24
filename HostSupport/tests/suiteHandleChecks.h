@@ -382,6 +382,7 @@ namespace SuiteHandleChecks {
     void seekPluginFileUtf8();
     CacheSnapshot pluginCacheRescanAndRead(MyHost::Host &host, ImageEffect::PluginCache &imageEffectPluginCache,
                                            ImageEffect::Instance &instance, const std::string &pluginId);
+    void defaultRegionOfDefinition(ImageEffect::PluginCache &imageEffectPluginCache);
     void clips(ImageEffect::Instance *instance);
     void hostDepths(ImageEffect::Instance *instance);
     void changedBinary(MyHost::Host &host, const CacheSnapshot &snapshot, const std::string &pluginId);

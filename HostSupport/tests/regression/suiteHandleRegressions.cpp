@@ -10,6 +10,7 @@
 /// The functional checks are in ../functional/suiteHandleChecks.cpp, the shared harness in
 /// ../suiteHandleChecks.h.
 
+#include <algorithm> // std::copy (defaultRegionOfDefinition)
 #include <cfloat>
 #include <climits>
 #include <cstdlib>
@@ -867,6 +868,105 @@ namespace Regression {
     }
     check("the bundle of the plug-in's binary", snapshot.bundle.size() > 1);
     return snapshot;
+  }
+
+  /// an effect instance of a project with an offset, as a letterboxed one: offset (5, 7), size 768x576
+  class OffsetProjectInstance : public MyHost::MyEffectInstance {
+  public:
+    using MyHost::MyEffectInstance::MyEffectInstance;
+    void getProjectOffset(double &x, double &y) const override { x = 5; y = 7; }
+    void getProjectSize(double &x, double &y) const override { x = 768; y = 576; }
+    void getProjectExtent(double &x, double &y) const override { x = 773; y = 583; }
+  };
+
+  /// The default region of definition is the project window, from the project offset, in the
+  /// generator context and in the general context when no input that counts is connected; a non
+  /// optional input that isn't connected doesn't count (upstream
+  /// https://github.com/AcademySoftwareFoundation/openfx/pull/305). The fork's
+  /// include/ofxImageEffect.h: "generator context - defaults to the project window", "general
+  /// context - defaults to the union of the RoDs of all the connected non optional input clips and
+  /// the 'Source' input clip (if it exists and it is connected) at the given time; if none is
+  /// connected, then it is the project window". The Tester plug-in has no getRegionOfDefinition
+  /// (the Support library replies default), and its Source is not optional in the general context;
+  /// the noise plug-in returns an infinite RoD, so its generator default is read from
+  /// calcDefaultRegionOfDefinition().
+  void defaultRegionOfDefinition(ImageEffect::PluginCache &imageEffectPluginCache)
+  {
+    RegressionSection section;
+    const OfxRectD window = { 5., 7., 773., 583. };
+    const OfxPointD scale = { 1., 1. };
+    const auto same = [](const OfxRectD &a, const OfxRectD &b) {
+      return a.x1 == b.x1 && a.y1 == b.y1 && a.x2 == b.x2 && a.y2 == b.y2;
+    };
+    const auto print = [](const char *what, const OfxRectD &r) {
+      std::printf("suiteHandleChecks: %s: (%g, %g, %g, %g)\n", what, r.x1, r.y1, r.x2, r.y2);
+    };
+    ImageEffect::ImageEffectPlugin *tester = imageEffectPluginCache.getPluginById("net.sf.openfx.GenericTestPlugin");
+    ImageEffect::Descriptor *general = tester ? tester->getContext(kOfxImageEffectContextGeneral) : NULL;
+    check("default RoD: the Tester plug-in in the general context", general != NULL);
+    if (general) {
+      OffsetProjectInstance inst(tester, *general, kOfxImageEffectContextGeneral);
+      const bool created = inst.populate() == kOfxStatOK && inst.createInstanceAction() == kOfxStatOK;
+      check("default RoD: the Tester instance", created);
+      if (created) {
+        // every input disconnected (hostDemo's inputs are connected to a pattern by default), but
+        // Source when sourceRod is given, connected to an input with that RoD
+        const auto rodWith = [&](const double *sourceRod) {
+          const int n = (int)inst.getDescriptor().getClipsByOrder().size();
+          for (int i = 0; i < n; ++i) {
+            MyHost::MyClipInstance *clip = dynamic_cast<MyHost::MyClipInstance *>(inst.getNthClip(i));
+            if (clip && !clip->isOutput()) {
+              MyHost::InputSpec spec;
+              spec.type = MyHost::InputSpec::eNone;
+              if (sourceRod && clip->getName() == kOfxImageEffectSimpleSourceClipName) {
+                spec.type = MyHost::InputSpec::eRod;
+                std::copy(sourceRod, sourceRod + 4, spec.rod);
+              }
+              clip->setInput(spec);
+            }
+          }
+          OfxRectD rod = { 0., 0., 0., 0. };
+          const OfxStatus st = inst.getRegionOfDefinitionAction(0., scale,
+#ifdef OFX_EXTENSIONS_NUKE
+                                                                0,
+#endif
+                                                                rod);
+          if (st != kOfxStatReplyDefault) {
+            std::printf("suiteHandleChecks: the Tester's getRegionOfDefinition: %s\n", OFX::StatStr(st));
+          }
+          return st == kOfxStatReplyDefault ? rod : OfxRectD{ 0., 0., 0., 0. };
+        };
+        const OfxRectD unconnected = rodWith(nullptr);
+        if (!same(unconnected, window)) {
+          print("general context, no input connected: RoD", unconnected);
+        }
+        check("default RoD, general context, its non optional Source and its optional inputs unconnected: the project window "
+              "(5, 7, 773, 583)", same(unconnected, window));
+        const double sourceRod[4] = { 10., 20., 30., 40. };
+        const OfxRectD connected = rodWith(sourceRod);
+        if (!same(connected, OfxRectD{ 10., 20., 30., 40. })) {
+          print("general context, Source connected: RoD", connected);
+        }
+        check("default RoD, general context, Source connected, the other inputs unconnected: Source's RoD",
+              same(connected, OfxRectD{ 10., 20., 30., 40. }));
+        inst.destroyInstanceAction();
+      }
+    }
+    ImageEffect::ImageEffectPlugin *noise = imageEffectPluginCache.getPluginById("net.sf.openfx.noisePlugin");
+    ImageEffect::Descriptor *generator = noise ? noise->getContext(kOfxImageEffectContextGenerator) : NULL;
+    check("default RoD: the noise plug-in in the generator context", generator != NULL);
+    if (generator) {
+      OffsetProjectInstance inst(noise, *generator, kOfxImageEffectContextGenerator);
+      const OfxRectD rod = inst.calcDefaultRegionOfDefinition(0., scale
+#ifdef OFX_EXTENSIONS_NUKE
+                                                             , 0
+#endif
+                                                             );
+      if (!same(rod, window)) {
+        print("generator context: default RoD", rod);
+      }
+      check("default RoD, generator context: the project window (5, 7, 773, 583)", same(rod, window));
+    }
   }
 
   /// the clips of an instance: getNthClip() is NULL out of range (#218, bec213bb); and, with the
