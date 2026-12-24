@@ -19,7 +19,7 @@ import numpy as np
 
 # (conftest.py puts this directory on sys.path) the helpers of the three host suites, re-exported
 from common_helpers import (HOST_DESCRIPTOR, child_cmd, random_rgba, same_json, set_lines,  # noqa: F401
-                            skip_or_fail, strict_json)
+                            skip_or_fail, strict_json, without_render_time)
 
 ROOT = Path(__file__).resolve().parents[3]  # the openfx checkout (this file is HostSupport/examples/tests/...)
 PYDIR = ROOT / "HostSupport" / "examples" / "python"  # the ofxhost package (python -m ofxhost.hostdemo)
@@ -106,7 +106,7 @@ def both(tmp_path, hosts, args, files=(), **env):
 
 def normalized(report):
     """What differs by design in a --report file: the host name, the plug-in's file path (symbolic links), the
-    means (rounded: summation order)."""
+    means (rounded: summation order), the render times."""
     r = dict(report)
     r["host"] = dict(r["host"], name=None)
     if r.get("plugin", {}).get("filePath"):
@@ -116,6 +116,8 @@ def normalized(report):
         x = dict(x)
         if x.get("output"):
             x["output"] = dict(x["output"], mean=[None if v is None else round(v, 9) for v in x["output"]["mean"]])
+        if x.get("render"):
+            x["render"] = without_render_time(x["render"])
         renders.append(x)
     r["renders"] = renders
     return r

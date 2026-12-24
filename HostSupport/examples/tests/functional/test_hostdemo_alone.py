@@ -15,7 +15,8 @@ import numpy as np
 import pytest
 
 from hostdemo_helpers import (BASIC, CHOICES, DOT, INVERT, PROPTESTER, Q, TESTER, encode_pfm, histogram, hostdemo,
-                              hostdemo_fails, hostdemo_ok, pixel, ppm_header, read_json, read_pfm, read_ppm, run)
+                              hostdemo_fails, hostdemo_ok, pixel, ppm_header, read_json, read_pfm, read_ppm, run,
+                              without_render_time)
 
 COLOURSPACE_CORE = "io.aswf.openfx.example.ColourspacePluginCore"
 PAR = 768. / 720.  # hostDemo's pixel aspect ratio
@@ -182,7 +183,8 @@ def test_report_invert(tmp_path, hosts, views):
         assert x["isIdentity"]["ok"] and x["isIdentity"]["identity"] is False and x["isIdentity"]["clip"] is None
         assert x["framesNeeded"]["ok"] and x["framesNeeded"]["clips"] == {"Source": [[t, t]]}
         assert x["regionsOfInterest"]["clips"]["Source"] == [0, 0, 768, 576]
-        assert x["render"] == {"ok": True, "status": "kOfxStatOK", "imageFetchErrors": 0}
+        assert without_render_time(x["render"]) == {"ok": True, "status": "kOfxStatOK", "imageFetchErrors": 0,
+                                                     "seconds": None}
         o = x["output"]
         assert (o["w"], o["h"], o["bounds"], o["depth"], o["comps"]) == (720, 576, [0, 0, 720, 576], "float", "RGBA")
         assert o["min"] == o["max"] == o["mean"] == [0.75, 0.5, 0, 0] and o["nan"] == 0

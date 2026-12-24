@@ -17,7 +17,7 @@ anyway (forceOutputFieldingTest), with a warning. The hooks are core OFX: no ext
 
 import pytest
 
-from hostdemo_helpers import INVERT, Q, TESTER, both, compare, errors, output_files, read_json, read_ppm
+from hostdemo_helpers import INVERT, Q, TESTER, both, compare, errors, normalized, output_files, read_json, read_ppm
 
 FIELD = "net.sf.openfx.fieldPlugin"  # Support/Plugins/Field: its render depends on the field to render
 OFX_FIELD = {"none": "OfxFieldNone", "both": "OfxFieldBoth", "lower": "OfxFieldLower", "upper": "OfxFieldUpper"}
@@ -168,15 +168,15 @@ def test_output_fielding_must_be_a_field_order(tmp_path, hosts):
 
 
 def test_unfielded_run_unchanged(tmp_path, hosts):
-    """--field-order Source=none and --field-to-render none are the defaults: the same files and report as without
-    them (Invert), in both hosts."""
+    """--field-order Source=none and --field-to-render none are the defaults: the same files and report (but the
+    render times) as without them (Invert), in both hosts."""
     base = [*Q, "-p", INVERT, "--frames", "0", "--report", "r.json", "-o", "out"]
     s, _, sd, _ = compare(tmp_path / "default", hosts, base)
     t, _, td, _ = compare(tmp_path / "given", hosts, [*base, "--field-order", "Source=none", "--field-to-render",
                                                       "none"])
     assert s.returncode == t.returncode == 0, (s.stderr, t.stderr)
     assert output_files(sd) and output_files(sd) == output_files(td)
-    assert read_json(sd / "r.json") == read_json(td / "r.json")
+    assert normalized(read_json(sd / "r.json")) == normalized(read_json(td / "r.json"))  # (but the render times)
     assert read_json(sd / "r.json")["inputs"]["Source"]["fieldOrder"] == "OfxFieldNone"
 
 

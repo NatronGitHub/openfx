@@ -17,7 +17,7 @@ from ofxhost import _batch
 from ofxhost.hostdemo import is_batch, run_batch, scan_options
 from ofxhost.testing import without_support_debug
 from ofxhost_helpers import HOOK, PYDIR, Q, child_cmd
-from ofxhost_helpers import batch_line, hook_line, ppm_files, set_lines
+from ofxhost_helpers import batch_line, hook_line, ppm_files, set_lines, without_render_time
 
 INVERT = "net.sf.openfx.invertPlugin"
 BASIC = "net.sf.openfx.basicPlugin"
@@ -148,8 +148,8 @@ def single_runs(tmp_path_factory, env):
 def test_same_as_single_runs(tmp_path, env, single_runs, opts):
     """Each command of a batch gives what a separate run gives: its exit status, stdout and stderr
     (hostDemo's error messages; with a kept host, the plug-in scan's output is in the stderr of the
-    host's first command only), and the same files, byte for byte, with each host lifetime and -j: the batch's
-    main contract, on the plug-in repositories' command lines (#215)."""
+    host's first command only), and the same files, byte for byte (the reports but their render times), with each
+    host lifetime and -j: the batch's main contract, on the plug-in repositories' command lines (#215)."""
     sd, single = single_runs
     bd = tmp_path / "batch"
     bd.mkdir()
@@ -179,8 +179,19 @@ def test_same_as_single_runs(tmp_path, env, single_runs, opts):
     names = sorted(x.name for x in sd.iterdir())
     assert names == sorted(x.name for x in bd.iterdir())
     for n in names:
-        if n != "ofxPluginLog.txt":  # (the Support library's debug log: handles, addresses, and one scan per host)
+        if n.endswith(".json") and "renders" in json.loads((sd / n).read_text()):  # (--report: but the render times)
+            assert _without_render_times(sd / n) == _without_render_times(bd / n), n
+        elif n != "ofxPluginLog.txt":  # (the Support library's debug log: handles, addresses, and one scan per host)
             assert (sd / n).read_bytes() == (bd / n).read_bytes(), n
+
+
+def _without_render_times(path):
+    """A --report file, its render times (renders[i].render.seconds, checked) set to None."""
+    r = json.loads(path.read_text())
+    for x in r["renders"] or []:
+        if x.get("render"):
+            x["render"] = without_render_time(x["render"])
+    return r
 
 
 def test_cwd_env_and_report_file(tmp_path, env, sample_plugins):
