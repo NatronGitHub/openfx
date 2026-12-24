@@ -1845,6 +1845,7 @@ namespace {
       Regression::pluginPathRank(host, bundlePath, pluginId);
       Regression::aliasedBinaryRescan(host, bundlePath, pluginId);
     }
+    Regression::cachedBinaryDeclinesHost(host);
     Regression::scanThrows(host);
   }
 }

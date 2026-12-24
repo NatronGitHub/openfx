@@ -671,6 +671,16 @@ namespace Regression {
     fs::remove_all(dir, ec);
   }
 
+  /// a path in UTF-8, as the plug-in cache takes it
+  std::string toUtf8(const std::filesystem::path &p)
+  {
+#if defined(WINDOWS)
+    return OFX::utf16_to_utf8(p.wstring());
+#else
+    return p.string();
+#endif
+  }
+
   /// the number of image effect plug-ins of a plug-in cache with this identifier
   int countPlugins(const std::list<Plugin *> &plugins, const std::string &id)
   {
@@ -786,6 +796,96 @@ namespace Regression {
     const size_t wEnd = wBundle == std::string::npos ? wBundle : w.find("</bundle>", wBundle);
     check("a cached binary that doesn't exist (mtime 0, size 0): its cached plug-ins are not read",
           ok && wEnd != std::string::npos && w.substr(wBundle, wEnd - wBundle).find("<plugin ") == std::string::npos);
+  }
+
+  /// A binary of the plug-in cache that declines the host (OfxSetHost) when it is loaded after the
+  /// scan, as for a host that changed its name without changing its cache version: the cache becomes
+  /// dirty, and is written with the binary and no plug-ins, so that the next scan doesn't load it. A
+  /// binary that declines at the scan is cached the same way. decline-host-test.ofx
+  /// (DeclineHostBinary.cpp) declines a host by its name.
+  void cachedBinaryDeclinesHost(MyHost::Host &host)
+  {
+#ifdef OFXH_DECLINE_HOST_BINARY
+    RegressionSection section;
+    namespace fs = std::filesystem;
+    const char *const pluginId = "org.openeffects.tests.declineHost";
+    const char *const declinedName = "decline-host-test: declined"; // (DeclineHostBinary.cpp)
+    std::error_code ec; // (a failure fails the checks below, without an exception)
+    // (unique: two builds may run their checks at the same time)
+    const fs::path root = fs::temp_directory_path(ec) / ("suiteHandleChecks-decline-" + std::to_string(std::random_device()()));
+    const fs::path archDir = root / "decline-host-test.ofx.bundle" / "Contents" / OFXH_ARCHDIR;
+    Property::Set &hostProps = host.getProperties();
+    // restores the host's name and removes root, also if a scan throws
+    struct Restore {
+      Property::Set &props;
+      const std::string name;
+      const fs::path &dir;
+      ~Restore()
+      {
+        props.setStringProperty(kOfxPropName, name);
+        std::error_code e;
+        fs::remove_all(dir, e);
+      }
+    } restore{ hostProps, hostProps.getStringProperty(kOfxPropName), root };
+    fs::create_directories(archDir, ec);
+    const bool copied = !ec && fs::copy_file(fs::path(OFXH_DECLINE_HOST_BINARY), archDir / "decline-host-test.ofx", ec);
+    check("decline-host-test.ofx in a bundle", copied);
+    if (!copied) {
+      return;
+    }
+    // the <bundle> of the binary in a written cache, empty if there is none
+    const auto bundleOf = [](const std::string &xml) {
+      const size_t at = xml.find("decline-host-test.ofx.bundle");
+      const size_t begin = at == std::string::npos ? at : xml.rfind("<bundle>", at);
+      const size_t end = at == std::string::npos ? at : xml.find("</bundle>", at);
+      return begin == std::string::npos || end == std::string::npos ? std::string() : xml.substr(begin, end - begin);
+    };
+    const auto listsPlugin = [&bundleOf](const std::string &xml) { return bundleOf(xml).find("<plugin ") != std::string::npos; };
+
+    std::string accepted, declined;
+    {
+      ScratchCache writer(host);
+      writer.cache.prependFileToPath(toUtf8(root));
+      writer.cache.scanPluginFiles();
+      accepted = writer.written();
+      check("a binary that accepts the host: the scan caches it with its plug-in",
+            countPlugins(writer.cache.getPlugins(), pluginId) == 1 && listsPlugin(accepted));
+    }
+    hostProps.setStringProperty(kOfxPropName, declinedName);
+    {
+      ScratchCache other(host);
+      other.cache.prependFileToPath(toUtf8(root));
+      const bool ok = other.read(accepted);
+      other.cache.scanPluginFiles();
+      ImageEffect::ImageEffectPlugin *plugin = other.effects.getPluginById(pluginId);
+      check("the binary and its plug-in read from the cache: the scan doesn't load it, the cache isn't dirty",
+            ok && plugin != NULL && !other.cache.dirty());
+      PluginHandle *handle = plugin ? plugin->getPluginHandle() : NULL;
+      check("the cached binary declines the host at its first load: no plug-in, and the cache is dirty",
+            plugin != NULL && handle == NULL && plugin->getBinary()->setHostFailed() && other.cache.dirty());
+      declined = other.written();
+      check("the cached binary that declined the host is written with no plug-in",
+            !bundleOf(declined).empty() && !listsPlugin(declined));
+    }
+    {
+      ScratchCache next(host);
+      next.cache.prependFileToPath(toUtf8(root));
+      const bool ok = next.read(declined);
+      next.cache.scanPluginFiles();
+      check("the next scan, on that cache: no plug-in, and the cache isn't dirty",
+            ok && countPlugins(next.cache.getPlugins(), pluginId) == 0 && !next.cache.dirty());
+    }
+    {
+      ScratchCache scan(host);
+      scan.cache.prependFileToPath(toUtf8(root));
+      scan.cache.scanPluginFiles();
+      const std::string w = scan.written();
+      check("a binary that declines the host at the scan: the cache is dirty, and written with the binary and no plug-in",
+            scan.cache.dirty() && countPlugins(scan.cache.getPlugins(), pluginId) == 0 && !bundleOf(w).empty() && !listsPlugin(w));
+    }
+#else
+    (void)host; // (built without CMake: HostSupport/examples/Makefile)
+#endif
   }
 
   /// #218 (bec213bb, f53333b2): plug-in cache rescans and reads: a rescan doesn't duplicate the
@@ -1238,13 +1338,6 @@ namespace Regression {
   {
     RegressionSection section;
     namespace fs = std::filesystem;
-    const auto toUtf8 = [](const fs::path &p) {
-#if defined(WINDOWS)
-      return OFX::utf16_to_utf8(p.wstring());
-#else
-      return p.string();
-#endif
-    };
 #if defined(WINDOWS)
     const fs::path bundle(OFX::utf8_to_utf16(bundlePath));
 #else
@@ -1336,13 +1429,6 @@ namespace Regression {
   {
     RegressionSection section;
     namespace fs = std::filesystem;
-    const auto toUtf8 = [](const fs::path &p) {
-#if defined(WINDOWS)
-      return OFX::utf16_to_utf8(p.wstring());
-#else
-      return p.string();
-#endif
-    };
 #if defined(WINDOWS)
     const fs::path bundle(OFX::utf8_to_utf16(bundlePath));
 #else

@@ -387,6 +387,7 @@ namespace SuiteHandleChecks {
     void hostDepths(ImageEffect::Instance *instance);
     void changedBinary(MyHost::Host &host, const CacheSnapshot &snapshot, const std::string &pluginId);
     void cachedInvalidBinary(MyHost::Host &host, const CacheSnapshot &snapshot);
+    void cachedBinaryDeclinesHost(MyHost::Host &host);
     void scanThrows(MyHost::Host &host);
     void paramInstanceType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite,
                            OfxParamHandle descParam, OfxParamHandle instParam);
