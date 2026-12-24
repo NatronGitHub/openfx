@@ -170,7 +170,7 @@ Changes that existing hosts, plugins or SDK users may need to act on:
 - Documented that GPU images are bottom-up like CPU images: row 0 is the bottom row and positive Y points upwards (issue AcademySoftwareFoundation/openfx#295).
 - Fixed the swapped OpenCL Buffers/Images labels in the `kOfxImageEffectPropOpenCLEnabled` doc (issue AcademySoftwareFoundation/openfx#295).
 - The generated Property Sets reference marks the optional input arguments of each action.
-- Documented that a host may leave `kOfxImageClipPropColourspace` without a value until it knows the clip's colourspace, for example until the clip's input is connected. A plugin that reads it in `kOfxActionCreateInstance` should handle `kOfxStatErrBadIndex`.
+- Documented that a host may leave `kOfxImageClipPropColourspace` without a value until it knows the clip's colourspace, for example until the clip's input is connected. A plugin that reads it in `kOfxActionCreateInstance` should handle `kOfxStatErrBadIndex`, and `kOfxStatErrUnknown` from a host that doesn't define the property at all, such as one without colour management.
 
 ## Deprecations
 
