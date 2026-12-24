@@ -733,8 +733,9 @@ class _Run:
                     raise GraphError(f"{ns.name}: getTimeDomain gave {tuple(rng)}")
                 ns.time_domain = self.clamp(rng)
         if ns.time_domain is None:
-            # "the union of all the frame ranges of the non optional input clips, infinite if there are
-            # no non optional input clips" (infinite: None, the project's frame range)
+            # "the union of all the frame ranges of the connected non optional input clips, infinite if no
+            # non optional input clip is connected" (infinite: None, the project's frame range). Every non
+            # optional input clip is connected: _create() refuses a graph that leaves one disconnected.
             ranges = [c.frame_range for c in inst.clips.values() if not c.is_output and not c.is_optional]
             if ranges:
                 ns.time_domain = self.clamp((min(r[0] for r in ranges), max(r[1] for r in ranges)))

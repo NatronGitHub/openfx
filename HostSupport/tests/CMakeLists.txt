@@ -21,6 +21,15 @@ endfunction()
 # the functional checks and the regression checks, in one program
 ofx_host_check(suiteHandleChecks functional/suiteHandleChecks.cpp regression/suiteHandleRegressions.cpp)
 target_link_libraries(suiteHandleChecks PRIVATE OfxHost)
+# decline-host-test.ofx (regression/DeclineHostBinary.cpp): a binary whose OfxSetHost declines a
+# host by its name. Not a bundle, and not in the plug-in directory: suiteHandleChecks makes a bundle
+# of it in a directory of its own.
+add_library(decline-host-test MODULE regression/DeclineHostBinary.cpp)
+set_target_properties(decline-host-test PROPERTIES PREFIX "" SUFFIX ".ofx")
+target_link_libraries(decline-host-test PRIVATE openfx::Api)
+add_dependencies(suiteHandleChecks decline-host-test)
+target_compile_definitions(suiteHandleChecks PRIVATE
+	"OFXH_DECLINE_HOST_BINARY=\"$<TARGET_FILE:decline-host-test>\"" "OFXH_ARCHDIR=\"${ARCHDIR}\"")
 
 # functional checks of HostSupport's own multi-thread suite (ImageEffect::setNumThreads(), #451), with
 # Support/Plugins/MultiThread

@@ -154,8 +154,8 @@ class ColourInteractDescriptor : public OFX::DefaultParamInteractDescriptor<Colo
 static void setColourInteractSize(OFX::ParamDescriptor &param)
 {
   param.setInteractSizeAspect(1.0);
-  param.setInteractMinimumSize({50., 50.});
-  param.setInteractPreferredSize({100, 100});
+  param.setInteractMinimumSize(50., 50.);
+  param.setInteractPreferredSize(100, 100);
 }
 
 

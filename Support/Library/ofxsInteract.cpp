@@ -588,6 +588,25 @@ namespace OFX {
     backGroundColour = getBackgroundColour(props);
   }
 
+  // OFX 1.5.1's setters, deprecated (upstream AcademySoftwareFoundation/openfx#303): they write to
+  // the interact descriptor, as upstream's do; a host that rejects a hint is no error
+  void ParamInteractDescriptor::setInteractSizeAspect(double asp)
+  {
+    _props->propSetDouble(kOfxParamPropInteractSizeAspect, asp, false);
+  }
+
+  void ParamInteractDescriptor::setInteractMinimumSize(int x, int y)
+  {
+    _props->propSetDouble(kOfxParamPropInteractMinimumSize, x, 0, false);
+    _props->propSetDouble(kOfxParamPropInteractMinimumSize, y, 1, false);
+  }
+
+  void ParamInteractDescriptor::setInteractPreferredSize(int x, int y)
+  {
+    _props->propSetInt(kOfxParamPropInteractPreferedSize, x, 0, false);
+    _props->propSetInt(kOfxParamPropInteractPreferedSize, y, 1, false);
+  }
+
   bool InteractDescriptor::getHasAlpha() const
   {
     return _props->propGetInt(kOfxInteractPropHasAlpha, 0, false);

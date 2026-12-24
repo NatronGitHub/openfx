@@ -1320,6 +1320,21 @@ void PluginCache::readCache(std::istream &ifs) {
   }
 }
 
+bool PluginCache::dirty() const
+{
+  if (_dirty) {
+    return true;
+  }
+  // a binary read from the cache with its plug-ins, which declined the host when PluginHandle
+  // loaded it (a decline at the scan leaves the binary with no plug-ins, and sets _dirty)
+  for (const PluginBinary *b : _binaries) {
+    if (b->setHostFailed() && b->getNPlugins() > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void PluginCache::writePluginCache(std::ostream &os) const {
 #ifdef CACHE_DEBUG
   printf("writing pluginCache with version = %s\n", _cacheVersion.c_str());
@@ -1329,7 +1344,9 @@ void PluginCache::writePluginCache(std::ostream &os) const {
   for (std::list<PluginBinary *>::const_iterator i=_binaries.begin();i!=_binaries.end();i++) {
     PluginBinary *b = *i;
     
-    std::vector<Plugin*> plugins(b->getNPlugins());
+    // a binary that declined the host (OfxSetHost) is written with no plug-ins, also if it was read
+    // from the cache with some: the next scan doesn't load it, until it or the cache version changes
+    std::vector<Plugin*> plugins(b->setHostFailed() ? 0 : b->getNPlugins());
     for (std::size_t j = 0; j < plugins.size(); ++j) {
       plugins[j] = &b->getPlugin((int)j);
     }

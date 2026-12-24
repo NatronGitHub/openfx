@@ -45,6 +45,14 @@ inline T Absolute(T a)
   return (a < 0) ? -a : a;
 }
 
+template <class T>
+inline T Clamp(T v, int min, int max)
+{
+  if(v < T(min)) return T(min);
+  if(v > T(max)) return T(max);
+  return v;
+}
+
 class DotGeneratorBase : public OFX::ImageProcessor 
 {  
 public :
@@ -94,8 +102,12 @@ public :
         float val = radiusSq > 0.f ? radsq/radiusSq : 1.f; // a zero radius draws nothing (radsq/0 may be 0/0)
         for(int c = 0; c < nComponents; c++) 
         {
-          dstPix[c] = val < 1.0f ? PIX((1.0f-val)*max) : PIX(0);
-          dstPix[c] = (PIX)(dstPix[c] * _colour[c]);
+          PIX dot = val < 1.0f ? PIX((1.0f-val)*max) : PIX(0);
+          float v = dot * _colour[c];
+          if(max == 1)  // implies floating point and so no clamping
+            dstPix[c] = PIX(v);
+          else  // integer based and we need to clamp
+            dstPix[c] = PIX(Clamp(v, 0, max));
         }
         dstPix += nComponents;
       }
@@ -271,6 +283,8 @@ bool DotExampleInteract::draw(const OFX::DrawArgs &args)
   glVertex2f( dx, -dy);
   glEnd();
   glPopMatrix();
+
+  glPushMatrix();
   glColor3f(1.0f - col.r, 1.0f - col.g, 1.0f - col.b);
   glTranslated(xpos, ypos, 0);
   glBegin(GL_LINE_LOOP);

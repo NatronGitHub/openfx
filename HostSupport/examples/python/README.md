@@ -473,10 +473,11 @@ What it does (see its docstring):
   over the temporal duration of the effect." This host's choice, following Natron
   (`OfxEffectInstance::getFrameRange`), is to call it in the general, reader, writer and generator
   contexts. Otherwise, or when the plug-in replies default, it uses the spec's default, "the union
-  of all the frame ranges of the non optional input clips, infinite if there are no non optional
-  input clips" (infinite: the project's frame range). An infinite or huge (beyond ±1e7) end is
-  clamped to the project's frame range; NaN fails the run. An input clip's frame range is its input
-  node's time domain, or the frames of its image sequence.
+  of all the frame ranges of the connected non optional input clips, infinite if no non optional
+  input clip is connected" (infinite: the project's frame range; every non optional input clip is
+  connected, since the host refuses a graph that leaves one disconnected). An infinite or huge
+  (beyond ±1e7) end is clamped to the project's frame range; NaN fails the run. An input clip's
+  frame range is its input node's time domain, or the frames of its image sequence.
 - **Sequence renders:** each node gets `beginSequenceRender` with the frames it will render
   (planned from the outputs' frames, the frames needed and the identities), sequential if they
   increase by a constant step, and `endSequenceRender` if its begin succeeded (an input's frames

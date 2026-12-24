@@ -10,6 +10,7 @@ This file contains headers for classes that are used to validate property sets a
 #include "ofxsSupportPrivate.h"
 #include <stdarg.h>
 #include "ofxGPURender.h" // kOfxImageEffectPropMetalTextureSupported, kOfxImageEffectPropMetalTextureEnabled
+#include <cfloat>
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 #include "ofxOpenGLRender.h"
 #endif
@@ -885,13 +886,10 @@ namespace OFX {
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eDouble, 3, eDescFinished),
       PropertyDescription(kOfxParamPropAnimates,             OFX::eInt,    1, eDescDefault, 1, eDescFinished),
-      // no default check on Min/Max: the generic default is "the largest possible value corresponding to the
-      // parameter type" (hosts use -DBL_MAX/DBL_MAX, e.g. HostSupport); only the display range is 0..1
-      PropertyDescription(kOfxParamPropMin,                  OFX::eDouble, 3, eDescFinished),
-      PropertyDescription(kOfxParamPropMax,                  OFX::eDouble, 3, eDescFinished),
+      PropertyDescription(kOfxParamPropMin,                  OFX::eDouble, 3, eDescDefault, -DBL_MAX, -DBL_MAX, -DBL_MAX, eDescFinished),
+      PropertyDescription(kOfxParamPropMax,                  OFX::eDouble, 3, eDescDefault, DBL_MAX, DBL_MAX, DBL_MAX, eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMin,           OFX::eDouble, 3, eDescDefault, 0., 0., 0., eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMax,           OFX::eDouble, 3, eDescDefault, 1., 1., 1., eDescFinished),
-      PropertyDescription(kOfxParamPropDimensionLabel,       OFX::eString, 3, eDescDefault, "r", "g", "b", eDescFinished),
       // "It defaults to ::kOfxParamColourManagementNone"
       PropertyDescription(kOfxParamPropColourManagement,     OFX::eString, 1, eDescDefault, kOfxParamColourManagementNone, eDescHostOptional, eDescFinished),
     };
@@ -901,12 +899,10 @@ namespace OFX {
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eDouble, 4, eDescFinished),
       PropertyDescription(kOfxParamPropAnimates,             OFX::eInt,    1, eDescDefault, 1, eDescFinished),
-      // no default check on Min/Max, as for RGB colour params
-      PropertyDescription(kOfxParamPropMin,                  OFX::eDouble, 4, eDescFinished),
-      PropertyDescription(kOfxParamPropMax,                  OFX::eDouble, 4, eDescFinished),
+      PropertyDescription(kOfxParamPropMin,                  OFX::eDouble, 4, eDescDefault, -DBL_MAX, -DBL_MAX, -DBL_MAX, -DBL_MAX, eDescFinished),
+      PropertyDescription(kOfxParamPropMax,                  OFX::eDouble, 4, eDescDefault, DBL_MAX, DBL_MAX, DBL_MAX, DBL_MAX, eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMin,           OFX::eDouble, 4, eDescDefault, 0., 0., 0., 0., eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMax,           OFX::eDouble, 4, eDescDefault, 1., 1., 1., 1., eDescFinished),
-      PropertyDescription(kOfxParamPropDimensionLabel,       OFX::eString, 4, eDescDefault, "r", "g", "b", "a", eDescFinished),
       // "It defaults to ::kOfxParamColourManagementNone"
       PropertyDescription(kOfxParamPropColourManagement,     OFX::eString, 1, eDescDefault, kOfxParamColourManagementNone, eDescHostOptional, eDescFinished),
     };
@@ -1445,10 +1441,11 @@ namespace OFX {
       initialise(void)
     {
       // Nothing to do. The kOfxParamPropAnimates default of the String, Custom, Choice, StrChoice
-      // and Boolean parameter sets doesn't depend on the host's kOfxParamHostPropSupports*Animation
-      // (Parameters, "Parameter Animation"): "The following may animate, depending on the host. Properties exist on the
-      // host to check this. If the host does support animation on them, then they do *not*
-      // animate by default.": the default is 0, as in their static property descriptions.
+      // and Boolean parameter sets doesn't depend on the host's kOfxParamHostPropSupports*Animation.
+      // OFX 1.5.1, ofxParameter.rst, "Parameter Animation": "The following may animate, depending
+      // on the host. Properties exist on the host to check this. If the host does support
+      // animation on them, then they do **not** animate by default." The default is 0, in the
+      // static property descriptions of those sets above.
     }
   }
 }

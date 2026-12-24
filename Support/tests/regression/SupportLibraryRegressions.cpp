@@ -417,8 +417,8 @@ namespace {
     {
       TestSizeParamDescriptor d;
       d.setInteractSizeAspect(1.5);
-      d.setInteractMinimumSize({20.5, 30.5});
-      d.setInteractPreferredSize({100, 50});
+      d.setInteractMinimumSize(20.5, 30.5);
+      d.setInteractPreferredSize(100, 50);
     }
     typedef std::pair<std::string, std::vector<double> > Write;
     CHECK(gSizeWrites.size() == 3);
@@ -432,8 +432,95 @@ namespace {
       try {
         TestSizeParamDescriptor d;
         d.setInteractSizeAspect(1.5);
-        d.setInteractMinimumSize({20.5, 30.5});
-        d.setInteractPreferredSize({100, 50});
+        d.setInteractMinimumSize(20.5, 30.5);
+        d.setInteractPreferredSize(100, 50);
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(!caught && gSizeWrites.empty());
+    }
+    gSizeWriteStatus = kOfxStatOK;
+    OFX::Private::gPropSuite = savedProp;
+  }
+
+  // a write at an index, for the deprecated setters, which write one value at a time
+  OfxStatus sizeWriteAt(OfxPropertySetHandle h, const char* name, const char* type, int idx, double v)
+  {
+    if (h != reinterpret_cast<OfxPropertySetHandle>(&gSizeProps)) {
+      return kOfxStatErrBadHandle;
+    }
+    if (gSizeWriteStatus != kOfxStatOK) {
+      return gSizeWriteStatus;
+    }
+    std::pair<std::string, std::vector<double> > &w = gSizeWrites[name];
+    w.first = type;
+    if ((int)w.second.size() <= idx) {
+      w.second.resize(idx + 1);
+    }
+    w.second[idx] = v;
+    return kOfxStatOK;
+  }
+  OfxStatus sizeSetDoubleAt(OfxPropertySetHandle h, const char* name, int idx, double v)
+  {
+    return sizeWriteAt(h, name, "double", idx, v);
+  }
+  OfxStatus sizeSetIntAt(OfxPropertySetHandle h, const char* name, int idx, int v)
+  {
+    return sizeWriteAt(h, name, "int", idx, v);
+  }
+
+  // ParamInteractDescriptor is abstract
+  struct TestParamInteractDescriptor : public OFX::ParamInteractDescriptor {
+    OFX::Interact* createInstance(OfxInteractHandle, OFX::ImageEffect*) override { return nullptr; }
+    OfxPluginEntryPoint* getMainEntry() override { return nullptr; }
+  };
+
+  /// OFX 1.5.1's size setters of ParamInteractDescriptor stay, deprecated, as in upstream
+  /// AcademySoftwareFoundation/openfx#303 (e58b0a18): they write the hints to the interact's
+  /// properties (where a host doesn't look for them: ParamDescriptor's setters are the ones to
+  /// use), the minimum size as doubles, and a host that rejects a hint is no error.
+  void testParamInteractDescriptorDeprecatedSize()
+  {
+    RegressionSection section;
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetDouble = sizeSetDoubleAt;
+    propSuite.propSetInt = sizeSetIntAt;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::PropertySet props(reinterpret_cast<OfxPropertySetHandle>(&gSizeProps));
+    // (calls of the deprecated setters, on purpose)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    const auto setAll = [&props]() {
+      TestParamInteractDescriptor d;
+      d.setPropertySet(&props);
+      d.setInteractSizeAspect(1.5);
+      d.setInteractMinimumSize(20, 30);
+      d.setInteractPreferredSize(100, 50);
+    };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#else
+#pragma GCC diagnostic pop
+#endif
+    gSizeWrites.clear();
+    setAll();
+    typedef std::pair<std::string, std::vector<double> > Write;
+    CHECK(gSizeWrites.size() == 3);
+    CHECK(gSizeWrites[kOfxParamPropInteractSizeAspect] == Write("double", {1.5}));
+    CHECK(gSizeWrites[kOfxParamPropInteractMinimumSize] == Write("double", {20., 30.}));
+    CHECK(gSizeWrites[kOfxParamPropInteractPreferedSize] == Write("int", {100., 50.}));
+    for (OfxStatus st : {kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
+      gSizeWriteStatus = st;
+      gSizeWrites.clear();
+      bool caught = false;
+      try {
+        setAll();
       } catch (...) {
         caught = true;
       }
@@ -524,6 +611,7 @@ void SupportLibraryTest::runRegressions()
   testNullStringParamValue();
   testParamInteractSize();
   testParamDescriptorInteractSize();
+  testParamInteractDescriptorDeprecatedSize();
   testDefineBytesParamOnNatron25();
 #ifdef __APPLE__
   testNoThreadLocalVariables();

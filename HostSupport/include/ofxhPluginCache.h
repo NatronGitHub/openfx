@@ -525,10 +525,13 @@ namespace OFX {
         return _pluginPath;
       }
 
-      /// was the cache outdated?
-      bool dirty() const {
-        return _dirty;
-      }
+      /// was the cache outdated? Also true after the scan while a binary that the cache listed with
+      /// plug-ins declines the host at a later load (OfxSetHost): writePluginCache() writes it with
+      /// none, so that the next scan doesn't load it. Such a load happens only once the host uses a
+      /// plug-in (an instance, getPluginHandle()), so a host that checks dirty() only after the scan
+      /// keeps those plug-ins in its cache: it should check dirty() again after it has created
+      /// instances, for example before it quits, and write the cache if it is true.
+      bool dirty() const;
 
       /// add a file to the plugin path
       void addFileToPath(const std::string &f, bool recurse=true) {

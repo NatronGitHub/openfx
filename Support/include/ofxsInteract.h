@@ -755,6 +755,15 @@ namespace OFX {
   public:
     ParamInteractDescriptor():InteractDescriptor(){}
     virtual ~ParamInteractDescriptor() {}
+    /** @brief The size hints are properties of the parameter, so set them with the setters of
+        the same names on its ParamDescriptor. These set them on the interact, where a host
+        doesn't look for them. */
+    [[deprecated("use ParamDescriptor::setInteractSizeAspect")]]
+    void setInteractSizeAspect(double asp);
+    [[deprecated("use ParamDescriptor::setInteractMinimumSize")]]
+    void setInteractMinimumSize(int x, int y);
+    [[deprecated("use ParamDescriptor::setInteractPreferredSize")]]
+    void setInteractPreferredSize(int x, int y);
     virtual void setParamName(const std::string& pName) { _paramName = pName; }
   protected:
     std::string _paramName;
