@@ -861,6 +861,7 @@ namespace OFX {
     static PropertyDescription gStringParamProps[ ] =
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eString, 1, eDescFinished),
+      PropertyDescription(kOfxParamPropAnimates,             OFX::eInt,    1, eDescDefault, 0, eDescFinished),
       PropertyDescription(kOfxParamPropStringMode,           OFX::eString, 1, eDescDefault, kOfxParamStringIsSingleLine, eDescFinished),
       PropertyDescription(kOfxParamPropStringFilePathExists, OFX::eInt,    1, eDescDefault, 1, eDescFinished),
     };
@@ -869,6 +870,7 @@ namespace OFX {
     static PropertyDescription gCustomParamProps[ ] =
     {
       PropertyDescription(kOfxParamPropDefault,                OFX::eString,  1, eDescFinished),
+      PropertyDescription(kOfxParamPropAnimates,               OFX::eInt,     1, eDescDefault, 0, eDescFinished),
       PropertyDescription(kOfxParamPropCustomInterpCallbackV1, OFX::ePointer, 1, eDescDefault, NULLPTR, eDescFinished),
     };
 
@@ -909,6 +911,7 @@ namespace OFX {
     static PropertyDescription gBooleanParamProps[ ] =
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eInt, 1, eDescFinished),
+      PropertyDescription(kOfxParamPropAnimates,             OFX::eInt, 1, eDescDefault, 0, eDescFinished),
     };
 
 
@@ -916,6 +919,7 @@ namespace OFX {
     static PropertyDescription gChoiceParamProps[ ] =
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eInt,     1, eDescFinished),
+      PropertyDescription(kOfxParamPropAnimates,             OFX::eInt,     1, eDescDefault, 0, eDescFinished),
       PropertyDescription(kOfxParamPropChoiceOption,         OFX::eString, -1, eDescFinished),
     };
 
@@ -923,6 +927,7 @@ namespace OFX {
     static PropertyDescription gStrChoiceParamProps[ ] =
     {
       PropertyDescription(kOfxParamPropDefault,              OFX::eString,  1, eDescFinished),
+      PropertyDescription(kOfxParamPropAnimates,             OFX::eInt,     1, eDescDefault, 0, eDescFinished),
       PropertyDescription(kOfxParamPropChoiceEnum,           OFX::eString, -1, eDescIntroduced, 1, 5, eDescFinished),
       PropertyDescription(kOfxParamPropChoiceOption,         OFX::eString, -1, eDescFinished),
     };
@@ -1436,10 +1441,11 @@ namespace OFX {
       initialise(void)
     {
       // Nothing to do. The kOfxParamPropAnimates default of the String, Custom, Choice, StrChoice
-      // and Boolean parameter sets doesn't depend on the host's kOfxParamHostPropSupports*Animation
-      // (Parameters, "Parameter Animation"): "The following may animate, depending on the host. Properties exist on the
-      // host to check this. If the host does support animation on them, then they do *not*
-      // animate by default.": the default is 0, as in their static property descriptions.
+      // and Boolean parameter sets doesn't depend on the host's kOfxParamHostPropSupports*Animation.
+      // OFX 1.5.1, ofxParameter.rst, "Parameter Animation": "The following may animate, depending
+      // on the host. Properties exist on the host to check this. If the host does support
+      // animation on them, then they do **not** animate by default." The default is 0, in the
+      // static property descriptions of those sets above.
     }
   }
 }
