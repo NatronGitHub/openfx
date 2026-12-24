@@ -401,16 +401,16 @@ namespace OFX {
   }
 
   void
-  ParamDescriptor::setInteractMinimumSize(const OfxPointD &size)
+  ParamDescriptor::setInteractMinimumSize(double x, double y)
   {
-    const double v[2] = { size.x, size.y };
+    const double v[2] = { x, y };
     _paramProps.propSetDoubleN(kOfxParamPropInteractMinimumSize, v, 2, false);
   }
 
   void
-  ParamDescriptor::setInteractPreferredSize(const OfxPointI &size)
+  ParamDescriptor::setInteractPreferredSize(int x, int y)
   {
-    const int v[2] = { size.x, size.y };
+    const int v[2] = { x, y };
     _paramProps.propSetIntN(kOfxParamPropInteractPreferedSize, v, 2, false);
   }
 

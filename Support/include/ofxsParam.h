@@ -378,13 +378,13 @@ namespace OFX {
         /** @brief kOfxParamPropInteractMinimumSize: the minimum size of the param's custom
             interface, in screen pixels. OFX 1.5.1: "Any custom interface will not be less than
             this size", "double x 2", "Default - 10,10". */
-        void setInteractMinimumSize(const OfxPointD &size);
+        void setInteractMinimumSize(double x, double y);
 
         /** @brief kOfxParamPropInteractPreferedSize: the preferred size of the param's custom
             interface, in screen pixels. OFX 1.5.1: "A host should attempt to set a parameter's
             custom interface on a parameter to be this size if possible", "int x 2",
             "Default - 10,10". */
-        void setInteractPreferredSize(const OfxPointI &size);
+        void setInteractPreferredSize(int x, int y);
     };
 
     ////////////////////////////////////////////////////////////////////////////////

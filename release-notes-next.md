@@ -84,6 +84,7 @@ Changes that existing hosts, plugins or SDK users may need to act on:
 - **HostSupport (Windows): `setPluginHostPath(hostId)` adds `<Common Files>\OFX\<hostId>`** (it added `OFX\Plugins` again); `getStdOFXPluginPath()` returns `std::wstring` by value (NatronGitHub/openfx#324).
 - **GPU `"needed"`**: `"needed"` is a value of `kOfxImageEffectPropOpenGLRenderSupported` only. It is no longer listed in the `@propdef` values of the CUDA, CUDA stream, Metal buffer and OpenCL Buffers properties (it was added there after 1.5.1, and the openfx-cpp metadata lists shrink to `"false"` and `"true"`), and a host treats a plugin's `"needed"` on them as `"true"` (issue AcademySoftwareFoundation/openfx#295).
 - **`kOfxImageEffectPropCPURenderSupported` = `"false"`**: In the render actions, the host renders such a plugin only with a GPU API it supports (its other actions, such as `kOfxActionInstanceChanged`, may still get CPU images from `clipGetImage`); a host should not offer it without a GPU API in common; and on older hosts the plugin should fail a render in which no GPU API is enabled (issue AcademySoftwareFoundation/openfx#295).
+- **Support: the interact size hints are set on the parameter's descriptor**: `kOfxParamPropInteractSizeAspect`, `kOfxParamPropInteractMinimumSize` and `kOfxParamPropInteractPreferedSize` are parameter properties, so `ParamDescriptor` has `setInteractSizeAspect(double)`, `setInteractMinimumSize(double x, double y)` and `setInteractPreferredSize(int x, int y)`, as in AcademySoftwareFoundation/openfx#303; a plugin calls them when it defines the parameter. The setters of the same names on `ParamInteractDescriptor` (OFX 1.5.1) are deprecated: they still write to the interact, where a host doesn't look for them, and a host that rejects a hint is no error.
 
 ## Fixes in OpenFX Version NEXT:
 
@@ -177,6 +178,7 @@ Changes that existing hosts, plugins or SDK users may need to act on:
 
 ## Deprecations
 
+- Support library: `setInteractSizeAspect`, `setInteractMinimumSize` and `setInteractPreferredSize` on `ParamInteractDescriptor`. Use the setters of the same names on the parameter's `ParamDescriptor`.
 
 ## Detailed List of Changes
 
