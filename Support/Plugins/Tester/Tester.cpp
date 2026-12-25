@@ -382,6 +382,32 @@ public :
     return false;
   }
 
+#ifdef OFX_EXTENSIONS_NUKE
+  /* a test hook of the Support library's GetClipComponents action (hostDemo --multiplane):
+     clipComponentsTest 0 is the default implementation (kOfxStatReplyDefault), 1 fails before
+     setting anything, 2 asks for the colour plane on Source and Output with Source as the
+     pass-through clip, 3 succeeds without setting anything, 4 sets what 2 sets, then fails */
+  virtual OfxStatus getClipComponents(const OFX::ClipComponentsArguments &args,
+                                      OFX::ClipComponentsSetter &clipComponents)
+  {
+    const int mode = fetchIntParam("clipComponentsTest")->getValue();
+    switch (mode) {
+      case 1:
+        return kOfxStatFailed;
+      case 2:
+      case 4:
+        clipComponents.addClipPlane(*srcClip_, kFnOfxImagePlaneColour);
+        clipComponents.addClipPlane(*dstClip_, kFnOfxImagePlaneColour);
+        clipComponents.setPassThroughClip(srcClip_, args.time, args.view);
+        return (mode == 4) ? kOfxStatFailed : kOfxStatOK;
+      case 3:
+        return kOfxStatOK;
+      default:
+        return ImageEffect::getClipComponents(args, clipComponents);
+    }
+  }
+#endif
+
   virtual void render(const OFX::RenderArguments &args);
   void setupAndProcess(GenericTestBase &, const OFX::RenderArguments &args);
   template <int nComponents> void renderComponents(const OFX::RenderArguments &args);
@@ -910,6 +936,17 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   identityPlaneTest->setHint("Send the plane that isIdentity gets as a message.");
   identityPlaneTest->setAnimates(false);
   identityPlaneTest->setIsSecret(true);
+
+  // test_hostdemo_renders.py: what getClipComponents does (hostDemo --multiplane)
+  IntParamDescriptor* clipComponentsTest = desc.defineIntParam("clipComponentsTest");
+  clipComponentsTest->setLabels("Clip Components Test", "Clip Components Test", "Clip Components Test");
+  clipComponentsTest->setHint("What the GetClipComponents action does: 0, the default; 1, fail before setting "
+                              "anything; 2, the colour plane on Source and Output, Source passed through; 3, "
+                              "succeed without setting anything; 4, set what 2 sets, then fail.");
+  clipComponentsTest->setRange(0, 4);
+  clipComponentsTest->setDisplayRange(0, 4);
+  clipComponentsTest->setAnimates(false);
+  clipComponentsTest->setIsSecret(true);
 #endif
 
   // test_field_order.py: messages with the field that isIdentity and render get, the clips' field

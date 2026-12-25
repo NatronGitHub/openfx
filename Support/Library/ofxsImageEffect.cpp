@@ -5633,6 +5633,11 @@ namespace OFX {
         ImageEffectDescriptor* desc = getEffectDescriptor(plugname, majorVersion, minorVersion, effectInstance->getContext());
         ClipComponentsSetter setter(outArgs,desc->getClipPlanesPropNames());
         OfxStatus stat = effectInstance->getClipComponents(args,setter);
+        // the plug-in's error (kOfxStatFailed, kOfxStatErrMemory...) goes to the host as it is, even if the
+        // plug-in set nothing: only an action that succeeded without setting anything replies the default
+        if (stat != kOfxStatOK && stat != kOfxStatReplyDefault) {
+            return stat;
+        }
         if (!setter.setOutProperties()) {
             return kOfxStatReplyDefault;
         }
@@ -6033,9 +6038,9 @@ namespace OFX {
         else if(action == kFnOfxImageEffectActionGetClipComponents) {
           checkMainHandles(actionRaw, handleRaw, inArgsRaw, outArgsRaw, false, false, false);
 
-          // call the clip components function, return OK if it does something
-          // the spec is not clear as to whether it is allowed to do nothing but
-          // this action should always be implemented for multi-planes effects.
+          // call the clip components function: the plug-in's error, else OK if it set something, else
+          // kOfxStatReplyDefault (the extension doesn't say whether it may do nothing, but this action
+          // should always be implemented for multi-planes effects)
           stat = getClipComponentsAction(handle, inArgs, outArgs, plugname, it->second._plug->pluginVersionMajor, it->second._plug->pluginVersionMinor);
         }
         else if(action == kFnOfxImageEffectActionGetFrameViewsNeeded) {

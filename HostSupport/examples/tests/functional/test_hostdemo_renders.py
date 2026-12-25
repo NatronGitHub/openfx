@@ -185,6 +185,33 @@ def test_identity_plane(tmp_path, hosts, facts, profile, plane):
     assert set(_messages(sd)) == set(_messages(idir)) == {f"identity plane: {plane}"}
 
 
+@pytest.mark.parametrize("mode, status", [(0, "kOfxStatReplyDefault"), (1, "kOfxStatFailed"), (2, "kOfxStatOK"),
+                                          (3, "kOfxStatReplyDefault"), (4, "kOfxStatFailed")],
+                         ids=["default", "failed", "planes", "nothing-set", "planes-then-failed"])
+def test_clip_components_status(tmp_path, hosts, facts, mode, status):
+    """The status of the GetClipComponents action (the Nuke multi-plane extension, --multiplane), as Tester's
+    clipComponentsTest makes the Support library reply, in both: the plug-in's error as it is, when it set nothing
+    (1) and after it set planes (4), with the same Error line and exit status 1; kOfxStatReplyDefault only when it
+    succeeded without setting anything (0, the default implementation, and 3); kOfxStatOK with the planes it asked
+    for (2). OFX 1.5.1 ofxImageEffect.h, on the actions with outArgs: "kOfxStatReplyDefault, the action was not
+    trapped and the host should use the default values", "kOfxStatFailed, something wrong". Before the fix, Support
+    replied kOfxStatReplyDefault to a plug-in that failed before setting anything (openfx-misc Shuffle with a
+    missing output layer), and the host took the failure for the default planes."""
+    if not facts.nuke:
+        pytest.skip("built without OFX_EXTENSIONS_NUKE (no --multiplane)")
+    s, i, sd, _ = compare(tmp_path, hosts, _args(TESTER, "--multiplane", "-s", f"clipComponentsTest={mode}",
+                                                 "--frames", "0", "--query"))
+    cc = strict_json((sd / "r.json").read_text())["renders"][0]["clipComponents"]
+    failed = status == "kOfxStatFailed"
+    assert (cc["status"], cc["ok"], s.returncode) == (status, not failed, 1 if failed else 0), s.stderr
+    if failed:
+        for p in (s, i):
+            assert any("get clip components action failed at time 0" in e for e in errors(p)), p.stderr
+    if mode == 2:
+        colour = ["uk.co.thefoundry.OfxImagePlaneColour"]
+        assert (cc["clips"], cc["passThroughClip"]) == ({"Extra": [], "Output": colour, "Source": colour}, "Source"), cc
+
+
 def test_identity_without_plane(tmp_path, hosts):
     """An identity without a plane: Basic at its defaults is an identity on Source, also with --ofx14 (no
     kOfxImageEffectPropIdentityPlane in inArgs or outArgs), in both hosts (the reports are compared)."""
