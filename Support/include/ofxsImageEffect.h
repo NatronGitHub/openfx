@@ -2551,7 +2551,11 @@ namespace OFX {
 #endif
 
 #ifdef OFX_EXTENSIONS_NUKE
-    /** @brief get the needed input components and produced output components*/
+    /** @brief get the needed input components and produced output components
+
+        Returns kOfxStatOK, or kOfxStatReplyDefault (the default implementation's): the host gets that status,
+        or kOfxStatReplyDefault if clipComponents was given no plane and no pass-through clip; or an error
+        (kOfxStatFailed, kOfxStatErrMemory...), which the host gets as it is, whatever was set. */
     virtual OfxStatus getClipComponents(const ClipComponentsArguments& args, ClipComponentsSetter& clipComponents);
       
     /** @brief get the frame/views needed for input clips*/
