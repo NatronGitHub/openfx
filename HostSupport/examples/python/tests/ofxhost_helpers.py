@@ -26,7 +26,7 @@ PYDIR = Path(__file__).resolve().parents[1]  # HostSupport/examples/python: the 
 # the helpers of the three host suites (HostSupport/examples/tests/common_helpers.py), re-exported
 sys.path.append(str(PYDIR.parent / "tests"))
 from common_helpers import (child_cmd, host_descriptor, random_rgba, same_json, set_lines,  # noqa: E402,F401
-                            skip_or_fail)
+                            skip_or_fail, without_render_time)
 
 INVERT = "net.sf.openfx.invertPlugin"
 # hostDemo's options of the plug-in repositories' scripts: no standard plug-in paths, no plug-in cache, no
@@ -51,8 +51,8 @@ def hostdemo_ramp(h=6, w=8):
 
 def _normalized_report(report):
     """What differs by design: the input specs (arrays, or the isolated run's temporary PFM files), the output files
-    (none in this process), the plug-in's file path (symbolic links); the means (summation order) are compared
-    approximately."""
+    (none in this process), the plug-in's file path (symbolic links), the render times; the means (summation order)
+    are compared approximately."""
     r = dict(report)
     r["plugin"] = dict(r["plugin"])
     if r["plugin"].get("filePath"):
@@ -63,6 +63,8 @@ def _normalized_report(report):
         x = dict(x)
         if x.get("output"):
             x["output"] = dict(x["output"], files=None, mean=None)
+        if x.get("render"):
+            x["render"] = without_render_time(x["render"])
         renders.append(x)
     r["renders"] = renders
     return r

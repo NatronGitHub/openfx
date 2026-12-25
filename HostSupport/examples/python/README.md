@@ -336,7 +336,9 @@ supportsTiles {effect, clips {Clip: bool}} (the instance's values, which a plug-
 instanceChanged: without tiles, the render window is the whole RoD and the input images are
 whole-RoD, if hostDemo can make images that large), renderWindow, isIdentity {ok, status, identity, clip, time}, framesNeeded {ok, status, clips
 {Clip: [[min,max]...]}}, regionsOfInterest {ok, status, regionOfInterest, clips {Clip:
-rect}}, render {ok, status, imageFetchErrors[, openGL | openCL | metal | cuda, cpuRetry]}, output}. `openGL` and `cpuRetry` (with
+rect}}, render {ok, status, imageFetchErrors, seconds[, openGL | openCL | metal | cuda, cpuRetry]}, output}.
+`seconds`: the wall-clock time of the render (the render action with its image fetches; on a GPU, its transfers and
+a CPU retry). `openGL` and `cpuRetry` (with
 `--gpu=opengl` only): OpenGL rendered the frame; the CPU rendered it again after OpenGL failed. `openCL` and
 `cpuRetry` (with `--gpu=opencl` only): the same for OpenCL; `metal` and `cpuRetry` (with `--gpu=metal` only),
 for Metal; `cuda` and `cpuRetry` (with `--gpu=cuda` only), for CUDA. `output` is null if nothing was
@@ -647,13 +649,13 @@ It takes all of hostDemo's options (`-h` lists them) with the same meaning and e
 plug-ins of `$OFX_PLUGIN_PATH` (and the standard locations without `--no-std-paths`), keeps them
 loaded after the scan with `OFX_HOSTDEMO_KEEP_LOADED=1` (`ofxh.init(keep_loaded=True)`), writes the
 same output files (`<prefix>.<t>[l|r].ppm`, `<prefix>.<t><name>.ppm` with `--views`, or `.pfm` and
-`.alpha.pfm`) and the same `--report` and `--describe` JSON, prints the plug-ins' messages on stdout as hostDemo
+`.alpha.pfm`) and the same `--report` (but the render times) and `--describe` JSON, prints the plug-ins' messages on stdout as hostDemo
 (`<type> <id> <text>`, also with `--quiet`) and, without `--quiet`, hostDemo's line on stderr for each `-s`
 parameter (`Set parameter NAME = VALUE`, `Set a key of parameter NAME at TIME = VALUE`, `Set curve C of parameter
 NAME = VALUE`, `Pressed button NAME`), and has the same exit status (0, or 1 on failure). Like hostDemo, it
 runs in the current directory, one run per process (so a harness keeps its crash isolation, timeouts and
 parallel jobs; the batch mode below runs many in one Python), and unloads the plug-ins at the end, after writing the
-report. `HostSupport/examples/tests/functional/test_hostdemo_cli.py` runs the consumers' command lines with both and compares the files byte for byte, the reports,
+report. `HostSupport/examples/tests/functional/test_hostdemo_cli.py` runs the consumers' command lines with both and compares the files byte for byte, the reports (but the render times),
 the error messages and those `-s` lines. The `ofxh` module is that of `PYTHONPATH`, or the installed one. `hostdemo-inprocess` (which
 openfx-io's ctests run, with `$OFXHOST_PYTHON` and `PYTHONPATH`) runs this directory's ofxhost with
 `$OFXHOST_PYTHON` (default `python3`).

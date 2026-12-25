@@ -198,7 +198,8 @@ The JSON Documents
   the plug-in, the inputs, every action and its status, the clip
   preferences, the time domain, and for each time and view the region of
   definition, isIdentity, the frames needed, the regions of interest, the
-  render, and statistics and a CRC of the output image. It ends with the
+  render (its status and its wall-clock time in seconds), and statistics
+  and a CRC of the output image. It ends with the
   parameter values, the messages and the progress calls of the plug-in.
 - ``--describe file.json`` describes the plug-in in all its contexts,
   without creating an instance: its effect flags, clips and parameters.

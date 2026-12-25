@@ -22,6 +22,7 @@ import math
 import os
 import tempfile
 import threading
+import time
 import traceback
 import warnings
 from collections.abc import Mapping, Sequence
@@ -1278,6 +1279,9 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         return st, planes, used, False
 
     used_gl = used_gpu = cpu_retry = False
+    # the wall-clock time of the render, as hostDemo's renderFrame(): the render action, its image fetches and, on a
+    # GPU, its transfers and a CPU retry
+    start = time.perf_counter()
     try:
         # hostDemo's renderFrame() with --gpu=opengl: OpenGL if the plug-in and the host can, the CPU if
         # OpenGL failed and the plug-in can render on the CPU (see hostDemo's withOpenGL()); the same
@@ -1321,10 +1325,12 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         else:
             st, planes = render(False)
     finally:
+        seconds = time.perf_counter() - start
         run.rendering, run.rois, run.render_rod = False, {}, None
     render_j = r["render"] = _action(st)
     render_j["ok"] = int(st) == ofxh.Stat.OK and run.image_errors == errors
     render_j["imageFetchErrors"] = run.image_errors - errors
+    render_j["seconds"] = seconds
     if run.job.gpu == "opengl":
         render_j["openGL"] = used_gl
         render_j["cpuRetry"] = cpu_retry

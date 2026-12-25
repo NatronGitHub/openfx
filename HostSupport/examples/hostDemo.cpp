@@ -11,6 +11,7 @@
 #include <limits>
 #include <fstream>
 #include <cassert>
+#include <chrono> // the render time of --report
 #include <cctype> // (--views)
 #include <stdexcept>
 #include <sstream> // stringstream
@@ -1862,6 +1863,9 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
 #else
   (void)cuda;
 #endif
+  // the wall-clock time of the render, for --report: the render action, its image fetches and, on a GPU, its
+  // transfers and a CPU retry (steady_clock, monotonic)
+  const auto renderStart = std::chrono::steady_clock::now();
   bool usedOpenGL = false, cpuRetry = false, usedGPU = false;
   const bool gpuDone = gpuApi != NULL;
   if (gpuNone) {
@@ -1927,11 +1931,13 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
   } else {
     stat = render(false, NULL);
   }
+  const double renderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count();
   instance->clearRenderState();
   // the render is OK if the action succeeded (kOfxStatOK only) and the image fetches too
   Json& renderJ = r["render"] = actionJson(stat);
   renderJ["ok"] = stat == kOfxStatOK && MyHost::gImageErrors == imageErrors;
   renderJ["imageFetchErrors"] = MyHost::gImageErrors - imageErrors;
+  renderJ["seconds"] = renderSeconds;
   if (openGL) {
     // --gpu=opengl: whether OpenGL rendered this frame, and whether the CPU rendered it again
     renderJ["openGL"] = usedOpenGL;

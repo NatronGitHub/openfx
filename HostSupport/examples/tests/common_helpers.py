@@ -4,8 +4,8 @@ The hostDemo suite (this directory, through hostdemo_helpers), the ofxhost suite
 through ofxhost_helpers) and the ofxh suite (HostSupport/python/tests, through ofxh_helpers) import it: each of those
 helper modules puts this directory on sys.path, and re-exports these names: the OFXH_REQUIRE rule (skip_or_fail())
 and the OFX_TEST_CHILD_WRAPPER hook (child_cmd()) of this checkout's ofxhost.testing, the JSON comparisons, the random
-test image, the lists of hostDemo's host descriptor, and the log lines of the -s params. It doesn't import ofxh, and
-of ofxhost only ofxhost.testing (pure Python), at import time.
+test image, the lists of hostDemo's host descriptor, the log lines of the -s params, and the check of the --report
+render times. It doesn't import ofxh, and of ofxhost only ofxhost.testing (pure Python), at import time.
 """
 
 import json
@@ -39,6 +39,14 @@ def same_json(a, b):
         assert a is b, (a, b)
     else:
         assert a == b, (a, b)
+
+
+def without_render_time(render: dict) -> dict:
+    """A --report render item, its render time (seconds) set to None for a comparison: the time must be there, a
+    number >= 0 (hostDemo writes an int 0 as 0)."""
+    s = render.get("seconds")
+    assert isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 0, f"render time: {render}"
+    return dict(render, seconds=None)
 
 
 def strict_json(text):
