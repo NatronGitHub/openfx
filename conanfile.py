@@ -142,6 +142,10 @@ class openfx(ConanFile):
 		support.includedirs = ["include/Support", "include/Support/Plugins"]
 		support.requires = ["Api"]
 		support.defines = defines
+		# dlopen() and dladdr() in the OpenGL backend of getDrawContext() (ofxsDrawContextOpenGL.cpp,
+		# always compiled in here), in libdl on glibc before 2.34 (EL8)
+		if self.settings.os in ("Linux", "FreeBSD"):
+			support.system_libs = ["dl"]
 
 		# the header-only colour-conversion library (contrib/colour)
 		colour = self.cpp_info.components["ColourConvert"]
