@@ -1225,6 +1225,29 @@ def test_gpu_cpu_plugin(tmp_path, hosts, facts, api):
     assert output_files(sd) == output_files(cd)
 
 
+@pytest.mark.parametrize("api", GPU_DEVICE_APIS)
+def test_gpu_instance_support(tmp_path, hosts, facts, api):
+    """--gpu=opencl, metal or cuda with Tester, whose descriptor declares OpenCL (Buffers and Images), Metal
+    (buffers and textures) and CUDA render, and whose instance sets them "false" (the Support library's
+    ImageEffect::setSupportsOpenCLRender(), setSupportsOpenCLImagesRender() and the others) unless gpuRenderTest is
+    checked: both hosts follow the instance ("An instance inherits the value set on the plug-in descriptor until
+    the plug-in sets this property on the instance; a host must not substitute its own default at the instance
+    level", ofxGPURender.h). Unchecked, Tester renders on the CPU; checked (changedParam sets "true"), on the GPU,
+    which Tester fails with kOfxStatGPURenderFailed, and the host retries on the CPU (the report's render record:
+    the API's flag false, cpuRetry true). Both give the CPU render's files. (The CUDA stream setter has no effect
+    that the report shows.)"""
+    _need_gpu(api, tmp_path, hosts, facts)
+    flag = GPU_APIS[api]["flag"]
+    args = ["-p", TESTER, "-i", "Source=ramp", "--frames", "0", "-o", "out", "--report", "r.json"]
+    s, _, cd, _ = compare(tmp_path / "cpu", hosts, [*Q, f"--gpu={api}", *args])
+    assert s.returncode == 0, s.stderr
+    assert _flags(cd, flag) == {(False, False, True)}
+    s, _, gd, _ = compare(tmp_path / "gpu", hosts, [*Q, f"--gpu={api}", *args, "-s", "gpuRenderTest=1"])
+    assert s.returncode == 0, s.stderr
+    assert _flags(gd, flag) == {(False, True, True)}
+    assert output_files(gd) == output_files(cd)
+
+
 @pytest.mark.parametrize("api", list(GPU_APIS))
 def test_gpu_ofx14_refused(tmp_path, hosts, api):
     """--gpu=opencl, metal or cuda with --ofx14 is refused by both, with hostDemo's message (GPU render is OFX

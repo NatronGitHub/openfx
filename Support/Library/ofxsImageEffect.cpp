@@ -3237,6 +3237,34 @@ namespace OFX {
     _effectProps.propSetString(kOfxImageEffectPropCPURenderSupported, (v ? "true" : "false"), false);
   }
 
+  // The GPU render support of this instance (upstream main, after OFX 1.5.1): "An instance inherits
+  // the value set on the plug-in descriptor until the plug-in sets this property on the instance"
+  // (ofxGPURender.h). Hosts may not know these properties: don't throw.
+  void ImageEffect::setSupportsOpenCLRender(bool v)
+  {
+    _effectProps.propSetString(kOfxImageEffectPropOpenCLRenderSupported, (v ? "true" : "false"), false);
+  }
+
+  void ImageEffect::setSupportsOpenCLImagesRender(bool v)
+  {
+    _effectProps.propSetString(kOfxImageEffectPropOpenCLSupported, (v ? "true" : "false"), false);
+  }
+
+  void ImageEffect::setSupportsCudaRender(bool v)
+  {
+    _effectProps.propSetString(kOfxImageEffectPropCudaRenderSupported, (v ? "true" : "false"), false);
+  }
+
+  void ImageEffect::setSupportsCudaStream(bool v)
+  {
+    _effectProps.propSetString(kOfxImageEffectPropCudaStreamSupported, (v ? "true" : "false"), false);
+  }
+
+  void ImageEffect::setSupportsMetalRender(bool v)
+  {
+    _effectProps.propSetString(kOfxImageEffectPropMetalRenderSupported, (v ? "true" : "false"), false);
+  }
+
 #ifdef OFX_SUPPORTS_OPENGLRENDER
   /** @brief Does the plugin support OpenGL accelerated rendering (but is also capable of CPU rendering) ? Can only be called from changedParam or changedClip (OFX 1.4). */
   void ImageEffect::setSupportsOpenGLRender(bool v) {
