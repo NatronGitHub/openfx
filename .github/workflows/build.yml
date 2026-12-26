@@ -389,7 +389,7 @@ jobs:
           # GPUGain with its OpenCL kernels (OFX_SUPPORTS_OPENCLRENDER, linked to libOpenCL: a
           # separate tree, as the bundles of cmake-build-test.sh need only system libraries), and the
           # checks on PoCL's CPU device: devices and queues, the copies to OpenCL buffers and
-          # images, and GPUGain's OpenCL renders
+          # images, and GPUGain's OpenCL renders (Tester: an instance that turns OpenCL off)
           set -eo pipefail
           cmake -S . -B build-ci-opencl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLE_PLUGINS=ON \
             -DBUILD_EXAMPLE_HOSTS=ON -DOFX_SUPPORTS_OPENCLRENDER=ON -DOFX_HOSTSUPPORT_OPENCL=ON \
@@ -397,7 +397,7 @@ jobs:
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
             -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE="$pythonLocation/bin/python" > /dev/null
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
-            openclRenderChecks hostDemo ofxh
+            example-Tester-support openclRenderChecks hostDemo ofxh
           # the opencl label: openclRenderChecks, and the Python host on PoCL (the tests marked opencl,
           # which the other runs deselect): the ofxh module's and ofxhost's OpenCL renders, and hostDemo
           # --gpu=opencl against python -m ofxhost.hostdemo

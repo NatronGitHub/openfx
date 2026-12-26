@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include "ofxGPURender.h" // kOfxStatGPURenderFailed
 #include "ofxsImageEffect.h"
 #include "ofxsMultiThread.h"
 #include "ofxsInteract.h"
@@ -288,6 +289,23 @@ public :
     (void)viewChooser->getValue();
     (void)viewPair->getValue();
 #endif
+    setGPURenderSupport();
+  }
+
+  // a test of the Support library and of hosts (gpuRenderTest): the descriptor declares OpenCL
+  // (Buffers and Images), Metal (buffers and textures) and CUDA render, and the instance sets them "false" unless gpuRenderTest is checked, as
+  // a plug-in does whose parameters choose a path without a GPU kernel. The host must use the
+  // instance's values ("An instance inherits the value set on the plug-in descriptor until the
+  // plug-in sets this property on the instance", ofxGPURender.h).
+  void setGPURenderSupport()
+  {
+    const bool gpu = fetchBooleanParam("gpuRenderTest")->getValue();
+    setSupportsOpenCLRender(gpu);
+    setSupportsOpenCLImagesRender(gpu);
+    setSupportsMetalRender(gpu);
+    setSupportsMetalTextureRender(gpu);
+    setSupportsCudaRender(gpu);
+    setSupportsCudaStream(gpu);
   }
 
   /* two tests of the Support library in hosts that lack a feature: neither may fail the action */
@@ -564,7 +582,11 @@ public :
 
   void changedParam(const OFX::InstanceChangedArgs &args, const std::string &paramName)
   {
-    if(paramName=="enableTest")
+    if(paramName=="gpuRenderTest")
+    {
+      setGPURenderSupport();
+    }
+    else if(paramName=="enableTest")
     {
       OFX::ChoiceParam* choice  = fetchChoiceParam("enableTest");
       OFX::DoubleParam* dbl = fetchDoubleParam("enableDbl");
@@ -697,6 +719,12 @@ void GenericTestPlugin::setupAndProcess(GenericTestBase &processor, const OFX::R
 
 void GenericTestPlugin::render(const OFX::RenderArguments &args)
 {
+  // gpuRenderTest: Tester has no GPU kernel. A GPU render fails as a GPU failure, after which the
+  // host may render on the CPU ("kOfxStatGPURenderFailed", ofxGPURender.h)
+  if (args.isEnabledOpenCLRender || args.isEnabledMetalRender || args.isEnabledMetalTextureRender ||
+      args.isEnabledCudaRender) {
+    OFX::throwSuiteStatusException(kOfxStatGPURenderFailed);
+  }
   // a test of hosts: paramGetValue during a render is the value at the render's time
   {
     OFX::DoubleParam* keysDouble = fetchDoubleParam("keysDouble");
@@ -813,6 +841,15 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
   desc.setTemporalClipAccess(false);
   desc.setRenderTwiceAlways(false);
   desc.setSupportsMultipleClipPARs(false);
+
+  // gpuRenderTest: GPU render on the descriptor, which the instance turns off unless
+  // gpuRenderTest is checked (setGPURenderSupport())
+  desc.setSupportsOpenCLRender(true);
+  desc.setSupportsOpenCLImagesRender(true);
+  desc.setSupportsMetalRender(true);
+  desc.setSupportsMetalTextureRender(true);
+  desc.setSupportsCudaRender(true);
+  desc.setSupportsCudaStream(true);
 
   desc.setOverlayInteractDescriptor( new PositionOverlayDescriptor);
 }
@@ -993,6 +1030,15 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   forceOutputFrameRateTest->setAnimates(false);
   forceOutputFrameRateTest->setIsSecret(true);
   desc.addClipPreferencesSlaveParam(*forceOutputFrameRateTest);
+
+  // test_hostdemo_cli.py: the instance's GPU render support (setGPURenderSupport())
+  BooleanParamDescriptor* gpuRenderTest = desc.defineBooleanParam("gpuRenderTest");
+  gpuRenderTest->setLabels("GPU Render Test", "GPU Render Test", "GPU Render Test");
+  gpuRenderTest->setHint("Keep the OpenCL, Metal and CUDA render support (and OpenCL Images, Metal textures) of the descriptor on the instance "
+                         "(unchecked: the instance sets them to false). Tester has no GPU kernel: a GPU render "
+                         "fails with kOfxStatGPURenderFailed.");
+  gpuRenderTest->setAnimates(false);
+  gpuRenderTest->setIsSecret(true);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

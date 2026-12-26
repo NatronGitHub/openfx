@@ -2076,6 +2076,12 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropSupportsTiles | write=all
       - OfxImageEffectPropOpenGLRenderSupported | write=all
       - OfxImageEffectPropCPURenderSupported | host_optional=true, write=all
+      - OfxImageEffectPropOpenCLRenderSupported | host_optional=true, write=all
+      - OfxImageEffectPropCudaRenderSupported | host_optional=true, write=all
+      - OfxImageEffectPropCudaStreamSupported | host_optional=true, write=all
+      - OfxImageEffectPropMetalRenderSupported | host_optional=true, write=all
+      - OfxImageEffectPropOpenCLSupported | host_optional=true, write=all
+      - OfxImageEffectPropMetalTextureSupported | host_optional=true, write=all
       - OfxImageEffectPropFrameRate
       - OfxPropIsInteractive
       - OfxImageEffectPropOCIOConfig | host_optional=true
@@ -2105,6 +2111,10 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPluginRenderThreadSafety
       - OfxImageEffectPluginPropHostFrameThreading
       - OfxImageEffectPluginPropOverlayInteractV1
+      - OfxImageEffectPropOpenCLRenderSupported | host_optional=true
+      - OfxImageEffectPropCudaRenderSupported | host_optional=true
+      - OfxImageEffectPropCudaStreamSupported | host_optional=true
+      - OfxImageEffectPropMetalRenderSupported | host_optional=true
       - OfxImageEffectPropOpenCLSupported | host_optional=true
       - OfxImageEffectPropMetalTextureSupported | host_optional=true
       - OfxImageEffectPropSupportsMultiResolution
@@ -2146,6 +2156,10 @@ This will be in \ref PixelCoordinates
       - OfxImageEffectPropSupportedContexts
       - OfxImageEffectPropSupportedPixelDepths
       - OfxImageEffectPropMultipleClipDepths
+      - OfxImageEffectPropOpenCLRenderSupported | host_optional=true
+      - OfxImageEffectPropCudaRenderSupported | host_optional=true
+      - OfxImageEffectPropCudaStreamSupported | host_optional=true
+      - OfxImageEffectPropMetalRenderSupported | host_optional=true
       - OfxImageEffectPropOpenCLSupported | host_optional=true
       - OfxImageEffectPropMetalTextureSupported | host_optional=true
       - OfxImageEffectPropSupportsMultipleClipPARs

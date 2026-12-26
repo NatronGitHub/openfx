@@ -431,6 +431,26 @@ public:
         return *this;
     }
 
+    EffectDescriptor& setOpenCLRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropOpenCLRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    EffectDescriptor& setCudaRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropCudaRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    EffectDescriptor& setCudaStreamSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropCudaStreamSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    EffectDescriptor& setMetalRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropMetalRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
     EffectDescriptor& setOpenCLSupported(const char* value, bool error_if_missing = false) {
         props_.set<PropId::OfxImageEffectPropOpenCLSupported>(value, 0, error_if_missing);
         return *this;
@@ -664,6 +684,60 @@ public:
 
     EffectInstance& setCPURenderSupported(const char* value, bool error_if_missing = false) {
         props_.set<PropId::OfxImageEffectPropCPURenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* openCLRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropOpenCLRenderSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setOpenCLRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropOpenCLRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* cudaRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropCudaRenderSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setCudaRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropCudaRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* cudaStreamSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropCudaStreamSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setCudaStreamSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropCudaStreamSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* metalRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropMetalRenderSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setMetalRenderSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropMetalRenderSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* openCLSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropOpenCLSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setOpenCLSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropOpenCLSupported>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    const char* metalTextureSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropMetalTextureSupported>(0, error_if_missing);
+    }
+
+    EffectInstance& setMetalTextureSupported(const char* value, bool error_if_missing = false) {
+        props_.set<PropId::OfxImageEffectPropMetalTextureSupported>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -1387,6 +1461,22 @@ public:
 
     bool multipleClipDepths(bool error_if_missing = true) const {
         return props_.get<PropId::OfxImageEffectPropMultipleClipDepths>(0, error_if_missing);
+    }
+
+    const char* openCLRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropOpenCLRenderSupported>(0, error_if_missing);
+    }
+
+    const char* cudaRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropCudaRenderSupported>(0, error_if_missing);
+    }
+
+    const char* cudaStreamSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropCudaStreamSupported>(0, error_if_missing);
+    }
+
+    const char* metalRenderSupported(bool error_if_missing = false) const {
+        return props_.get<PropId::OfxImageEffectPropMetalRenderSupported>(0, error_if_missing);
     }
 
     const char* openCLSupported(bool error_if_missing = false) const {

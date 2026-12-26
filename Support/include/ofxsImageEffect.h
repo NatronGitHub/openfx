@@ -2297,6 +2297,41 @@ namespace OFX {
     /** @brief Does this instance support Metal texture render (kOfxImageEffectPropMetalTextureSupported, not in OFX 1.5.1). Ignored by hosts that don't know it. */
     void setSupportsMetalTextureRender(bool v);
 
+    /** @name GPU render support of this instance (upstream OpenFX main, after OFX 1.5.1)
+
+     Each sets the property on the instance, which until then has the value set on the descriptor
+     (ImageEffectDescriptor::setSupportsOpenCLRender() and the others): "An instance inherits the value
+     set on the plug-in descriptor until the plug-in sets this property on the instance" (ofxGPURender.h,
+     upstream main; OFX 1.5.1 defines these properties on the descriptor only). Call them from the
+     constructor, changedParam() or changedClip(), e.g. to render on the CPU when the parameters choose a
+     path that has no GPU kernel. Turning an API off includes its other mode: OpenCL is
+     setSupportsOpenCLRender(false) and setSupportsOpenCLImagesRender(false), Metal is
+     setSupportsMetalRender(false) and setSupportsMetalTextureRender(false).
+
+     They don't throw. A host may ignore them (an OFX 1.4 host doesn't know the properties) or keep the
+     descriptor's value (OFX 1.5.1 defines no instance value): render() must still fail a render with an
+     API it doesn't want (RenderArguments::isEnabledOpenCLRender and the others) with
+     kOfxStatGPURenderFailed, after which the host may render on the CPU.
+     */
+    //@{
+    /** @brief Does this instance support OpenCL Buffers render (kOfxImageEffectPropOpenCLRenderSupported) */
+    void setSupportsOpenCLRender(bool v);
+
+    /** @brief Does this instance support OpenCL Images render (kOfxImageEffectPropOpenCLSupported). Upstream main
+        doesn't say that this property has an instance value; HostSupport reads it on the instance, as it does
+        kOfxImageEffectPropMetalTextureSupported (setSupportsMetalTextureRender()). */
+    void setSupportsOpenCLImagesRender(bool v);
+
+    /** @brief Does this instance support CUDA render (kOfxImageEffectPropCudaRenderSupported) */
+    void setSupportsCudaRender(bool v);
+
+    /** @brief Does this instance support CUDA streams (kOfxImageEffectPropCudaStreamSupported) */
+    void setSupportsCudaStream(bool v);
+
+    /** @brief Does this instance support Metal buffer render (kOfxImageEffectPropMetalRenderSupported) */
+    void setSupportsMetalRender(bool v);
+    //@}
+
 #ifdef OFX_SUPPORTS_OPENGLRENDER
     /** @brief Does the plugin support OpenGL accelerated rendering (but is also capable of CPU rendering) ? Can only be called from changedParam or changedClip (OFX 1.4). */
     void setSupportsOpenGLRender(bool v);

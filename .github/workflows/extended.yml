@@ -232,7 +232,7 @@ jobs:
             -DOFX_EXTENSIONS_TUTTLE=OFF -DOFX_EXTENSIONS_RESOLVE=OFF \
             -DOFX_PYTHON_BINDINGS=ON -DPython_EXECUTABLE="$pythonLocation/bin/python" $OFX_CXX_ARGS > /dev/null
           cmake --build build-ci-opencl --parallel 4 --target example-GPUGain-support example-Invert-support \
-            openclRenderChecks hostDemo ofxh
+            example-Tester-support openclRenderChecks hostDemo ofxh
           ctest --test-dir build-ci-opencl -V --no-tests=error -L opencl -O build-ci-opencl/Testing/ctest-opencl.log
       - name: HostSupport's debug prints (OFX_DEBUG_ACTIONS, OFX_DEBUG_PARAMETERS, OFX_DEBUG_PROPERTIES; compiled only)
         id: debug-print

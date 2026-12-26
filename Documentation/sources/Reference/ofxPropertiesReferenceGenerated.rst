@@ -1403,6 +1403,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropCudaRenderSupported`
 - **Type**: enum
 - **Dimension**: 1
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
@@ -1416,6 +1417,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropCudaStreamSupported`
 - **Type**: enum
 - **Dimension**: 1
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
@@ -1444,6 +1446,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropMetalRenderSupported`
 - **Type**: enum
 - **Dimension**: 1
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
@@ -1458,7 +1461,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropMetalTextureSupported`
 - **Type**: enum
 - **Dimension**: 1
-- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
@@ -1486,6 +1489,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropOpenCLRenderSupported`
 - **Type**: enum
 - **Dimension**: 1
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
@@ -1500,7 +1504,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxImageEffectPropOpenCLSupported`
 - **Type**: enum
 - **Dimension**: 1
-- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
+- **Used in Property Sets**: :ref:`EffectDescriptor <propset_EffectDescriptor>` (plugin), :ref:`EffectInstance <propset_EffectInstance>` (all), :ref:`ImageEffectHost <propset_ImageEffectHost>` (host)
 - **Valid Values**:
   - ``false``
   - ``true``
