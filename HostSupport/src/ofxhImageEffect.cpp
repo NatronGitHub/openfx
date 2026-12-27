@@ -4182,7 +4182,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        Base *effectBase = effectBaseFromHandle(h1);
+        Base *effectBase = fromHandle<ImageEffect::Base>(h1);
 
         if (!effectBase) {
           *h2 = NULL;
@@ -4220,7 +4220,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ImageEffect::Base *effectBase = effectBaseFromHandle(h1);
+        ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(h1);
 
         if (!effectBase) {
           *h2 = NULL;
@@ -4278,7 +4278,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        ImageEffect::Base *effectBase = effectBaseFromHandle(h1);
+        ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(h1);
         
         if (!effectBase) {
           *h2 = NULL;
@@ -4318,11 +4318,11 @@ namespace OFX {
       /// Map a clip handle to a clip instance. The handle is ClipBase::getHandle(), the address of
       /// the (polymorphic) ClipBase, so it is cast through ClipBase, as in effectHandleToInstance():
       /// a reinterpret_cast to ClipInstance would also accept a descriptor. A NULL, descriptor or
-      /// other pointer (clipBaseFromHandle(), its magic number) gives NULL ("kOfxStatErrBadHandle -
+      /// other pointer (fromHandle<ClipBase>(), its magic number) gives NULL ("kOfxStatErrBadHandle -
       /// the clip handle was invalid", ofxImageEffect.h).
       static ClipInstance *clipHandleToInstance(OfxImageClipHandle handle)
       {
-        ClipBase *clipBase = clipBaseFromHandle(handle);
+        ClipBase *clipBase = fromHandle<ClipBase>(handle);
         return clipBase ? dynamic_cast<ClipInstance*>(clipBase) : NULL;
       }
 
@@ -4337,7 +4337,7 @@ namespace OFX {
         }
 
         // any clip (its properties): an instance, or a descriptor
-        ClipBase *clipBase = clipBaseFromHandle(clip);
+        ClipBase *clipBase = fromHandle<ClipBase>(clip);
 
         if (!clipBase) {
           *propHandle = NULL;
@@ -4455,7 +4455,7 @@ namespace OFX {
       static OfxStatus clipReleaseImage(OfxPropertySetHandle h1)
       {
         try {
-        Property::Set *pset = Property::propertySetFromHandle(h1);
+        Property::Set *pset = fromHandle<Property::Set>(h1);
 
         if (!pset) {
           return kOfxStatErrBadHandle;
@@ -4490,7 +4490,7 @@ namespace OFX {
           *propertySet = NULL;
         }
 
-        ImageEffect::Base *effectBase = effectBaseFromHandle(imageEffect);
+        ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(imageEffect);
 
         if (!effectBase || !name) {
           return kOfxStatErrBadHandle;
@@ -4561,7 +4561,7 @@ namespace OFX {
       static int effectAbort(OfxImageEffectHandle imageEffect)
       {
         try {
-          ImageEffect::Base *effectBase = effectBaseFromHandle(imageEffect);
+          ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(imageEffect);
           if (!effectBase) {
             return 1;
           }
@@ -4590,7 +4590,7 @@ namespace OFX {
 
           // the handle must be an effect instance (a descriptor has no imageMemoryAlloc()); NULL
           // is the host's memory
-          ImageEffect::Base *effectBase = effectBaseFromHandle(instanceHandle);
+          ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(instanceHandle);
           ImageEffect::Instance *effectInstance = effectBase ? dynamic_cast<ImageEffect::Instance*>(effectBase) : NULL;
           if (!effectInstance) {
             *memoryHandle = NULL;
@@ -4621,7 +4621,7 @@ namespace OFX {
       
       static OfxStatus imageMemoryFree(OfxImageMemoryHandle memoryHandle){
         try {
-        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
+        Memory::Instance *memoryInstance = fromHandle<Memory::Instance>(memoryHandle);
 
         if(memoryInstance) {
           if (memoryInstance->freeMem()) {
@@ -4644,7 +4644,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
+        Memory::Instance *memoryInstance = fromHandle<Memory::Instance>(memoryHandle);
 
         if(memoryInstance) {
           memoryInstance->lock();          
@@ -4669,7 +4669,7 @@ namespace OFX {
       
       static OfxStatus imageMemoryUnlock(OfxImageMemoryHandle memoryHandle){
         try {
-        Memory::Instance *memoryInstance = Memory::memoryFromHandle(memoryHandle);
+        Memory::Instance *memoryInstance = fromHandle<Memory::Instance>(memoryHandle);
 
         if(memoryInstance){
           memoryInstance->unlock();
@@ -4813,7 +4813,7 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ImageEffect::Base *effectBase = effectBaseFromHandle(effect);
+          ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(effect);
 
           if (!effectBase) {
             *viewName = 0;
@@ -4842,7 +4842,7 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
 
-          ImageEffect::Base *effectBase = effectBaseFromHandle(effect);
+          ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(effect);
 
           if (!effectBase) {
             *nViews = 0;
@@ -4935,7 +4935,7 @@ namespace OFX {
       static OfxStatus clipFreeTexture(OfxPropertySetHandle h1)
       {
         try {
-        Property::Set *pset = Property::propertySetFromHandle(h1);
+        Property::Set *pset = fromHandle<Property::Set>(h1);
 
         if (!pset) {
           return kOfxStatErrBadHandle;
@@ -5014,7 +5014,7 @@ namespace OFX {
       /// so it must not be blindly cast to ImageEffect::Instance.
       static ImageEffect::Instance *messageHandleToInstance(void *handle, bool &isValidEffect)
       {
-        ImageEffect::Base *effectBase = effectBaseFromHandle(handle);
+        ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(handle);
         isValidEffect = effectBase != NULL;
         if (!isValidEffect) {
           return NULL;
@@ -5154,10 +5154,10 @@ namespace OFX {
       /// the (polymorphic) ImageEffect::Base, so it is cast through Base, as in
       /// messageHandleToInstance(): a reinterpret_cast to Instance would also accept a
       /// descriptor. A NULL (it "cannot be NULL"), describe-time (descriptor) handle, or a
-      /// pointer to something else (effectBaseFromHandle(), its magic number) gives NULL.
+      /// pointer to something else (fromHandle<ImageEffect::Base>(), its magic number) gives NULL.
       static Instance *effectHandleToInstance(void *handle)
       {
-        ImageEffect::Base *effectBase = effectBaseFromHandle(handle);
+        ImageEffect::Base *effectBase = fromHandle<ImageEffect::Base>(handle);
         if (!effectBase) {
           return NULL;
         }

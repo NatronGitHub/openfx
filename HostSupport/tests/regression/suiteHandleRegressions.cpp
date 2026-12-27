@@ -1166,6 +1166,40 @@ namespace Regression {
     depths->setValueN(values.data(), (int)values.size());
   }
 
+  /// MyImage::getPixelRGB8(), which hostDemo writes PPM files with, gives a two-component plane
+  /// (motion vectors, disparity: -i Clip@Plane=spec) its two components and 0 for blue: it read
+  /// blue from an uninitialized array (GCC 11: -Wmaybe-uninitialized). An uninitialized value may
+  /// happen to be 0, so this check can pass without the fix; it stays as a regression check.
+  void twoComponentPixels(ImageEffect::Instance *instance)
+  {
+    RegressionSection section;
+    MyHost::MyClipInstance *source = dynamic_cast<MyHost::MyClipInstance *>(instance->getClip(kOfxImageEffectSimpleSourceClipName));
+    check("two-component planes: the Source clip is a MyClipInstance", source != NULL);
+    MyHost::InputPlane plane;
+    std::string clip, name, error;
+    const bool parsed = MyHost::parseInputPlaneArg("Source@ForwardMotionVector=solid:0.2,0.4,0.6,1", clip, name, plane, error);
+    check("two-component planes: Source@ForwardMotionVector=solid:0.2,0.4,0.6,1 is parsed", parsed);
+    if (!source || !parsed) {
+      return;
+    }
+    const OfxRectI bounds = { 0, 0, 2, 2 };
+    const OfxPointD scale = { 1., 1. };
+    const MyHost::MyImage image(*source, 0., 0, bounds, bounds, scale, false, &plane);
+    for (int y = 0; y < 2; ++y) {
+      for (int x = 0; x < 2; ++x) {
+        int rgb[3] = { -1, -1, -1 };
+        bool notWritten = false;
+        const bool inside = image.getPixelRGB8(x, y, rgb, notWritten);
+        if (rgb[0] != 51 || rgb[1] != 102 || rgb[2] != 0) {
+          std::printf("suiteHandleChecks: two-component planes: pixel (%d,%d) of %s gives %d %d %d\n", x, y,
+                      image.getDepth().c_str(), rgb[0], rgb[1], rgb[2]);
+        }
+        check("two-component planes: getPixelRGB8() gives u, v and 0", inside && !notWritten &&
+              image.getNComponents() == 2 && rgb[0] == 51 && rgb[1] == 102 && rgb[2] == 0);
+      }
+    }
+  }
+
   /// an image effect API cache whose newPlugin() throws, as when it runs out of memory
   class ThrowingEffectsCache : public ImageEffect::PluginCache {
   public:

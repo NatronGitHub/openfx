@@ -1800,6 +1800,7 @@ namespace {
       Regression::clips(instance);
       Regression::defaultRegionOfDefinition(imageEffectPluginCache);
       Regression::hostDepths(instance);
+      Regression::twoComponentPixels(instance);
       checkGPUPropertyInheritance(host, plugin);
 
       TestEffectInstance *test = dynamic_cast<TestEffectInstance *>(instance);

@@ -196,7 +196,8 @@ namespace MyHost {
     /// are divided by 255 and 65535, float values are unchanged (NaN included)
     float getComponentFloat(int x, int y, int c) const;
 
-    /// get the pixel at (x,y), converted to 8 bits RGB (Alpha images give a grey level).
+    /// get the pixel at (x,y), converted to 8 bits RGB (Alpha images give a grey level, and the
+    /// two-component planes their two components and 0 for blue).
     /// Returns false if (x,y) is outside the bounds. notWritten is set if the pixel still
     /// holds the NaN sentinel (float images only).
     bool getPixelRGB8(int x, int y, int rgb[3], bool& notWritten) const;

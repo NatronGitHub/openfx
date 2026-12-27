@@ -26,10 +26,7 @@ namespace OFX {
       /// Base to both descriptor and instance it 
       /// is used to basically fetch common properties 
       /// by function name
-      class ClipBase {
-        static constexpr int kMagic = 0x0fc11b5e; ///< magic number for clip descriptors and instances
-        const int _magic = kMagic; ///< to tell a clip handle from another pointer (first: the smallest offset)
-
+      class ClipBase : public HandleMagic<0x0fc11b5e> {
       protected :
         Property::Set _properties;   
         
@@ -102,24 +99,7 @@ namespace OFX {
 
         /// get a handle on the clip descriptor/instance for the C api
         OfxImageClipHandle getHandle() const;
-
-        /// is this a clip, or another pointer that a plug-in passed as a clip handle?
-        /// ("kOfxStatErrBadHandle - the clip handle was invalid", ofxImageEffect.h). Not virtual: it
-        /// is called on that pointer, before anything is known of it, as
-        /// Property::Set::verifyMagic() (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR, ofxhPropertySuite.h). A
-        /// deleted clip isn't detected.
-        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
       };
-
-      /// the clip of a handle that a plug-in passed (an OfxImageClipHandle, ClipBase::getHandle()),
-      /// or NULL if the handle is NULL or not a clip (its magic number): the suite functions then
-      /// return kOfxStatErrBadHandle. As effectBaseFromHandle().
-      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
-      inline ClipBase *clipBaseFromHandle(OfxImageClipHandle handle)
-      {
-        ClipBase *base = reinterpret_cast<ClipBase *>(handle);
-        return base && base->verifyMagic() ? base : NULL;
-      }
       
         /// a clip descriptor
       class ClipDescriptor : public ClipBase {

@@ -285,8 +285,8 @@ namespace OFX {
       /// does gImageEffectHost offer the action argument prop? A host passes only the arguments of
       /// the features it offers: an OFX 1.4 host (hostDemo --ofx14, ofxh's profile "ofx14") passes
       /// none of the extensions and of OFX 1.5 (but kOfxInteractPropDrawContext, see below), an OFX
-      /// 1.1 host (--ofx11, "ofx11") none of OFX 1.2 to 1.4 either. True for another prop, and without gImageEffectHost. The arguments, and
-      /// what the host offers for them:
+      /// 1.1 host (--ofx11, "ofx11") none of OFX 1.2 to 1.4 either. True for another prop, and
+      /// without gImageEffectHost. The arguments, and what the host offers for them:
       /// - Nuke views and planes (kFnOfxImageEffectPropView, kOfxImageEffectPropRenderPlanes,
       ///   kOfxImageEffectPropIdentityPlane): fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
       /// - Vegas views and render quality (kOfxImageEffectPropRenderView,
@@ -327,10 +327,7 @@ namespace OFX {
 
       ////////////////////////////////////////////////////////////////////////////////
       /// base class to both effect descriptors and instances
-      class Base {
-        static constexpr int kMagic = 0x0fe1385e; ///< magic number for effect descriptors and instances
-        const int _magic = kMagic; ///< to tell an effect handle from another pointer (first: the smallest offset)
-
+      class Base : public HandleMagic<0x0fe1385e> {
       protected:
         Property::Set   _properties;
 
@@ -338,13 +335,6 @@ namespace OFX {
         Base(const Property::Set &set);
         Base(const Property::PropSpec * propSpec);
         virtual ~Base();
-
-        /// is this an effect descriptor or instance, or another pointer that a plug-in passed as an
-        /// effect handle? ("kOfxStatErrBadHandle - effectInstance was invalid", ofxProgress.h; "the
-        /// effect handle was invalid", ofxTimeLine.h). Not virtual: it is called on that pointer,
-        /// before anything is known of it, as Property::Set::verifyMagic()
-        /// (OFX_HOSTSUPPORT_NO_SANITIZE_VPTR, ofxhPropertySuite.h). A deleted effect isn't detected.
-        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
 
         /// obtain a handle on this for passing to the C api
         OfxImageEffectHandle getHandle() const;
@@ -501,17 +491,6 @@ namespace OFX {
         void setSelectionRectangleState(double x1, double y1, double x2, double y2);
 #endif
       };
-
-      /// the effect descriptor or instance of a handle that a plug-in passed (an
-      /// OfxImageEffectHandle, Base::getHandle()), or NULL if the handle is NULL or not an effect
-      /// (its magic number): the suite functions then return kOfxStatErrBadHandle. As
-      /// Property::propertySetFromHandle().
-      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
-      inline Base *effectBaseFromHandle(void *handle)
-      {
-        Base *base = reinterpret_cast<Base *>(handle);
-        return base && base->verifyMagic() ? base : NULL;
-      }
 
       /// an image effect plugin descriptor
       class Descriptor 

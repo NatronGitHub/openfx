@@ -297,8 +297,7 @@ namespace OFX {
 
         void getCurrent(double *v) const
         {
-          // (without asking the current time when there are no keys; through get()'s loop, not std::copy,
-          // whose memcpy of a runtime size GCC 13's -Warray-bounds flags when v is a single double)
+          // (without asking the current time when there are no keys)
           get(_keys.empty() ? 0. : _currentTime(), v);
         }
 
@@ -309,6 +308,13 @@ namespace OFX {
           }
         }
 
+        // Every member that takes a `const double *v` or a `double *v` reads or writes v[k] for k
+        // below the dimension, in an index loop. std::copy, std::fill, std::all_of,
+        // std::vector::assign and the iterator constructor would turn [v, v + dimension) into a
+        // memmove or memset of a runtime size, which GCC 13 to 16 wrongly flag (-Warray-bounds,
+        // -Wstringop-overread) once inlined into a one-dimensional parameter's get() or set(),
+        // whose v is the address of a single double (the dimension is 1 there).
+
         /// kOfxStatErrValue if a value is not finite: an infinite key time or value would give
         /// inf/inf, inf-inf or 0*inf (NaN) in the interpolation, the derivative and the integral
         OfxStatus set(const double *v)
@@ -317,7 +323,7 @@ namespace OFX {
             return kOfxStatErrValue;
           }
           if (_keys.empty()) {
-            _value.assign(v, v + _value.size());
+            _value = values(v);
             return kOfxStatOK;
           }
           return set(_currentTime(), v); // a parameter with keys: the key at the current time
@@ -330,10 +336,10 @@ namespace OFX {
             return kOfxStatErrValue;
           }
           if (!_animates) {
-            _value.assign(v, v + _value.size());
+            _value = values(v);
             return kOfxStatOK;
           }
-          setKey(_keys, time, std::vector<double>(v, v + _value.size()));
+          setKey(_keys, time, values(v));
           return kOfxStatOK;
         }
 
@@ -349,7 +355,9 @@ namespace OFX {
         OfxStatus integrate(OfxTime time1, OfxTime time2, double *v) const
         {
           if (!isFinite(time1) || !isFinite(time2)) {
-            std::fill(v, v + _value.size(), 0.);
+            for (std::size_t k = 0; k < _value.size(); ++k) {
+              v[k] = 0.;
+            }
             return kOfxStatErrValue;
           }
           for (std::size_t k = 0; k < _value.size(); ++k) {
@@ -404,7 +412,25 @@ namespace OFX {
       private:
         // (bit tests, which -ffast-math doesn't remove)
         static bool isFinite(double v) { return !OFX::IsNaN(v) && !OFX::IsInfinite(v); }
-        bool allFinite(const double *v) const { return std::all_of(v, v + _value.size(), isFinite); }
+        bool allFinite(const double *v) const
+        {
+          for (std::size_t k = 0; k < _value.size(); ++k) {
+            if (!isFinite(v[k])) {
+              return false;
+            }
+          }
+          return true;
+        }
+
+        /// v[0], ..., v[dimension - 1]
+        std::vector<double> values(const double *v) const
+        {
+          std::vector<double> r(_value.size());
+          for (std::size_t k = 0; k < r.size(); ++k) {
+            r[k] = v[k];
+          }
+          return r;
+        }
 
         TimeFunction _currentTime;
         Interpolation _interpolation;

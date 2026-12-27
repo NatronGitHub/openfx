@@ -111,7 +111,7 @@ namespace OFX {
     {
       // "returns NULL if the API is unknown": a bad host handle (not a property set, checked
       // with its magic number) or a NULL suite name give NULL, as an unknown suite does
-      Property::Set* properties = Property::propertySetFromHandle(hostProps);
+      Property::Set* properties = fromHandle<Property::Set>(hostProps);
 
       if (!properties || !suiteName)
         return 0;

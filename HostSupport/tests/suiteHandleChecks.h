@@ -385,6 +385,7 @@ namespace SuiteHandleChecks {
     void defaultRegionOfDefinition(ImageEffect::PluginCache &imageEffectPluginCache);
     void clips(ImageEffect::Instance *instance);
     void hostDepths(ImageEffect::Instance *instance);
+    void twoComponentPixels(ImageEffect::Instance *instance);
     void changedBinary(MyHost::Host &host, const CacheSnapshot &snapshot, const std::string &pluginId);
     void cachedInvalidBinary(MyHost::Host &host, const CacheSnapshot &snapshot);
     void cachedBinaryDeclinesHost(MyHost::Host &host);
