@@ -19,15 +19,9 @@
 // Guidelines E.30). Hosts use it in their overrides.
 #define OFX_EXCEPTION_SPEC noexcept(false)
 
-// OFX_HOSTSUPPORT_NO_SANITIZE_VPTR: no UndefinedBehaviorSanitizer vptr check in the functions
-// that check the magic number of a handle, which the suite functions call on the handle a plug-in
-// passed: the verifyMagic() of Property::Set, ImageEffect::Base, Param::Base, Param::BaseSet,
-// ClipBase, Memory::Instance and Interact::Base, and propertySetFromHandle(),
-// effectBaseFromHandle(), paramBaseFromHandle(), paramSetFromHandle(), clipBaseFromHandle(),
-// memoryFromHandle() and interactBaseFromHandle().
-// A handle is an opaque pointer from the plug-in. The spec requires the kOfxStatErrBadHandle
-// status for a bad one, and HostSupport detects a bad handle by checking the magic number of
-// whatever it points to: a member call on something that may not be an object (the bad-handle
+// OFX_HOSTSUPPORT_NO_SANITIZE_VPTR: no UndefinedBehaviorSanitizer vptr check in
+// HandleMagic::verifyMagic() and fromHandle() (below), which the suite functions call on the
+// handle a plug-in passed: a member call on something that may not be an object (the bad-handle
 // tests pass non-objects on purpose). clang and gcc >= 8 (no_sanitize); nothing elsewhere (MSVC).
 #if defined(__has_attribute)
 #  if __has_attribute(no_sanitize)
@@ -40,6 +34,39 @@
 
 namespace OFX {
   namespace Host {
+
+    /// The magic number of the objects whose address is a handle that the plug-in passes back:
+    /// property sets, effects, params, param sets, clips, image memory and interacts. A handle is
+    /// an opaque pointer from the plug-in, and the spec requires kOfxStatErrBadHandle for a bad
+    /// one ("if the parameter handle was invalid", ofxParam.h; "the clip handle was invalid",
+    /// ofxImageEffect.h; and so on): the suite functions get the object through fromHandle(),
+    /// which checks the number before anything else is known of the pointer, so verifyMagic()
+    /// is not virtual. Each class has its own number, and the class derives from HandleMagic
+    /// first, so that the number has the smallest offset. A deleted object isn't detected.
+    template <int Magic>
+    class HandleMagic {
+      const int _magic = Magic;
+
+    public:
+      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == Magic; }
+
+    protected:
+      // only a base (C.35)
+      HandleMagic() = default;
+      ~HandleMagic() = default;
+    };
+
+    /// the T of a handle that a plug-in passed, or NULL if the handle is NULL or not a T (its magic
+    /// number): the suite functions then return kOfxStatErrBadHandle. T is the class that derives
+    /// directly from HandleMagic: for a subclass of it, this would be an unchecked downcast; cast
+    /// down afterwards with dynamic_cast (C.146).
+    template <class T, class Handle>
+    OFX_HOSTSUPPORT_NO_SANITIZE_VPTR inline T *fromHandle(Handle handle)
+    {
+      T *object = reinterpret_cast<T *>(handle);
+      return object && object->verifyMagic() ? object : NULL;
+    }
+
     namespace Property {
       /// simple function to turn a thing into a std string. A double gets enough significant
       /// digits to read back exactly (e.g. DBL_MAX in the plug-in cache): the default precision
@@ -439,11 +466,7 @@ namespace OFX {
       /// (Reference, ofxCoreAPI.rst). So a host must not modify a Set (set a value, add or remove
       /// a property) while a plug-in may read it: during an action that was given its handle, or
       /// while the plug-in's worker threads may still use it.
-      class Set {
-      private :
-        static const int kMagic = 0x12082007; ///< magic number for property sets, and Connie's birthday :-)
-        const int   _magic; ///< to check for handles being nice
-
+      class Set : public HandleMagic<0x12082007> { // (Connie's birthday :-)
       protected :
         PropertyMap _props; ///< Our properties.
 
@@ -628,20 +651,7 @@ namespace OFX {
         {
           return (OfxPropertySetHandle)this;
         }
-
-        /// is this a nice property set, or a dodgy pointer passed back to us (clang checks the
-        /// read of _magic too: OFX_HOSTSUPPORT_NO_SANITIZE_VPTR here and in propertySetFromHandle)
-        OFX_HOSTSUPPORT_NO_SANITIZE_VPTR bool verifyMagic() const { return _magic == kMagic; }
       };
-
-      /// the property set of a handle that a plug-in passed, or NULL if the handle is NULL or not
-      /// a property set (its magic number): the suite functions then return kOfxStatErrBadHandle
-      OFX_HOSTSUPPORT_NO_SANITIZE_VPTR
-      inline Set *propertySetFromHandle(OfxPropertySetHandle handle)
-      {
-        Set *set = reinterpret_cast<Set *>(handle);
-        return set && set->verifyMagic() ? set : NULL;
-      }
 
 
       /// A notify hook that makes properties of a set follow others: when the plug-in sets or

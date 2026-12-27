@@ -752,12 +752,12 @@ namespace OFX {
       // ofxInteract.h lists no status for these functions: a NULL or wrong handle, or a NULL
       // return pointer, gives "kOfxStatErrBadHandle - Status error code for an operation on a
       // bad handle" (ofxCore.h), as the other suites. A pointer to anything else than an interact
-      // is told by Interact::Base's magic number (interactBaseFromHandle()).
+      // is told by Interact::Base's magic number (fromHandle<Interact::Base>()).
 
       /// the Interact::Instance whose handle this is, or NULL for a NULL, descriptor or other handle
       static Interact::Instance *interactHandleToInstance(void *handle)
       {
-        Interact::Base *interact = interactBaseFromHandle(handle);
+        Interact::Base *interact = fromHandle<Interact::Base>(handle);
         if (!interact) {
           return NULL;
         }
@@ -801,7 +801,7 @@ namespace OFX {
             return kOfxStatErrBadHandle;
           }
           *property = NULL;
-          Interact::Base *interact = interactBaseFromHandle(handle);
+          Interact::Base *interact = fromHandle<Interact::Base>(handle);
           if (!interact) {
             return kOfxStatErrBadHandle;
           }
