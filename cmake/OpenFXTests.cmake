@@ -75,18 +75,33 @@ if(TARGET support-library-test)
 endif()
 # regression test of #385: every example plug-in binary (in the bundles of the build tree, found when
 # the test runs) is really unloaded by dlclose(), and has no thread-local variables; then the
-# ThreadScope binaries (Support/tests/regression/plugin-unload-test.sh). Its negative control: a
-# binary with a thread-local variable must be reported (https://github.com/NatronGitHub/openfx/issues/385).
+# ThreadScope binaries (Support/tests/regression/plugin-unload-test.sh). None may be left unchecked
+# ("unload not checked:", e.g. an Objective-C dylib or a Swift image on macOS). Its negative
+# control: a binary with a thread-local variable must be reported
+# (https://github.com/NatronGitHub/openfx/issues/385).
 if(TARGET plugin-unload-test)
   _ofx_test(cpp-plugin-unload-test LABELS cpp regression
     COMMAND "${OFX_BASH}" "${PROJECT_SOURCE_DIR}/Support/tests/regression/plugin-unload-test.sh"
       $<TARGET_FILE:plugin-unload-test> "${_ofx_plugins}"
-      $<TARGET_FILE:thread-scope-test> $<TARGET_FILE:thread-scope-test-default>)
+      $<TARGET_FILE:thread-scope-test> $<TARGET_FILE:thread-scope-test-default>
+    FAIL_REGULAR_EXPRESSION "unload not checked:")
   _ofx_test(cpp-plugin-unload-test-thread-local LABELS cpp regression
     COMMAND plugin-unload-test $<TARGET_FILE:thread-local-test>)
   # (PASS_REGULAR_EXPRESSION: the exit status, 1, is not checked)
   set_tests_properties(cpp-plugin-unload-test-thread-local PROPERTIES
     PASS_REGULAR_EXPRESSION "FAILED regression: [^\n]* has thread-local variables")
+  # macOS: dyld unloads a bundle with Objective-C metadata (no Swift), which is checked (twice: it
+  # loads again), and never unloads a dylib with it, which is not checked
+  if(TARGET objc-bundle-test)
+    _ofx_test(cpp-plugin-unload-test-objc-bundle LABELS cpp regression
+      COMMAND plugin-unload-test $<TARGET_FILE:objc-bundle-test> $<TARGET_FILE:objc-bundle-test>
+      FAIL_REGULAR_EXPRESSION "unload not checked:")
+    _ofx_test(cpp-plugin-unload-test-objc-dylib LABELS cpp regression
+      COMMAND plugin-unload-test $<TARGET_FILE:objc-dylib-test>
+      FAIL_REGULAR_EXPRESSION "FAILED")
+    set_tests_properties(cpp-plugin-unload-test-objc-dylib PROPERTIES
+      PASS_REGULAR_EXPRESSION "unload not checked: Objective-C metadata and not an MH_BUNDLE")
+  endif()
 endif()
 # DrawArgs::getDrawContext() and its OpenGL backend: macOS with an offscreen CGL context, Linux
 # without a context (run-time loading of libGL); it writes ofxPluginLog.txt in the build tree

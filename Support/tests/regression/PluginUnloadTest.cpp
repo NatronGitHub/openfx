@@ -21,8 +21,16 @@
   and the Support library used to give one to every plug-in (#385). On macOS the check is that
   header flag; on ELF systems (Linux, the BSDs) it is a PT_TLS program header, found with
   dl_iterate_phdr(): glibc does unload such a binary, but the check there catches on Linux CI
-  what would pin the plug-in on macOS. dyld doesn't unload images that have Objective-C metadata
-  either: for those (the Metal examples), the unload check is skipped.
+  what would pin the plug-in on macOS. A plug-in binary with Objective-C metadata (the Metal
+  examples) is checked as any other: dyld's policy is that an image with Objective-C or Swift
+  metadata is never unloaded, except an MH_BUNDLE (what add_ofx_plugin() and CMake MODULE
+  libraries build) without Swift (MachOAnalyzer::neverUnload(),
+  https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/common/MachOAnalyzer.cpp#L2829-L2838).
+  Measured on macOS 27 (bundles with their own Objective-C class, a category, a +load method or
+  Metal are unloaded; an MH_DYLIB with Objective-C metadata and a bundle with Swift metadata stay
+  loaded) and on macOS 15 (Objective-C++ Metal bundles are unloaded), not on older versions. For
+  the dylib and the Swift bundle, the unload check is skipped. objc-bundle-test.ofx and
+  objc-dylib-test.dylib (Support/tests/regression/ObjCBinary.mm) test the bundle and the dylib.
 
   Prints one line per binary, and exits with 0 if all passed. A failure is a line
   "FAILED regression: ...", a thread-local variable "FAILED regression: BINARY has thread-local
@@ -37,6 +45,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <initializer_list>
 
 #include <dlfcn.h>
 
@@ -57,12 +67,39 @@ typedef int (*GetNumberOfPlugins)(void);
 typedef OfxPlugin* (*GetPlugin)(int);
 
 #ifdef __APPLE__
-// whether the image has Objective-C metadata, which dyld never unloads
-bool hasObjC(const struct mach_header_64* h)
+// the Swift version in the flags of __objc_imageinfo (dyld's MachOAnalyzer::hasSwiftOrObjC())
+constexpr std::uint32_t kSwiftVersionShift = 8;
+constexpr std::uint32_t kSwiftVersionMask = 0xFF;
+
+// why dyld never unloads the image, for its Objective-C or Swift metadata (its __objc_imageinfo
+// section, in a __DATA, __DATA_CONST or __DATA_DIRTY segment: dyld looks in every segment whose
+// name starts with __DATA, MachOAnalyzer.cpp#L2534 at the commit above), or nullptr: an MH_BUNDLE
+// with Objective-C but no Swift is unloaded (dyld's MachOAnalyzer::hasSwiftOrObjC() and
+// neverUnload(), above; measured on macOS 15 and 27)
+const char* objcNeverUnloadReason(const struct mach_header_64* h)
 {
+  const std::uint8_t* info = nullptr;
   unsigned long size = 0;
-  return getsectiondata(h, "__DATA", "__objc_imageinfo", &size) ||
-         getsectiondata(h, "__DATA_CONST", "__objc_imageinfo", &size);
+  for (const char* segment : {"__DATA", "__DATA_CONST", "__DATA_DIRTY"}) {
+    info = getsectiondata(h, segment, "__objc_imageinfo", &size);
+    if (info) {
+      break;
+    }
+  }
+  if (!info) {
+    return nullptr;
+  }
+  std::uint32_t flags = 0; // (struct objc_image_info { uint32_t version; uint32_t flags; })
+  if (size >= 2 * sizeof(flags)) {
+    std::memcpy(&flags, info + sizeof(flags), sizeof(flags));
+  }
+  if ((flags >> kSwiftVersionShift) & kSwiftVersionMask) {
+    return "Swift metadata, which dyld never unloads";
+  }
+  if (h->filetype != MH_BUNDLE) {
+    return "Objective-C metadata and not an MH_BUNDLE, which dyld never unloads";
+  }
+  return nullptr;
 }
 #elif defined(OFX_UNLOAD_TEST_ELF)
 struct TLSSearch {
@@ -140,8 +177,8 @@ bool checkUnload(const char* path)
     std::printf("FAILED regression: %s has thread-local variables (MH_HAS_TLV_DESCRIPTORS): macOS never unloads it\n", path);
     ok = false;
   }
-  if (hasObjC(h)) {
-    std::printf("%s: unload not checked: Objective-C metadata, which macOS never unloads\n", path);
+  if (const char* reason = objcNeverUnloadReason(h)) {
+    std::printf("%s: unload not checked: %s\n", path, reason);
     checkUnloaded = false;
   }
 #elif defined(OFX_UNLOAD_TEST_ELF)
