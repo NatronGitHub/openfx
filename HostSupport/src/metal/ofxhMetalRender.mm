@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // ofxhMetalRender.h: the render mode, and the images of a Metal render. Objective-C++ with ARC:
-// the session holds every id<MTLBuffer> and id<MTLTexture> it made as a strong reference until it
-// ends. Every Objective-C call runs in an @autoreleasepool: some autorelease (e.g.
-// MTLBuffer.contents, its buffer), and a host's render thread may have no pool, which would keep
-// them alive until it ends.
+// the session holds every id<MTLBuffer> and id<MTLTexture> it took as a strong reference until it
+// ends; the device's pool holds the idle ones as retained void * (__bridge_retained), which the
+// session takes over while it uses them. Every Objective-C call runs in an @autoreleasepool: some
+// autorelease (e.g. MTLBuffer.contents, its buffer), and a host's render thread may have no pool,
+// which would keep them alive until it ends.
 
 #import <Metal/Metal.h>
 
 #include "ofxhMetalRender.h"
 #include "../gpu/ofxhGPUImages.h"
+#include "../gpu/ofxhGPUPool.h"
 
 #include "ofxGPURender.h"
 
@@ -270,6 +272,7 @@ namespace OFX {
                                                              : ImageEffect::GPURenderScope::API::Metal,
                  queue.native())
         , _resources(new Resources)
+        , _pooled(std::make_unique<GPU::SessionResources>(*queue.device()._pool))
         , _images(new GPU::SessionImages("Metal", [&queue](LogLevel level, const std::string &message) {
             queue.device().log(level, message);
           }))
@@ -279,8 +282,10 @@ namespace OFX {
       RenderSession::~RenderSession()
       {
         // the plug-in's work on the resources first, whatever happened (readOutput() may not have
-        // run); then they are released (_images deletes the images not released, then _resources goes)
+        // run); then _images deletes the images not released, and the resources go back to the pool
+        // (released if the wait failed), then _resources goes
         @autoreleasepool {
+          GPU::SessionResources::Ending ending = GPU::SessionResources::Ending::Keep;
           std::vector<id<MTLBuffer>> buffers;
           std::vector<id<MTLTexture>> textures;
           {
@@ -297,6 +302,9 @@ namespace OFX {
               // than released under it
               new Resources{ {}, buffers, textures }; // (never deleted)
             }
+            ending = !committed ? GPU::SessionResources::Ending::Leak
+                                : why.empty() ? GPU::SessionResources::Ending::Keep
+                                              : GPU::SessionResources::Ending::Release;
             if (!why.empty()) {
               try {
                 _images->log(LogLevel::Error, "waiting for the render's command buffers: " + why +
@@ -311,6 +319,8 @@ namespace OFX {
           // then the images the plug-in didn't release, and the session's references, in the pool:
           // a Metal object's dealloc may autorelease (its device), and the thread may have no pool
           _images.reset();
+          // back to the pool once no image refers to them any more
+          _pooled->end(ending);
           std::lock_guard<std::mutex> lock(_resources->mutex);
           _resources->buffers.clear();
           _resources->textures.clear();
@@ -370,13 +380,23 @@ namespace OFX {
             desc.usage = output ? (MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : MTLTextureUsageShaderRead;
             // GPU-only: the pixels go through shared staging buffers and blits, on every Mac
             desc.storageMode = MTLStorageModePrivate;
-            id<MTLTexture> texture = [device newTextureWithDescriptor:desc];
+            GPU::PoolKey key;
+            key.bytes = l.packedRow() * static_cast<size_t>(h);
+            key.kind = 1;
+            key.width = w;
+            key.height = h;
+            key.format = static_cast<unsigned long long>(format);
+            key.usage = static_cast<unsigned long long>(desc.usage);
+            id<MTLTexture> texture = (__bridge id<MTLTexture>)_pooled->take(key, [&]() -> void * {
+              id<MTLTexture> made = [device newTextureWithDescriptor:desc];
+              made.label = @"OFX HostSupport image";
+              return made ? (__bridge_retained void *)made : nullptr;
+            });
             if (!texture) {
               _images->fail("a Metal texture of " + std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName +
                             " " + l.depth + ": newTextureWithDescriptor failed");
               return nullptr;
             }
-            texture.label = @"OFX HostSupport image";
             {
               std::lock_guard<std::mutex> lock(_resources->mutex);
               _resources->textures.push_back(texture);
@@ -416,13 +436,18 @@ namespace OFX {
           const size_t pixels = l.packedRow() * static_cast<size_t>(h);
           const size_t length = (pixels + 3) / 4 * 4 + kPadding;
           // shared storage: the CPU copies to and from it, and it needs no synchronization on any Mac
-          id<MTLBuffer> buffer = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+          GPU::PoolKey key;
+          key.bytes = length;
+          id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)_pooled->take(key, [&]() -> void * {
+            id<MTLBuffer> made = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+            made.label = @"OFX HostSupport image";
+            return made ? (__bridge_retained void *)made : nullptr;
+          });
           if (!buffer) {
             _images->fail("a Metal buffer of " + std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName +
                           " " + l.depth + " (" + std::to_string(length) + " bytes): newBufferWithLength failed");
             return nullptr;
           }
-          buffer.label = @"OFX HostSupport image";
           {
             std::lock_guard<std::mutex> lock(_resources->mutex);
             _resources->buffers.push_back(buffer);

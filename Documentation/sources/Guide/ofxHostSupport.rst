@@ -782,7 +782,32 @@ The images keep the bounds, depth and components of the CPU images, with
 no conversion: buffers are packed, and OpenCL images are ``CL_RGBA``. OFX
 does not say how other components map to OpenCL images, so
 ``chooseRenderMode()`` uses OpenCL images only when the clips are RGBA, and
-OpenCL buffers or the CPU otherwise. After a failure, the host
+OpenCL buffers or the CPU otherwise.
+
+The device keeps the buffers and images of its renders between them: a
+session takes an idle one of the size (and, for an image, the format) it
+needs from the device's pool, else it makes one, and gives them back when
+it ends, after ``clFinish`` on its queue, so that a sequence of frames of
+one size allocates its device memory once. ``Hooks::bufferPoolBytes``
+bounds the bytes kept idle (512 MiB by default; beyond it, or beyond 64
+idle buffers, the oldest go first, and 0 keeps none). The idle memory stays
+held until ``Device::trimBufferPool()`` releases it (for example when the
+host is short of device memory, or clears its caches) or the device is
+destroyed; a render whose buffer can't be made releases the idle ones and
+tries once more. ``Device::bufferPoolStats()`` counts what was made and
+reused. A session keeps each buffer until it ends, also after the plug-in
+releases its image, so its peak device memory is that of all the images it
+fetched. A reused buffer holds an earlier render's pixels (of any effect)
+outside what the session copies to it: an input's bounds are copied whole,
+and the output's render window only. The contents of a new OpenCL buffer
+are undefined there too; a new Metal buffer is zero ("Creates a buffer the
+method clears with zero values", Apple's ``newBufferWithLength:options:``).
+The plug-in sees the same properties either way. For Metal textures the
+spec says that a plug-in "MUST NOT assume that the same textures are passed
+in the next render", and it promises nothing about it for the other APIs
+either.
+
+After a failure, the host
 may render on the CPU ("If a call using OpenCL rendering fails, the host may
 re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the
 plug-in can, after ``gpuFailed()`` (the same names in each GPU component's
@@ -907,8 +932,10 @@ are given as ``void *``.
    left origin. The session keeps every buffer and texture until it ends, and
    waits for the plug-in's work on them with a blit that reads and writes
    each one: Metal's hazard tracking runs it after the plug-in's commands that
-   use them. A failed command buffer of the plug-in goes undetected (Metal has
-   no queue-wide error).
+   use them; then it gives them back to the device's pool, as OpenCL does
+   (``Hooks::bufferPoolBytes``; a texture is reused for the same size, pixel
+   format and usage). A failed command buffer of the plug-in goes undetected
+   (Metal has no queue-wide error).
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``).
 ``HostSupport/tests/functional/metalRenderChecks.cpp`` runs a render with the
@@ -961,12 +988,26 @@ time, unless the host gives its own loader.
    (``cuMemAllocAsync``, ``cuMemFreeAsync``) when the driver and the device
    support it (``Device::streamOrderedMemory()``): ``cuMemFree`` would wait
    for the work of every stream of the device, and serialize renders that
-   run in parallel on separate streams. Without a stream, on drivers without
+   run in parallel on separate streams. The memory then comes from a pool of
+   the device's own (``cuMemPoolCreate``, ``Device::memoryPool()``,
+   ``cuMemAllocFromPoolAsync``) whose release threshold
+   (``CU_MEMPOOL_ATTR_RELEASE_THRESHOLD``) is ``Hooks::bufferPoolBytes``
+   (512 MiB by default): it keeps that much reserved when a stream is
+   synchronized, so the next renders reuse it, where a threshold of 0 (the
+   default pool's) gives all the unused memory back to the driver at every
+   synchronization. ``Device::trimBufferPool()`` gives it back
+   (``cuMemPoolTrimTo``), and the pool goes with the device. The reserved
+   memory serves only the host's sessions, not the plug-in's own
+   allocations, so a host calls ``trimBufferPool()`` when device memory runs
+   short. With
+   ``bufferPoolBytes`` 0, or if the pool can't be made (a warning), the
+   session uses ``cuMemAllocAsync``. Without a stream, on drivers without
    the stream-ordered allocator (before CUDA 11.2), or on devices without
    memory pools, the session uses ``cuMemAlloc`` and ``cuMemFree``, so its
    free waits for the device's other streams. The line HostSupport logs at
    Info level when it creates the device says whether the device supports
-   it: ``stream-ordered memory: yes`` or ``no``.
+   it: ``stream-ordered memory: yes, in a pool that keeps 512 MiB``,
+   ``yes`` (no pool of its own) or ``no``.
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``), also after a stream
 or a copy failed. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the

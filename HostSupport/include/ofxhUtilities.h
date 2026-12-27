@@ -64,6 +64,16 @@ namespace OFX {
       Debug     ///< details, e.g. a renderer that listRenderers() couldn't open
     };
 
+    /// What the buffer pool of a GPU device did so far (OpenCL::Device::bufferPoolStats(),
+    /// Metal::Device::bufferPoolStats()): a diagnostic, for tests
+    struct GPUBufferPoolStats {
+      /// buffers, images or textures made for a render (none idle had its size)
+      long long allocations = 0;
+      long long reuses = 0;       ///< idle ones given to a render
+      int idle = 0;               ///< idle ones kept now
+      long long idleBytes = 0;    ///< their bytes on the device
+    };
+
     /// receives the messages of core HostSupport (setLogHook()): a line without its newline, and
     /// the user pointer given to setLogHook()
     typedef void (*LogHook)(LogLevel level, const std::string &message, void *user);

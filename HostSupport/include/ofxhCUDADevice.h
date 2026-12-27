@@ -58,6 +58,17 @@ namespace OFX {
         /// libcuda.so.1, the driver's library, not the toolkit's stub libcuda.so; nvcuda.dll, from
         /// System32 only, against DLL planting). A host that bundles its own library gives it here.
         std::function<void *(const char *name)> getProcAddress;
+        /// With the stream-ordered allocator (Device::streamOrderedMemory()), the device memory
+        /// that the sessions allocate on their streams comes from a memory pool of the Device's own
+        /// (cuMemPoolCreate, Device::memoryPool()), which keeps up to this many bytes reserved,
+        /// in use or not, when a stream is synchronized (CU_MEMPOOL_ATTR_RELEASE_THRESHOLD): the
+        /// next renders reuse them instead of the driver's reserving device memory again (with a
+        /// release threshold of 0, the default pool's, it gives all the unused memory back at every
+        /// synchronization). Beyond it, the unused memory goes back at the synchronization. Default
+        /// 512 MiB; 0: no pool of its own (cuMemAllocAsync, from the device's default pool). The
+        /// reserved memory serves only the host's sessions, not the plug-in's own allocations: call
+        /// Device::trimBufferPool() when device memory runs short.
+        unsigned long long bufferPoolBytes = 512ull << 20;
       };
 
       /// A CUDA device
@@ -87,7 +98,7 @@ namespace OFX {
       class Stream;
 
       /// A CUDA device, its primary context (retained while the Device lives), and the streams it
-      /// lends to renders (Stream). Destroy it after every Stream and every RenderSession on it.
+      /// lends to renders (Stream). It must outlive every Stream and every RenderSession on it.
       ///
       /// A sticky CUDA error (e.g. CUDA_ERROR_ILLEGAL_ADDRESS after a faulty kernel of a plug-in)
       /// breaks the primary context for the whole process: every later call fails. The Device then
@@ -126,6 +137,13 @@ namespace OFX {
         /// cuMemFree waits for the work of every stream of the device, which serializes the renders
         /// of separate streams; cuMemFreeAsync is ordered on its stream only.
         bool streamOrderedMemory() const { return _streamOrderedMemory; }
+        /// the CUmemoryPool those sessions allocate from (cuMemAllocFromPoolAsync; see
+        /// Hooks::bufferPoolBytes), destroyed with the Device; nullptr if it has none (no
+        /// streamOrderedMemory(), bufferPoolBytes 0, or the driver failed to make it: logged)
+        void *memoryPool() const { return _memoryPool; }
+        /// gives the pool's unused memory back to the driver (cuMemPoolTrimTo 0; e.g. when the host
+        /// is short of device memory); nothing without memoryPool()
+        void trimBufferPool();
 
       private:
         friend class Stream;
@@ -134,7 +152,7 @@ namespace OFX {
         /// err (a CUresult) is CUDA_SUCCESS; a sticky error makes the device unusable()
         bool checkError(int err) const;
         Device(const Hooks &hooks, std::shared_ptr<const Detail::CUFunctions> cu, const DeviceInfo &info, int device,
-               void *context, bool streamOrderedMemory);
+               void *context, bool streamOrderedMemory, void *memoryPool);
         void *takeStream(std::string &error);
         void giveBack(void *stream);
         /// destroys a stream that failed
@@ -150,6 +168,7 @@ namespace OFX {
         int _streams = 0;           ///< streams created
         mutable std::atomic<bool> _usable{ true };
         const bool _streamOrderedMemory;
+        void *const _memoryPool;  ///< (a CUmemoryPool, owned)
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:

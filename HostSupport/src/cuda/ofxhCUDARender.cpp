@@ -223,13 +223,18 @@ namespace OFX {
         const std::string what = std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName + " " + l.depth;
         CUdeviceptr memory = 0;
         // (ordered before the copy on the stream, which is waited for: the plug-in gets memory that is ready)
+        // (with the stream-ordered allocator: from the device's pool, which keeps the memory of the
+        // renders before, if it has one; Hooks::bufferPoolBytes)
+        CUstream stream = static_cast<CUstream>(_stream.native());
+        CUmemoryPool pool = static_cast<CUmemoryPool>(device.memoryPool());
         CUresult err = device.withContext([&] {
-          return _streamOrdered ? device.cu().MemAllocAsync(&memory, bytes, static_cast<CUstream>(_stream.native()))
-                                : device.cu().MemAlloc(&memory, bytes);
+          return !_streamOrdered ? device.cu().MemAlloc(&memory, bytes)
+                 : pool          ? device.cu().MemAllocFromPoolAsync(&memory, bytes, pool, stream)
+                                 : device.cu().MemAllocAsync(&memory, bytes, stream);
         });
         device.checkError(err);
         if (err != kCudaSuccess) {
-          _images->fail(std::string(_streamOrdered ? "cuMemAllocAsync" : "cuMemAlloc") + " of " +
+          _images->fail(std::string(!_streamOrdered ? "cuMemAlloc" : pool ? "cuMemAllocFromPoolAsync" : "cuMemAllocAsync") + " of " +
                         std::to_string(bytes) + " bytes (" + what + "): " + errorName(err));
           return nullptr;
         }

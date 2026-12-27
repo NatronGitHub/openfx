@@ -14,7 +14,8 @@
 ///   kOfxImageEffectPropOpenCLEnabled and kOfxImageEffectPropMetalTextureEnabled 0 (and all 0 and NULL
 ///   on the CPU, and when the plug-in or the host descriptor doesn't support Metal); a stray "needed" ("true"); the
 ///   images the plug-in released; and the CPU retry after kOfxStatGPURenderFailed (GPUGain without
-///   a source).
+///   a source); the device's pool of idle buffers and textures (reused by the next sessions of their
+///   size, within Hooks::bufferPoolBytes, released by trimBufferPool()).
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
 /// output pixels by cudaRenderChecks (in CI on Linux and Windows). All these checks are functional
@@ -167,8 +168,35 @@ namespace {
   struct MetalSession {
     MTL::Queue queue;
     MTL::RenderSession session;
-    MetalSession(MTL::Device &device, ImageEffect::Instance &instance) : queue(device), session(instance, queue, MTL::RenderMode::Buffers) {}
+    MetalSession(MTL::Device &device, ImageEffect::Instance &instance, MTL::RenderMode mode = MTL::RenderMode::Buffers)
+      : queue(device), session(instance, queue, mode) {}
   };
+
+  /// the device's pool of idle buffers and textures (GPUChecks::checkBufferReuse()), in both modes:
+  /// with the default bound, a bound of one 64x48 float RGBA image, and none (Hooks::bufferPoolBytes)
+  void checkBufferReuse(MTL::Device &device, ImageEffect::Instance &instance)
+  {
+    MTL::Hooks one, none;
+    one.bufferPoolBytes = 60000;  // (one 64x48 float RGBA image: 49152 bytes, 49156 in a buffer)
+    none.bufferPoolBytes = 0;
+    std::unique_ptr<MTL::Device> small = MTL::createDevice(one, device.info().index);
+    std::unique_ptr<MTL::Device> without = MTL::createDevice(none, device.info().index);
+    check("devices with a pool of one image, and of none", small && without);
+    ImageEffect::ClipInstance &output = *instance.getClip(kOfxImageEffectOutputClipName);
+    ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+    for (MTL::RenderMode mode : { MTL::RenderMode::Buffers, MTL::RenderMode::Textures }) {
+      GPUChecks::ReuseChecks<MTL::Device, MetalSession> c;
+      c.what = mode == MTL::RenderMode::Buffers ? "Metal buffers" : "Metal textures";
+      c.make = [&instance, mode](MTL::Device &d) { return std::make_unique<MetalSession>(d, instance, mode); };
+      c.stats = [](MTL::Device &d) { return d.bufferPoolStats(); };
+      c.trim = [](MTL::Device &d) { d.trimBufferPool(); };
+      GPUChecks::checkBufferReuse(c, device, 2, output, source);
+      if (small && without) {
+        GPUChecks::checkBufferReuse(c, *small, 1, output, source);
+        GPUChecks::checkBufferReuse(c, *without, 0, output, source);
+      }
+    }
+  }
 
   /// the copies to Metal buffers and back (GPUChecks::checkCopies()): an id<MTLBuffer> of its
   /// own, with packed rowBytes; an image of an unknown depth isn't copied
@@ -231,8 +259,11 @@ namespace {
       }
     }
     const bool completed = commandBuffer && commandBufferCompleted(commandBuffer);
+    // the session gave its buffers back to the device's pool, which releases them on trimBufferPool()
+    const bool pooled = weak && weakBufferAlive(weak) && device.bufferPoolStats().idle >= 2;
+    device.trimBufferPool();
     // (this thread has no autorelease pool: an autoreleased buffer would stay alive)
-    const bool released = weak && !weakBufferAlive(weak);
+    const bool released = weak && !weakBufferAlive(weak) && device.bufferPoolStats().idle == 0;
     const float *pout = reinterpret_cast<const float *>(out.getPointerProperty(kOfxImagePropData));
     bool equal = read;
     for (unsigned k = 0; equal && k < count; ++k) {
@@ -250,7 +281,8 @@ namespace {
     check("the released input's MTLBuffer: kept by the session while the kernel runs", alive);
     check("readOutput() reads the kernel's results", equal);
     check("after the session: the kernel's command buffer is complete (the session waited for its reads)", completed);
-    check("after the session, on a thread without an autorelease pool: the input MTLBuffer is released", released);
+    check("after the session: the input MTLBuffer kept idle in the device's pool", pooled);
+    check("after trimBufferPool(), on a thread without an autorelease pool: the input MTLBuffer is released", released);
   }
 
   /// a plug-in-like texture kernel's command buffer, released at the end of the scope
@@ -406,12 +438,15 @@ namespace {
           read = why.empty() && session.readOutput();
         }
       }
-      const bool released = weak && !weakBufferAlive(weak);
+      const bool pooled = weak && weakBufferAlive(weak) && device.bufferPoolStats().idle >= 2;
+      device.trimBufferPool();
+      const bool released = weak && !weakBufferAlive(weak) && device.bufferPoolStats().idle == 0;
       if (weak) {
         deleteWeakBuffer(weak);
       }
       const std::string note = why.empty() ? std::string() : " (" + why + ")";
-      check("after the session, on a thread without an autorelease pool: the input MTLTexture is released", released);
+      check("after the session: the input MTLTexture kept idle in the device's pool", pooled);
+      check("after trimBufferPool(), on a thread without an autorelease pool: the input MTLTexture is released", released);
       check("a slow texture kernel in an unretained command buffer: still running when the plug-in releases its input" + note,
             running);
       check("the released input's MTLTexture: kept by the session while the kernel runs", alive);
@@ -558,6 +593,7 @@ namespace {
     });
     Property::Set &hostProperties = host.getProperties();
     checkTextures(device, *instance);
+    checkBufferReuse(device, *instance);
     {
       // the inArgs of a texture render, through the core's scope (on the CPU: GPUGain has no texture path)
       int queueTag = 0;
@@ -595,6 +631,21 @@ namespace {
           instance->args.size() == 3 && instance->args[0].queue != nullptr &&
           instance->args == expectedArgs(1, instance->args[0].queue));
     check("Metal render: the plug-in released its images (the output is left)", r.liveImages == 1);
+
+    {
+      // a reused input carries the new render's pixels: GPUGain on checker:4, then on ramp, whose
+      // buffers are the first render's
+      device.trimBufferPool();
+      const RenderResult first = render(*instance, device, MTL::RenderMode::Buffers, "checker:4");
+      const GPUBufferPoolStats before = device.bufferPoolStats();
+      const RenderResult second = render(*instance, device, MTL::RenderMode::Buffers, "ramp");
+      const GPUBufferPoolStats after = device.bufferPoolStats();
+      check(std::string("Metal renders of GPUGain on checker:4, then on ramp: the second reuses the first's buffers, and ") +
+              "reads the ramp (max errors " + std::to_string(first.maxError) + ", " + std::to_string(second.maxError) + ")",
+            first.status == kOfxStatOK && first.readBack && first.maxError <= 1e-6f && second.status == kOfxStatOK &&
+              second.readBack && second.maxError <= 1e-6f && after.reuses - before.reuses >= 2 &&
+              after.allocations == before.allocations);
+    }
 
     // the session's precondition, kOfxImageEffectPropMetalEnabled only "If a plug-in and host have
     // both set kOfxImageEffectPropMetalRenderSupported="true"": a session that one of them doesn't

@@ -44,6 +44,8 @@
 
 namespace OFX {
   namespace Host {
+    namespace GPU { class BufferPool; } // (internal: src/gpu/ofxhGPUPool.h)
+
     namespace OpenCL {
 
 
@@ -101,6 +103,14 @@ namespace OFX {
         /// is cached, so a host creates its device once, at startup. (Metal and CUDA devices are
         /// GPUs: their components have no such option.)
         bool acceptSoftware = true;
+        /// The bytes of device memory that the Device keeps in its idle buffers and OpenCL Images
+        /// between renders (Device::bufferPoolStats()): a RenderSession takes an idle one of the
+        /// size (and, for an Image, the format) it needs, else makes one, and gives them back when
+        /// it ends, after its clFinish. Beyond this bound, or beyond 64 idle ones, the oldest idle
+        /// ones are released. The idle memory stays held until trimBufferPool() or the Device's
+        /// destruction, except that a render whose buffer can't be made releases it and tries once
+        /// more. Default 512 MiB; 0 keeps none (each render makes its own, as without a pool).
+        unsigned long long bufferPoolBytes = 512ull << 20;
       };
 
       /// An OpenCL device of a platform
@@ -137,7 +147,8 @@ namespace OFX {
       class Queue;
 
       /// An OpenCL context on one device, and the command queues it lends to renders (Queue).
-      /// Destroy it after every Queue and every image of its renders.
+      /// It must outlive every Queue and every RenderSession on it, and every image of its renders
+      /// (the sessions use its pool of buffers).
       class Device {
       public:
         ~Device();
@@ -189,8 +200,16 @@ namespace OFX {
         };
         ProgramCacheStats programCacheStats() const;
 
+        /// what the pool of idle buffers and Images did so far (Hooks::bufferPoolBytes; a
+        /// diagnostic, for tests)
+        GPUBufferPoolStats bufferPoolStats() const;
+        /// releases the idle buffers and Images (e.g. when the host is short of device memory);
+        /// those of the renders in progress are kept again when they end. Thread-safe.
+        void trimBufferPool();
+
       private:
         friend class Queue;
+        friend class RenderSession;  ///< (the pool)
         friend std::unique_ptr<Device> createDevice(const Hooks &, int, int, std::string *);
         Device(const Hooks &hooks, std::shared_ptr<const Detail::CLFunctions> cl, const DeviceInfo &info,
                void *device, void *context);
@@ -212,6 +231,8 @@ namespace OFX {
         ProgramCacheStats _programStats;
         /// Hooks::programCacheDirectory if it is private to the user, else "" (see there)
         std::string _cacheDirectory;
+        /// the idle buffers and Images (Hooks::bufferPoolBytes)
+        std::unique_ptr<GPU::BufferPool> _pool;
       };
 
       /// A context on the device device of the platform platform (DeviceInfo::platform and

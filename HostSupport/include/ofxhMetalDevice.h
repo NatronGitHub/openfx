@@ -33,6 +33,8 @@
 
 namespace OFX {
   namespace Host {
+    namespace GPU { class BufferPool; } // (internal: src/gpu/ofxhGPUPool.h)
+
     namespace Metal {
 
       /// Services the host gives the devices; all optional
@@ -41,6 +43,15 @@ namespace OFX {
         /// OpenGL and OpenCL components'; default: dropped). May be called from the plug-in's
         /// threads (clipGetImage).
         std::function<void(LogLevel level, const std::string &message)> log;
+        /// The bytes that the Device keeps in its idle buffers and textures between renders
+        /// (Device::bufferPoolStats()): a RenderSession takes an idle one of the length (a texture:
+        /// of the size, pixel format and usage) it needs, else makes one, and gives them back when
+        /// it ends, after its wait for the work on them. Beyond this bound, or beyond 64 idle ones,
+        /// the oldest idle ones are released. The idle memory stays held until trimBufferPool() or
+        /// the Device's destruction, except that a render whose buffer or texture can't be made
+        /// releases it and tries once more. Default 512 MiB; 0 keeps none (each render makes its
+        /// own, as without a pool).
+        unsigned long long bufferPoolBytes = 512ull << 20;
       };
 
       /// A Metal device
@@ -76,8 +87,9 @@ namespace OFX {
         void *_pool;
       };
 
-      /// A Metal device, and the command queues it lends to renders (Queue). Destroy it after
-      /// every Queue and every image of its renders.
+      /// A Metal device, and the command queues it lends to renders (Queue). It must outlive every
+      /// Queue and every RenderSession on it, and every image of its renders (the sessions use its
+      /// pool of buffers and textures).
       class Device {
       public:
         ~Device();
@@ -92,10 +104,17 @@ namespace OFX {
         void log(LogLevel level, const std::string &message) const;
         /// the command queues created so far (in use or idle)
         int queueCount() const;
+        /// what the pool of idle buffers and textures did so far (Hooks::bufferPoolBytes; a
+        /// diagnostic, for tests)
+        GPUBufferPoolStats bufferPoolStats() const;
+        /// releases the idle buffers and textures (e.g. when the host is short of memory); those of
+        /// the renders in progress are kept again when they end. Thread-safe.
+        void trimBufferPool();
 
       private:
         struct Impl;  ///< (the Objective-C++ state, ofxhMetalDevice.mm)
         friend class Queue;
+        friend class RenderSession;  ///< (the pool)
         friend struct DeviceFactory;
         Device(const Hooks &hooks, const DeviceInfo &info, std::unique_ptr<Impl> impl);
         /// an idle queue, else a new one; the caller owns it (+1), nullptr if none could be made
@@ -106,6 +125,8 @@ namespace OFX {
         Hooks _hooks;
         DeviceInfo _info;
         std::unique_ptr<Impl> _impl;
+        /// the idle buffers and textures (Hooks::bufferPoolBytes), each a retained id<MTLResource>
+        std::unique_ptr<GPU::BufferPool> _pool;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the system default device

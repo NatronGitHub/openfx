@@ -33,6 +33,14 @@
   otherwise); the session also refuses another image (it fails, and the host may render on the
   CPU).
 
+  The buffers and Images come from the Device's pool (Hooks::bufferPoolBytes): an idle one of the
+  same size (and, for an Image, format) left by an earlier render, else a new one. The session keeps
+  each one until it ends, then waits for its queue (clFinish) and gives them back: an image that the
+  plug-in releases (clipReleaseImage) keeps its device memory until then, so a session's peak device
+  memory is that of all the images it fetched, as with CUDA and Metal. A reused one holds an earlier
+  render's pixels (of any effect) outside what is copied to it: an input's bounds are copied whole,
+  the output's render window only, as the contents of a new one are undefined there too.
+
   A host's render with OpenCL, one queue per render:
 
     const RenderMode mode = chooseRenderMode(effect, hostBuffers, hostImages);
@@ -55,7 +63,10 @@
 
 namespace OFX {
   namespace Host {
-    namespace GPU { class SessionImages; } // (internal: src/gpu/ofxhGPUImages.h)
+    namespace GPU {  // (internal: src/gpu/ofxhGPUImages.h, ofxhGPUPool.h)
+      class SessionImages;
+      class SessionResources;
+    }
 
     namespace OpenCL {
 
@@ -122,7 +133,9 @@ namespace OFX {
         /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged)
         /// the actions get kOfxImageEffectPropOpenCLEnabled 0 and no queue, and nothing is copied.
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
-        /// deletes the images the plug-in didn't release
+        /// deletes the images the plug-in didn't release; waits for the queue (clFinish), then gives
+        /// the session's buffers and Images back to the device's pool (released instead if the
+        /// wait failed)
         ~RenderSession();
         RenderSession(const RenderSession &) = delete;
         RenderSession &operator=(const RenderSession &) = delete;
@@ -147,7 +160,7 @@ namespace OFX {
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
-        /// CPU render, not consumed: the caller releases it) copied to a new buffer or image.
+        /// CPU render, not consumed: the caller releases it) copied to a buffer or image of the pool.
         /// Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr, and
         /// if the copy fails (then failed(): an OpenCL error, an empty image, components that
         /// can't be an OpenCL Image). Thread-safe while the output doesn't change (clipGetImage on
@@ -166,7 +179,8 @@ namespace OFX {
       private:
         class Handle;
         friend class Handle;
-        /// a new buffer or image of image's bounds, with rect's pixels copied to it
+        /// a buffer or image of image's bounds (from the device's pool), with rect's pixels copied
+        /// to it
         Handle *copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, const OfxRectI &rect);
         /// copies the pixels of rect (within image's bounds) between image and mem, an OpenCL buffer
         /// or image of image's bounds; a cl_int status
@@ -176,6 +190,8 @@ namespace OFX {
         RenderMode _mode;
         bool _ok;
         ImageEffect::GPURenderScope _scope;
+        /// the buffers and Images, from the device's pool
+        std::unique_ptr<GPU::SessionResources> _resources;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
       };
 
