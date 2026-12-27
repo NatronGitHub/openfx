@@ -336,9 +336,18 @@ supportsTiles {effect, clips {Clip: bool}} (the instance's values, which a plug-
 instanceChanged: without tiles, the render window is the whole RoD and the input images are
 whole-RoD, if hostDemo can make images that large), renderWindow, isIdentity {ok, status, identity, clip, time}, framesNeeded {ok, status, clips
 {Clip: [[min,max]...]}}, regionsOfInterest {ok, status, regionOfInterest, clips {Clip:
-rect}}, render {ok, status, imageFetchErrors, seconds[, openGL | openCL | metal | cuda, cpuRetry]}, output}.
+rect}}, render {ok, status, imageFetchErrors, seconds[, openGL | openCL | metal | cuda, cpuRetry][, phases {upload,
+render, readback}]}, output}.
 `seconds`: the wall-clock time of the render (the render action with its image fetches; on a GPU, its transfers and
-a CPU retry). `openGL` and `cpuRetry` (with
+a CPU retry). `phases`, only for a frame that the GPU rendered (not on the CPU, not after a CPU retry): where its
+time went, in wall-clock seconds. `upload` is the copies to the device: the output's render
+window and the inputs the plug-in fetched, with their device memory, staging and wait, but not the fetches of the
+CPU images. It is summed over the copies, so inputs fetched on several threads at once can count more than the
+wall-clock time, and more than `seconds`. `render` is the render action, with the host's fetches of the CPU input images it made, less the
+uploads made meanwhile. `readback` is the copy of the output back, with its wait for the work that the plug-in
+queued on the device. OpenGL queues its uploads and the output's clear (no `glFinish`), so their GPU time falls in
+`render` or `readback`. `render` and `readback` are within `seconds`. What `seconds` has outside the phases is the output image and the session's setup and
+teardown (the device memory freed). `openGL` and `cpuRetry` (with
 `--gpu=opengl` only): OpenGL rendered the frame; the CPU rendered it again after OpenGL failed. `openCL` and
 `cpuRetry` (with `--gpu=opencl` only): the same for OpenCL; `metal` and `cpuRetry` (with `--gpu=metal` only),
 for Metal; `cuda` and `cpuRetry` (with `--gpu=cuda` only), for CUDA. `output` is null if nothing was

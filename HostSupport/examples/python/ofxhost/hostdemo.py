@@ -109,7 +109,8 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      the --report renders get "metal" and "cpuRetry".
                      cuda (Linux, Windows): the same with CUDA device memory (the first CUDA
                      device), and a CUDA stream for the plug-ins that support streams;
-                     the --report renders get "cuda" and "cpuRetry"
+                     the --report renders get "cuda" and "cpuRetry". With any of them, a frame
+                     that the GPU rendered also gets "phases" (upload, render, readback seconds)
   --gpu-no-software  (ofxhost only, not in hostDemo) with --gpu=opengl or opencl: refuse the
                      software renderers (e.g. llvmpipe) and the OpenCL devices that aren't GPUs
                      (e.g. PoCL's): without a hardware one, no context or device, the CPU renders

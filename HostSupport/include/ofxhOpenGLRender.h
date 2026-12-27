@@ -269,6 +269,10 @@ namespace OFX {
         bool inputFailed() const { return _failed; }
         /// the texture handles not freed (clipFreeTexture) yet (a diagnostic, for tests)
         int liveTextures() const { return static_cast<int>(_handles.size()); }
+        /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): setOutput()
+        /// (the output texture, made and cleared), the input textures of loadTexture() (made and
+        /// uploaded, after the fetch of their images) and readOutput()
+        ImageEffect::GPUTransferTimes transferTimes() const { return _times; }
 
       private:
         class Handle;
@@ -281,6 +285,7 @@ namespace OFX {
         ImageEffect::Image *_outputImage = nullptr;
         std::set<Handle *> _handles;
         bool _failed = false;
+        ImageEffect::GPUTransferTimes _times;
       };
 
     } // OpenGL

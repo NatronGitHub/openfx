@@ -146,6 +146,11 @@ namespace OFX {
         return _images->liveImages();
       }
 
+      ImageEffect::GPUTransferTimes RenderSession::transferTimes() const
+      {
+        return _images->transferTimes();
+      }
+
       int RenderSession::transfer(unsigned long long memory, const ImageEffect::Image &image, const OfxRectI &rect,
                                   bool toDevice)
       {
@@ -206,6 +211,8 @@ namespace OFX {
           _images->fail("no CUDA render in this session (see its constructor)");
           return nullptr;
         }
+        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const PixelLayout l(image);
         if (!_images->copyable(l, "copied to CUDA memory")) {
           return nullptr;
@@ -247,6 +254,7 @@ namespace OFX {
 
       bool RenderSession::readOutput()
       {
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::readback);
         if (!_images->hasOutput()) {
           return false;
         }

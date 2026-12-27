@@ -10,8 +10,10 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -152,6 +154,29 @@ static State &state()
   return *s;
 }
 
+#if defined(OFXH_OPENGL) || defined(OFXH_OPENCL) || defined(OFXH_METAL) || defined(OFXH_CUDA)
+/// act() in session (an OpenGL, OpenCL, Metal or CUDA RenderSession), and readOutput() after it if read() says so:
+/// with an output (the render action), p->_gpuPhases (upload, render, readback: hostDemo's GPUPhases, timedAction()
+/// and transferPhases()). Its result.
+template <class Session, class Act, class Read>
+static OfxStatus timedRender(PyEffectInstance *p, Session &session, bool output, const Act &act, const Read &read)
+{
+  const double uploaded = session.transferTimes().upload;
+  const auto start = std::chrono::steady_clock::now();
+  const OfxStatus st = act();
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const double render = std::max(0., seconds - (session.transferTimes().upload - uploaded));
+  if (output && read(st)) {
+    session.readOutput();
+  }
+  if (output) {
+    const OHIE::GPUTransferTimes t = session.transferTimes();
+    p->_gpuPhases = PyEffectInstance::GPUPhases{ t.upload, render, t.readback };
+  }
+  return st;
+}
+#endif
+
 #ifdef OFXH_OPENGL
 namespace GL = OFX::Host::OpenGL;
 
@@ -201,11 +226,9 @@ static OfxStatus withOpenGL(PyEffectInstance *p, OHIE::ClipInstance *output, Ofx
       ~SessionScope() { p->_glSession = nullptr; }
     } scope = { p };
     p->_glSession = &session;
-    st = action(true, session.contextData());
+    st = timedRender(p, session, out != nullptr, [&] { return action(true, session.contextData()); },
+                     [&](OfxStatus s) { return s == kOfxStatOK && !GL::gpuFailed(session, s); });
     const bool failed = GL::gpuFailed(session, st);
-    if (out && st == kOfxStatOK && !failed) {
-      session.readOutput();
-    }
     p->_glResult = !failed ? "ok" : GL::cpuRetryAllowed(*p, session, st) ? "retry" : "failed";
   } catch (const std::exception &e) {
     p->_glError = e.what(); // (opengl_error: ofxhost's in-process host prints it, as hostDemo)
@@ -330,11 +353,11 @@ static OfxStatus withGPU(PyEffectInstance *p, Device &device, std::atomic<Sessio
         ~SessionScope() { slot = nullptr; }
       } scope = { slot };
       slot = &session;
-      st = act(false, nullptr);
-      slot = nullptr;
-      if (out && st == kOfxStatOK && !session.failed()) {
-        session.readOutput();
-      }
+      st = timedRender(p, session, out != nullptr, [&] {
+        const OfxStatus s = act(false, nullptr);
+        slot = nullptr;
+        return s;
+      }, [&](OfxStatus s) { return s == kOfxStatOK && !session.failed(); });
       const bool failed = gpuFailed(session, st); // (the API's, by ADL)
       result = !failed ? "ok" : cpuRetryAllowed(*p, session, st) ? "retry" : "failed";
     } catch (const std::exception &e) {
@@ -492,10 +515,12 @@ static OfxStatus runAction(PyEffectInstance *p, bool opengl, const std::string &
                            OHIE::ClipInstance *output, OfxTime t, const OfxRectI &window, int view,
                            const std::function<OfxStatus(bool, void *)> &act)
 {
-  (void)output; // (unused in the builds without GPU APIs)
   (void)t;
   (void)window;
   (void)view;
+  if (output) {
+    p->_gpuPhases.reset(); // (each render action's: set by withOpenGL() or withGPU())
+  }
   checkGPUOptions(p, opengl, opencl, metal, cuda, what); // (it raises for an API this build doesn't have)
   if (!opengl && opencl.empty() && metal.empty() && !cuda) {
     return withoutGil([&] { return act(false, nullptr); });
@@ -2187,6 +2212,26 @@ static void bindInstanceActions(nb::class_<InstanceBase> &inst)
        "warns once per plug-in through HostSupport's log, stderr by default), the rule of\n"
        "render_mode()'s \"cpu\" and of the CPU retry after a GPU render that wasn't sent or failed. The\n"
        "other render support properties have no \"needed\": a stray one is \"true\" (with a warning).")
+    .def_prop_ro("gpu_phases", [](InstanceBase &s) -> nb::object {
+      const std::optional<PyEffectInstance::GPUPhases> &ph = s.get()->_gpuPhases;
+      if (!ph) {
+        return nb::none();
+      }
+      nb::dict d;
+      d["upload"] = ph->upload;
+      d["render"] = ph->render;
+      d["readback"] = ph->readback;
+      return d;
+    },
+       "The phases of the last render_action(), as hostDemo's --report: {\"upload\": s, \"render\": s,\n"
+       "\"readback\": s}, in wall-clock seconds, or None if no GPU API was sent that action (a CPU render, a\n"
+       "session that refused it; always None in a build without GPU APIs). upload: the copies to the device\n"
+       "(the output's render window and the inputs the plug-in fetched, with their device memory, staging and\n"
+       "wait), summed over the copies, so concurrent fetches can count more than the wall-clock time;\n"
+       "render: the render action, with the host's fetches of the CPU input images it made, less the uploads\n"
+       "made meanwhile; readback: the copy of the output back, with its wait for the work the plug-in queued\n"
+       "on the device. OpenGL queues its uploads and the output's clear (no glFinish): their GPU time falls\n"
+       "in render or readback. Each render_action() sets it; the sequence actions leave it as it is.")
 #ifdef OFXH_CUDA
     .def_prop_ro("cuda_error", [](InstanceBase &s) { return s.get()->_cuError; },
        "The error that stopped the last action with cuda (an exception, as hostDemo's \"Error: CUDA\n"

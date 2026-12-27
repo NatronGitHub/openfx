@@ -512,6 +512,7 @@ namespace OFX {
 
       Texture &RenderSession::setOutput(ImageEffect::Image &image, const OfxRectI &renderWindow)
       {
+        GPU::ScopedTimer timer([this](double seconds) { _times.upload += seconds; });
         ImageRect rect;
         if (!imageRect(image, rect)) {
           throw std::runtime_error("OpenGL: the output image has no texture format");
@@ -538,6 +539,7 @@ namespace OFX {
 
       void RenderSession::readOutput()
       {
+        GPU::ScopedTimer timer([this](double seconds) { _times.readback += seconds; });
         if (!_output || !_outputImage) {
           return;
         }
@@ -623,6 +625,8 @@ namespace OFX {
             return nullptr;
           }
           std::unique_ptr<Texture> texture;
+          // (the input's upload: its texture and the copy, not its fetch above)
+          GPU::ScopedTimer timer([this](double seconds) { _times.upload += seconds; });
           try {
             texture.reset(new Texture(context(), rect.bounds, textureDepth(_attachment._effect, requestedDepth, rect.depth),
                                       rect.components));

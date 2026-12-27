@@ -327,6 +327,11 @@ namespace OFX {
         return _images->liveImages();
       }
 
+      ImageEffect::GPUTransferTimes RenderSession::transferTimes() const
+      {
+        return _images->transferTimes();
+      }
+
       RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
                                                  const OfxRectI &rect, bool output)
       {
@@ -334,6 +339,8 @@ namespace OFX {
           _images->fail("no Metal render in this session (see its constructor)");
           return nullptr;
         }
+        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const GPU::PixelLayout l(image);
         const bool textures = _mode == RenderMode::Textures;
         if (!_images->copyable(l, textures ? "a Metal texture" : "a Metal buffer")) {
@@ -436,6 +443,7 @@ namespace OFX {
 
       bool RenderSession::readOutput()
       {
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::readback);
         if (!_images->hasOutput()) {
           return false;
         }

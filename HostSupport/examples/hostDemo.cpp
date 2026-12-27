@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 
-#include <algorithm> // std::reverse (no std::min/std::max: windows.h may define min/max macros)
+#include <algorithm> // std::reverse, std::max (on Windows, NOMINMAX below keeps windows.h's min/max macros out)
 #include <cerrno>
 #include <climits>
 #include <cstdio> // FILE, fwrite, fclose (binary files)
@@ -939,7 +939,8 @@ static void usage(const char* prog)
     "                     the --report renders get \"metal\" and \"cpuRetry\".\n"
     "                     cuda (Linux, Windows): the same with CUDA device memory (the first CUDA\n"
     "                     device), and a CUDA stream for the plug-ins that support streams;\n"
-    "                     the --report renders get \"cuda\" and \"cpuRetry\"\n"
+    "                     the --report renders get \"cuda\" and \"cpuRetry\". With any of them, a frame\n"
+    "                     that the GPU rendered also gets \"phases\" (upload, render, readback seconds)\n"
     "  --gpu-renderer=BACKEND:ID  with --gpu=opengl: the renderer of the context, one of --gpu-renderers\n"
     "                     (e.g. egl-device:0, glx:-1, cgl:<renderer ID>); no context on it is an error\n"
     "  --gpu-renderers    list the OpenGL renderers as BACKEND:ID and their names, and exit\n"
@@ -1377,6 +1378,42 @@ static bool setParamFromString(OFX::Host::ImageEffect::Instance* instance, const
 /// --gpu=opengl (HOSTDEMO_OPENGL builds): see below
 struct OpenGLHost;
 
+/// The phases of a GPU render, for the --report render record's "phases" (renderFrame()): the session's
+/// transfer times (OFX::Host::ImageEffect::GPUTransferTimes), and render, the render action's wall-clock seconds
+/// less the uploads made meanwhile, with the fetches of the CPU input images it made. The render's "seconds" also
+/// counts what is outside the session's copies and the action: the output image, and the session's setup and
+/// teardown (the device memory freed)
+struct GPUPhases {
+  double upload = 0, render = 0, readback = 0;
+};
+
+/// action() in session (an OpenGL, OpenCL, Metal or CUDA RenderSession), its render phase timed into phases
+/// (if not NULL)
+template <class Session, class Action>
+static OfxStatus timedAction(const Session& session, GPUPhases* phases, const Action& action)
+{
+  const double uploaded = session.transferTimes().upload;
+  const auto start = std::chrono::steady_clock::now();
+  const OfxStatus st = action();
+  if (phases) {
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const double render = seconds - (session.transferTimes().upload - uploaded);
+    phases->render = std::max(0., render); // (NOMINMAX, above)
+  }
+  return st;
+}
+
+/// the rest of phases, after session's readOutput()
+template <class Session>
+static void transferPhases(const Session& session, GPUPhases* phases)
+{
+  if (phases) {
+    const OFX::Host::ImageEffect::GPUTransferTimes t = session.transferTimes();
+    phases->upload = t.upload;
+    phases->readback = t.readback;
+  }
+}
+
 #ifdef HOSTDEMO_OPENGL
 namespace GL = OFX::Host::OpenGL;
 
@@ -1394,10 +1431,11 @@ struct OpenGLHost {
 /// An action of the instance with OpenGL (action(openGLRender, contextData)) in a RenderSession, with
 /// output (the output clip, for the render action) as the render target over window. glFailed: OpenGL
 /// couldn't be used (the instance wasn't attached), or GL::gpuFailed(); cpuRetry: then the host
-/// may render on the CPU (GL::cpuRetryAllowed(): the plug-in can).
+/// may render on the CPU (GL::cpuRetryAllowed(): the plug-in can). phases (if not NULL): the render's phases
+/// (GPUPhases), when the action ran.
 static OfxStatus withOpenGL(OpenGLHost& gl, MyHost::MyEffectInstance& instance, MyHost::MyClipInstance* output,
                             OfxTime t, const OfxRectI& window, const std::function<OfxStatus(bool, void*)>& action,
-                            bool& glFailed, bool& cpuRetry)
+                            bool& glFailed, bool& cpuRetry, GPUPhases* phases = NULL)
 {
   GL::CurrentContext current(*gl.context);
   GL::RenderSession session(*gl.attachment, current);
@@ -1422,12 +1460,13 @@ static OfxStatus withOpenGL(OpenGLHost& gl, MyHost::MyEffectInstance& instance, 
       SessionScope(MyHost::MyEffectInstance& i, GL::RenderSession* s) : instance(i) { instance.setOpenGLSession(s); }
       ~SessionScope() { instance.setOpenGLSession(NULL); }
     } scope(instance, &session);
-    st = action(true, session.contextData());
+    st = timedAction(session, phases, [&] { return action(true, session.contextData()); });
     glFailed = GL::gpuFailed(session, st);
     cpuRetry = GL::cpuRetryAllowed(instance, session, st);
     if (out && st == kOfxStatOK && !glFailed) {
       session.readOutput();
     }
+    transferPhases(session, phases);
   } catch (const std::exception& e) {
     std::cerr << "Error: OpenGL render: " << e.what() << std::endl;
     glFailed = true;
@@ -1494,12 +1533,13 @@ struct CUDAHost {
 /// render window of output's image (the render action) copied to the GPU and read back after.
 /// sent: the session accepted it (else the action wasn't sent); failed: the API's gpuFailed(), or
 /// not sent; cpuRetry: then the host may render on the CPU (the API's cpuRetryAllowed()). api:
-/// "OpenCL", "Metal" or "CUDA", for the error.
+/// "OpenCL", "Metal" or "CUDA", for the error. phases (if not NULL): the render's phases (GPUPhases), when
+/// the action was sent.
 template <class Queue, class Session, class Device, class... SessionArgs>
 static OfxStatus withGPU(const char* api, Device& device, MyHost::MyEffectInstance& instance,
                          MyHost::MyClipInstance* output, OfxTime t, const OfxRectI& window,
                          const std::function<OfxStatus()>& action, bool& sent, bool& failed, bool& cpuRetry,
-                         SessionArgs... sessionArgs)
+                         GPUPhases* phases, SessionArgs... sessionArgs)
 {
   sent = false;
   failed = true;
@@ -1529,11 +1569,12 @@ static OfxStatus withGPU(const char* api, Device& device, MyHost::MyEffectInstan
         ~SessionScope() { instance.setGPUSession(static_cast<Session*>(NULL)); }
       } scope(instance, &session);
       sent = true;
-      st = action();
+      st = timedAction(session, phases, action);
       instance.setGPUSession(static_cast<Session*>(NULL));
       if (out && st == kOfxStatOK && !session.failed()) {
         session.readOutput();
       }
+      transferPhases(session, phases);
       failed = gpuFailed(session, st); // (the API's, by ADL)
       cpuRetry = cpuRetryAllowed(instance, session, st); // (the API's, by ADL)
     } catch (const std::exception& e) {
@@ -1813,6 +1854,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
   // failed to), below
   const char* gpuApi = NULL;
   std::function<OfxStatus(bool&, bool&, bool&)> gpuRun;
+  GPUPhases phases; // (of the GPU render, withGPU() or withOpenGL())
   bool gpuNone = false;
 #if defined(HOSTDEMO_OPENCL) || defined(HOSTDEMO_METAL) || defined(HOSTDEMO_CUDA)
   const auto gpuAction = [&] { return render(false, NULL); };
@@ -1823,7 +1865,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     gpuApi = "OpenCL";
     gpuRun = [&](bool& sent, bool& failed, bool& retry) {
       return withGPU<CL::Queue, CL::RenderSession>("OpenCL", *openCL->device, *instance, outputClip, t, renderWindow,
-                                                   gpuAction, sent, failed, retry, clMode);
+                                                   gpuAction, sent, failed, retry, &phases, clMode);
     };
   } else if (openCL && clMode == CL::RenderMode::None) {
     gpuApi = "OpenCL";
@@ -1839,7 +1881,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     gpuRun = [&](bool& sent, bool& failed, bool& retry) {
       MT::AutoreleasePool pool; // (the plug-in's autoreleased Metal objects)
       return withGPU<MT::Queue, MT::RenderSession>("Metal", *metal->device, *instance, outputClip, t, renderWindow,
-                                                   gpuAction, sent, failed, retry, mtMode);
+                                                   gpuAction, sent, failed, retry, &phases, mtMode);
     };
   } else if (metal && mtMode == MT::RenderMode::None) {
     gpuApi = "Metal";
@@ -1854,7 +1896,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     gpuApi = "CUDA";
     gpuRun = [&](bool& sent, bool& failed, bool& retry) {
       return withGPU<CU::Stream, CU::RenderSession>("CUDA", *cuda->device, *instance, outputClip, t, renderWindow,
-                                                    gpuAction, sent, failed, retry);
+                                                    gpuAction, sent, failed, retry, &phases);
     };
   } else if (cuda && cuMode == CU::RenderMode::None) {
     gpuApi = "CUDA";
@@ -1902,7 +1944,7 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     // another view, and the render target is made of this one before
     outputClip->setView(view);
 #endif
-    stat = withOpenGL(*gl, *instance, outputClip, t, renderWindow, render, glFailed, retry);
+    stat = withOpenGL(*gl, *instance, outputClip, t, renderWindow, render, glFailed, retry, &phases);
     usedOpenGL = !glFailed;
     if (glFailed && retry) {
       // render again on the CPU, with a new output image
@@ -1957,6 +1999,13 @@ static bool renderFrame(MyHost::MyEffectInstance* instance, MyHost::MyClipInstan
     // --gpu=cuda: whether CUDA rendered this frame, and whether the CPU rendered it again
     renderJ["cuda"] = usedGPU;
     renderJ["cpuRetry"] = cpuRetry;
+  }
+  if (usedOpenGL || usedGPU) {
+    // rendered on the GPU: where its time went (GPUPhases); CPU renders have no phases
+    Json& phasesJ = renderJ["phases"] = Json::object();
+    phasesJ["upload"] = phases.upload;
+    phasesJ["render"] = phases.render;
+    phasesJ["readback"] = phases.readback;
   }
   r["output"] = Json();
 
@@ -3257,7 +3306,7 @@ static int run(int argc, char **argv)
           const OfxRectI noWindow = { 0, 0, 0, 0 };
           const OfxStatus st = withGPU<CL::Queue, CL::RenderSession>("OpenCL", *cl.device, *myInstance, NULL, firstFrame,
                                                                      noWindow, [&] { return sequence(begin, false, NULL); },
-                                                                     sent, clFailed, retry, sequenceOpenCL);
+                                                                     sent, clFailed, retry, NULL, sequenceOpenCL);
           if (sent) {
             return st;
           }
@@ -3275,7 +3324,7 @@ static int run(int argc, char **argv)
           MT::AutoreleasePool pool; // (the plug-in's autoreleased Metal objects)
           const OfxStatus st = withGPU<MT::Queue, MT::RenderSession>("Metal", *mt.device, *myInstance, NULL, firstFrame,
                                                                      noWindow, [&] { return sequence(begin, false, NULL); },
-                                                                     sent, mtFailed, retry, sequenceMetal);
+                                                                     sent, mtFailed, retry, NULL, sequenceMetal);
           if (sent) {
             return st;
           }
@@ -3292,7 +3341,7 @@ static int run(int argc, char **argv)
           const OfxRectI noWindow = { 0, 0, 0, 0 };
           const OfxStatus st = withGPU<CU::Stream, CU::RenderSession>("CUDA", *cu.device, *myInstance, NULL, firstFrame,
                                                                       noWindow, [&] { return sequence(begin, false, NULL); },
-                                                                      sent, cuFailed, retry);
+                                                                      sent, cuFailed, retry, NULL);
           if (sent) {
             return st;
           }

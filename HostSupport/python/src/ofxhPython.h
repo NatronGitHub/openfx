@@ -604,6 +604,15 @@ public:
   /// the OFX 1.1 profile (PyHost::restrictToOFX11()): setPersistentMessage and
   /// clearPersistentMessage fail (kOfxStatFailed, Python not called), as DaVinci Resolve and Fusion
   bool _refusePersistentMessages = false;
+  /// the phases of a GPU render, as hostDemo's GPUPhases: seconds
+  struct GPUPhases {
+    double upload = 0;    ///< the session's uploads (OFX::Host::ImageEffect::GPUTransferTimes)
+    double render = 0;    ///< the render action, its input fetches included, less the uploads made meanwhile
+    double readback = 0;  ///< the session's readOutput()
+  };
+  /// the phases of the last render action (withOpenGL(), withGPU()); unset if no GPU API rendered it
+  /// (runAction() resets it for each render action) (gpu_phases)
+  std::optional<GPUPhases> _gpuPhases;
 #ifdef OFXH_OPENGL
   /// the OpenGL attachment (kOfxActionOpenGLContextAttached), made by the first OpenGL action
   std::unique_ptr<OFX::Host::OpenGL::Attachment> _glAttachment;

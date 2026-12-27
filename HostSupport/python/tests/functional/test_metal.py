@@ -36,16 +36,23 @@ def test_devices_and_host_properties(device):
 
 def test_gpugain_matches_cpu(device):
     """GPUGain with Metal buffers gives the CPU render's pixels, also when textures are preferred (GPUGain has no
-    texture path). (#379)"""
+    texture path). (#379) gpu_phases: None after a CPU render, also after a GPU one; the GPU render's upload,
+    render and readback seconds."""
     with gpu_instance(METAL, {"Source": SOURCE}) as inst:
         assert inst.render_mode(metal=True) == "metal-buffers"
         assert inst.render_mode(metal=True, prefer_textures=True) == "metal-buffers"  # (GPUGain has no textures)
         stat, cpu = render(inst)
         assert stat == ofxh.Stat.OK
         np.testing.assert_allclose(cpu, EXPECTED, atol=1e-6)
+        assert inst.gpu_phases is None
         stat, gpu = render(inst, metal="buffers")
         assert stat == ofxh.Stat.OK and inst.metal_result == "ok" and inst.metal_error == ""
         np.testing.assert_array_equal(gpu, cpu)
+        phases = inst.gpu_phases
+        assert sorted(phases) == ["readback", "render", "upload"], phases
+        assert all(v > 0 for v in phases.values()), phases
+        stat, _ = render(inst)  # (a CPU render after the GPU one resets them)
+        assert stat == ofxh.Stat.OK and inst.gpu_phases is None
 
 
 def test_metal_with_opencl_refused(device):
