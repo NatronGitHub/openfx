@@ -9,7 +9,9 @@
 ///   their clFinish fails (a loader with a failing clFinish);
 /// - with Support/Plugins/GPUGain built with OpenCL (com.OpenFXSample.GPUGain, from
 ///   OFX_PLUGIN_PATH): chooseRenderMode(); the copies to OpenCL buffers and images and back (all
-///   depths and components, packed, padded and negative rowBytes; OpenCL Images: RGBA only);
+///   depths and components, packed, padded and negative rowBytes, the host rows copied in place
+///   unless they are top down or, for Images, don't start at a multiple of the pixel size;
+///   OpenCL Images: RGBA only);
 ///   GPUGain renders with OpenCL Buffers and Images compared with the expected pixels, with
 ///   kOfxImageEffectPropOpenCLEnabled 1 and the queue in the inArgs of BeginSequenceRender, Render
 ///   and EndSequenceRender (and 0 and NULL on the CPU, and when the plug-in or the host descriptor
@@ -217,12 +219,85 @@ namespace {
     }
   }
 
+  void *openCLSymbol(const char *name);
+
+  /// the copy functions of the sessions, wrapped to record their host side (GPUChecks::gUpload,
+  /// gReadback) for GPUChecks::checkHostRows()
+  typedef int32_t (CHECKS_CLAPI *BufferRectFn)(void *, void *, uint32_t, const size_t *, const size_t *, const size_t *,
+                                               size_t, size_t, size_t, size_t, void *, uint32_t, const void *, void *);
+  typedef int32_t (CHECKS_CLAPI *ImageCopyFn)(void *, void *, uint32_t, const size_t *, const size_t *, size_t, size_t,
+                                              void *, uint32_t, const void *, void *);
+  BufferRectFn gRealWriteBufferRect = nullptr, gRealReadBufferRect = nullptr;
+  ImageCopyFn gRealWriteImage = nullptr, gRealReadImage = nullptr;
+  int32_t CHECKS_CLAPI writeBufferRect(void *q, void *m, uint32_t b, const size_t *bo, const size_t *ho, const size_t *r,
+                                       size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
+                                       void *e)
+  {
+    GPUChecks::gUpload = { p, hrp };
+    return gRealWriteBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
+  }
+  int32_t CHECKS_CLAPI readBufferRect(void *q, void *m, uint32_t b, const size_t *bo, const size_t *ho, const size_t *r,
+                                      size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
+                                      void *e)
+  {
+    GPUChecks::gReadback = { p, hrp };
+    return gRealReadBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
+  }
+  int32_t CHECKS_CLAPI writeImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
+                                  void *p, uint32_t n, const void *w, void *e)
+  {
+    GPUChecks::gUpload = { p, rp };
+    return gRealWriteImage(q, m, b, o, r, rp, sp, p, n, w, e);
+  }
+  int32_t CHECKS_CLAPI readImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
+                                 void *p, uint32_t n, const void *w, void *e)
+  {
+    GPUChecks::gReadback = { p, rp };
+    return gRealReadImage(q, m, b, o, r, rp, sp, p, n, w, e);
+  }
+
+  /// device's device again, with its copy functions recorded; nullptr if it can't be made
+  std::unique_ptr<CL::Device> recordingDevice(const CL::Device &device, const CL::Hooks &hooks)
+  {
+    CL::Hooks recording = hooks;
+    recording.getProcAddress = [](const char *name) -> void * {
+      void *real = openCLSymbol(name);
+      if (!real) {
+        return nullptr;
+      }
+      if (std::strcmp(name, "clEnqueueWriteBufferRect") == 0) {
+        gRealWriteBufferRect = reinterpret_cast<BufferRectFn>(real);
+        return reinterpret_cast<void *>(&writeBufferRect);
+      }
+      if (std::strcmp(name, "clEnqueueReadBufferRect") == 0) {
+        gRealReadBufferRect = reinterpret_cast<BufferRectFn>(real);
+        return reinterpret_cast<void *>(&readBufferRect);
+      }
+      if (std::strcmp(name, "clEnqueueWriteImage") == 0) {
+        gRealWriteImage = reinterpret_cast<ImageCopyFn>(real);
+        return reinterpret_cast<void *>(&writeImage);
+      }
+      if (std::strcmp(name, "clEnqueueReadImage") == 0) {
+        gRealReadImage = reinterpret_cast<ImageCopyFn>(real);
+        return reinterpret_cast<void *>(&readImage);
+      }
+      return real;
+    };
+    return CL::createDevice(recording, device.info().platform, device.info().device);
+  }
+
   /// the copies to OpenCL buffers and images and back (GPUChecks::checkCopies()): OpenCL Images
   /// are RGBA only (CL_RGBA), with kOfxImageEffectPropOpenCLImage set and rowBytes 0; buffers
-  /// have it NULL, and packed rowBytes; a session in RenderMode::CPU copies nothing
+  /// have it NULL, and packed rowBytes; the copies read and write the host image's rows in place
+  /// unless its rowBytes are negative or, for Images, a row doesn't start at a multiple of the
+  /// pixel size (GPUChecks::checkHostRows(), on device again with its copy functions recorded); a
+  /// session in RenderMode::CPU copies nothing
   /// #370 (part 2 of #361).
-  void checkCopies(CL::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip)
+  void checkCopies(CL::Device &device, const CL::Hooks &hooks, ImageEffect::Instance &instance,
+                   ImageEffect::ClipInstance &clip)
   {
+    std::unique_ptr<CL::Device> recording = recordingDevice(device, hooks);
+    check("the device again, with its copy functions recorded", recording != nullptr);
     for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
       if (mode == CL::RenderMode::Images && !device.info().imageSupport) {
         skip("OpenCL Images: the device has no image support (CL_DEVICE_IMAGE_SUPPORT)");
@@ -243,6 +318,11 @@ namespace {
         c.refusedWhat = "not an OpenCL Image, failed()";
       }
       GPUChecks::checkCopies(c, clip);
+      if (recording) {
+        c.make = [&] { return std::make_unique<CLSession>(*recording, instance, mode); };
+        c.pixelAligned = images;
+        GPUChecks::checkHostRows(c, clip);
+      }
     }
     {
       CL::Queue queue(device);
@@ -687,7 +767,7 @@ namespace {
       instance->getClipPreferences();
     }
 
-    checkCopies(device, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
+    checkCopies(device, hooks, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
     checkBufferReuse(device, hooks, *instance);
 
     if (Param::DoubleInstance *scale = dynamic_cast<Param::DoubleInstance *>(instance->getParam("scale"))) {

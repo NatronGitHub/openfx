@@ -7,8 +7,10 @@
 // Internal to HostSupport's GPU components (openfx::HostSupportOpenCL, openfx::HostSupportMetal,
 // openfx::HostSupportCUDA), not installed: what their RenderSessions share, apart from the device
 // memory itself.
-// - PixelLayout and copyRect(): the CPU pixels of an image, and the copy of a rectangle of them
-//   to and from packed device-side rows (bottom up);
+// - PixelLayout, copyRect() and HostRows: the CPU pixels of an image, the copy of a rectangle of
+//   them to and from packed rows (bottom up), and the host side of a device copy (the image's own
+//   rows, or a staging copy of them when its rows are top down, or when a copy that needs
+//   pixel-aligned rows, an OpenCL Image's, doesn't get them);
 // - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
 //   Image subclass, registers them), its output, its failure flag and log, and its transfer times.
 
@@ -18,6 +20,7 @@
 #include "ofxhUtilities.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -108,33 +111,74 @@ namespace OFX {
         }
       }
 
-      /// the rows of r (within l's bounds) packed bottom up, for a copy between l's CPU pixels and
-      /// device memory (rowBytes may be negative or padded there): toDevice, filled from l; else
-      /// filled by the copy from the device, then given back to l with unstage()
-      struct StagedRect {
-        OfxRectI r;
-        size_t rowSize;  ///< the bytes of a row of r
-        std::vector<char> rows;
-
-        StagedRect(const PixelLayout &l, const OfxRectI &rect, bool toDevice)
+      /// The host side of a copy of the pixels of rect (within l's bounds) between l's CPU pixels and
+      /// device memory, whose rows are bottom up with positive row bytes (packed or padded):
+      /// - l's own rows when its rowBytes is positive (at least a packed row of the bounds, as
+      ///   kOfxImagePropRowBytes says; padded rows included) and, if pixelAligned, every row of r
+      ///   starts at a multiple of the pixel size in memory (the corner pixel's address and rowBytes
+      ///   are): data() is l's pixel (r.x1, r.y1) and pitch() its rowBytes, and the device copy
+      ///   reads or writes them in place, with no staging copy;
+      /// - else (negative rowBytes, top-down rows, which only CPU images may have; or rows that
+      ///   aren't pixel-aligned when the copy needs them), a packed bottom-up copy of them in a new
+      ///   allocation, aligned for any pixel (operator new aligns it to
+      ///   __STDCPP_DEFAULT_NEW_ALIGNMENT__, 16 bytes on 64-bit targets, the largest pixel's size;
+      ///   pitch() the bytes of a row of r): toDevice, filled from
+      ///   l; else filled by the copy from the device, then given back to l with unstage().
+      /// pixelAligned: for OpenCL Image copies, whose host data "must follow the same alignment
+      /// rules" as image data, "aligned to the granularity of the data representing a single
+      /// pixel" (OpenCL 3.0 API specification, Appendix C, Alignment of Application Data Types).
+      /// The device copy must be complete before it ends (or before unstage()).
+      class HostRows {
+      public:
+        HostRows(const PixelLayout &l, const OfxRectI &rect, bool toDevice, bool pixelAligned = false)
           : r(intersect(rect, l.bounds))
           , rowSize(static_cast<size_t>(r.x2 - r.x1) * static_cast<size_t>(l.pixelBytes))
-          , rows(rowSize * static_cast<size_t>(r.y2 - r.y1))
         {
-          if (toDevice && !empty()) {
-            copyRect(l, r, rows.data(), rowSize, r.x1, r.y1, /*toRows=*/true);
+          if (empty()) {
+            return;
+          }
+          char *corner = l.at(r.x1, r.y1);
+          if (l.rowBytes > 0 && static_cast<size_t>(l.rowBytes) >= l.packedRow() &&
+              (!pixelAligned || (l.pixelBytes > 0 && l.rowBytes % l.pixelBytes == 0 &&
+                                 reinterpret_cast<std::uintptr_t>(corner) % static_cast<unsigned>(l.pixelBytes) == 0))) {
+            _data = corner;
+            _pitch = static_cast<size_t>(l.rowBytes);
+            return;
+          }
+          _staging.resize(rowSize * static_cast<size_t>(height()));
+          _data = _staging.data();
+          _pitch = rowSize;
+          if (toDevice) {
+            copyRect(l, r, _data, rowSize, r.x1, r.y1, /*toRows=*/true);
           }
         }
+        HostRows(const HostRows &) = delete;
+        HostRows &operator=(const HostRows &) = delete;
+
         bool empty() const { return r.x2 <= r.x1 || r.y2 <= r.y1; }
         int width() const { return r.x2 - r.x1; }
         int height() const { return r.y2 - r.y1; }
-        /// the rows, read back from the device, to l's CPU pixels
+        /// the host pixel (r.x1, r.y1), and the bytes from a row to the next one up (>= rowSize)
+        char *data() const { return _data; }
+        size_t pitch() const { return _pitch; }
+        /// the rows, read back from the device, to l's CPU pixels (nothing to do for l's own rows)
         void unstage(const PixelLayout &l)
         {
-          if (!empty()) {
-            copyRect(l, r, rows.data(), rowSize, r.x1, r.y1, /*toRows=*/false);
+          if (staged()) {
+            copyRect(l, r, _data, rowSize, r.x1, r.y1, /*toRows=*/false);
           }
         }
+
+        const OfxRectI r;
+        const size_t rowSize;  ///< the bytes of a row of r
+
+      private:
+        /// the rows are a staging copy, not l's own
+        bool staged() const { return !_staging.empty(); }
+
+        char *_data = nullptr;
+        size_t _pitch = 0;
+        std::vector<char> _staging;
       };
 
       /// The image bookkeeping of a GPU RenderSession: the images it gave out and the plug-in hasn't

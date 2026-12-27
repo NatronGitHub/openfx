@@ -155,21 +155,20 @@ namespace OFX {
                                   bool toDevice)
       {
         const PixelLayout l(image);
-        GPU::StagedRect staged(l, rect, toDevice);
-        if (staged.empty()) {
+        // (the host image's own rows, unless they are top down: then a packed copy of them)
+        GPU::HostRows host(l, rect, toDevice);
+        if (host.empty()) {
           return kCudaSuccess;
         }
-        const OfxRectI &r = staged.r;
-        const size_t rowSize = staged.rowSize;
-        std::vector<char> &staging = staged.rows;
+        const OfxRectI &r = host.r;
         // the device memory is packed: (width * pixel bytes) per row
         CUDA_MEMCPY2D params = {};
         const size_t x = static_cast<size_t>(r.x1 - l.bounds.x1) * static_cast<size_t>(l.pixelBytes);
         const size_t y = static_cast<size_t>(r.y1 - l.bounds.y1);
         if (toDevice) {
           params.srcMemoryType = kCuMemoryTypeHost;
-          params.srcHost = staging.data();
-          params.srcPitch = rowSize;
+          params.srcHost = host.data();
+          params.srcPitch = host.pitch();
           params.dstMemoryType = kCuMemoryTypeDevice;
           params.dstDevice = memory;
           params.dstXInBytes = x;
@@ -182,14 +181,15 @@ namespace OFX {
           params.srcY = y;
           params.srcPitch = l.packedRow();
           params.dstMemoryType = kCuMemoryTypeHost;
-          params.dstHost = staging.data();
-          params.dstPitch = rowSize;
+          params.dstHost = host.data();
+          params.dstPitch = host.pitch();
         }
-        params.WidthInBytes = rowSize;
-        params.Height = static_cast<size_t>(staged.height());
+        params.WidthInBytes = host.rowSize;
+        params.Height = static_cast<size_t>(host.height());
         // on the session's stream (after the plug-in's work there), or the legacy default stream
-        // without one; then waited for: the staging memory goes, and with a non-blocking stream a
-        // copy on the default stream wouldn't be ordered with the plug-in's work
+        // without one; then waited for: the host rows are the caller's image (or the staging copy,
+        // which goes), and with a non-blocking stream a copy on the default stream wouldn't be
+        // ordered with the plug-in's work
         const Device &device = _stream.device();
         CUstream stream = static_cast<CUstream>(_stream.native());
         CUresult err = device.withContext([&] {
@@ -199,7 +199,7 @@ namespace OFX {
         });
         device.checkError(err);
         if (err == kCudaSuccess && !toDevice) {
-          staged.unstage(l);
+          host.unstage(l);
         }
         return err;
       }
