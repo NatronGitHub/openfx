@@ -850,7 +850,7 @@ namespace MyHost {
       return false;
     }
     const unsigned char* pix = _data + (size_t)(y - _bounds.y1) * _rowBytes + (size_t)(x - _bounds.x1) * _nComps * _bytesPerComp;
-    int v[4];
+    int v[4] = { 0, 0, 0, 0 }; // (a two-component plane leaves blue at 0)
     for (int c = 0; c < _nComps; ++c) {
       if (_bytesPerComp == 1) {
         v[c] = pix[c];
