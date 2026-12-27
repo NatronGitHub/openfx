@@ -148,7 +148,7 @@ getInteractData(OfxInteractHandle interactInstance)
   return (MyInteractData *) dataV;
 }
 
-// Is Shift down? Use kOfxInteractPropKeyModifiers (OFX 1.6) if the host passes it in this
+// Is Shift down? Use kOfxInteractPropKeyModifiers (proposed for OFX 1.6) if the host passes it in this
 // action, else the Shift keys tracked from the key actions (hosts without it).
 static bool
 isShiftDown(MyInteractData *data, OfxPropertySetHandle inArgs)

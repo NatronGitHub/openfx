@@ -5868,7 +5868,7 @@ namespace OFX {
         // the same name, by option ID, sets this to 1
         { kNatronOfxParamHostPropRestoresChoiceAsStrChoice, Property::eInt, 1, true, "0" },
 #    endif
-        // OFX 1.6. A host application that sets this to 1 must override
+        // Proposed for OFX 1.6. A host application that sets this to 1 must override
         // Interact::Instance::supportsKeyModifiers() and getKeyModifiers() in all its interacts
         // (overlay and parameter interacts) to conform to the spec; an interact that doesn't
         // override them passes no property, so its plug-ins fall back to tracking the modifier keys
