@@ -227,7 +227,7 @@ namespace OFX {
         virtual double getScreenPixelRatio() const = 0;
 #endif
 
-        /// Keyboard modifiers (OFX 1.6 kOfxInteractPropKeyModifiers).
+        /// Keyboard modifiers (kOfxInteractPropKeyModifiers, proposed for OFX 1.6).
         ///
         /// kOfxInteractPropKeyModifiers is declared in the inArgs of the interact actions of
         /// this instance (overlay or parameter interact) only if the host application sets

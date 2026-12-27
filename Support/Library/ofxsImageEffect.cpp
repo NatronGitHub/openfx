@@ -2898,7 +2898,7 @@ namespace OFX {
   }
 #endif
 
-  // Keyboard modifiers (OFX 1.6 kOfxInteractPropKeyModifiers). Main thread only, like the interact
+  // Keyboard modifiers (kOfxInteractPropKeyModifiers, proposed for OFX 1.6). Main thread only, like the interact
   // actions and kOfxActionInstanceChanged that update them, so no locking.
   namespace {
     // the modifier key symbols, by kOfxKeyModifier* bit (index 0: left, 1: right)

@@ -276,7 +276,7 @@ namespace OFX {
       constexpr unsigned int kMaxNumThreads = 1024;
 #endif
 
-      /// does the host application pass the keyboard modifiers (OFX 1.6)? true if
+      /// does the host application pass the keyboard modifiers (proposed for OFX 1.6)? true if
       /// kOfxInteractHostPropSupportsKeyModifiers is 1 on gImageEffectHost. Then
       /// kOfxInteractPropKeyModifiers is declared in the inArgs of the actions of the interacts
       /// whose Interact::Instance::supportsKeyModifiers() returns true, see there.

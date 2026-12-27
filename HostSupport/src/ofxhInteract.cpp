@@ -359,7 +359,7 @@ namespace OFX {
         }
         props.setDoubleProperty(kOfxInteractPropScreenPixelRatio, getScreenPixelRatio());
 #endif
-        // OFX 1.6 keyboard modifiers: plug-ins detect them by the presence of the property, so it
+        // Keyboard modifiers (proposed for OFX 1.6): plug-ins detect them by the presence of the property, so it
         // is only declared if the host application passes them, for this interact (overlay or
         // parameter interact). This can't be decided in the constructor, where
         // supportsKeyModifiers() isn't the derived class's yet.

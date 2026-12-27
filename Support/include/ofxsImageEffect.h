@@ -87,16 +87,16 @@ namespace OFX
   class PropertySet;
   namespace Private
   {
-    /** @brief Library side (OFX 1.6 keyboard modifiers): update the keyboard modifiers of
+    /** @brief Library side (keyboard modifiers proposed for OFX 1.6): update the keyboard modifiers of
         \p effect before an action of one of its overlay interacts.
         See ImageEffect::getKeyModifiers(). Returns true if \p props has the host's modifiers. */
     bool updateKeyModifiers(ImageEffect &effect, const std::string &action, const PropertySet &props);
-    /** @brief Library side (OFX 1.6 keyboard modifiers): get the host's keyboard modifiers,
+    /** @brief Library side (keyboard modifiers proposed for OFX 1.6): get the host's keyboard modifiers,
         kOfxInteractPropKeyModifiers, from the inArgs \p props of an interact action, without
         logging an error if they are missing. Returns false if the host didn't set it. The value
         is masked to the four kOfxKeyModifier* bits (the other bits are reserved). */
     bool fetchKeyModifiers(const PropertySet &props, int *modifiers);
-    /** @brief Library side (OFX 1.6 keyboard modifiers): update \p keysDown, the modifier keys
+    /** @brief Library side (keyboard modifiers proposed for OFX 1.6): update \p keysDown, the modifier keys
         that are down (bit 2*i is the left key of modifier i, bit 2*i+1 the right one), before an
         interact action: from the host's kOfxInteractPropKeyModifiers if \p props has it, else
         from the key actions of the modifier keys, and cleared by kOfxInteractActionLoseFocus.
@@ -606,7 +606,7 @@ namespace OFX {
     std::vector<std::string> colourManagementAvailableConfigs; ///< kOfxImageEffectPropColourManagementAvailableConfigs on the host (OFX 1.5)
 
     bool supportsMetalTexture; ///< kOfxImageEffectPropMetalTextureSupported on the host (not in OFX 1.5.1); false if absent
-    /// does the host pass the keyboard modifiers (kOfxInteractHostPropSupportsKeyModifiers, OFX 1.6)?
+    /// does the host pass the keyboard modifiers (kOfxInteractHostPropSupportsKeyModifiers, proposed for OFX 1.6)?
     /// Informative only: ImageEffect::getKeyModifiers() works on all hosts.
     bool supportsInteractKeyModifiers;
 #ifdef OFX_EXTENSIONS_NATRON
@@ -2213,7 +2213,7 @@ namespace OFX {
 
     /** @brief The state of the keyboard modifiers for this effect instance, a bitmask of
         kOfxKeyModifierShift, kOfxKeyModifierControl, kOfxKeyModifierAlt and
-        kOfxKeyModifierMeta (OFX 1.6, see kOfxInteractPropKeyModifiers).
+        kOfxKeyModifierMeta (proposed for OFX 1.6, see kOfxInteractPropKeyModifiers).
 
         Plug-ins should call this instead of counting the modifier key events in their overlay
         interact: it works the same on hosts with and without kOfxInteractPropKeyModifiers. Call it from the

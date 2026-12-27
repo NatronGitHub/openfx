@@ -676,7 +676,7 @@ namespace OFX {
       if(!interact)
         return stat;
 
-      // OFX 1.6 keyboard modifiers: before the action, update the modifiers from the property, or
+      // Keyboard modifiers (proposed for OFX 1.6): before the action, update the modifiers from the property, or
       // else from the key actions. An overlay interact updates the state of its effect; any
       // other interact (e.g. a parametric parameter's curve editor) updates its own state, so
       // that its key events and loseFocus don't clear or overwrite the state of the overlays, and

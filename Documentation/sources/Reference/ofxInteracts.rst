@@ -200,7 +200,9 @@ goes.
 Keyboard Modifiers
 ------------------
 
-Since version 1.6, a host can pass the state of the keyboard modifiers
+Proposed for OFX 1.6, and not in OFX 1.5.1 or upstream OpenFX yet (this
+repository's headers, Support and HostSupport implement it: see
+:doc:`ofxForkExtensions`): a host can pass the state of the keyboard modifiers
 (Shift, Control, Alt and Meta) to the interact actions, in the
 :c:macro:`kOfxInteractPropKeyModifiers` property of their inArgs. Its
 value is a bitmask of :c:macro:`kOfxKeyModifierShift`,

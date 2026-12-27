@@ -112,7 +112,7 @@ namespace {
     virtual OfxStatus redraw() { ++redraws; return kOfxStatOK; }
   };
 
-  /// an interact instance that passes the keyboard modifiers (OFX 1.6): Shift, and a reserved bit
+  /// an interact instance that passes the keyboard modifiers (proposed for OFX 1.6): Shift, and a reserved bit
   class KeyModifiersInteract : public TestInteract {
   public:
     explicit KeyModifiersInteract(Interact::Descriptor &d) : TestInteract(d) {}

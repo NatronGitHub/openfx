@@ -49,6 +49,16 @@ def without_render_time(render: dict) -> dict:
     return dict(render, seconds=None)
 
 
+def without_render_times(report: dict) -> dict:
+    """A copy of a whole --report, each renders[i].render passed through without_render_time(); its render items,
+    when there are any, are copies too, so a caller may change them."""
+    r = dict(report)
+    if r.get("renders"):
+        r["renders"] = [dict(x, render=without_render_time(x["render"])) if x.get("render") else dict(x)
+                        for x in r["renders"]]
+    return r
+
+
 def strict_json(text):
     """JSON text without NaN or Infinity (the hosts write them as null): ValueError if there is one."""
     def refuse(c):

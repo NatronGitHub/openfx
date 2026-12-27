@@ -69,7 +69,7 @@
     suite or refuses the message (#514); an index out of range is kOfxStatErrValue, the options
     can't change), and the param set templates, which check the class
     of a param already defined or fetched (a StrChoice ChoiceParam isn't a StrChoiceParam);
-  - the keyboard modifiers of the interact actions (OFX 1.6 kOfxInteractPropKeyModifiers): the
+  - the keyboard modifiers of the interact actions (kOfxInteractPropKeyModifiers, proposed for OFX 1.6): the
     host's value in the inArgs (its reserved bits masked) gives InteractArgs::keyModifiers and
     the state of ImageEffect::getKeyModifiers(), isShiftDown(), isControlDown(), isAltDown() and
     isMetaDown(), and of the same Interact helpers; without the property (kOfxStatErrUnknown),
@@ -881,7 +881,7 @@ namespace {
   class DispatchParamInteractDescriptor
     : public OFX::DefaultParamInteractDescriptor<DispatchParamInteractDescriptor, DispatchParamInteract> {};
 
-  // The OFX 1.6 keyboard modifiers (kOfxInteractPropKeyModifiers, ofxInteract.h): "a plug-in must
+  // The keyboard modifiers proposed for OFX 1.6 (kOfxInteractPropKeyModifiers, ofxInteract.h): "a plug-in must
   // check that status in each action and, if the property is missing, fall back to tracking the
   // modifier key symbols from the key actions it gets, and reset the tracked state on
   // kOfxInteractActionLoseFocus". The Support library reads the property and tracks the keys

@@ -62,7 +62,7 @@ namespace OFX {
   namespace Private {
     class DrawContextBackend; // ofxsSupportPrivate.h
     struct DrawArgsAccess;    // ofxsSupportPrivate.h
-    /** @brief Library side (OFX 1.6 keyboard modifiers): update the keyboard modifiers that a
+    /** @brief Library side (keyboard modifiers proposed for OFX 1.6): update the keyboard modifiers that a
         parameter interact tracks itself before one of its actions, see Interact::getKeyModifiers() */
     bool updateKeyModifiers(Interact &interact, const std::string &action, const PropertySet &props);
   }
@@ -240,7 +240,7 @@ namespace OFX {
     double          screenPixelRatio;
 #endif
 
-    /** @brief The keyboard modifiers, a bitmask of kOfxKeyModifier* (OFX 1.6, ofxInteract.h):
+    /** @brief The keyboard modifiers, a bitmask of kOfxKeyModifier* (proposed for OFX 1.6, ofxInteract.h):
         the host's kOfxInteractPropKeyModifiers if it passed it in the inArgs of this action, else
         the tracked state of Interact::getKeyModifiers() (for an overlay interact, the state of
         its effect, tracked from the key actions of its overlays; for a parameter interact, the
@@ -429,7 +429,7 @@ namespace OFX {
     /** @brief The effect instance this interact belongs to */
     ImageEffect *getEffect() const { return _effect; }
 
-    /** @brief The keyboard modifiers (OFX 1.6, see kOfxInteractPropKeyModifiers), a bitmask of
+    /** @brief The keyboard modifiers (proposed for OFX 1.6, see kOfxInteractPropKeyModifiers), a bitmask of
         kOfxKeyModifier*, as of the last action of this interact.
         - An overlay interact (OverlayInteract) returns ImageEffect::getKeyModifiers() for its
           effect: the state of the last action of the effect's overlay interacts.
