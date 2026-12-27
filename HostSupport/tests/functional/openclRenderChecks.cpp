@@ -14,7 +14,9 @@
 ///   kOfxImageEffectPropOpenCLEnabled 1 and the queue in the inArgs of BeginSequenceRender, Render
 ///   and EndSequenceRender (and 0 and NULL on the CPU, and when the plug-in or the host descriptor
 ///   doesn't support the session's mode); a stray "needed" for Buffers ("true"); the images the plug-in released;
-///   and the CPU retry after kOfxStatGPURenderFailed (GPUGain without a source).
+///   the CPU retry after kOfxStatGPURenderFailed (GPUGain without a source); and the device's pool
+///   of idle buffers and Images (reused by the next sessions of their size and format, within
+///   Hooks::bufferPoolBytes, released by trimBufferPool()).
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
 /// output pixels by cudaRenderChecks (in CI on Linux and Windows). All these checks are functional
@@ -183,6 +185,37 @@ namespace {
     CLSession(CL::Device &device, ImageEffect::Instance &instance, CL::RenderMode mode)
       : queue(device), session(instance, queue, mode) {}
   };
+
+  /// the device's pool of idle buffers and Images (GPUChecks::checkBufferReuse()), in both modes:
+  /// with the default bound, a bound of one 64x48 float RGBA image, and none (Hooks::bufferPoolBytes)
+  void checkBufferReuse(CL::Device &device, const CL::Hooks &hooks, ImageEffect::Instance &instance)
+  {
+    CL::Hooks one = hooks, none = hooks;
+    one.bufferPoolBytes = 60000;  // (one 64x48 float RGBA image: 49152 bytes)
+    none.bufferPoolBytes = 0;
+    const int platform = device.info().platform, index = device.info().device;
+    std::unique_ptr<CL::Device> small = CL::createDevice(one, platform, index);
+    std::unique_ptr<CL::Device> without = CL::createDevice(none, platform, index);
+    check("devices with a pool of one image, and of none", small && without);
+    ImageEffect::ClipInstance &output = *instance.getClip(kOfxImageEffectOutputClipName);
+    ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+    for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
+      if (mode == CL::RenderMode::Images && !device.info().imageSupport) {
+        skip("OpenCL Images: the device has no image support (CL_DEVICE_IMAGE_SUPPORT): their pool");
+        continue;
+      }
+      GPUChecks::ReuseChecks<CL::Device, CLSession> c;
+      c.what = std::string("OpenCL ") + modeName(mode);
+      c.make = [&instance, mode](CL::Device &d) { return std::make_unique<CLSession>(d, instance, mode); };
+      c.stats = [](CL::Device &d) { return d.bufferPoolStats(); };
+      c.trim = [](CL::Device &d) { d.trimBufferPool(); };
+      GPUChecks::checkBufferReuse(c, device, 2, output, source);
+      if (small && without) {
+        GPUChecks::checkBufferReuse(c, *small, 1, output, source);
+        GPUChecks::checkBufferReuse(c, *without, 0, output, source);
+      }
+    }
+  }
 
   /// the copies to OpenCL buffers and images and back (GPUChecks::checkCopies()): OpenCL Images
   /// are RGBA only (CL_RGBA), with kOfxImageEffectPropOpenCLImage set and rowBytes 0; buffers
@@ -655,6 +688,7 @@ namespace {
     }
 
     checkCopies(device, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
+    checkBufferReuse(device, hooks, *instance);
 
     if (Param::DoubleInstance *scale = dynamic_cast<Param::DoubleInstance *>(instance->getParam("scale"))) {
       scale->set(0.5);
@@ -679,6 +713,20 @@ namespace {
             instance->args.size() == 3 && instance->args[0].queue != nullptr &&
             instance->args == expectedArgs(1, instance->args[0].queue));
       check(name + " render: the plug-in released its images (the output is left)", r.liveImages == 1);
+      {
+        // a reused input carries the new render's pixels: GPUGain on checker:4, then on ramp,
+        // whose buffers are the first render's
+        device.trimBufferPool();
+        const RenderResult first = render(*instance, device, mode, "checker:4");
+        const GPUBufferPoolStats before = device.bufferPoolStats();
+        const RenderResult second = render(*instance, device, mode, "ramp");
+        const GPUBufferPoolStats after = device.bufferPoolStats();
+        check(name + " renders of GPUGain on checker:4, then on ramp: the second reuses the first's buffers, and reads " +
+                "the ramp (max errors " + std::to_string(first.maxError) + ", " + std::to_string(second.maxError) + ")",
+              first.status == kOfxStatOK && first.readBack && first.maxError <= 1e-6f && second.status == kOfxStatOK &&
+                second.readBack && second.maxError <= 1e-6f && after.reuses - before.reuses >= 2 &&
+                after.allocations == before.allocations);
+      }
     }
 
     // the session's precondition, kOfxImageEffectPropOpenCLEnabled only "If a plug-in and host

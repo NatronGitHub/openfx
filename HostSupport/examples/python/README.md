@@ -347,7 +347,7 @@ wall-clock time, and more than `seconds`. `render` is the render action, with th
 uploads made meanwhile. `readback` is the copy of the output back, with its wait for the work that the plug-in
 queued on the device. OpenGL queues its uploads and the output's clear (no `glFinish`), so their GPU time falls in
 `render` or `readback`. `render` and `readback` are within `seconds`. What `seconds` has outside the phases is the output image and the session's setup and
-teardown (the device memory freed). `openGL` and `cpuRetry` (with
+teardown (the device memory given back to the device's pool, or freed). `openGL` and `cpuRetry` (with
 `--gpu=opengl` only): OpenGL rendered the frame; the CPU rendered it again after OpenGL failed. `openCL` and
 `cpuRetry` (with `--gpu=opencl` only): the same for OpenCL; `metal` and `cpuRetry` (with `--gpu=metal` only),
 for Metal; `cuda` and `cpuRetry` (with `--gpu=cuda` only), for CUDA. `output` is null if nothing was

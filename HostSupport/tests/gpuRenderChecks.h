@@ -17,9 +17,11 @@
 #include <cstdlib>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -283,6 +285,111 @@ namespace GPUChecks {
       const std::string mode = c.prefix.empty() ? std::string() : " (" + c.prefix.substr(0, c.prefix.size() - 1) + ")";
       check("an empty image" + mode + ": not copied, failed()" + c.suffix, !f->session.getImage(clip, &image) && f->session.failed());
     }
+  }
+
+  /// what checkBufferReuse() needs of a GPU component with a pool of idle buffers (OpenCL, Metal):
+  /// make(device) a Fixture (as CopyChecks') on a device, and that device's pool
+  template <class Device, class Fixture>
+  struct ReuseChecks {
+    std::string what;  ///< the mode, e.g. "OpenCL Buffers"
+    std::function<std::unique_ptr<Fixture>(Device &)> make;
+    std::function<GPUBufferPoolStats(Device &)> stats;
+    std::function<void(Device &)> trim;
+  };
+
+  /// The pool of device (Hooks::bufferPoolBytes) through sessions of output and source images of
+  /// float RGBA: each session sets an output of a new pattern and fetches an input of the same
+  /// size, and reads the output back exactly (an image reused from an earlier session gets the new
+  /// pixels). keeps: how many 64x48 images the pool keeps (2: the default bound; 1: a bound of one
+  /// image, which releases the older of the two; 0: none, as without a pool). A first session of
+  /// 64x48 makes 2; a second one reuses keeps of them (the same device handles, kOfxImagePropData)
+  /// and makes the others; a 40x30 one in between (another size) makes its own, and doesn't take
+  /// the other size's; two sessions alive at once never get the same buffer; trim() releases what
+  /// is idle.
+  template <class Device, class Fixture>
+  void checkBufferReuse(const ReuseChecks<Device, Fixture> &c, Device &device, int keeps, ImageEffect::ClipInstance &output,
+                        ImageEffect::ClipInstance &source)
+  {
+    const std::string suffix = " (" + c.what + ", the pool keeps " + std::to_string(keeps) + ")";
+    c.trim(device);
+    int pattern = 0;
+    // a session of bounds: its output and an input, the output read back; their device handles in
+    // handles; the pool's stats after it
+    auto session = [&](const OfxRectI &bounds, bool &ok, std::set<void *> &handles) {
+      ++pattern;
+      TestImage out(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      TestImage in(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      for (size_t k = 0; k < out.storage.size(); ++k) {
+        out.storage[k] = static_cast<char>((k * 13 + static_cast<size_t>(pattern) * 29) & 0x7F);
+      }
+      const std::vector<char> before = out.pixels();
+      {
+        std::unique_ptr<Fixture> f = c.make(device);
+        ImageEffect::Image *o = f->session.setOutput(output, out, bounds);
+        ImageEffect::Image *i = f->session.getImage(source, &in);
+        for (ImageEffect::Image *image : { o, i }) {
+          if (image) {
+            handles.insert(image->getPointerProperty(kOfxImagePropData));
+          }
+        }
+        if (i) {
+          i->releaseReference();
+        }
+        for (char &b : out.storage) {
+          b = 0x55;
+        }
+        ok = o && i && !f->session.failed() && f->session.readOutput() && out.pixels() == before;
+      }
+      return c.stats(device);
+    };
+    const OfxRectI a = { 0, 0, 64, 48 }, b = { 3, 2, 43, 32 };
+    bool ok1 = false, ok2 = false, ok3 = false, ok4 = false;
+    std::set<void *> h1, h2, h3, h4;
+    const GPUBufferPoolStats s0 = c.stats(device);
+    const GPUBufferPoolStats s1 = session(a, ok1, h1);
+    const GPUBufferPoolStats s2 = session(a, ok2, h2);
+    const GPUBufferPoolStats s3 = session(b, ok3, h3);
+    const GPUBufferPoolStats s4 = session(a, ok4, h4);
+    std::vector<void *> shared;
+    std::set_intersection(h1.begin(), h1.end(), h2.begin(), h2.end(), std::back_inserter(shared));
+    check("the pool, after trimBufferPool(): no idle buffer" + suffix, s0.idle == 0 && s0.idleBytes == 0);
+    check("a first session of 64x48: its pixels, 2 buffers made, " + std::to_string(keeps) + " kept idle after it" + suffix,
+          ok1 && h1.size() == 2 && s1.allocations - s0.allocations == 2 && s1.reuses == s0.reuses && s1.idle == keeps);
+    check("a second one: its pixels (not the first's), " + std::to_string(keeps) + " reused, " + std::to_string(2 - keeps) +
+          " made" + suffix,
+          ok2 && s2.reuses - s1.reuses == keeps && s2.allocations - s1.allocations == 2 - keeps && s2.idle == keeps);
+    // (a new buffer may get a released one's handle: at least keeps are the same)
+    check("the second one's device handles: " + std::to_string(keeps) + " of the first's" + suffix,
+          h2.size() == 2 && static_cast<int>(shared.size()) >= keeps);
+    check("a session of another size (40x30): its pixels, its own 2 buffers made" + suffix,
+          ok3 && s3.allocations - s2.allocations == 2 && s3.reuses == s2.reuses);
+    check("64x48 again: its pixels" + suffix, ok4 && (keeps < 2 || (s4.reuses - s3.reuses == 2 && h4 == h2)));
+    {
+      // two sessions alive at once: the idle ones go to the first, the second makes its own
+      TestImage out1(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, a, 0);
+      TestImage in1(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, a, 0);
+      TestImage out2(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, a, 0);
+      TestImage in2(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, a, 0);
+      std::unique_ptr<Fixture> f1 = c.make(device);
+      std::unique_ptr<Fixture> f2 = c.make(device);
+      std::set<void *> handles;
+      int images = 0;
+      for (ImageEffect::Image *image : { f1->session.setOutput(output, out1, a), f1->session.getImage(source, &in1),
+                                         f2->session.setOutput(output, out2, a), f2->session.getImage(source, &in2) }) {
+        if (image) {
+          ++images;
+          handles.insert(image->getPointerProperty(kOfxImagePropData));
+        }
+      }
+      const GPUBufferPoolStats s = c.stats(device);
+      check("two sessions of 64x48 alive at once: 4 different device buffers, " + std::to_string(keeps) + " reused" + suffix,
+            images == 4 && handles.size() == 4 && !f1->session.failed() && !f2->session.failed() &&
+              s.reuses - s4.reuses == keeps && s.allocations - s4.allocations == 4 - keeps);
+      // (the inputs: released with their sessions)
+    }
+    c.trim(device);
+    const GPUBufferPoolStats s5 = c.stats(device);
+    check("trimBufferPool(): the idle buffers released" + suffix, s5.idle == 0 && s5.idleBytes == 0);
   }
 
   struct RenderResult {

@@ -108,6 +108,12 @@ namespace OFX {
           // the stream-ordered allocator (driver 11.2+), optional: Device::streamOrderedMemory()
           cu->MemAllocAsync = reinterpret_cast<decltype(cu->MemAllocAsync)>(get("cuMemAllocAsync"));
           cu->MemFreeAsync = reinterpret_cast<decltype(cu->MemFreeAsync)>(get("cuMemFreeAsync"));
+          // its memory pools (driver 11.2+), optional: Device::memoryPool()
+          cu->MemPoolCreate = reinterpret_cast<decltype(cu->MemPoolCreate)>(get("cuMemPoolCreate"));
+          cu->MemPoolDestroy = reinterpret_cast<decltype(cu->MemPoolDestroy)>(get("cuMemPoolDestroy"));
+          cu->MemPoolSetAttribute = reinterpret_cast<decltype(cu->MemPoolSetAttribute)>(get("cuMemPoolSetAttribute"));
+          cu->MemPoolTrimTo = reinterpret_cast<decltype(cu->MemPoolTrimTo)>(get("cuMemPoolTrimTo"));
+          cu->MemAllocFromPoolAsync = reinterpret_cast<decltype(cu->MemAllocFromPoolAsync)>(get("cuMemAllocFromPoolAsync"));
           return cu;
         }
 
@@ -136,6 +142,42 @@ namespace OFX {
         {
           int v = 0;
           return cu.DeviceGetAttribute(&v, what, d) == kCudaSuccess ? v : 0;
+        }
+
+        /// A memory pool of device d (cuMemPoolCreate) that keeps up to maxBytes reserved at a
+        /// synchronization (CU_MEMPOOL_ATTR_RELEASE_THRESHOLD), with context current; nullptr if
+        /// maxBytes is 0, if the driver lacks the functions, or if they fail (then error says why)
+        static CUmemoryPool createMemoryPool(const CUFunctions &cu, CUdevice d, unsigned long long maxBytes,
+                                             std::string &error)
+        {
+          if (!maxBytes || !cu.MemPoolCreate || !cu.MemPoolDestroy || !cu.MemPoolSetAttribute || !cu.MemPoolTrimTo ||
+              !cu.MemAllocFromPoolAsync) {
+            return nullptr;
+          }
+          CUmemPoolProps props = {};
+          props.allocType = kCuMemAllocationTypePinned;
+          props.locationType = kCuMemLocationTypeDevice;
+          props.locationId = d;
+          CUmemoryPool pool = nullptr;
+          CUresult err = cu.MemPoolCreate(&pool, &props);
+          if (err != kCudaSuccess || !pool) {
+            error = "cuMemPoolCreate: " + errorName(err);
+            return nullptr;
+          }
+          unsigned long long threshold = maxBytes;  // (cuuint64_t)
+          err = cu.MemPoolSetAttribute(pool, kCuMemPoolAttrReleaseThreshold, &threshold);
+          if (err != kCudaSuccess) {
+            error = "cuMemPoolSetAttribute(CU_MEMPOOL_ATTR_RELEASE_THRESHOLD): " + errorName(err);
+            cu.MemPoolDestroy(pool);
+            return nullptr;
+          }
+          return pool;
+        }
+
+        /// bytes in MiB, or in bytes under 1 MiB, for the log
+        static std::string poolSize(unsigned long long bytes)
+        {
+          return bytes < (1ull << 20) ? std::to_string(bytes) + " bytes" : std::to_string(bytes >> 20) + " MiB";
         }
 
         /// cuInit, and the devices, with their CUdevice; false and error if there are none
@@ -239,21 +281,39 @@ namespace OFX {
             CUcontext context = nullptr;
             CUresult err = kCudaSuccess;
             bool streamOrdered = false;
+            CUmemoryPool pool = nullptr;
+            std::string poolError;
             GPU::driverCall(hooks.driverCall, [&] {
               err = cu->DevicePrimaryCtxRetain(&context, devices[chosen]);
               streamOrdered = cu->MemAllocAsync && cu->MemFreeAsync &&
                 attribute(*cu, devices[chosen], kCuDeviceAttributeMemoryPoolsSupported) == 1;
+              if (err == kCudaSuccess && context && streamOrdered) {
+                const CUresult pushed = cu->CtxPushCurrent(context);
+                if (pushed == kCudaSuccess) {
+                  pool = createMemoryPool(*cu, devices[chosen], hooks.bufferPoolBytes, poolError);
+                  CUcontext popped = nullptr;
+                  cu->CtxPopCurrent(&popped);
+                } else if (hooks.bufferPoolBytes) {
+                  poolError = "cuCtxPushCurrent: " + errorName(pushed);
+                }
+              }
             });
+            if (!poolError.empty() && hooks.log) {
+              hooks.log(LogLevel::Warning, "CUDA: no memory pool of the device's own (" + poolError +
+                        "): cuMemAllocAsync from its default pool");
+            }
             if (err != kCudaSuccess || !context) {
               why = "cuDevicePrimaryCtxRetain: " + errorName(err);
             } else {
-              result.reset(new Device(hooks, cu, infos[chosen], devices[chosen], context, streamOrdered));
+              result.reset(new Device(hooks, cu, infos[chosen], devices[chosen], context, streamOrdered, pool));
               if (hooks.log) {
                 const DeviceInfo &d = infos[chosen];
                 hooks.log(LogLevel::Info, "CUDA: " + d.name + " (" + d.uuid + ", compute capability " +
                           std::to_string(d.computeMajor) + "." + std::to_string(d.computeMinor) + ", PCI " + d.pciBusId + ", driver " +
                           std::to_string(d.driverVersion) + ", stream-ordered memory: " +
-                          (streamOrdered ? "yes" : "no") + ")");
+                          (streamOrdered ? pool ? "yes, in a pool that keeps " + poolSize(hooks.bufferPoolBytes)
+                                              : std::string("yes")
+                                         : std::string("no")) + ")");
               }
             }
           }
@@ -289,9 +349,9 @@ namespace OFX {
       // Device
 
       Device::Device(const Hooks &hooks, std::shared_ptr<const CUFunctions> cu, const DeviceInfo &info, int device,
-                     void *context, bool streamOrderedMemory)
+                     void *context, bool streamOrderedMemory, void *memoryPool)
         : _hooks(hooks), _cu(std::move(cu)), _info(info), _device(device), _context(context)
-        , _streamOrderedMemory(streamOrderedMemory)
+        , _streamOrderedMemory(streamOrderedMemory), _memoryPool(memoryPool)
       {
       }
 
@@ -301,6 +361,10 @@ namespace OFX {
           withContext([this] {
             for (void *s : _idle) {
               _cu->StreamDestroy(static_cast<CUstream>(s));
+            }
+            if (_memoryPool) {
+              // (its memory: the sessions, which freed theirs, ended before the Device)
+              _cu->MemPoolDestroy(static_cast<CUmemoryPool>(_memoryPool));
             }
             return kCudaSuccess;
           });
@@ -350,6 +414,13 @@ namespace OFX {
           log(LogLevel::Error, "CUDA: " + errorName(err) + ": the device's context is unusable from now on");
         }
         return err == kCudaSuccess;
+      }
+
+      void Device::trimBufferPool()
+      {
+        if (_memoryPool) {
+          withContext([this] { return _cu->MemPoolTrimTo(static_cast<CUmemoryPool>(_memoryPool), 0); });
+        }
       }
 
       int Device::streamCount() const

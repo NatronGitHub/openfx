@@ -35,6 +35,7 @@ namespace OFX {
         typedef struct CUstream_st *CUstream;
         typedef unsigned long long CUdeviceptr;  ///< (CUdeviceptr_v2, 64-bit)
         typedef struct CUarray_st *CUarray;
+        typedef struct CUmemPoolHandle_st *CUmemoryPool;
 
         static const CUresult kCudaSuccess = 0;
         static const CUresult kCudaErrorInvalidValue = 1;
@@ -62,6 +63,26 @@ namespace OFX {
         static const int kCuDeviceAttributeComputeCapabilityMinor = 76;
         /// CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED: cuMemAllocAsync and cuMemFreeAsync work
         static const int kCuDeviceAttributeMemoryPoolsSupported = 115;
+
+        /// CUmemPool_attribute: CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, the reserved bytes a pool keeps at a
+        /// synchronization (a cuuint64_t; 0 by default: everything not in use goes back to the OS)
+        static const int kCuMemPoolAttrReleaseThreshold = 4;
+        /// CUmemAllocationType CU_MEM_ALLOCATION_TYPE_PINNED, CUmemLocationType CU_MEM_LOCATION_TYPE_DEVICE
+        static const int kCuMemAllocationTypePinned = 1;
+        static const int kCuMemLocationTypeDevice = 1;
+
+        /// CUmemPoolProps (CUmemPoolProps_v1): allocType, handleTypes (CU_MEM_HANDLE_TYPE_NONE, 0),
+        /// location (CUmemLocation: type, id), win32SecurityAttributes, then fields of later drivers
+        /// (maxSize, usage) and reserved bytes, all 0 here
+        struct CUmemPoolProps {
+          int allocType;
+          int handleTypes;
+          int locationType;
+          int locationId;
+          void *win32SecurityAttributes;
+          unsigned char reserved[64];
+        };
+        static_assert(sizeof(CUmemPoolProps) == 88, "CUmemPoolProps: cuda.h's layout on 64-bit platforms");
 
         /// CUmemorytype
         static const int kCuMemoryTypeHost = 1;
@@ -123,8 +144,8 @@ namespace OFX {
 
         /// the CUDA driver library and the functions used here, by their exported names (cuda.h
         /// maps cuMemAlloc to cuMemAlloc_v2...); it stays loaded while a CUFunctions refers to it.
-        /// The stream-ordered allocator (MemAllocAsync, MemFreeAsync: CUDA 11.2) is optional:
-        /// nullptr with an older driver.
+        /// The stream-ordered allocator (MemAllocAsync, MemFreeAsync) and its memory pools (MemPool*,
+        /// MemAllocFromPoolAsync), all CUDA 11.2, are optional: nullptr with an older driver.
         struct CUFunctions {
           std::shared_ptr<void> library;
           CUresult (OFXH_CUDAAPI *Init)(unsigned) = nullptr;
@@ -147,6 +168,11 @@ namespace OFX {
           CUresult (OFXH_CUDAAPI *Memcpy2DAsync)(const CUDA_MEMCPY2D *, CUstream) = nullptr; ///< _v2
           CUresult (OFXH_CUDAAPI *MemAllocAsync)(CUdeviceptr *, size_t, CUstream) = nullptr;  ///< optional
           CUresult (OFXH_CUDAAPI *MemFreeAsync)(CUdeviceptr, CUstream) = nullptr;            ///< optional
+          CUresult (OFXH_CUDAAPI *MemPoolCreate)(CUmemoryPool *, const CUmemPoolProps *) = nullptr;  ///< optional
+          CUresult (OFXH_CUDAAPI *MemPoolDestroy)(CUmemoryPool) = nullptr;                    ///< optional
+          CUresult (OFXH_CUDAAPI *MemPoolSetAttribute)(CUmemoryPool, int, void *) = nullptr;  ///< optional
+          CUresult (OFXH_CUDAAPI *MemPoolTrimTo)(CUmemoryPool, size_t) = nullptr;             ///< optional
+          CUresult (OFXH_CUDAAPI *MemAllocFromPoolAsync)(CUdeviceptr *, size_t, CUmemoryPool, CUstream) = nullptr; ///< optional
         };
 
         /// the functions, from hooks.getProcAddress or the driver library; nullptr and error if one

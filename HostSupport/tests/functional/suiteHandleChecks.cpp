@@ -20,6 +20,7 @@
 #include <cstring>
 #include <list>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 #include <atomic>
@@ -54,6 +55,7 @@
 #include <stdexcept>
 
 #include "suiteHandleChecks.h"
+#include "../../src/gpu/ofxhGPUPool.h"  // (internal, header only: checkBufferPool())
 #include "ofxParametricParam.h"
 #ifdef OFX_HOSTSUPPORT_PARAMETRIC_EXAMPLE
 #include "ofxhParametricParam.h"
@@ -2098,6 +2100,132 @@ namespace {
   }
 #endif
 
+  /// the GPU components' pool of idle device resources (GPU::BufferPool, GPU::SessionResources;
+  /// ofxhGPUPool.h), on fake resources and no device: reuse by key, the byte and count bounds, a
+  /// failed make() that the idle resources' release lets work (the pool doesn't make a render fail
+  /// that would work without it), a release that throws, and the session's endings
+  void checkBufferPool()
+  {
+    using GPU::BufferPool;
+    using GPU::PoolKey;
+    using GPU::SessionResources;
+    // the fake resources stay allocated until the end, so that no two have the same address
+    std::vector<std::unique_ptr<int>> store;
+    std::set<int *> live;
+    bool throwOnRelease = false;
+    const auto release = [&](void *r) {
+      live.erase(static_cast<int *>(r));
+      if (throwOnRelease) {
+        throw std::runtime_error("release");
+      }
+    };
+    const auto make = [&]() -> void * {
+      store.push_back(std::make_unique<int>(0));
+      live.insert(store.back().get());
+      return store.back().get();
+    };
+    PoolKey a, b, big;
+    a.bytes = 10;
+    b.bytes = 10;
+    b.kind = 1;  // (an image of the same bytes: another key)
+    big.bytes = 60;
+    {
+      BufferPool pool(100, release);
+      void *r = pool.take(a, make);
+      pool.give(a, r);
+      check("BufferPool: a resource given back is reused for its key", pool.take(a, make) == r);
+      void *q = pool.take(b, make);
+      check("BufferPool: and not for another key of the same bytes", q != r);
+      pool.give(b, q);
+      pool.give(a, r);
+      void *s = pool.take(big, make);
+      void *t = pool.take(big, make);
+      pool.give(big, s);
+      pool.give(big, t);
+      GPUBufferPoolStats st = pool.stats();
+      check("BufferPool: past maxBytes, the oldest idle ones released (b's, a's, then the first of 60 bytes)",
+            st.idle == 1 && st.idleBytes == 60 && live.count(static_cast<int *>(q)) == 0 && live.count(static_cast<int *>(r)) == 0 &&
+              live.count(static_cast<int *>(s)) == 0 && live.count(static_cast<int *>(t)) == 1);
+      // make() fails while anything is idle, as a device without room for a new buffer
+      bool failed = false;
+      void *u = pool.take(a, [&]() -> void * {
+        if (pool.stats().idle > 0) {
+          failed = true;
+          return nullptr;
+        }
+        return make();
+      });
+      st = pool.stats();
+      check("BufferPool: a make() that fails while resources are idle: they are released and it works the 2nd time",
+            failed && u && st.idle == 0 && live.count(static_cast<int *>(t)) == 0);
+      pool.give(a, u);
+      check("BufferPool: a make() that always fails: nullptr, the idle ones released",
+            !pool.take(big, [] { return static_cast<void *>(nullptr); }) && pool.stats().idle == 0);
+    }
+    {
+      BufferPool pool(1000, release, 3);
+      std::vector<void *> r;
+      for (int k = 0; k < 5; ++k) {
+        r.push_back(pool.take(big, make));
+      }
+      for (void *x : r) {
+        pool.give(big, x);
+      }
+      check("BufferPool: past maxIdle (3) within maxBytes, the oldest idle ones released",
+            pool.stats().idle == 3 && live.count(static_cast<int *>(r[0])) == 0 && live.count(static_cast<int *>(r[1])) == 0 &&
+              live.count(static_cast<int *>(r[4])) == 1);
+    }
+    check("BufferPool: its destruction releases the idle ones", live.empty());
+    {
+      // three of 10 bytes in a pool of 25: the third give() releases the first, then clear() the
+      // other two, each release throwing
+      BufferPool pool(25, release);
+      std::vector<void *> r;
+      for (int k = 0; k < 3; ++k) {
+        r.push_back(make());
+      }
+      throwOnRelease = true;
+      bool threw = false;
+      try {
+        for (void *x : r) {
+          pool.give(a, x);
+        }
+        pool.clear();
+      } catch (...) {
+        threw = true;
+      }
+      throwOnRelease = false;
+      check("BufferPool: a release that throws in give() and clear(): not passed on, the others released",
+            !threw && pool.stats().idle == 0 && live.empty());
+    }
+    {
+      BufferPool pool(100, release);
+      {
+        SessionResources session(pool);
+        void *r = session.take(a, make);
+        void *s = session.take(b, make);
+        session.discard(s);
+        check("SessionResources: discard() releases a resource at once", live.count(static_cast<int *>(s)) == 0 && live.size() == 1);
+        check("SessionResources: all() has what it took and didn't discard", session.all() == std::vector<void *>{ r });
+        session.end(SessionResources::Ending::Keep);
+        check("SessionResources: end(Keep) gives them back to the pool", pool.stats().idle == 1 && live.size() == 1);
+        check("SessionResources: the next session reuses it", session.take(a, make) == r && pool.stats().idle == 0);
+        session.end(SessionResources::Ending::Release);
+        check("SessionResources: end(Release) releases them", live.empty() && pool.stats().idle == 0);
+        session.take(a, make);
+      }
+      check("SessionResources: its destruction releases what it didn't end", live.empty() && pool.stats().idle == 0);
+      void *leaked = nullptr;
+      {
+        SessionResources session(pool);
+        leaked = session.take(a, make);
+        session.end(SessionResources::Ending::Leak);
+      }
+      check("SessionResources: end(Leak) neither keeps nor releases", live.size() == 1 && pool.stats().idle == 0);
+      release(leaked);
+    }
+  }
+
   /// the memory suite (ofxMemory.h; #204): "Allocated memory will be aligned for any use", and a
   /// large block keeps malloc()'s alignment; 0 bytes; too large is kOfxStatErrMemory with a NULL
   /// output; NULL outputs and pointers are kOfxStatErrBadHandle. (memoryFree of a pointer that
@@ -2492,6 +2620,7 @@ int main()
   Regression::badAlloc(host);
 
   checkMemorySuite(host);
+  checkBufferPool();
   Regression::memoryFree(host);
 
   // the C fetchSuite of the host (ofxCore.h; #187): NULL for a NULL host, a property set that

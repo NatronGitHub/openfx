@@ -8,6 +8,7 @@
 #import <Metal/Metal.h>
 
 #include "ofxhMetalDevice.h"
+#include "../gpu/ofxhGPUPool.h"
 
 #include <functional>
 #include <memory>
@@ -158,16 +159,32 @@ namespace OFX {
 
       Device::Device(const Hooks &hooks, const DeviceInfo &info, std::unique_ptr<Impl> impl)
         : _hooks(hooks), _info(info), _impl(std::move(impl))
+        , _pool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, [](void *resource) {
+            @autoreleasepool {
+              (void)(__bridge_transfer id<MTLResource>)resource;  // (the pool's reference)
+            }
+          }))
       {
       }
 
       Device::~Device()
       {
-        // (ARC releases the device and the idle queues, in a pool: a Metal object's dealloc may
-        // autorelease, and the host's thread may have none)
+        // (ARC releases the idle buffers and textures, the device and the idle queues, in a pool: a
+        // Metal object's dealloc may autorelease, and the host's thread may have none)
         @autoreleasepool {
+          _pool.reset();
           _impl.reset();
         }
+      }
+
+      GPUBufferPoolStats Device::bufferPoolStats() const
+      {
+        return _pool->stats();
+      }
+
+      void Device::trimBufferPool()
+      {
+        _pool->clear();
       }
 
       void *Device::nativeDevice() const

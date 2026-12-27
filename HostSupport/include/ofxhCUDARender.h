@@ -23,9 +23,14 @@
   The device images have the bounds, depth and components of the CPU images, with no conversion,
   packed (kOfxImagePropRowBytes is the width times the pixel size). With a stream (in the actions'
   kOfxImageEffectPropCudaStream), and if the device has the stream-ordered allocator
-  (Device::streamOrderedMemory()), the memory is allocated and freed on the stream (cuMemAllocAsync,
-  cuMemFreeAsync), so that the end of a session waits for no other stream of the device; else, and
-  without a stream, cuMemAlloc and cuMemFree, which waits for every stream of the device. The rows
+  (Device::streamOrderedMemory()), the memory is allocated and freed on the stream
+  (cuMemAllocFromPoolAsync from the Device's memory pool, or cuMemAllocAsync without one;
+  cuMemFreeAsync), so that the end of a session waits for no other stream of the device, and the
+  pool keeps the memory for the next renders (Hooks::bufferPoolBytes); else, and without a stream,
+  cuMemAlloc and cuMemFree, which waits for every stream of the device. A reused allocation holds
+  an earlier render's pixels (of any effect) outside what is copied to it: an input's bounds are
+  copied whole, the output's render window only, as the contents of new memory are undefined there
+  too. The rows
   are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal, OpenCL;
   kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the plug-in's
   work there (or on the legacy default stream without one), and waited for (cuMemcpy2DAsync,

@@ -6,6 +6,7 @@
 #include "ofxhOpenCLRender.h"
 #include "ofxhOpenCLFunctions.h"
 #include "../gpu/ofxhGPUImages.h"
+#include "../gpu/ofxhGPUPool.h"
 
 #include "ofxGPURender.h"
 
@@ -100,22 +101,14 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       // RenderSession
 
-      /// owns a cl_mem until a Handle does (R.12)
-      struct MemDeleter {
-        const Device *device;
-        void operator()(_cl_mem *mem) const { device->driverCall([&] { device->cl().ReleaseMemObject(mem); }); }
-      };
-      typedef std::unique_ptr<_cl_mem, MemDeleter> MemPtr;
-
-      /// an image of the session: a buffer or an OpenCL Image, which it owns
+      /// an image of the session: one of its buffers or OpenCL Images, which the session keeps until
+      /// it ends (GPU::SessionResources)
       class RenderSession::Handle : public GPU::SessionImage {
       public:
-        /// takes mem once constructed
-        Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, MemPtr &mem,
+        Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, cl_mem mem,
                int rowBytes)
-          : GPU::SessionImage(*session._images, clip, image, mem.get(), rowBytes)
-          , _session(session)
-          , _mem(mem.get())
+          : GPU::SessionImage(*session._images, clip, image, mem, rowBytes)
+          , _mem(mem)
         {
           if (session._mode == RenderMode::Images) {
             // "when OpenCL Images are being used (kOfxImageEffectPropOpenCLSupported) the clip image
@@ -124,23 +117,11 @@ namespace OFX {
             // is the same cl_mem
             setPointerProperty(kOfxImageEffectPropOpenCLImage, _mem);
           }
-          mem.release(); // (owned from here)
-        }
-
-        ~Handle() override
-        {
-          const Device &device = _session._queue.device();
-          try {
-            device.driverCall([&] { device.cl().ReleaseMemObject(_mem); });
-          } catch (...) {
-            // (Hooks::driverCall threw: the cl_mem is leaked; C.36)
-          }
         }
 
         cl_mem mem() const { return _mem; }
 
       private:
-        RenderSession &_session;
         cl_mem _mem;
       };
 
@@ -150,13 +131,27 @@ namespace OFX {
         , _ok(sessionAllowed(effect, queue, mode))
         , _scope(effect, _ok ? ImageEffect::GPURenderScope::API::OpenCL : ImageEffect::GPURenderScope::API::CPU,
                  queue.native())
+        , _resources(std::make_unique<GPU::SessionResources>(*queue.device()._pool))
         , _images(new GPU::SessionImages("OpenCL", [&queue](LogLevel level, const std::string &message) {
             queue.device().log(level, message);
           }))
       {
       }
 
-      RenderSession::~RenderSession() = default; // (_images: the output, and the images not released)
+      RenderSession::~RenderSession()
+      {
+        // the images the plug-in didn't release, and the output; then the buffers and Images go back
+        // to the pool once the commands that may use them are done (released instead if that
+        // fails: OpenCL keeps a released object alive while its commands run)
+        _images.reset();
+        bool finished = false;
+        try {
+          finished = _resources->all().empty() || _queue.finish();
+        } catch (...) {
+          // (Hooks::driverCall threw: released, not kept; C.36)
+        }
+        _resources->end(finished ? GPU::SessionResources::Ending::Keep : GPU::SessionResources::Ending::Release);
+      }
 
       bool RenderSession::failed() const
       {
@@ -239,19 +234,39 @@ namespace OFX {
         const CLFunctions &cl = device.cl();
         cl_context context = static_cast<cl_context>(device.nativeContext());
         cl_int err = kCLSuccess;
-        cl_mem mem = nullptr;
-        device.driverCall([&] {
-          if (images) {
-            const cl_image_format format = { kCLRGBA, channelType(l.depth) };
-            mem = cl.CreateImage2D(context, kCLMemReadWrite, &format, static_cast<size_t>(w), static_cast<size_t>(h), 0,
-                                   nullptr, &err);
-          } else {
-            mem = cl.CreateBuffer(context, kCLMemReadWrite, packed * static_cast<size_t>(h), nullptr, &err);
-          }
-        });
-        MemPtr owned(mem, MemDeleter{ &device });
+        GPU::PoolKey key;
+        key.bytes = packed * static_cast<size_t>(h);
+        if (images) {
+          key.kind = 1;
+          key.width = w;
+          key.height = h;
+          key.format = channelType(l.depth);
+        }
+        const auto make = [&]() -> void * {
+          cl_mem made = nullptr;
+          device.driverCall([&] {
+            if (images) {
+              const cl_image_format format = { kCLRGBA, channelType(l.depth) };
+              made = cl.CreateImage2D(context, kCLMemReadWrite, &format, static_cast<size_t>(w), static_cast<size_t>(h), 0,
+                                      nullptr, &err);
+            } else {
+              made = cl.CreateBuffer(context, kCLMemReadWrite, key.bytes, nullptr, &err);
+            }
+          });
+          return made;
+        };
+        cl_mem mem = static_cast<cl_mem>(_resources->take(key, make));
         if (mem) {
           err = transfer(mem, image, rect, /*write=*/true);
+          // OpenCL may allocate the memory at its first use: if that fails while the pool holds
+          // idle memory, that is given back and the buffer made again, once
+          if ((err == kCLMemObjectAllocationFailure || err == kCLOutOfResources) && _resources->clearPool() > 0) {
+            _resources->discard(mem);
+            mem = static_cast<cl_mem>(_resources->take(key, make));
+            if (mem) {
+              err = transfer(mem, image, rect, /*write=*/true);
+            }
+          }
         }
         if (!mem || err != kCLSuccess) {
           _images->fail(std::string(images ? "an OpenCL Image of " : "an OpenCL buffer of ") + std::to_string(w) + "x" +
@@ -259,7 +274,7 @@ namespace OFX {
           return nullptr;
         }
         // "OpenCL Images do not have the concept of row bytes": 0 for them
-        return new Handle(*this, clip, image, owned, images ? 0 : static_cast<int>(packed));
+        return new Handle(*this, clip, image, mem, images ? 0 : static_cast<int>(packed));
       }
 
       ImageEffect::Image *RenderSession::setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,

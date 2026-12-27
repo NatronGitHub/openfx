@@ -6,6 +6,7 @@
 #include "ofxhOpenCLDevice.h"
 #include "ofxhOpenCLFunctions.h"
 #include "../gpu/ofxhGPULibrary.h"
+#include "../gpu/ofxhGPUPool.h"
 #include "../gpu/ofxhGPUSupport.h"
 
 #include <utility>
@@ -286,11 +287,15 @@ namespace OFX {
                      void *device, void *context)
         : _hooks(hooks), _cl(std::move(cl)), _info(info), _device(device), _context(context)
         , _cacheDirectory(privateCacheDirectory(hooks))
+        , _pool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, [this](void *mem) {
+            driverCall([&] { _cl->ReleaseMemObject(static_cast<cl_mem>(mem)); });
+          }))
       {
       }
 
       Device::~Device()
       {
+        _pool.reset();  // (its buffers, before the context)
         try {
           driverCall([this] {
             for (void *q : _idle) {
@@ -301,6 +306,16 @@ namespace OFX {
         } catch (...) {
           // (Hooks::driverCall threw: the context and queues are leaked; C.36)
         }
+      }
+
+      GPUBufferPoolStats Device::bufferPoolStats() const
+      {
+        return _pool->stats();
+      }
+
+      void Device::trimBufferPool()
+      {
+        _pool->clear();
       }
 
       void Device::log(LogLevel level, const std::string &message) const

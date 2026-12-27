@@ -42,6 +42,16 @@
   private (GPU-only): the pixels go through shared staging buffers and blits on the queue (the
   uploads are waited for, as the buffers' copies are synchronous).
 
+  The buffers and textures come from the Device's pool (Hooks::bufferPoolBytes): an idle one of the
+  same length (a texture: size, pixel format and usage) left by an earlier render, else a new one.
+  The session gives them back when it ends, after its wait for the work on them ("The plug-in MUST
+  NOT release them and MUST NOT assume that the same textures are passed in the next render. The
+  host MUST keep them alive until the work the plug-in enqueued on the command queue has
+  completed"). A reused one holds an earlier render's pixels (of any effect) outside what is copied
+  to it: an input's bounds are copied whole, the output's render window only. (A new buffer is zero
+  there: newBufferWithLength:options: "Creates a buffer the method clears with zero values"; Apple's
+  documentation says nothing of a new texture's contents.)
+
   A host's render with Metal, one queue per render:
 
     const RenderMode mode = chooseRenderMode(effect, hostBuffers, hostTextures);
@@ -64,7 +74,10 @@
 
 namespace OFX {
   namespace Host {
-    namespace GPU { class SessionImages; } // (internal: src/gpu/ofxhGPUImages.h)
+    namespace GPU {  // (internal: src/gpu/ofxhGPUImages.h, ofxhGPUPool.h)
+      class SessionImages;
+      class SessionResources;
+    }
 
     namespace Metal {
 
@@ -126,7 +139,8 @@ namespace OFX {
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
         /// Waits for the plug-in's work on every buffer and texture of the session (a blit on the
         /// queue that reads and writes each, which hazard tracking runs after it), whether
-        /// readOutput() ran or not, then releases them, and deletes the images the plug-in didn't
+        /// readOutput() ran or not, then gives them back to the device's pool (released instead if
+        /// the wait failed, leaked if nothing could wait), and deletes the images the plug-in didn't
         /// release. A plug-in releases its images (clipReleaseImage) while its command buffers may
         /// still use them, and for textures "The host MUST keep them alive until the work the
         /// plug-in enqueued on the command queue has completed": the session keeps them until then.
@@ -157,10 +171,10 @@ namespace OFX {
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
-        /// CPU render, not consumed: the caller releases it) copied to a new buffer or texture. Each result is
-        /// a new reference, for clipReleaseImage. nullptr if image is nullptr, and if the copy
-        /// fails (then failed(): a Metal error, an empty image, an unknown depth or components, RGB
-        /// as a texture).
+        /// CPU render, not consumed: the caller releases it) copied to a buffer or texture of the
+        /// pool. Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr,
+        /// and if the copy fails (then failed(): a Metal error, an empty image, an unknown depth or
+        /// components, RGB as a texture).
         /// Thread-safe while the output doesn't change (clipGetImage on the plug-in's threads
         /// during the actions); setOutput() and readOutput() aren't.
         ImageEffect::Image *getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image);
@@ -177,8 +191,8 @@ namespace OFX {
       private:
         class Handle;
         friend class Handle;
-        /// a new buffer or texture (in the session's mode) of image's bounds, with rect's pixels
-        /// copied to it; output: for setOutput() (a texture the plug-in writes)
+        /// a buffer or texture (in the session's mode, from the device's pool) of image's bounds,
+        /// with rect's pixels copied to it; output: for setOutput() (a texture the plug-in writes)
         Handle *copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, const OfxRectI &rect, bool output);
 
         Queue &_queue;
@@ -187,6 +201,8 @@ namespace OFX {
         ImageEffect::GPURenderScope _scope;
         struct Resources;                             ///< (Objective-C++: ofxhMetalRender.mm)
         std::unique_ptr<Resources> _resources;        ///< every buffer and texture of the session, until it ends
+        /// the same, from the device's pool, to give back
+        std::unique_ptr<GPU::SessionResources> _pooled;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
       };
 

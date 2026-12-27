@@ -24,7 +24,10 @@
 ///   (for every GPU component: they share it, gpuRenderChecks.h); and two renders on separate
 ///   streams: with memory pools, the memory of one is allocated and freed on its stream
 ///   (cuMemAllocAsync, cuMemFreeAsync) and its end doesn't wait for the other's work; without them
-///   (a driver before 11.2, or a device without them), cuMemAlloc and cuMemFree.
+///   (a driver before 11.2, or a device without them), cuMemAlloc and cuMemFree; the Device's memory
+///   pool (Hooks::bufferPoolBytes): the sessions with a stream allocate from it, its release
+///   threshold keeps the memory for the next renders, trimBufferPool(), destroyed with the Device,
+///   and none when it can't be made (then cuMemAllocAsync).
 ///   Without the plug-in, the render checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// - A real CUDA device, if there is one: the copies, and GPUGain's CUDA render if it was built
 ///   with CUDA (OFX_SUPPORTS_CUDARENDER), compared with the expected pixels. Without a device or
@@ -111,7 +114,7 @@ namespace {
 
     /// a call of the memory functions or of cuStreamSynchronize, in the order of the calls
     struct Call {
-      std::string name;  ///< "cuMemAlloc", "cuMemFree", "cuMemAllocAsync", "cuMemFreeAsync", "cuStreamSynchronize"
+      std::string name;  ///< "cuMemAlloc", "cuMemFree", "cuMemAllocAsync", "cuMemAllocFromPoolAsync", "cuMemFreeAsync", "cuStreamSynchronize"
       void *stream;      ///< the stream of the call (nullptr for cuMemAlloc and cuMemFree)
     };
 
@@ -135,6 +138,13 @@ namespace {
       int badCalls = 0;        ///< calls without the context they need, copies out of their allocation
       std::string missing;     ///< a function the loader doesn't find
       bool uuidV2 = false;     ///< offer cuDeviceGetUuid_v2 (driver 11.4+)
+      int poolCreateResult = kSuccess;  ///< what cuMemPoolCreate returns
+      int poolSetAttributeResult = kSuccess;  ///< what cuMemPoolSetAttribute returns
+      int failPushes = 0;                     ///< the next cuCtxPushCurrent calls that fail
+      std::map<char *, int> livePools;  ///< the live memory pools (cuMemPoolCreate), with their device
+      int poolsCreated = 0, poolsDestroyed = 0, trims = 0;
+      unsigned long long releaseThreshold = 0;  ///< the last CU_MEMPOOL_ATTR_RELEASE_THRESHOLD set
+      int poolDevice = -1;                       ///< the location id of the last pool created
     };
     State g;
     char gContexts[4];  ///< the primary context of device d: &gContexts[d]
@@ -175,6 +185,9 @@ namespace {
       g.failFree = kSuccess;
       g.pools = true;
       g.uuidV2 = false;
+      g.poolCreateResult = kSuccess;
+      g.poolSetAttributeResult = kSuccess;
+      g.failPushes = 0;
       g.missing.clear();
     }
 
@@ -250,6 +263,13 @@ namespace {
     {
       if (!ctx) {
         return kInvalidContext;
+      }
+      {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        if (g.failPushes > 0) {
+          --g.failPushes;
+          return kInvalidContext;
+        }
       }
       tCurrent.push_back(ctx);
       return kSuccess;
@@ -399,6 +419,84 @@ namespace {
       }
       return g.failFree;
     }
+    /// CUmemPoolProps (cuda.h)
+    struct PoolProps {
+      int allocType, handleTypes, locationType, locationId;
+      void *win32SecurityAttributes;
+      unsigned char reserved[64];
+    };
+    static_assert(sizeof(PoolProps) == 88, "CUmemPoolProps is 88 bytes on 64-bit platforms");
+    /// a memory pool of a device (pinned device memory, no export handles)
+    int FAKE_CUDAAPI memPoolCreate(void **pool, const PoolProps *props)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext() || !props || props->allocType != 1 || props->handleTypes != 0 || props->locationType != 1 ||
+          props->locationId < 0 || props->locationId >= g.deviceCount) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      if (g.poolCreateResult != kSuccess) {
+        return g.poolCreateResult;
+      }
+      char *p = new char;
+      g.livePools[p] = props->locationId;
+      ++g.poolsCreated;
+      g.poolDevice = props->locationId;
+      *pool = p;
+      return kSuccess;
+    }
+    int FAKE_CUDAAPI memPoolDestroy(void *pool)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext() || !g.livePools.erase(static_cast<char *>(pool))) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      delete static_cast<char *>(pool);
+      ++g.poolsDestroyed;
+      return kSuccess;
+    }
+    /// CU_MEMPOOL_ATTR_RELEASE_THRESHOLD (4) only, a cuuint64_t
+    int FAKE_CUDAAPI memPoolSetAttribute(void *pool, int attribute, void *value)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext() || !g.livePools.count(static_cast<char *>(pool)) || attribute != 4 || !value) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      if (g.poolSetAttributeResult != kSuccess) {
+        return g.poolSetAttributeResult;
+      }
+      g.releaseThreshold = *static_cast<unsigned long long *>(value);
+      return kSuccess;
+    }
+    int FAKE_CUDAAPI memPoolTrimTo(void *pool, size_t keep)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext() || !g.livePools.count(static_cast<char *>(pool)) || keep != 0) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      ++g.trims;
+      return kSuccess;
+    }
+    /// cuMemAllocAsync from a pool of cuMemPoolCreate
+    int FAKE_CUDAAPI memAllocFromPoolAsync(Ptr *p, size_t bytes, void *pool, void *stream)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      Stream *s = static_cast<Stream *>(stream);
+      const auto it = g.livePools.find(static_cast<char *>(pool));
+      // (the pool of the current context's device: &gContexts[d])
+      if (it == g.livePools.end() || !g.streams.count(s) || static_cast<char *>(current()) != &gContexts[it->second]) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      g.calls.push_back({ "cuMemAllocFromPoolAsync", s });
+      return allocate(p, bytes);
+    }
     int copy2D(const Copy2D *c);
     /// on stream, after the work pending there (a copy of the descriptor); at once on the legacy
     /// default stream
@@ -468,6 +566,11 @@ namespace {
         { "cuMemcpy2DAsync_v2", reinterpret_cast<void *>(&memcpy2DAsync) },
         { "cuMemAllocAsync", reinterpret_cast<void *>(&memAllocAsync) },
         { "cuMemFreeAsync", reinterpret_cast<void *>(&memFreeAsync) },
+        { "cuMemPoolCreate", reinterpret_cast<void *>(&memPoolCreate) },
+        { "cuMemPoolDestroy", reinterpret_cast<void *>(&memPoolDestroy) },
+        { "cuMemPoolSetAttribute", reinterpret_cast<void *>(&memPoolSetAttribute) },
+        { "cuMemPoolTrimTo", reinterpret_cast<void *>(&memPoolTrimTo) },
+        { "cuMemAllocFromPoolAsync", reinterpret_cast<void *>(&memAllocFromPoolAsync) },
       };
       if (g.missing == name) {
         return nullptr;
@@ -510,6 +613,14 @@ namespace {
         v.push_back(noPools.get());
       }
       return v;
+    }
+
+    /// the function that allocates the memory of a session with a stream on device: cuMemAlloc
+    /// without the stream-ordered allocator, cuMemAllocFromPoolAsync with the Device's pool,
+    /// cuMemAllocAsync without one
+    std::string allocFunction(const CU::Device &device)
+    {
+      return !device.streamOrderedMemory() ? "cuMemAlloc" : device.memoryPool() ? "cuMemAllocFromPoolAsync" : "cuMemAllocAsync";
     }
 
     /// a message of the library since log was cleared starts with prefix
@@ -901,7 +1012,7 @@ namespace {
       // cuMemAllocAsync, without them from cuMemAlloc
       std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
       for (CU::Device *d : Fake::withAndWithoutPools(device, noPools)) {
-        const std::string alloc = d->streamOrderedMemory() ? "cuMemAllocAsync" : "cuMemAlloc";
+        const std::string alloc = Fake::allocFunction(*d);
         TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { -3, 5, 14, 12 }, 0);
         CUDASession f(*d, instance);
         Fake::g.log.clear();
@@ -913,6 +1024,107 @@ namespace {
               CU::cpuRetryAllowed(instance, f.session, kOfxStatOK) && Fake::logged("CUDA: " + alloc + " of "));
       }
     }
+  }
+
+  /// The Device's memory pool (Hooks::bufferPoolBytes) on the fake driver: with the stream-ordered
+  /// allocator, a pool of the device's own (pinned device memory, on its device) whose release
+  /// threshold is the bound (512 MiB by default), so that the memory freed on a stream stays
+  /// reserved for the next renders; the sessions with a stream allocate from it only
+  /// (cuMemAllocFromPoolAsync, no cuMemAllocAsync), two renders in a row of different sizes both
+  /// give the expected pixels; trimBufferPool() is cuMemPoolTrimTo(0), and the pool is destroyed
+  /// with the Device. No pool with bufferPoolBytes 0, a driver without the pool functions, a device
+  /// without memory pools, or a cuMemPoolCreate, cuMemPoolSetAttribute or cuCtxPushCurrent that
+  /// fails (a Warning; the pool destroyed if it was made): then cuMemAllocAsync, as before, with
+  /// the expected pixels. (The fake driver also checks that a pool serves its own device only.)
+  void checkMemoryPool(CUDATestInstance &instance)
+  {
+    instance.cudaActions = Actions::FakeKernel;
+    const int created = Fake::g.poolsCreated, destroyed = Fake::g.poolsDestroyed;
+    const size_t live = Fake::g.livePools.size();  // (the pools of the devices of the other checks)
+    {
+      std::unique_ptr<CU::Device> d = CU::createDevice(Fake::hooks(), 1);
+      check("a device with the stream-ordered allocator: a memory pool of its own, on its device, whose release "
+            "threshold is 512 MiB (the default Hooks::bufferPoolBytes)",
+            d && d->streamOrderedMemory() && d->memoryPool() && Fake::g.poolsCreated == created + 1 &&
+            Fake::g.poolDevice == 1 && Fake::g.releaseThreshold == 512ull << 20 && CU::Hooks().bufferPoolBytes == 512ull << 20);
+      if (!d) {
+        return;
+      }
+      Fake::g.calls.clear();
+      const RenderResult a = render(instance, *d, true, "ramp");
+      const RenderResult b = render(instance, *d, true, "rod:-8,4,90,70");  // (another size)
+      const RenderResult c = render(instance, *d, true, "ramp");
+      int fromPool = 0, other = 0;
+      for (const Fake::Call &call : Fake::g.calls) {
+        fromPool += call.name == "cuMemAllocFromPoolAsync" ? 1 : 0;
+        other += call.name == "cuMemAllocAsync" || call.name == "cuMemAlloc" || call.name == "cuMemFree" ? 1 : 0;
+      }
+      check("three renders on it, of two sizes: the expected pixels, all their memory from the pool "
+            "(cuMemAllocFromPoolAsync), freed on their streams",
+            a.status == kOfxStatOK && a.readBack && a.maxError <= 1e-6f && b.status == kOfxStatOK && b.readBack &&
+            b.maxError <= 1e-6f && c.status == kOfxStatOK && c.maxError <= 1e-6f && fromPool >= 6 && other == 0 &&
+            Fake::g.memory.empty());
+      const int trims = Fake::g.trims;
+      d->trimBufferPool();
+      check("trimBufferPool(): cuMemPoolTrimTo(pool, 0)", Fake::g.trims == trims + 1);
+    }
+    check("the Device destroyed: its pool destroyed", Fake::g.poolsDestroyed == destroyed + 1 && Fake::g.livePools.size() == live);
+
+    // no pool of its own: cuMemAllocAsync from the device's default pool, as before
+    CU::Hooks none = Fake::hooks();
+    none.bufferPoolBytes = 0;
+    std::vector<std::pair<std::string, std::unique_ptr<CU::Device>>> without;
+    without.emplace_back("Hooks::bufferPoolBytes 0", CU::createDevice(none, 0));
+    Fake::g.missing = "cuMemAllocFromPoolAsync";
+    without.emplace_back("a driver without cuMemAllocFromPoolAsync", CU::createDevice(Fake::hooks(), 0));
+    Fake::reset();
+    Fake::g.log.clear();
+    Fake::g.poolCreateResult = Fake::kOutOfMemory;
+    without.emplace_back("cuMemPoolCreate fails", CU::createDevice(Fake::hooks(), 0));
+    Fake::reset();
+    check("cuMemPoolCreate fails: a Warning, \"CUDA: no memory pool of the device's own (cuMemPoolCreate: "
+          "CUDA_ERROR_OUT_OF_MEMORY (2)): ...\"",
+          Fake::logged("CUDA: no memory pool of the device's own (cuMemPoolCreate: CUDA_ERROR_OUT_OF_MEMORY (2))"));
+    Fake::g.log.clear();
+    const int beforeSet = Fake::g.poolsDestroyed;
+    Fake::g.poolSetAttributeResult = Fake::kOutOfMemory;
+    without.emplace_back("cuMemPoolSetAttribute fails", CU::createDevice(Fake::hooks(), 0));
+    Fake::reset();
+    check("cuMemPoolSetAttribute(CU_MEMPOOL_ATTR_RELEASE_THRESHOLD) fails: the pool destroyed, a Warning",
+          Fake::g.poolsDestroyed == beforeSet + 1 &&
+            Fake::logged("CUDA: no memory pool of the device's own (cuMemPoolSetAttribute(CU_MEMPOOL_ATTR_RELEASE_THRESHOLD): "
+                         "CUDA_ERROR_OUT_OF_MEMORY (2))"));
+    Fake::g.log.clear();
+    Fake::g.failPushes = 1;
+    without.emplace_back("cuCtxPushCurrent fails at the pool's creation", CU::createDevice(Fake::hooks(), 0));
+    Fake::reset();
+    check("cuCtxPushCurrent fails at the pool's creation: a Warning",
+          Fake::logged("CUDA: no memory pool of the device's own (cuCtxPushCurrent: "));
+    for (const auto &w : without) {
+      if (!w.second) {
+        check(w.first + ": a device", false);
+        continue;
+      }
+      Fake::g.calls.clear();
+      const RenderResult r = render(instance, *w.second, true, "ramp");
+      bool async = false;
+      for (const Fake::Call &call : Fake::g.calls) {
+        async = async || call.name == "cuMemAllocAsync";
+      }
+      check(w.first + ": stream-ordered memory, no pool of its own, cuMemAllocAsync, the expected pixels",
+            w.second->streamOrderedMemory() && !w.second->memoryPool() && async && r.status == kOfxStatOK && r.readBack &&
+            r.maxError <= 1e-6f && Fake::g.memory.empty());
+    }
+    std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
+    check("a device without memory pools: no pool of its own", noPools && !noPools->memoryPool());
+    if (noPools) {
+      noPools->trimBufferPool();  // (nothing to trim)
+    }
+    without.clear();
+    noPools.reset();
+    check("the devices destroyed: every pool made here destroyed",
+          Fake::g.livePools.size() == live && Fake::g.poolsCreated - created == Fake::g.poolsDestroyed - destroyed);
+    instance.cudaActions = Actions::Plugin;
   }
 
   /// the renders of GPUGain on the fake driver (the checks' "kernel" for its CUDA one)
@@ -1057,7 +1269,7 @@ namespace {
       Fake::g.failAlloc = true;
       r = render(instance, *d, true, "ramp");
       Fake::g.failAlloc = false;
-      check(std::string(d->streamOrderedMemory() ? "cuMemAllocAsync" : "cuMemAlloc") +
+      check(Fake::allocFunction(*d) +
             " out of memory: failed, the CPU retry allowed", r.failed && r.cpuRetry && !r.readBack);
     }
 
@@ -1193,7 +1405,7 @@ namespace {
     for (const Fake::Call &c : Fake::g.calls) {
       if (c.name == "cuStreamSynchronize") {
         continue;
-      } else if (c.name == (ordered ? "cuMemAllocAsync" : "cuMemAlloc") && c.stream == (ordered ? b : nullptr)) {
+      } else if (c.name == Fake::allocFunction(device) && c.stream == (ordered ? b : nullptr)) {
         ++allocs;
       } else if (c.name == (ordered ? "cuMemFreeAsync" : "cuMemFree") && c.stream == (ordered ? b : nullptr)) {
         ++frees;
@@ -1202,8 +1414,8 @@ namespace {
       }
     }
     if (ordered) {
-      check("... its memory allocated and freed on its stream only (cuMemAllocAsync, cuMemFreeAsync, no cuMemFree), "
-            "freed once its own work was done",
+      check("... its memory allocated and freed on its stream only (" + Fake::allocFunction(device) +
+            ", cuMemFreeAsync, no cuMemFree), freed once its own work was done",
             allocs >= 2 && frees == allocs && otherCalls == 0 && Fake::g.freedBeforeOwnWork == earlyFrees);
     } else {
       check("... cuMemAlloc and cuMemFree, which ran while A was busy (a real cuMemFree waits for A's work)",
@@ -1240,7 +1452,8 @@ namespace {
       props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
       bool unordered = !Fake::g.calls.empty();
       for (const Fake::Call &c : Fake::g.calls) {
-        unordered = unordered && c.name != "cuMemAllocAsync" && c.name != "cuMemFreeAsync";
+        unordered = unordered && c.name != "cuMemAllocAsync" && c.name != "cuMemAllocFromPoolAsync" &&
+          c.name != "cuMemFreeAsync";
       }
       check("a plug-in without streams, on a frame's opened Stream: no stream in the inArgs, cuMemAlloc and cuMemFree" +
             suffix, f.status == kOfxStatOK && f.maxError <= 1e-6f && instance.args == expectedArgs(1, false, nullptr,
@@ -1339,6 +1552,7 @@ int main()
     if (instance) {
       checkFakeRenders(host, *instance, *fake);
       checkParallelSessions(*instance, *fake);
+      checkMemoryPool(*instance);
       std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
       if (noPools) {
         checkParallelSessions(*instance, *noPools);
@@ -1349,8 +1563,8 @@ int main()
     }
   }
   fake.reset();
-  check("the fake device's streams destroyed, its context released",
-        Fake::g.streams.empty() && Fake::g.retains == Fake::g.releases);
+  check("the fake device's streams and memory pool destroyed, its context released",
+        Fake::g.streams.empty() && Fake::g.livePools.empty() && Fake::g.retains == Fake::g.releases);
 
   // a real CUDA device, if any (none in CI)
   std::string error;
