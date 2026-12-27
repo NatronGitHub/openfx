@@ -70,6 +70,19 @@ if(BUILD_EXAMPLE_PLUGINS)
     else()
       target_link_options(thread-scope-test PRIVATE "LINKER:--version-script=${OFX_SUPPORT_HEADER_DIR}/linuxSymbols")
     endif()
+    # objc-bundle-test.ofx and objc-dylib-test.dylib (tests/regression/ObjCBinary.mm, macOS): a
+    # binary with an Objective-C class, as a bundle, which plugin-unload-test must check and find
+    # unloaded, and as a dylib, which dyld never unloads and plugin-unload-test must not check
+    # (ctest's cpp-plugin-unload-test-objc-bundle and cpp-plugin-unload-test-objc-dylib)
+    if(APPLE)
+      add_library(objc-bundle-test MODULE tests/regression/ObjCBinary.mm)
+      set_target_properties(objc-bundle-test PROPERTIES PREFIX "" SUFFIX ".ofx")
+      add_library(objc-dylib-test SHARED tests/regression/ObjCBinary.mm)
+      set_target_properties(objc-dylib-test PROPERTIES PREFIX "")
+      foreach(_tgt objc-bundle-test objc-dylib-test)
+        target_link_libraries(${_tgt} PRIVATE openfx::Api "-framework Foundation")
+      endforeach()
+    endif()
   endif()
   # self-test of DrawArgs::getDrawContext() and its OpenGL backend: on macOS in an offscreen CGL
   # context (it links OpenGL for CGL); elsewhere without a context, and without linking OpenGL,
