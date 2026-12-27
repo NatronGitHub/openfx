@@ -39,7 +39,13 @@
   plug-in releases (clipReleaseImage) keeps its device memory until then, so a session's peak device
   memory is that of all the images it fetched, as with CUDA and Metal. A reused one holds an earlier
   render's pixels (of any effect) outside what is copied to it: an input's bounds are copied whole,
-  the output's render window only, as the contents of a new one are undefined there too.
+  the output's render window only, as the contents of a new one are undefined there too. The copies
+  are blocking (clEnqueueWriteBufferRect, clEnqueueReadBufferRect, clEnqueueWriteImage,
+  clEnqueueReadImage) and read or write the host image's rows in place, with its row bytes as the
+  host row pitch (padded rows included), except for a host image with negative row bytes (top-down
+  rows), and for an OpenCL Image whose host rows don't all start at a multiple of the pixel size
+  (OpenCL requires that alignment of an Image copy's host data: OpenCL 3.0 API specification,
+  Appendix C, Alignment of Application Data Types), which go through a packed copy of their rows.
 
   A host's render with OpenCL, one queue per render:
 

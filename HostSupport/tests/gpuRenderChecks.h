@@ -6,7 +6,7 @@
 
 // What the checks of the GPU components share (openglRenderChecks, openclRenderChecks,
 // metalRenderChecks, cudaRenderChecks): the results, the rule tables (checkRules()), the CPU test
-// images, the copies to a GPU session and back (checkCopies()), and the render of
+// images, the copies to a GPU session and back (checkCopies(); their host side: checkHostRows()), and the render of
 // Support/Plugins/GPUGain compared with the expected pixels. They are functional checks (#361 and
 // its parts: #362, #370, #379, #388); the GPURenderScope checks of every API are in
 // suiteHandleChecks (checkGPURenderScope()), which runs without a device.
@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iterator>
 #include <list>
@@ -133,22 +134,23 @@ namespace GPUChecks {
     }
   }
 
-  /// a CPU image with its own pixels: rowBytes packed (0), padded (1) or negative (-1)
+  /// a CPU image with its own pixels: rowBytes packed (0), padded by 12 * rows bytes (rows > 0) or
+  /// negative (-1); its data starts offset bytes into its storage (rows >= 0)
   class TestImage : public ImageEffect::Image {
   public:
     TestImage(ImageEffect::ClipInstance &clip, const std::string &depth, const std::string &components,
-              const OfxRectI &bounds, int rows)
+              const OfxRectI &bounds, int rows, int offset = 0)
       : ImageEffect::Image(clip)
     {
       const int bytes = depth == kOfxBitDepthByte ? 1 : depth == kOfxBitDepthFloat ? 4 : 2;
       const int n = components == kOfxImageComponentRGBA ? 4 : components == kOfxImageComponentRGB ? 3 : 1;
       const int w = bounds.x2 - bounds.x1, h = bounds.y2 - bounds.y1;
       packed = w * n * bytes;
-      const int stride = packed + (rows > 0 ? 12 : 0);
+      const int stride = packed + (rows > 0 ? 12 * rows : 0);
       // (at least a byte: an empty image has pixel data too)
-      storage.assign(std::max<size_t>(1, static_cast<size_t>(stride) * h), 0);
+      storage.assign(std::max<size_t>(1, static_cast<size_t>(stride) * h + static_cast<size_t>(offset)), 0);
       // negative rowBytes: the rows top down in memory, the data pointer at the bottom row
-      char *data = rows < 0 ? &storage[static_cast<size_t>(stride) * (h - 1)] : storage.data();
+      char *data = rows < 0 ? &storage[static_cast<size_t>(stride) * (h - 1)] : storage.data() + offset;
       rowBytes = rows < 0 ? -stride : stride;
       setStringProperty(kOfxImageEffectPropPixelDepth, depth);
       setStringProperty(kOfxImageEffectPropComponents, components);
@@ -172,9 +174,33 @@ namespace GPUChecks {
       }
       return p;
     }
+    /// every byte of the storage outside the pixels (the rows' padding, the bytes before the data)
+    /// is value
+    bool outsidePixelsAre(char value)
+    {
+      std::vector<bool> pixel(storage.size(), false);
+      for (int y = 0; y < h; ++y) {
+        const size_t start = static_cast<size_t>(row(y) - storage.data());
+        std::fill(pixel.begin() + static_cast<std::ptrdiff_t>(start),
+                  pixel.begin() + static_cast<std::ptrdiff_t>(start) + packed, true);
+      }
+      for (size_t i = 0; i < storage.size(); ++i) {
+        if (!pixel[i] && storage[i] != value) {
+          return false;
+        }
+      }
+      return true;
+    }
     std::vector<char> storage;
     int packed = 0, rowBytes = 0, h = 0;
   };
+
+  /// the layouts of TestImage's rows (rows): 12 bytes of padding is less than a pixel for most
+  /// depths and components, 48 a whole number of pixels for all of them
+  inline const char *rowsWord(int rows)
+  {
+    return rows == 0 ? "packed" : rows == 1 ? "padded by 12 bytes" : rows > 0 ? "padded by 48 bytes" : "negative rowBytes";
+  }
 
   /// what checkCopies() needs of a GPU component. Fixture: a session of the component (and what
   /// it needs, e.g. its queue), as its member session, made by make().
@@ -191,12 +217,15 @@ namespace GPUChecks {
     std::string refusedWhat;
     /// more checks of a copied image (before: the CPU image's packed pixels), if any
     std::function<void(ImageEffect::Image &out, const std::vector<char> &before, const std::string &what)> afterCopy;
+    /// checkHostRows(): the copies read and write the host rows in place only when every row starts
+    /// at a multiple of the pixel size in memory (OpenCL Images)
+    bool pixelAligned = false;
   };
 
-  /// the copies of a GPU session (OpenCL, Metal, CUDA: ofxhGPUImages.h's copyRect() and the
-  /// component's device calls): setOutput() copies a CPU image to the device, for every depth,
-  /// components and rowBytes (packed, padded, negative), with the image's depth, components and
-  /// bounds; readOutput() copies it back over garbage; getImage() of the output clip is the
+  /// the copies of a GPU session (OpenCL, Metal, CUDA: ofxhGPUImages.h's copyRect() and HostRows,
+  /// and the component's device calls): setOutput() copies a CPU image to the device, for every
+  /// depth, components and rowBytes (packed, padded by 12 or 48 bytes, negative), with the image's
+  /// depth, components and bounds; readOutput() copies it back over garbage; getImage() of the output clip is the
   /// output, another reference. A render window inside the bounds: only its pixels go to the
   /// device and come back, and a host pixel outside it, changed after setOutput(), keeps its new
   /// value. An empty image isn't copied (no device allocation of size 0). transferTimes(): 0 in a
@@ -208,11 +237,10 @@ namespace GPUChecks {
     const char *depths[] = { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat };
     const char *components[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
     const OfxRectI bounds = { -3, 5, 14, 12 };
-    auto rowsWord = [](int rows) { return rows == 0 ? "packed" : rows > 0 ? "padded" : "negative rowBytes"; };
     double uploads = 0, readbacks = 0; // (transferTimes(), over the copies)
     for (const char *d : depths) {
       for (const char *comps : components) {
-        for (int rows : { 0, 1, -1 }) {
+        for (int rows : { 0, 1, 4, -1 }) {
           const std::string what = c.prefix + d + " " + comps + " " + rowsWord(rows) + c.suffix;
           TestImage image(clip, d, comps, bounds, rows);
           const std::vector<char> before = image.pixels();
@@ -235,7 +263,8 @@ namespace GPUChecks {
           for (char &b : image.storage) {
             b = 0x55;
           }
-          check(what + ": read back", f->session.readOutput() && image.pixels() == before);
+          check(what + ": read back, the bytes outside the pixels (the rows' padding) untouched",
+                f->session.readOutput() && image.pixels() == before && image.outsidePixelsAre(0x55));
           const ImageEffect::GPUTransferTimes t2 = f->session.transferTimes();
           check(what + ": transferTimes(): 0 at first, setOutput() in upload, readOutput() in readback",
                 t0.upload == 0 && t0.readback == 0 && t1.upload >= 0 && t1.readback == 0 && t2.upload == t1.upload &&
@@ -254,7 +283,7 @@ namespace GPUChecks {
       }
     }
     check(c.prefix + "transferTimes(): the uploads and the readbacks took time" + c.suffix, uploads > 0 && readbacks > 0);
-    for (int rows : { 0, 1, -1 }) {
+    for (int rows : { 0, 1, 4, -1 }) {
       const std::string what = c.prefix + rowsWord(rows) + c.suffix;
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, rows);
       const OfxRectI inner = { 0, 7, 9, 11 };
@@ -276,7 +305,8 @@ namespace GPUChecks {
           }
         }
       }
-      check(what + ": readOutput() copies the render window back only; a pixel outside it keeps the host's value", ok);
+      check(what + ": readOutput() copies the render window back only; a pixel outside it, and the rows' padding, keep the host's value",
+            ok && image.outsidePixelsAre(0x55));
     }
     {
       // an empty image: no device allocation of size 0
@@ -284,6 +314,83 @@ namespace GPUChecks {
       std::unique_ptr<Fixture> f = c.make();
       const std::string mode = c.prefix.empty() ? std::string() : " (" + c.prefix.substr(0, c.prefix.size() - 1) + ")";
       check("an empty image" + mode + ": not copied, failed()" + c.suffix, !f->session.getImage(clip, &image) && f->session.failed());
+    }
+  }
+
+  /// the host side of the last copy to the device (gUpload) and from it (gReadback): its host
+  /// pointer and host row pitch, recorded where the checks see the driver's calls (the fake CUDA
+  /// driver, OpenCL functions wrapped through Hooks::getProcAddress)
+  struct HostCopy {
+    const void *host = nullptr;
+    size_t pitch = 0;
+  };
+  inline HostCopy gUpload, gReadback;
+
+  /// The host side of the copies of a GPU session (ofxhGPUImages.h's HostRows), as gUpload and
+  /// gReadback record it, for a render window inside the bounds of a float RGBA image (16-byte
+  /// pixels): with packed rowBytes, padded by 12 bytes (less than a pixel) or by 48 (3 pixels), or
+  /// packed with its data 4 bytes into an aligned allocation, the device copies read and write the
+  /// host image's own rows in place (from its pixel at the window's bottom left corner, with its
+  /// rowBytes as the pitch); with negative rowBytes (top-down rows, which device memory can't
+  /// mirror), or, if c.pixelAligned, with rows that don't all start at a multiple of 16 bytes (the
+  /// 12-byte padding, the 4-byte offset), a packed copy of the window's rows, outside the image's
+  /// memory. In every layout, the readback writes the window's pixels as they were uploaded and no
+  /// other byte of the storage (the rows' padding, the pixels outside the window, the bytes before
+  /// the data).
+  template <class Fixture>
+  void checkHostRows(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip)
+  {
+    const OfxRectI bounds = { -3, 5, 14, 12 }, inner = { 0, 7, 9, 11 };
+    const int px = 4 * 4;  // float RGBA
+    const size_t windowRow = static_cast<size_t>(inner.x2 - inner.x1) * px;
+    struct Layout {
+      int rows, offset;
+    };
+    for (const Layout layout : { Layout{ 0, 0 }, Layout{ 1, 0 }, Layout{ 4, 0 }, Layout{ -1, 0 }, Layout{ 0, 4 } }) {
+      TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, layout.rows, layout.offset);
+      const char *corner = image.row(inner.y1 - bounds.y1) + (inner.x1 - bounds.x1) * px;
+      const char *begin = image.storage.data(), *end = begin + image.storage.size();
+      auto inImage = [begin, end](const void *p) {
+        // (std::less: pointers into other objects may be compared with it)
+        const std::less<const char *> lt;
+        const char *q = static_cast<const char *>(p);
+        return !lt(q, begin) && lt(q, end);
+      };
+      gUpload = HostCopy();
+      gReadback = HostCopy();
+      // after the upload, every byte of the storage is set to 0x55: the readback must give back
+      // the window's pixels and leave every other byte alone
+      std::vector<char> expected(image.storage.size(), 0x55);
+      for (int y = inner.y1; y < inner.y2; ++y) {
+        const char *p = image.row(y - bounds.y1) + (inner.x1 - bounds.x1) * px;
+        std::copy(p, p + windowRow, expected.begin() + (p - begin));
+      }
+      bool ok = false;
+      {
+        std::unique_ptr<Fixture> f = c.make();
+        if (f->session.setOutput(clip, image, inner)) {
+          std::fill(image.storage.begin(), image.storage.end(), char(0x55));
+          ok = f->session.readOutput() && !f->session.failed() && image.storage == expected;
+        }
+      }
+      const HostCopy up = gUpload, back = gReadback;
+      // (every row starts at a multiple of a pixel; with a std::vector's storage, aligned to 16
+      // bytes, that is all but the 12-byte padding and the 4-byte offset)
+      const bool aligned = reinterpret_cast<std::uintptr_t>(corner) % px == 0 && image.rowBytes % px == 0;
+      const std::string what = c.prefix + rowsWord(layout.rows) +
+        (layout.offset ? ", the data 4 bytes into its allocation" : "") + ": the device copies ";
+      if (layout.offset) {
+        check(what + "start at a corner that isn't pixel-aligned (the case this layout is for)" + c.suffix, !aligned);
+      }
+      if (layout.rows >= 0 && (aligned || !c.pixelAligned)) {
+        check(what + "read and write the host image's rows in place (its rowBytes as the pitch)" + c.suffix,
+              ok && up.host == corner && up.pitch == static_cast<size_t>(image.rowBytes) && back.host == corner &&
+                back.pitch == up.pitch);
+      } else {
+        check(what + "go through a packed copy of the window's rows" + c.suffix,
+              ok && up.host && !inImage(up.host) && up.pitch == windowRow && back.host && !inImage(back.host) &&
+                back.pitch == windowRow);
+      }
     }
   }
 

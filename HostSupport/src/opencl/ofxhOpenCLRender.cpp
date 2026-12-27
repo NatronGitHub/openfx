@@ -172,39 +172,46 @@ namespace OFX {
       {
         cl_mem mem = static_cast<cl_mem>(memory);
         const PixelLayout l(image);
-        GPU::StagedRect staged(l, rect, write);
-        if (staged.empty()) {
+        // (the host image's own rows, unless they are top down: then a packed copy of them; for
+        // an OpenCL Image, also unless every row starts at a multiple of the pixel size: its host
+        // data "must follow the same alignment rules" as image data, "aligned to the granularity of
+        // the data representing a single pixel", OpenCL 3.0 API specification, Appendix C,
+        // Alignment of Application Data Types. With 12 bytes of padding on 8- or 16-byte pixels,
+        // Apple's OpenCL indeed gives wrong pixels back.)
+        GPU::HostRows host(l, rect, write, /*pixelAligned=*/_mode == RenderMode::Images);
+        if (host.empty()) {
           return kCLSuccess;
         }
-        const OfxRectI &r = staged.r;
-        const int w = staged.width(), h = staged.height();
-        const size_t rowSize = staged.rowSize;
-        std::vector<char> &staging = staged.rows;
+        const OfxRectI &r = host.r;
+        const int w = host.width(), h = host.height();
+        const size_t pitch = host.pitch();
+        char *rows = host.data();
         const Device &device = _queue.device();
         const CLFunctions &cl = device.cl();
         cl_command_queue q = static_cast<cl_command_queue>(_queue.native());
         cl_int err = kCLSuccess;
+        // (blocking: the host rows are read or written only during the call)
         device.driverCall([&] {
           if (_mode == RenderMode::Images) {
             const size_t origin[3] = { static_cast<size_t>(r.x1 - l.bounds.x1), static_cast<size_t>(r.y1 - l.bounds.y1), 0 };
             const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
-            err = write ? cl.EnqueueWriteImage(q, mem, kCLTrue, origin, region, rowSize, 0, staging.data(), 0, nullptr, nullptr)
-                        : cl.EnqueueReadImage(q, mem, kCLTrue, origin, region, rowSize, 0, staging.data(), 0, nullptr, nullptr);
+            err = write ? cl.EnqueueWriteImage(q, mem, kCLTrue, origin, region, pitch, 0, rows, 0, nullptr, nullptr)
+                        : cl.EnqueueReadImage(q, mem, kCLTrue, origin, region, pitch, 0, rows, 0, nullptr, nullptr);
           } else {
             // the device buffer is packed: (width * pixel bytes) per row
             const size_t bufferRow = l.packedRow();
             const size_t bufferOrigin[3] = { static_cast<size_t>(r.x1 - l.bounds.x1) * static_cast<size_t>(l.pixelBytes),
                                              static_cast<size_t>(r.y1 - l.bounds.y1), 0 };
             const size_t hostOrigin[3] = { 0, 0, 0 };
-            const size_t region[3] = { rowSize, static_cast<size_t>(h), 1 };
-            err = write ? cl.EnqueueWriteBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, rowSize, 0,
-                                                    staging.data(), 0, nullptr, nullptr)
-                        : cl.EnqueueReadBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, rowSize, 0,
-                                                   staging.data(), 0, nullptr, nullptr);
+            const size_t region[3] = { host.rowSize, static_cast<size_t>(h), 1 };
+            err = write ? cl.EnqueueWriteBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
+                                                    rows, 0, nullptr, nullptr)
+                        : cl.EnqueueReadBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
+                                                   rows, 0, nullptr, nullptr);
           }
         });
         if (err == kCLSuccess && !write) {
-          staged.unstage(l);
+          host.unstage(l);
         }
         return err;
       }

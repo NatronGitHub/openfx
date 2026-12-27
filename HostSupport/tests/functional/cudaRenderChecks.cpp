@@ -11,7 +11,8 @@
 ///   them only when they are synchronized. On it: the loader (a missing function, cuInit failing),
 ///   the device list, createDevice() by index, ContextScope, the streams lent, reused, and
 ///   destroyed when they fail; the copies to device memory and back (all depths and components,
-///   packed, padded and negative rowBytes; the render window only; an empty image; out of memory,
+///   packed, padded and negative rowBytes, the host rows copied in place unless they are top down;
+///   the render window only; an empty image; out of memory,
 ///   from cuMemAlloc and cuMemAllocAsync); and, with Support/Plugins/GPUGain from OFX_PLUGIN_PATH (any build: its CUDA
 ///   support is set on the instance, and a "kernel" of these checks stands for the plug-in's on
 ///   the fake device memory): chooseRenderMode(), the inArgs of Begin/Render/EndSequenceRender
@@ -512,6 +513,13 @@ namespace {
           ++g.badCalls;
           return kInvalidValue;
         }
+        // (the host side, for GPUChecks::checkHostRows())
+        if (c->srcMemoryType == kHost) {
+          GPUChecks::gUpload = { c->srcHost, c->srcPitch };
+        }
+        if (c->dstMemoryType == kHost) {
+          GPUChecks::gReadback = { c->dstHost, c->dstPitch };
+        }
         if (s && !s->pending.empty()) {
           const Copy2D copy = *c;
           s->pending.push_back([copy] { copy2D(&copy); });
@@ -991,7 +999,9 @@ namespace {
 
   /// the copies to device memory and back (GPUChecks::checkCopies()), on the fake driver (fake) or
   /// on a CUDA device: packed rowBytes; on the fake driver, whose device memory is the CPU's, the
-  /// device rows are bottom up and packed, and cuMemAlloc out of memory fails the session
+  /// device rows are bottom up and packed, the copies read and write the host image's rows in
+  /// place unless its rowBytes are negative (GPUChecks::checkHostRows()), and cuMemAlloc out of
+  /// memory fails the session
   /// #388.
   void checkCopies(CU::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip, bool fake)
   {
@@ -1008,6 +1018,7 @@ namespace {
     }
     GPUChecks::checkCopies(c, clip);
     if (fake) {
+      GPUChecks::checkHostRows(c, clip);
       // out of memory: the session failed, the CPU retry is allowed; with memory pools from
       // cuMemAllocAsync, without them from cuMemAlloc
       std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();

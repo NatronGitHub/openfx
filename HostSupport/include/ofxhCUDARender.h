@@ -34,7 +34,9 @@
   are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal, OpenCL;
   kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the plug-in's
   work there (or on the legacy default stream without one), and waited for (cuMemcpy2DAsync,
-  cuStreamSynchronize).
+  cuStreamSynchronize). Each one reads or writes the host image's rows in place (any positive
+  kOfxImagePropRowBytes, padded rows included), except for a host image with negative row bytes
+  (top-down rows), which goes through a packed copy of its rows.
 
   A host's render with CUDA, one stream per render:
 
