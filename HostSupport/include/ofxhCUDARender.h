@@ -153,6 +153,9 @@ namespace OFX {
         bool failed() const;
         /// the images not released (clipReleaseImage) yet, the output included (a diagnostic)
         int liveImages() const;
+        /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): its
+        /// uploads (setOutput(), getImage()) and readOutput(). Thread-safe.
+        ImageEffect::GPUTransferTimes transferTimes() const;
 
       private:
         class Handle;

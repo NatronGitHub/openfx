@@ -1266,8 +1266,10 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         option), as hostDemo's withGPU(), and the CPU render again after it if ofxh's cpuRetryAllowed() says
         "retry", or if the session refused it and the plug-in can render on the CPU. Returns (st, planes,
         used, cpu_retry)."""
+        nonlocal phases
         st, planes = render(False, **option)
         error, result = getattr(inst, f"{api}_error"), getattr(inst, f"{api}_result")
+        phases = inst.gpu_phases
         if error:
             run.err(f"Error: {GPU_NAMES[api]} render: {error}")
         used = result == "ok"
@@ -1279,6 +1281,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
         return st, planes, used, False
 
     used_gl = used_gpu = cpu_retry = False
+    phases = None  # (of the GPU render: ofxh's gpu_phases, read before a CPU retry resets it)
     # the wall-clock time of the render, as hostDemo's renderFrame(): the render action, its image fetches and, on a
     # GPU, its transfers and a CPU retry
     start = time.perf_counter()
@@ -1303,6 +1306,7 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
             st, planes = ofxh.Stat.Failed, {}
         elif mode == "opengl":
             st, planes = render(True)
+            phases = inst.gpu_phases
             if inst.opengl_error:
                 run.err(f"Error: OpenGL render: {inst.opengl_error}")
             result = inst.opengl_result
@@ -1337,6 +1341,8 @@ def _frame_render(run: _Run, inst, t: float, view: int, av: int, render_window, 
     elif run.job.gpu in GPU_NAMES:
         render_j["openCL" if run.job.gpu == "opencl" else run.job.gpu] = used_gpu  # ("metal", "cuda")
         render_j["cpuRetry"] = cpu_retry
+    if (used_gl or used_gpu) and phases is not None:
+        render_j["phases"] = phases  # (hostDemo's: where a GPU render's time went)
     r["output"] = None
     image = planes.get("Colour")
     if int(st) != ofxh.Stat.OK or image is None:

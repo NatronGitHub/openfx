@@ -1196,6 +1196,43 @@ def test_gpu_gpugain_matches_cpu(tmp_path, hosts, facts, api):
     assert output_files(sd) == output_files(cd)  # the GPU render's pixels are the CPU render's
 
 
+# the options of the test_gpu_phases renders but the plug-in and the GPU (float output: GPUGain's OpenGL path)
+PHASES_ARGS = ["-d", "float", "--frames", "0", "--window", "0,0,64,48", "-o", "out", "--report", "r.json"]
+
+
+@pytest.mark.parametrize("api", [pytest.param("opengl", id="opengl"), *GPU_DEVICE_APIS])
+def test_gpu_phases(tmp_path, hosts, facts, api):
+    """The --report render record's "phases" in both hosts: a frame that the GPU rendered (GPUGain, with --gpu=opengl,
+    opencl, metal or cuda) has its upload, render and readback seconds, each > 0 and within the render's seconds (the
+    shape and the bound: without_render_time(), which the report comparison runs); a frame that the CPU rendered with
+    --gpu has none: after a CPU retry (GPUGain's OpenGL path with a scale above 1, Tester's GPU render, which fails),
+    and with a plug-in without a GPU render (Invert). (Without --gpu: test_gpu_phases_cpu.)"""
+    if api == "opengl":
+        _need_opengl(tmp_path, hosts, facts)
+        flag, retry = "openGL", ["-p", GPUGAIN, "-i", "Source=checker:5", "scale=2"]
+    else:
+        _need_gpu(api, tmp_path, hosts, facts)
+        flag, retry = GPU_APIS[api]["flag"], ["-p", TESTER, "-i", "Source=ramp", "-s", "gpuRenderTest=1"]
+    _, _, sd, idir = compare(tmp_path / "gpu", hosts,
+                             [*Q, f"--gpu={api}", "-p", GPUGAIN, "-i", "Source=checker:5", "scale=0.5", *PHASES_ARGS])
+    for d in (sd, idir):
+        assert _flags(d, flag) == {(True, False, True)}
+        for r in _renders(d):
+            assert all(v > 0 for v in r["phases"].values()), r
+    cpu = [([*retry], (False, True, True)), (["-p", INVERT, "-i", "Source=ramp"], (False, False, True))]
+    for n, (args, flags) in enumerate(cpu):
+        _, _, cd, cidir = compare(tmp_path / f"cpu{n}", hosts, [*Q, f"--gpu={api}", *args, *PHASES_ARGS])
+        for d in (cd, cidir):
+            assert _flags(d, flag) == {flags}, args
+            assert all("phases" not in r for r in _renders(d)), args
+
+
+def test_gpu_phases_cpu(tmp_path, hosts):
+    """Without --gpu, a frame has no "phases" in either host: CPU reports have no GPU keys (test_gpu_phases)."""
+    _, _, cd, cidir = compare(tmp_path, hosts, [*Q, "-p", GPUGAIN, "-i", "Source=checker:5", "scale=0.5", *PHASES_ARGS])
+    assert all("phases" not in r for d in (cd, cidir) for r in _renders(d))
+
+
 @pytest.mark.opencl
 @pytest.mark.parametrize("depth", ["byte", "short", "float"])
 @pytest.mark.parametrize("spec", ["ramp", "ramp#rgb", "ramp#alpha"], ids=["rgba", "rgb", "alpha"])

@@ -717,6 +717,28 @@ namespace OFX {
         std::thread::id _thread;
       };
 
+      /// The wall-clock seconds (std::chrono::steady_clock) that a GPU RenderSession (OpenGL,
+      /// OpenCL, Metal, CUDA: its transferTimes()) has spent moving images between the CPU and the
+      /// device, summed over its copies, so that a host can report where a GPU render's time goes.
+      /// Each OpenCL, Metal and CUDA copy waits for its transfer, so its time is its whole cost;
+      /// OpenGL's uploads and the output's clear are queued (no glFinish), so their GPU time falls
+      /// in the render action or in the readback, whose glReadPixels waits for it. The copies made
+      /// at the same time on several threads (inputs fetched from the multi-thread suite) each
+      /// count, so with concurrent fetches upload can exceed the wall-clock time. The render
+      /// action's own time is the host's to measure: its wall-clock time, less the uploads made
+      /// meanwhile. That includes the host's fetches of the CPU input images, which the plug-in's
+      /// clipGetImage or clipLoadTexture makes during the action.
+      struct GPUTransferTimes {
+        /// CPU to device: the output's render window (setOutput()) and each input the plug-in
+        /// fetches, with the device memory made for them and their staging copies (with OpenGL,
+        /// the input textures, and the output texture, which is cleared, not uploaded). Not the
+        /// host's fetch of the CPU images themselves.
+        double upload = 0;
+        /// device to CPU: readOutput(), with its wait for the work that the plug-in queued on the
+        /// device and didn't wait for (CUDA streams, OpenCL queues, Metal command buffers, OpenGL)
+        double readback = 0;
+      };
+
       /// The CPU retry after a failed GPU render (OpenGL, OpenCL, Metal, CUDA), shared by the GPU
       /// components (ofxhOpenGLRender.h, ofxhOpenCLRender.h, ofxhMetalRender.h, ofxhCUDARender.h):
       /// st is a GPU failure after which the host may render on the CPU: kOfxStatGPURenderFailed

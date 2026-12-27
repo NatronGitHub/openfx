@@ -10,7 +10,7 @@
 // - PixelLayout and copyRect(): the CPU pixels of an image, and the copy of a rectangle of them
 //   to and from packed device-side rows (bottom up);
 // - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
-//   Image subclass, registers them), its output, and its failure flag and log.
+//   Image subclass, registers them), its output, its failure flag and log, and its transfer times.
 
 #include "ofxhClip.h"
 #include "ofxhGPUSupport.h"
@@ -138,8 +138,8 @@ namespace OFX {
       };
 
       /// The image bookkeeping of a GPU RenderSession: the images it gave out and the plug-in hasn't
-      /// released yet (SessionImage registers itself), the output, and whether a copy
-      /// failed. Thread-safe, except setOutput().
+      /// released yet (SessionImage registers itself), the output, whether a copy failed, and the
+      /// time the copies took. Thread-safe, except setOutput().
       class SessionImages {
       public:
         typedef std::function<void(LogLevel level, const std::string &message)> Log;
@@ -202,6 +202,21 @@ namespace OFX {
             _failed = true;
           }
           log(LogLevel::Error, why);
+        }
+        /// RenderSession::transferTimes()
+        ImageEffect::GPUTransferTimes transferTimes() const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _times;
+        }
+        /// A ScopedTimer whose time goes to phase of transferTimes() (&GPUTransferTimes::upload or
+        /// readback): auto timer = images.timer(...), around a copy
+        auto timer(double ImageEffect::GPUTransferTimes::*phase)
+        {
+          return ScopedTimer([this, phase](double seconds) {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _times.*phase += seconds;
+          });
         }
         /// the message to the session's log, prefixed with "<api>: "
         void log(LogLevel level, const std::string &message) const
@@ -280,6 +295,7 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
         bool _failed = false;
+        ImageEffect::GPUTransferTimes _times;
       };
 
       /// An image of a GPU RenderSession (the API's Handle derives from it): data (the device

@@ -11,17 +11,20 @@
 //   plug-in, the host descriptor and the clips allow; warnStrayNeeded(): the warning about a
 //   "needed" that only OpenGL has;
 // - driverCall(): a call into a driver through the host's Hooks::driverCall;
-// - intersect(): the intersection of two pixel rectangles.
+// - intersect(): the intersection of two pixel rectangles;
+// - ScopedTimer: the time of a copy, for the sessions' transfer times (ImageEffect::GPUTransferTimes).
 
 #include "ofxCore.h"
 #include "ofxGPURender.h" // kOfxImageEffectPropOpenGLRenderSupported
 #include "ofxhImageEffect.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <string>
+#include <utility>
 
 namespace OFX {
   namespace Host {
@@ -113,6 +116,22 @@ namespace OFX {
         }
         return i;
       }
+
+      /// Calls add(seconds) when it ends, with the wall-clock seconds of its lifetime
+      /// (std::chrono::steady_clock: monotonic), also on an early return or a throw: the time of a
+      /// copy, added to a session's ImageEffect::GPUTransferTimes
+      template <class Add>
+      class ScopedTimer {
+      public:
+        explicit ScopedTimer(Add add) : _add(std::move(add)) {}
+        ~ScopedTimer() { _add(std::chrono::duration<double>(std::chrono::steady_clock::now() - _start).count()); }
+        ScopedTimer(const ScopedTimer &) = delete;
+        ScopedTimer &operator=(const ScopedTimer &) = delete;
+
+      private:
+        Add _add;
+        std::chrono::steady_clock::time_point _start = std::chrono::steady_clock::now();
+      };
 
     } // GPU
   } // Host

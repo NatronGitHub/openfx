@@ -197,7 +197,9 @@ namespace GPUChecks {
   /// bounds; readOutput() copies it back over garbage; getImage() of the output clip is the
   /// output, another reference. A render window inside the bounds: only its pixels go to the
   /// device and come back, and a host pixel outside it, changed after setOutput(), keeps its new
-  /// value. An empty image isn't copied (no device allocation of size 0).
+  /// value. An empty image isn't copied (no device allocation of size 0). transferTimes(): 0 in a
+  /// new session, setOutput()'s time goes to upload only and readOutput()'s to readback only, and
+  /// over all the copies both are > 0 (one copy may take less than the clock's tick).
   template <class Fixture>
   void checkCopies(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip)
   {
@@ -205,6 +207,7 @@ namespace GPUChecks {
     const char *components[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
     const OfxRectI bounds = { -3, 5, 14, 12 };
     auto rowsWord = [](int rows) { return rows == 0 ? "packed" : rows > 0 ? "padded" : "negative rowBytes"; };
+    double uploads = 0, readbacks = 0; // (transferTimes(), over the copies)
     for (const char *d : depths) {
       for (const char *comps : components) {
         for (int rows : { 0, 1, -1 }) {
@@ -212,11 +215,13 @@ namespace GPUChecks {
           TestImage image(clip, d, comps, bounds, rows);
           const std::vector<char> before = image.pixels();
           std::unique_ptr<Fixture> f = c.make();
+          const ImageEffect::GPUTransferTimes t0 = f->session.transferTimes();
           ImageEffect::Image *out = f->session.setOutput(clip, image, bounds);
           if (c.refuses && c.refuses(comps)) {
             check(what + ": " + c.refusedWhat, !out && f->session.failed());
             continue;
           }
+          const ImageEffect::GPUTransferTimes t1 = f->session.transferTimes();
           check(what + ": copied, " + c.copiedWhat,
                 out && !f->session.failed() && out->getPointerProperty(kOfxImagePropData) != nullptr &&
                 out->getStringProperty(kOfxImageEffectPropPixelDepth) == d &&
@@ -229,6 +234,12 @@ namespace GPUChecks {
             b = 0x55;
           }
           check(what + ": read back", f->session.readOutput() && image.pixels() == before);
+          const ImageEffect::GPUTransferTimes t2 = f->session.transferTimes();
+          check(what + ": transferTimes(): 0 at first, setOutput() in upload, readOutput() in readback",
+                t0.upload == 0 && t0.readback == 0 && t1.upload >= 0 && t1.readback == 0 && t2.upload == t1.upload &&
+                t2.readback >= 0);
+          uploads += t1.upload;
+          readbacks += t2.readback;
           if (out) {
             ImageEffect::Image *again = f->session.getImage(clip, nullptr);
             check(what + ": getImage() of the output clip is the output, another reference",
@@ -240,6 +251,7 @@ namespace GPUChecks {
         }
       }
     }
+    check(c.prefix + "transferTimes(): the uploads and the readbacks took time" + c.suffix, uploads > 0 && readbacks > 0);
     for (int rows : { 0, 1, -1 }) {
       const std::string what = c.prefix + rowsWord(rows) + c.suffix;
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, rows);

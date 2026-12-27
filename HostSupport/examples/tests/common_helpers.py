@@ -5,7 +5,7 @@ through ofxhost_helpers) and the ofxh suite (HostSupport/python/tests, through o
 helper modules puts this directory on sys.path, and re-exports these names: the OFXH_REQUIRE rule (skip_or_fail())
 and the OFX_TEST_CHILD_WRAPPER hook (child_cmd()) of this checkout's ofxhost.testing, the JSON comparisons, the random
 test image, the lists of hostDemo's host descriptor, the log lines of the -s params, and the check of the --report
-render times. It doesn't import ofxh, and of ofxhost only ofxhost.testing (pure Python), at import time.
+render times and GPU phases. It doesn't import ofxh, and of ofxhost only ofxhost.testing (pure Python), at import time.
 """
 
 import json
@@ -41,12 +41,29 @@ def same_json(a, b):
         assert a == b, (a, b)
 
 
+RENDER_PHASES = ("upload", "render", "readback")  # the keys of a --report render item's "phases"
+
+
+def _seconds(x) -> bool:
+    """x is a time in seconds: a number >= 0 (hostDemo writes an int 0 as 0)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0
+
+
 def without_render_time(render: dict) -> dict:
-    """A --report render item, its render time (seconds) set to None for a comparison: the time must be there, a
-    number >= 0 (hostDemo writes an int 0 as 0)."""
+    """A --report render item, its render time (seconds) and, for a frame rendered on a GPU, its phases set to None
+    for a comparison: the time must be there, a number >= 0; the phases, when there are any, a dict of RENDER_PHASES,
+    each a number >= 0, render and readback within seconds. (Not upload, nor their sum: the uploads are summed over
+    the copies, so with inputs fetched on several threads at once they can add up to more than the wall-clock time.
+    1e-6 s: the rounding of nested intervals on one monotonic clock, steady_clock and time.perf_counter.)"""
     s = render.get("seconds")
-    assert isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 0, f"render time: {render}"
-    return dict(render, seconds=None)
+    assert _seconds(s), f"render time: {render}"
+    if "phases" not in render:
+        return dict(render, seconds=None)
+    p = render["phases"]
+    assert isinstance(p, dict) and tuple(sorted(p)) == tuple(sorted(RENDER_PHASES)), f"render phases: {render}"
+    assert all(_seconds(v) for v in p.values()), f"render phases: {render}"
+    assert p["render"] <= s + 1e-6 and p["readback"] <= s + 1e-6, f"render phases: {render}"
+    return dict(render, seconds=None, phases=None)
 
 
 def without_render_times(report: dict) -> dict:

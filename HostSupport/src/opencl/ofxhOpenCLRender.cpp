@@ -168,6 +168,11 @@ namespace OFX {
         return _images->liveImages();
       }
 
+      ImageEffect::GPUTransferTimes RenderSession::transferTimes() const
+      {
+        return _images->transferTimes();
+      }
+
       int RenderSession::transfer(void *memory, const ImageEffect::Image &image, const OfxRectI &rect, bool write)
       {
         cl_mem mem = static_cast<cl_mem>(memory);
@@ -216,6 +221,8 @@ namespace OFX {
           _images->fail("no OpenCL render in this session (see its constructor)");
           return nullptr;
         }
+        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const PixelLayout l(image);
         const int w = l.width(), h = l.height();
         if (!_images->copyable(l, "an OpenCL buffer or image")) {
@@ -264,6 +271,7 @@ namespace OFX {
 
       bool RenderSession::readOutput()
       {
+        auto timer = _images->timer(&ImageEffect::GPUTransferTimes::readback);
         if (!_images->hasOutput()) {
           return false;
         }
