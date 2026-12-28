@@ -1102,6 +1102,7 @@ namespace {
       c.suffix += " (float outputs cleared to " + GPUChecks::hexBits(c.floatClearBits) + ")";
     }
     c.make = [&] { return std::make_unique<CUDASession>(device, instance); };
+    c.stagingStats = [&device] { return device.stagingPoolStats(); };
     c.copiedWhat = "with packed rowBytes and the CPU image's depth, components and bounds";
     c.copied = [](ImageEffect::Image &out, const TestImage &image) { return out.getIntProperty(kOfxImagePropRowBytes) == image.packed; };
     if (fake) {
@@ -1756,8 +1757,14 @@ namespace {
   /// #388.
   void checkDeviceRenders(CUDATestInstance &instance, CU::Device &device)
   {
+    // (the copies need a CUDA session, not GPUGain's kernel, which they don't run: a GPUGain built
+    // without CUDA says it has it for them, as on the fake driver, and only its render is skipped)
+    Property::Set &props = instance.getProps();
+    const std::string built = props.getStringProperty(kOfxImageEffectPropCudaRenderSupported);
+    props.setStringProperty(kOfxImageEffectPropCudaRenderSupported, "true");
     checkCopies(device, instance, *instance.getClip(kOfxImageEffectOutputClipName), false);
-    if (instance.getProps().getStringProperty(kOfxImageEffectPropCudaRenderSupported) != "true") {
+    props.setStringProperty(kOfxImageEffectPropCudaRenderSupported, built);
+    if (built != "true") {
       skip("GPUGain was built without CUDA (OFX_SUPPORTS_CUDARENDER): its CUDA render", "OFXH_REQUIRE_CUDA");
       return;
     }

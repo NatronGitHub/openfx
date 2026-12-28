@@ -15,6 +15,7 @@ threads that fetch the output image first). ofxhost.hostdemo is hostDemo's whole
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import dataclasses
 import functools
@@ -25,7 +26,7 @@ import threading
 import time
 import traceback
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -274,6 +275,78 @@ class _Instance(ofxh.ImageEffectInstance):
 _IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)  # (a 3x3 matrix, row by row: kFnOfxPropMatrix2D)
 
 
+class _ImageCache:
+    """The inputs' images as get_image makes them (hostDemo makes them again at each fetch).
+
+    Each image is kept under what its pixels depend on (key()), so that the fetches of a frame after the first, and
+    those of the other frames for an input that doesn't change with time, are a copy instead of the pattern's
+    resampling and conversion: about 35 ms for a 1920x1080 file input. The least recently used images are dropped
+    beyond max_bytes. Thread-safe (a plug-in's threads may fetch at once).
+    """
+
+    MAX_BYTES = 256 << 20
+
+    def __init__(self, max_bytes: int = MAX_BYTES) -> None:
+        self.max_bytes = max_bytes
+        self.hits = self.misses = 0
+        self._images: collections.OrderedDict[tuple, np.ndarray] = collections.OrderedDict()
+        self._bytes = 0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def key(spec: Spec, time: float, view: int, b: Sequence[int], rod: Sequence[int], rs: Sequence[float],
+            depth: str, comps: str) -> tuple:
+        """What an input image of spec depends on.
+
+        The time and view count only for the default pattern: the others don't change with them.
+
+        Args:
+            spec: the input's spec, by identity (the job's specs live as long as the run).
+            time: the time of the fetch.
+            view: the view of the fetch.
+            b: the image's bounds, in pixels.
+            rod: the clip's RoD, in pixels.
+            rs: the render scale.
+            depth: the image's pixel depth.
+            comps: the image's components, or its plane for another plane.
+
+        Returns:
+            The key of the image in the cache.
+        """
+        when = (time, view) if spec.type == "default" else ()
+        return (id(spec), when, tuple(b), tuple(rod), tuple(rs), depth, comps)
+
+    def get(self, key: tuple, make: Callable[[], np.ndarray]) -> np.ndarray:
+        """A new copy of the image of key.
+
+        A copy: ofxh gives the plug-in writable pixels, and a plug-in that writes into an input mustn't change what
+        the next fetch gets.
+
+        Args:
+            key: the image's key (key()).
+            make: makes the image if it isn't kept.
+
+        Returns:
+            The image's pixels, which the caller owns.
+        """
+        with self._lock:
+            kept = self._images.get(key)
+            if kept is not None:
+                self._images.move_to_end(key)
+                self.hits += 1
+                return kept.copy()
+        pixels = make()
+        with self._lock:
+            self.misses += 1
+            if key not in self._images and pixels.nbytes <= self.max_bytes:
+                self._images[key] = pixels.copy()
+                self._bytes += pixels.nbytes
+                while self._bytes > self.max_bytes:
+                    _, dropped = self._images.popitem(last=False)
+                    self._bytes -= dropped.nbytes
+        return pixels
+
+
 class _Clip(ofxh.ClipInstance):
     """hostDemo's MyClipInstance (hostDemoClipInstance.cpp).
 
@@ -397,17 +470,23 @@ class _Clip(ofxh.ClipInstance):
         b = self._input_bounds(rod_c, rod, rs, bounds)
         if b is None:
             return None
+        view_count = len(run.job.views or ())
         if plane != "Colour":
             # another plane of the input (ofxh asks only for those of components_present): its two
             # components are the first two of its spec's pattern, as hostDemo's
             b = self._checked(b, time, depth, "rgba", 2)
-            rgba = pattern(self.planes[plane], time, view, b, rod, rs, vegas=_VEGAS,
-                           view_count=len(run.job.views or ()))
-            return ofxh.ImageData(np.ascontiguousarray(to_depth(rgba, depth, "rgba")[..., :2]), b, rod=rod,
-                                  field=self._image_field(), **self._transform())
+            spec = self.planes[plane]
+            pixels = run.images.get(
+                _ImageCache.key(spec, time, view, b, rod, rs, depth, plane),
+                lambda: np.ascontiguousarray(to_depth(pattern(spec, time, view, b, rod, rs, vegas=_VEGAS,
+                                                              view_count=view_count), depth, "rgba")[..., :2]))
+            return ofxh.ImageData(pixels, b, rod=rod, field=self._image_field(), **self._transform())
         b = self._checked(b, time, depth, comps)
-        rgba = pattern(self.spec, time, view, b, rod, rs, vegas=_VEGAS, view_count=len(run.job.views or ()))
-        pixels = to_depth(from_components(rgba, self.spec.components), depth, comps)
+        spec = self.spec
+        pixels = run.images.get(
+            _ImageCache.key(spec, time, view, b, rod, rs, depth, comps),
+            lambda: to_depth(from_components(pattern(spec, time, view, b, rod, rs, vegas=_VEGAS, view_count=view_count),
+                                             spec.components), depth, comps))
         return ofxh.ImageData(pixels, b, rod=rod, field=self._image_field(), **self._transform())
 
     def _transform(self) -> dict:
@@ -887,6 +966,7 @@ class _Run:
         self.warned_window = self.warned_large = False
         self.render_rod = None  # (time, view, RoD) of the output during the render (see _Clip)
         self.outputs: dict = {}  # frame or (frame, "l"|"r") -> (bottom-up pixels, bounds)
+        self.images = _ImageCache()  # the inputs' images, for the fetches after the first
         # -s @begin-edit: kOfxActionBeginInstanceEdit was called, kOfxActionEndInstanceEdit not yet (a failed begin too:
         # the end's precondition is that the begin "has been called")
         self.editing = False

@@ -64,6 +64,11 @@ namespace OFX {
 
       /// A GL_TEXTURE_2D texture of an OFX pixel rectangle: texel (0, 0) is pixel
       /// (bounds.x1, bounds.y1). Its contents are undefined until uploaded, cleared or rendered.
+      /// It may be one that an earlier Texture of the same size and depth on the context gave
+      /// back (Hooks::bufferPoolBytes): with the sampling parameters of a new one that a plug-in
+      /// uses on a colour texture (GL_NEAREST filters, GL_CLAMP_TO_EDGE wrap modes, OpenGL's
+      /// defaults for the levels, LOD, swizzle, border colour, comparison mode and anisotropy),
+      /// one level, bound to no texture unit, and the previous pixels.
       class Texture {
       public:
         /// thrown for a texture larger than the context's GL_MAX_TEXTURE_SIZE: out of OpenGL
@@ -82,6 +87,12 @@ namespace OFX {
         /// throws TooLarge for bounds larger than GL_MAX_TEXTURE_SIZE, std::bad_alloc if OpenGL
         /// is out of memory, std::runtime_error for other errors
         Texture(const Context &context, const OfxRectI &bounds, PixelDepth depth, Components components);
+        /// gives the texture back to the context's idle textures, or deletes it if it isn't one
+        /// the next Texture can be given: the plug-in re-specified it or made mipmap levels, it is
+        /// attached to a framebuffer bound now, the pool keeps none, or deleteWhenDestroyed() (it
+        /// is unbound from the texture units either way, as glDeleteTextures does; not from the
+        /// image units, nor from a framebuffer that isn't bound). Deletes its framebuffer. Never
+        /// throws.
         ~Texture();
         Texture(const Texture &) = delete;
         Texture &operator=(const Texture &) = delete;
@@ -110,6 +121,10 @@ namespace OFX {
         /// After a lost context: forgets the texture and framebuffer names, so that the
         /// destructor makes no OpenGL call
         void abandon() { _index = 0; _framebuffer = 0; }
+        /// the destructor deletes the texture, instead of giving it back to the context: for an
+        /// input texture that the plug-in frees, which clipFreeTexture deletes ("the OpenGL
+        /// texture it referred to has been deleted (for source clips)", ofxGPURender.h)
+        void deleteWhenDestroyed() { _reuse = false; }
 
       private:
         void bindFramebuffer() const;
@@ -119,6 +134,7 @@ namespace OFX {
         Components _components;
         unsigned int _index = 0;
         mutable unsigned int _framebuffer = 0;   ///< created by the first bindFramebuffer()
+        bool _reuse = true;                      ///< (deleteWhenDestroyed())
       };
 
     } // OpenGL

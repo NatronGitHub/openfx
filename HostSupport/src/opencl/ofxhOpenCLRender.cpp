@@ -244,13 +244,14 @@ namespace OFX {
       {
         cl_mem mem = static_cast<cl_mem>(memory);
         const PixelLayout l(image);
-        // (the host image's own rows, unless they are top down: then a packed copy of them; for
+        // (the host image's own rows, unless they are top down: then a packed copy of them, in a
+        // staging buffer of the device that later copies reuse; for
         // an OpenCL Image, also unless every row starts at a multiple of the pixel size: its host
         // data "must follow the same alignment rules" as image data, "aligned to the granularity of
         // the data representing a single pixel", OpenCL 3.0 API specification, Appendix C,
         // Alignment of Application Data Types. With 12 bytes of padding on 8- or 16-byte pixels,
         // Apple's OpenCL indeed gives wrong pixels back.)
-        GPU::HostRows host(l, rect, write, /*pixelAligned=*/_mode == RenderMode::Images);
+        GPU::HostRows host(l, rect, write, *_queue.device()._staging, /*pixelAligned=*/_mode == RenderMode::Images);
         if (host.empty()) {
           return kCLSuccess;
         }
@@ -401,7 +402,7 @@ namespace OFX {
           return e;
         };
         const auto upload = [&](cl_mem m) {
-          std::shared_ptr<const char> f = _resources->fills().get(key.bytes, bits);
+          std::shared_ptr<const char> f = _queue.device()._fills->get(key.bytes, bits);
           if (!f) {
             return kCLOutOfHostMemory;
           }

@@ -209,6 +209,8 @@ namespace OFX {
         std::unique_ptr<Resources> _resources;        ///< every buffer and texture of the session, until it ends
         /// the same, from the device's pool, to give back
         std::unique_ptr<GPU::SessionResources> _pooled;
+        /// the shared staging buffers of the textures' copies, from the device's staging pool
+        std::unique_ptr<GPU::SessionResources> _staging;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
       };
 

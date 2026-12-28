@@ -400,7 +400,9 @@ namespace OFX {
       /// A texture handle (clipLoadTexture). It owns the texture of an input clip: "For input
       /// clips, this also deletes the texture from OpenGL. [...] for the Output clip, it just
       /// releases the handle but does not delete the texture (since the host will need to read
-      /// it)." (clipFreeTexture)
+      /// it)." (clipFreeTexture). So an input texture that the plug-in frees is deleted; the
+      /// output's, and the inputs' that it didn't free, which the session disposes of when it
+      /// ends, go back to the context's idle textures (Hooks::bufferPoolBytes).
       class RenderSession::Handle : public ImageEffect::Texture {
       public:
         Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::ImageBase &image,
@@ -424,7 +426,13 @@ namespace OFX {
           _session._handles.insert(this);
         }
 
-        ~Handle() override { _session._handles.erase(this); }
+        ~Handle() override
+        {
+          _session._handles.erase(this);
+          if (_owned && !_session._ending) {
+            _owned->deleteWhenDestroyed(); // (clipFreeTexture)
+          }
+        }
         /// leaves its texture (the context is lost: no OpenGL call)
         void abandon()
         {
@@ -455,6 +463,7 @@ namespace OFX {
         }
         const std::vector<Handle *> left(_handles.begin(), _handles.end());
         const bool lost = !_current.ok(); // no GL call without the context: the GL names are left
+        _ending = true;
         for (Handle *h : left) {
           if (lost) {
             h->abandon();

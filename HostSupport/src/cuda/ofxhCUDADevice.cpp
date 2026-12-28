@@ -358,6 +358,7 @@ namespace OFX {
         : _hooks(hooks), _cu(std::move(cu)), _info(info), _device(device), _context(context)
         , _streamOrderedMemory(streamOrderedMemory), _memoryPool(memoryPool)
         , _fills(std::make_unique<GPU::HostFill>())
+        , _staging(std::make_unique<GPU::HostStaging>(hooks.bufferPoolBytes))
       {
       }
 
@@ -422,9 +423,15 @@ namespace OFX {
         return err == kCudaSuccess;
       }
 
+      GPUBufferPoolStats Device::stagingPoolStats() const
+      {
+        return _staging->stats();
+      }
+
       void Device::trimBufferPool()
       {
         _fills->clear();
+        _staging->clear();
         if (_memoryPool) {
           withContext([this] { return _cu->MemPoolTrimTo(static_cast<CUmemoryPool>(_memoryPool), 0); });
         }

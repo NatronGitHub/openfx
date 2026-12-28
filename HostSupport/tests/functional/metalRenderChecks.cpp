@@ -219,6 +219,68 @@ namespace {
     }
   }
 
+  /// the shared staging buffers of the textures' copies (Device::stagingPoolStats()): a texture
+  /// session of 64x48 float RGBA makes two (its input's upload, its readback); a second one of
+  /// that size reuses both, with its own pixels; one of another size makes its own; a device with
+  /// Hooks::bufferPoolBytes 0 keeps none; trimBufferPool() releases the idle ones. The buffers
+  /// sessions don't touch the staging pool.
+  void checkStagingReuse(MTL::Device &device, ImageEffect::Instance &instance)
+  {
+    ImageEffect::ClipInstance &output = *instance.getClip(kOfxImageEffectOutputClipName);
+    ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+    int pattern = 0;
+    // a texture (or buffer) session of bounds: an input of a new pattern copied to the output, read back
+    auto session = [&](MTL::Device &d, const OfxRectI &bounds, MTL::RenderMode mode) {
+      ++pattern;
+      TestImage out(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      TestImage in(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      for (size_t k = 0; k < in.storage.size(); ++k) {
+        in.storage[k] = static_cast<char>((k * 7 + static_cast<size_t>(pattern) * 31) & 0x7F);
+      }
+      const std::vector<char> before = in.pixels();
+      MetalSession f(d, instance, mode);
+      ImageEffect::Image *o = f.session.setOutput(output, out, bounds);
+      ImageEffect::Image *i = o ? f.session.getImage(source, &in) : nullptr;
+      const bool ok = i && MetalSession::deviceCopy(f, *i, *o) && f.session.readOutput() && !f.session.failed() &&
+        out.pixels() == before;
+      if (i) {
+        i->releaseReference();
+      }
+      return ok;
+    };
+    MTL::Hooks none;
+    none.bufferPoolBytes = 0;
+    std::unique_ptr<MTL::Device> without = MTL::createDevice(none, device.info().index);
+    const OfxRectI a = { 0, 0, 64, 48 }, b = { 3, 2, 43, 32 };
+    device.trimBufferPool();
+    const GPUBufferPoolStats s0 = device.stagingPoolStats();
+    const bool ok1 = session(device, a, MTL::RenderMode::Textures);
+    const GPUBufferPoolStats s1 = device.stagingPoolStats();
+    const bool ok2 = session(device, a, MTL::RenderMode::Textures);
+    const GPUBufferPoolStats s2 = device.stagingPoolStats();
+    const bool ok3 = session(device, b, MTL::RenderMode::Textures);
+    const GPUBufferPoolStats s3 = device.stagingPoolStats();
+    const bool ok4 = session(device, a, MTL::RenderMode::Buffers);
+    const GPUBufferPoolStats s4 = device.stagingPoolStats();
+    check("Metal textures: a first session of 64x48 makes 2 staging buffers (upload, readback), kept idle after it",
+          ok1 && s0.idle == 0 && s1.allocations - s0.allocations == 2 && s1.reuses == s0.reuses && s1.idle == 2);
+    check("Metal textures: a second one of 64x48 reuses both, with its own pixels",
+          ok2 && s2.allocations == s1.allocations && s2.reuses - s1.reuses == 2 && s2.idle == 2);
+    check("Metal textures: one of 40x30 makes its own 2", ok3 && s3.allocations - s2.allocations == 2 && s3.reuses == s2.reuses);
+    check("Metal buffers: a session doesn't use the staging pool", ok4 && s4.allocations == s3.allocations && s4.reuses == s3.reuses);
+    device.trimBufferPool();
+    check("Metal textures: trimBufferPool() releases the idle staging buffers", device.stagingPoolStats().idle == 0 &&
+          device.stagingPoolStats().idleBytes == 0);
+    if (without) {
+      const bool ok5 = session(*without, a, MTL::RenderMode::Textures) && session(*without, a, MTL::RenderMode::Textures);
+      const GPUBufferPoolStats s = without->stagingPoolStats();
+      check("Metal textures, Hooks::bufferPoolBytes 0: each session makes its staging buffers, none kept",
+            ok5 && s.allocations == 4 && s.reuses == 0 && s.idle == 0);
+    } else {
+      check("a device with Hooks::bufferPoolBytes 0", false);
+    }
+  }
+
   /// the copies to Metal buffers and back (GPUChecks::checkCopies()): an id<MTLBuffer> of its
   /// own, with packed rowBytes; an image of an unknown depth isn't copied
   /// #379 (part 3 of #361).
@@ -666,6 +728,7 @@ namespace {
     checkTextures(device, *instance);
     checkOutputClears(device, *instance);
     checkBufferReuse(device, *instance);
+    checkStagingReuse(device, *instance);
     {
       // the inArgs of a texture render, through the core's scope (on the CPU: GPUGain has no texture path)
       int queueTag = 0;

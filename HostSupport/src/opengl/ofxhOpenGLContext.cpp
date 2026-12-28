@@ -77,8 +77,11 @@ namespace OFX {
       Context::Context(const Hooks &hooks)
         : _hooks(hooks)
         , _gl(new Detail::GLFunctions)
+        , _texturePool(new Detail::TexturePool(hooks.bufferPoolBytes))
       {
       }
+
+      GPUBufferPoolStats Context::texturePoolStats() const { return _texturePool->stats; }
 
       Context::~Context() = default;
 
@@ -255,10 +258,13 @@ namespace OFX {
           // a render of this thread suspended it (getImage()): a render nested on this thread
           // uses it, the thread being serial
           if (makeCurrent()) {
-            std::lock_guard<std::mutex> lock(context._mutex);
-            ++context._depth;
+            {
+              std::lock_guard<std::mutex> lock(context._mutex);
+              ++context._depth;
+            }
             tHeld = &context;
             _held = _overSuspended = true;
+            context.trimIfAsked();
           }
         } else {
           // a thread that reserves a context waits for no other one (no deadlock among contexts)
@@ -299,6 +305,7 @@ namespace OFX {
           return false;
         }
         tHeld = &_context;
+        _context.trimIfAsked(); // (without the lock: driver calls)
         return true;
       }
 
@@ -657,9 +664,37 @@ namespace OFX {
         return n;
       }
 
+      bool ContextPool::trimTexturePools()
+      {
+        Context *held = heldContext();
+        bool holdsOne = false;
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          for (const Slot &slot : _slots) {
+            if (!slot.context) {
+              continue; // (being created)
+            }
+            if (slot.context.get() == held) {
+              holdsOne = true;
+            } else {
+              slot.context->trimTexturePool(); // (not current here: when it is next current)
+            }
+          }
+        }
+        // (the held one without the lock: driver calls; this thread holds it, so it stays)
+        return holdsOne && held->trimTexturePool();
+      }
+
       OfxStatus flushResources(ContextPool &pool)
       {
-        return pool.releaseIdle() > 0 ? kOfxStatOK : kOfxStatReplyDefault;
+        // (the plug-in's context, current on its thread, now; the pool's others when next
+        // current; the held one also if it isn't the pool's)
+        Context *held = heldContext();
+        bool trimmed = pool.trimTexturePools();
+        if (held && held->trimTexturePool()) {
+          trimmed = true;
+        }
+        return pool.releaseIdle() > 0 || trimmed ? kOfxStatOK : kOfxStatReplyDefault;
       }
 
       int ContextPool::size() const
@@ -707,6 +742,8 @@ namespace OFX {
           OFXH_LOAD(TexImage2D)
           OFXH_LOAD(TexSubImage2D)
           OFXH_LOAD(TexParameteri)
+          OFXH_LOAD(TexParameterfv)
+          OFXH_LOAD(GetTexLevelParameteriv)
           OFXH_LOAD(PixelStorei)
           OFXH_LOAD(ReadPixels)
           OFXH_LOAD(Viewport)
@@ -718,7 +755,9 @@ namespace OFX {
           OFXH_LOAD(BindFramebuffer, "glBindFramebufferEXT")
           OFXH_LOAD(FramebufferTexture2D, "glFramebufferTexture2DEXT")
           OFXH_LOAD(CheckFramebufferStatus, "glCheckFramebufferStatusEXT")
+          OFXH_LOAD(GetFramebufferAttachmentParameteriv, "glGetFramebufferAttachmentParameterivEXT")
 #undef OFXH_LOAD
+          load(context, gl.ActiveTexture, "glActiveTexture", "glActiveTextureARB");
           // the pixel buffer bindings (GL_PIXEL_*_BUFFER_BINDING): OpenGL 2.1 or
           // GL_ARB_pixel_buffer_object (glBindBuffer alone is OpenGL 1.5, without them)
           const GLubyte *version = gl.GetString(kGLVersion);

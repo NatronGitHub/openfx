@@ -41,7 +41,7 @@
 
 namespace OFX {
   namespace Host {
-    namespace GPU { class HostFill; } // (internal: src/gpu/ofxhGPUPool.h)
+    namespace GPU { class HostFill; class HostStaging; } // (internal: src/gpu/ofxhGPUPool.h)
     namespace CUDA {
 
       /// Services the host gives the devices; all optional
@@ -69,7 +69,9 @@ namespace OFX {
         /// synchronization). Beyond it, the unused memory goes back at the synchronization. Default
         /// 512 MiB; 0: no pool of its own (cuMemAllocAsync, from the device's default pool). The
         /// reserved memory serves only the host's sessions, not the plug-in's own allocations: call
-        /// Device::trimBufferPool() when device memory runs short.
+        /// Device::trimBufferPool() when device memory runs short. The idle host buffers that the
+        /// copies of top-down rows (negative rowBytes) stage through, which the next copies reuse
+        /// (Device::stagingPoolStats()), have a bound of their own of this size (0: none kept).
         unsigned long long bufferPoolBytes = 512ull << 20;
         /// The bits that the float (32-bit) components of a render's output hold before the plug-in
         /// renders (as a float: std::memcpy()), so that the pixels it leaves unwritten can be told
@@ -151,10 +153,14 @@ namespace OFX {
         /// Hooks::bufferPoolBytes), destroyed with the Device; nullptr if it has none (no
         /// streamOrderedMemory(), bufferPoolBytes 0, or the driver failed to make it: logged)
         void *memoryPool() const { return _memoryPool; }
+        /// what the host buffers did so far that the copies of top-down rows (negative rowBytes)
+        /// stage the rows through, reused across copies within Hooks::bufferPoolBytes (a
+        /// diagnostic, for tests)
+        GPUBufferPoolStats stagingPoolStats() const;
         /// gives the pool's unused memory back to the driver (cuMemPoolTrimTo 0; e.g. when the host
         /// is short of device memory; nothing without memoryPool()), and frees the host buffers of
         /// the outputs' uploads without cuMemsetD8Async or cuMemsetD32Async (once no queued copy
-        /// reads them)
+        /// reads them) and the idle staging host buffers of the copies of top-down rows
         void trimBufferPool();
 
       private:
@@ -184,6 +190,10 @@ namespace OFX {
         /// the host buffers of the sessions' outputs without cuMemsetD8Async or cuMemsetD32Async
         /// (freed by trimBufferPool())
         std::unique_ptr<GPU::HostFill> _fills;
+        /// the staging host buffers of the sessions' copies of rows that can't be copied in place
+        /// (top down), reused (a bound of their own, of Hooks::bufferPoolBytes; the idle ones
+        /// freed by trimBufferPool())
+        std::unique_ptr<GPU::HostStaging> _staging;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:

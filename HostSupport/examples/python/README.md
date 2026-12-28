@@ -5,8 +5,10 @@ A test host for OFX plug-ins: `ofxhost.inprocess`, the test host of the demo hos
 `-DOFX_PYTHON_BINDINGS=ON` and found on `PYTHONPATH=<build>/HostSupport/python`, or installed with `pip install ofxhost`).
 It has hostDemo's inputs, actions, render
 windows, errors and JSON report, without files: each fetch of an input gives the plug-in a new contiguous NumPy
-array at the clip's depth, made from the input (as hostDemo makes a new image per fetch; ofxh passes that array
-itself, without another copy), and outputs are the arrays it rendered into. It doesn't run hostDemo:
+array at the clip's depth, made from the input as hostDemo makes its image at each fetch, or copied from the one an
+earlier fetch of the same image made (the inputs that don't change with time, and the fetches of a frame after the
+first, within 256 MiB of kept images; ofxh passes that array itself, without another copy), and outputs are the arrays
+it rendered into. It doesn't run hostDemo:
 HostSupport/examples/tests checks it against hostDemo, on the same command lines.
 
 A render runs in this process, or with `isolate=True` in a worker process of ofxhost's own (the batch mode of

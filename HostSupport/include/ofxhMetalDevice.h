@@ -51,7 +51,9 @@ namespace OFX {
         /// the oldest idle ones are released. The idle memory stays held until trimBufferPool() or
         /// the Device's destruction, except that a render whose buffer or texture can't be made
         /// releases it and tries once more. Default 512 MiB; 0 keeps none (each render makes its
-        /// own, as without a pool).
+        /// own, as without a pool). The shared staging buffers of the texture renders' copies
+        /// (Device::stagingPoolStats()) have a bound of their own of this size: a device may keep
+        /// twice this many bytes idle, in system memory on Apple silicon.
         unsigned long long bufferPoolBytes = 512ull << 20;
         /// The bits that the float (32-bit) components of a render's output hold before the plug-in
         /// renders (as a float: std::memcpy()), so that the pixels it leaves unwritten can be told
@@ -116,8 +118,12 @@ namespace OFX {
         /// what the pool of idle buffers and textures did so far (Hooks::bufferPoolBytes; a
         /// diagnostic, for tests)
         GPUBufferPoolStats bufferPoolStats() const;
-        /// releases the idle buffers and textures (e.g. when the host is short of memory); those of
-        /// the renders in progress are kept again when they end. Thread-safe.
+        /// the same for the shared staging buffers through which the texture renders copy their
+        /// pixels to and from the textures (one per copy, reused across renders, within a bound of
+        /// their own, of Hooks::bufferPoolBytes)
+        GPUBufferPoolStats stagingPoolStats() const;
+        /// releases the idle buffers, textures and staging buffers (e.g. when the host is short of
+        /// memory); those of the renders in progress are kept again when they end. Thread-safe.
         void trimBufferPool();
 
       private:
@@ -136,6 +142,8 @@ namespace OFX {
         std::unique_ptr<Impl> _impl;
         /// the idle buffers and textures (Hooks::bufferPoolBytes), each a retained id<MTLResource>
         std::unique_ptr<GPU::BufferPool> _pool;
+        /// the idle staging buffers of the textures' copies, likewise
+        std::unique_ptr<GPU::BufferPool> _stagingPool;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the system default device

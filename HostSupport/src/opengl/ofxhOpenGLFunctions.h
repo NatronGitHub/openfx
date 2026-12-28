@@ -11,7 +11,9 @@
 #include "ofxCore.h"
 #include "../gpu/ofxhGPUSupport.h"
 
+#include <atomic>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,7 @@ namespace OFX {
         typedef unsigned char GLboolean;
 
         static const GLenum kGLNoError = 0;
+        static const GLenum kGLInvalidEnum = 0x0500;
         static const GLenum kGLOutOfMemory = 0x0505;
         static const GLenum kGLTexture2D = 0x0DE1;
         static const GLenum kGLUnpackRowLength = 0x0CF2;
@@ -82,6 +85,38 @@ namespace OFX {
         static const GLenum kGLPixelUnpackBuffer = 0x88EC;
         static const GLenum kGLPixelPackBufferBinding = 0x88ED;
         static const GLenum kGLPixelUnpackBufferBinding = 0x88EF;
+        // the texture state that the reused textures get back (TexturePool): the level sizes and
+        // format, the sampling parameters and their defaults (OpenGL 4.6, table 23.18), the texture
+        // units (OpenGL 1.3), and the framebuffer attachments (OpenGL 3.0, or
+        // GL_ARB/EXT_framebuffer_object)
+        static const GLenum kGLTextureWidth = 0x1000;
+        static const GLenum kGLTextureHeight = 0x1001;
+        static const GLenum kGLTextureInternalFormat = 0x1003;
+        static const GLenum kGLTextureBorderColor = 0x1004;
+        static const GLenum kGLRed = 0x1903;
+        static const GLenum kGLGreen = 0x1904;
+        static const GLenum kGLBlue = 0x1905;
+        static const GLenum kGLRepeat = 0x2901;
+        static const GLenum kGLTextureWrapR = 0x8072;
+        static const GLenum kGLTextureMinLod = 0x813A;
+        static const GLenum kGLTextureMaxLod = 0x813B;
+        static const GLenum kGLTextureBaseLevel = 0x813C;
+        static const GLenum kGLTextureMaxLevel = 0x813D;
+        static const GLenum kGLGenerateMipmap = 0x8191;              // (OpenGL 1.4 to 3.0, compatibility profile)
+        static const GLenum kGLTexture0 = 0x84C0;
+        static const GLenum kGLActiveTexture = 0x84E0;
+        static const GLenum kGLMaxTextureUnits = 0x84E2;
+        static const GLenum kGLTextureMaxAnisotropy = 0x84FE;        // (OpenGL 4.6, GL_EXT_texture_filter_anisotropic)
+        static const GLenum kGLTextureLodBias = 0x8501;
+        static const GLenum kGLTextureCompareMode = 0x884C;
+        static const GLenum kGLMaxCombinedTextureImageUnits = 0x8B4D;
+        static const GLenum kGLReadFramebuffer = 0x8CA8;
+        static const GLenum kGLReadFramebufferBinding = 0x8CAA;
+        static const GLenum kGLFramebufferAttachmentObjectType = 0x8CD0;
+        static const GLenum kGLFramebufferAttachmentObjectName = 0x8CD1;
+        static const GLenum kGLMaxColorAttachments = 0x8CDF;
+        static const GLenum kGLTexture = 0x1702;
+        static const GLenum kGLTextureSwizzleR = 0x8E42;             // (OpenGL 3.3, GL_ARB_texture_swizzle)
 
         /// the OpenGL 1.1 functions and the framebuffer objects (OpenGL 3.0, or
         /// GL_ARB/EXT_framebuffer_object); optional: glBindBuffer (OpenGL 1.5)
@@ -102,6 +137,8 @@ namespace OFX {
           void (OFXH_GLAPIENTRY *TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *) = nullptr;
           void (OFXH_GLAPIENTRY *TexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *) = nullptr;
           void (OFXH_GLAPIENTRY *TexParameteri)(GLenum, GLenum, GLint) = nullptr;
+          void (OFXH_GLAPIENTRY *TexParameterfv)(GLenum, GLenum, const GLfloat *) = nullptr;
+          void (OFXH_GLAPIENTRY *GetTexLevelParameteriv)(GLenum, GLint, GLenum, GLint *) = nullptr;
           void (OFXH_GLAPIENTRY *PixelStorei)(GLenum, GLint) = nullptr;
           void (OFXH_GLAPIENTRY *ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) = nullptr;
           void (OFXH_GLAPIENTRY *Viewport)(GLint, GLint, GLsizei, GLsizei) = nullptr;
@@ -113,7 +150,30 @@ namespace OFX {
           void (OFXH_GLAPIENTRY *BindFramebuffer)(GLenum, GLuint) = nullptr;
           void (OFXH_GLAPIENTRY *FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint) = nullptr;
           GLenum (OFXH_GLAPIENTRY *CheckFramebufferStatus)(GLenum) = nullptr;
+          void (OFXH_GLAPIENTRY *GetFramebufferAttachmentParameteriv)(GLenum, GLenum, GLenum, GLint *) = nullptr;
           void (OFXH_GLAPIENTRY *BindBuffer)(GLenum, GLuint) = nullptr; ///< optional
+          void (OFXH_GLAPIENTRY *ActiveTexture)(GLenum) = nullptr;     ///< optional (OpenGL 1.3)
+        };
+
+        /// The idle textures of a context (Hooks::bufferPoolBytes), for the next Texture of the same
+        /// size and internal format: Texture's destructor keeps its texture here when it still is
+        /// one HostSupport can hand out again (ofxhOpenGLTexture.cpp), and drops the oldest beyond
+        /// the bound. Used with the context current (its thread only); the names are forgotten
+        /// with the context, which deletes them.
+        struct TexturePool {
+          struct Idle {
+            GLuint name;
+            GLsizei width, height;
+            GLint internalFormat;
+            long long bytes;
+          };
+          explicit TexturePool(unsigned long long maxBytes) : maxBytes(maxBytes) {}
+          const unsigned long long maxBytes;
+          std::deque<Idle> idle;   ///< oldest first (touched only with the context current)
+          GPUBufferPoolStats stats;
+          /// Context::trimTexturePool() was called while the context wasn't current on the
+          /// calling thread: the idle textures are deleted when it is next current (any thread)
+          std::atomic<bool> trimAsked{ false };
         };
 
         /// name is in list, an extension string (space-separated names; list may be null)

@@ -588,6 +588,7 @@ namespace {
       GPUChecks::checkCopies(c, clip, source);
       if (recording) {
         c.make = [&] { return std::make_unique<CLSession>(*recording, instance, mode); };
+        c.stagingStats = [&recording] { return recording->stagingPoolStats(); };
         c.pixelAligned = images;
         GPUChecks::checkHostRows(c, clip, source);
         checkOneWait(*recording, instance, clip, source, mode, /*fills=*/true);

@@ -9,7 +9,9 @@
 // - PoolKey: what a buffer or an image is made for (its bytes, or its size and format);
 // - BufferPool: the idle buffers and images of a device, given out to its RenderSessions and taken
 //   back when they end, within a bound on the bytes kept (Hooks::bufferPoolBytes) and on their
-//   number.
+//   number;
+// - HostFill and HostStaging: the host buffers of a device's copies (the clear patterns of the
+//   outputs that the device can't clear; the staging copies of rows that can't be copied in place).
 // (CUDA keeps its memory in the driver's stream-ordered pool instead: ofxhCUDADevice.h.)
 
 #include "ofxhGPUSupport.h"
@@ -101,6 +103,111 @@ namespace OFX {
         std::vector<Fill> _fills;
       };
 
+      /// Pageable host buffers that a device's sessions reuse for the staging copies of their
+      /// transfers (HostRows: the rows of an image that the device copy can't read or write in
+      /// place), so that such a copy doesn't allocate a new buffer each time. get(n) gives a buffer
+      /// of at least n bytes: the smallest idle one that is large enough and at most 2n bytes (the
+      /// sizes vary with each image's render window and components: a small copy doesn't hold a
+      /// large buffer that the next large copy would have to make again), else a new one (not
+      /// initialized; aligned as operator new aligns, to __STDCPP_DEFAULT_NEW_ALIGNMENT__). It goes
+      /// back to the idle ones when the last copy of the shared_ptr goes, which may be after the
+      /// HostStaging itself: the idle buffers then go with it. The idle buffers are bounded by
+      /// maxBytes and kMaxIdle, the oldest released first (a buffer larger than maxBytes is freed
+      /// at once: with 0, nothing is kept). clear() frees the idle ones (the device's
+      /// trimBufferPool()); the buffers in use stay valid. Thread-safe.
+      class HostStaging {
+      public:
+        /// the most idle buffers kept, whatever their bytes
+        static constexpr std::size_t kMaxIdle = 8;
+
+        explicit HostStaging(unsigned long long maxBytes) : _state(std::make_shared<State>(maxBytes)) {}
+        HostStaging(const HostStaging &) = delete;
+        HostStaging &operator=(const HostStaging &) = delete;
+
+        /// throws std::bad_alloc if a new buffer can't be allocated
+        std::shared_ptr<char> get(std::size_t n)
+        {
+          n = n ? n : 1;
+          std::unique_ptr<char[]> buffer;
+          std::size_t size = n;
+          {
+            std::lock_guard<std::mutex> lock(_state->mutex);
+            // (of the smallest ones, the one given back last: its memory is the likeliest to be warm)
+            auto best = _state->idle.rend();
+            for (auto it = _state->idle.rbegin(); it != _state->idle.rend(); ++it) {
+              if (it->first >= n && it->first - n <= n && (best == _state->idle.rend() || it->first < best->first)) {
+                best = it;
+              }
+            }
+            if (best != _state->idle.rend()) {
+              size = best->first;
+              buffer = std::move(best->second);
+              _state->idle.erase(std::next(best).base());
+              _state->stats.idleBytes -= static_cast<long long>(size);
+              --_state->stats.idle;
+              ++_state->stats.reuses;
+            }
+          }
+          if (!buffer) {
+            buffer.reset(new char[n]); // (default-initialized: not zeroed)
+            std::lock_guard<std::mutex> lock(_state->mutex);
+            ++_state->stats.allocations;
+          }
+          // (if the shared_ptr can't be made, it calls the deleter, which takes the buffer back)
+          std::shared_ptr<State> state = _state;
+          return std::shared_ptr<char>(buffer.release(), [state, size](char *q) { state->giveBack(q, size); });
+        }
+        void clear()
+        {
+          std::deque<std::pair<std::size_t, std::unique_ptr<char[]>>> idle;
+          std::lock_guard<std::mutex> lock(_state->mutex);
+          idle.swap(_state->idle);
+          _state->stats.idle = 0;
+          _state->stats.idleBytes = 0;
+        }
+        /// what get() did so far (a diagnostic, for tests): the buffers made and the idle ones given
+        /// again, and the idle ones now
+        GPUBufferPoolStats stats() const
+        {
+          std::lock_guard<std::mutex> lock(_state->mutex);
+          return _state->stats;
+        }
+
+      private:
+        struct State {
+          explicit State(unsigned long long m) : maxBytes(m) {}
+          /// the deleter of get()'s buffers: kept idle within the bounds, else freed
+          void giveBack(char *p, std::size_t size) noexcept
+          {
+            std::unique_ptr<char[]> buffer(p);
+            std::deque<std::pair<std::size_t, std::unique_ptr<char[]>>> released;
+            std::lock_guard<std::mutex> lock(mutex);
+            if (size > maxBytes) {
+              return;
+            }
+            try {
+              idle.emplace_back(size, std::move(buffer));
+            } catch (const std::bad_alloc &) {
+              return; // (freed instead)
+            }
+            stats.idleBytes += static_cast<long long>(size);
+            ++stats.idle;
+            // (the oldest first)
+            while (static_cast<unsigned long long>(stats.idleBytes) > maxBytes || idle.size() > kMaxIdle) {
+              stats.idleBytes -= static_cast<long long>(idle.front().first);
+              --stats.idle;
+              released.push_back(std::move(idle.front()));
+              idle.pop_front();
+            }
+          }
+          const unsigned long long maxBytes;
+          std::mutex mutex;
+          std::deque<std::pair<std::size_t, std::unique_ptr<char[]>>> idle;  ///< the oldest first
+          GPUBufferPoolStats stats;
+        };
+        std::shared_ptr<State> _state;
+      };
+
       /// The idle device resources (an API's handles: cl_mem, a retained id<MTLResource>) of one
       /// device, for its RenderSessions: take() gives an idle one of a key, or makes one; give()
       /// takes one back once the work on it is done, and releases the oldest idle ones while they
@@ -186,13 +293,9 @@ namespace OFX {
           }
         }
 
-        /// the fill host buffers of the pool's device (HostFill), freed by clear() too
-        HostFill &fills() { return _fills; }
-
-        /// releases the idle resources, and the fill host buffers; how many resources there were
+        /// releases the idle resources; how many there were
         std::size_t clear()
         {
-          _fills.clear();
           std::deque<std::pair<PoolKey, void *>> idle;
           {
             std::lock_guard<std::mutex> lock(_mutex);
@@ -231,7 +334,6 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::deque<std::pair<PoolKey, void *>> _idle;  ///< the oldest first
         GPUBufferPoolStats _stats;
-        HostFill _fills;
       };
 
       /// The resources a RenderSession took from its device's pool, given back when it ends: a
@@ -283,8 +385,6 @@ namespace OFX {
         }
         /// releases the device's idle resources (BufferPool::clear()); how many there were
         std::size_t clearPool() { return _pool.clear(); }
-        /// the fill host buffers of the device (BufferPool::fills())
-        HostFill &fills() { return _pool.fills(); }
         /// the resources taken so far
         std::vector<void *> all() const
         {

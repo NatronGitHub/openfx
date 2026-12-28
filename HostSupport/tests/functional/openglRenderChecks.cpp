@@ -1046,9 +1046,306 @@ namespace {
         check("render target: glClear draws into the texture",
               all.get(0, 7, 0) == 0.25f && all.get(0, 7, 1) == 0.5f && all.get(0, 7, 2) == 0.75f && all.get(0, 7, 3) == 1.f);
       }
-      check("~Texture deletes the OpenGL texture", isTexture && !isTexture(index));
+      // (checkTexturePool(): the context keeps it for the next Texture, or deletes it)
+      check("~Texture gives the OpenGL texture back to the context (Hooks::bufferPoolBytes)",
+            isTexture && isTexture(index) && context.texturePoolStats().idle >= 1);
     } catch (const std::exception &e) {
       check(std::string("textures: ") + e.what(), false);
+    }
+  }
+
+  typedef void (OFXH_GLAPIENTRY *TexParameteriFn)(unsigned int, unsigned int, int);
+  typedef void (OFXH_GLAPIENTRY *TexParameterfvFn)(unsigned int, unsigned int, const float *);
+  typedef void (OFXH_GLAPIENTRY *GetTexParameterivFn)(unsigned int, unsigned int, int *);
+  typedef void (OFXH_GLAPIENTRY *GetTexParameterfvFn)(unsigned int, unsigned int, float *);
+  typedef void (OFXH_GLAPIENTRY *GetIntegervFn)(unsigned int, int *);
+  typedef void (OFXH_GLAPIENTRY *TexImage2DFn)(unsigned int, int, int, int, int, int, unsigned int, unsigned int,
+                                               const void *);
+  typedef void (OFXH_GLAPIENTRY *GenFramebuffersFn)(int, unsigned int *);
+  typedef void (OFXH_GLAPIENTRY *BindFramebufferFn)(unsigned int, unsigned int);
+  typedef void (OFXH_GLAPIENTRY *FramebufferTexture2DFn)(unsigned int, unsigned int, unsigned int, unsigned int, int);
+
+  /// Hooks::bufferPoolBytes: a destroyed Texture gives its texture back to the context, and the next
+  /// Texture of the same size and depth gets it, with a new texture's sampling state whatever the
+  /// plug-in set (filters, wrap modes, swizzle, levels, LOD, border colour), unbound from the texture
+  /// units as glDeleteTextures leaves it, and its own pixels once uploaded; one that the plug-in
+  /// re-specified, gave mipmap levels or left attached to a bound framebuffer is deleted; the oldest
+  /// are deleted beyond the bound; trimTexturePool() and flushResources() delete the idle ones; a
+  /// pool of 0 bytes keeps none
+  void checkTexturePool(const GL::Hooks &hooks)
+  {
+    std::unique_ptr<GL::Context> context = GL::createContext(hooks, gBackends);
+    if (!context) {
+      check("texture pool: a context", false);
+      return;
+    }
+    auto f = [&](const char *name) { return context->getProcAddress(name); };
+    const IsTextureFn isTexture = reinterpret_cast<IsTextureFn>(f("glIsTexture"));
+    const BindTextureFn bindTexture = reinterpret_cast<BindTextureFn>(f("glBindTexture"));
+    const TexParameteriFn texParameteri = reinterpret_cast<TexParameteriFn>(f("glTexParameteri"));
+    const TexParameterfvFn texParameterfv = reinterpret_cast<TexParameterfvFn>(f("glTexParameterfv"));
+    const GetTexParameterivFn getTexParameteriv = reinterpret_cast<GetTexParameterivFn>(f("glGetTexParameteriv"));
+    const GetTexParameterfvFn getTexParameterfv = reinterpret_cast<GetTexParameterfvFn>(f("glGetTexParameterfv"));
+    const GetIntegervFn getIntegerv = reinterpret_cast<GetIntegervFn>(f("glGetIntegerv"));
+    const TexImage2DFn texImage2D = reinterpret_cast<TexImage2DFn>(f("glTexImage2D"));
+    const EnumFn activeTexture = reinterpret_cast<EnumFn>(f("glActiveTexture"));
+    const GenFramebuffersFn genFramebuffers = reinterpret_cast<GenFramebuffersFn>(f("glGenFramebuffers"));
+    const BindFramebufferFn bindFramebuffer = reinterpret_cast<BindFramebufferFn>(f("glBindFramebuffer"));
+    const FramebufferTexture2DFn framebufferTexture2D =
+      reinterpret_cast<FramebufferTexture2DFn>(f("glFramebufferTexture2D"));
+    if (!isTexture || !bindTexture || !texParameteri || !texParameterfv || !getTexParameteriv || !getTexParameterfv ||
+        !getIntegerv || !texImage2D || !activeTexture || !genFramebuffers || !bindFramebuffer || !framebufferTexture2D) {
+      check("texture pool: the OpenGL functions of the checks", false);
+      return;
+    }
+    const unsigned int kTex2D = 0x0DE1;
+    const OfxRectI bounds = { 2, 3, 34, 27 }; // (32x24)
+    const OfxRectI other = { 0, 0, 20, 10 };
+    try {
+      GL::CurrentContext current(*context);
+      check("texture pool: the context current", current.ok());
+      const GPUBufferPoolStats s0 = context->texturePoolStats();
+      unsigned int name = 0;
+      {
+        GL::Texture t(*context, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+        name = t.index();
+        // what a plug-in may change on an input texture, with it left bound on unit 3 and on the
+        // active unit (0)
+        bindTexture(kTex2D, name);
+        texParameteri(kTex2D, 0x2801, 0x2601);        // GL_TEXTURE_MIN_FILTER GL_LINEAR
+        texParameteri(kTex2D, 0x2800, 0x2601);        // GL_TEXTURE_MAG_FILTER GL_LINEAR
+        texParameteri(kTex2D, 0x2802, 0x2901);        // GL_TEXTURE_WRAP_S GL_REPEAT
+        texParameteri(kTex2D, 0x2803, 0x8370);        // GL_TEXTURE_WRAP_T GL_MIRRORED_REPEAT
+        texParameteri(kTex2D, 0x813D, 0);             // GL_TEXTURE_MAX_LEVEL
+        texParameteri(kTex2D, 0x813A, 2);             // GL_TEXTURE_MIN_LOD
+        const float red[4] = { 1.f, 0.f, 0.f, 1.f };
+        texParameterfv(kTex2D, 0x1004, red);          // GL_TEXTURE_BORDER_COLOR
+        texParameteri(kTex2D, 0x8E42, 0x1906);        // GL_TEXTURE_SWIZZLE_R GL_ALPHA (OpenGL 3.3)
+        activeTexture(0x84C0 + 3);                    // GL_TEXTURE3
+        bindTexture(kTex2D, name);
+        activeTexture(0x84C0);
+      }
+      const GPUBufferPoolStats s1 = context->texturePoolStats();
+      check("texture pool: ~Texture keeps its texture idle", isTexture(name) && s1.idle == s0.idle + 1 &&
+            s1.idleBytes == s0.idleBytes + 32 * 24 * 16 && s1.allocations == s0.allocations + 1);
+      int bound0 = -1, bound3 = -1, active = 0;
+      getIntegerv(0x8069, &bound0);                   // GL_TEXTURE_BINDING_2D
+      activeTexture(0x84C0 + 3);
+      getIntegerv(0x8069, &bound3);
+      activeTexture(0x84C0);
+      getIntegerv(0x84E0, &active);                   // GL_ACTIVE_TEXTURE
+      check("texture pool: an idle texture is bound to no texture unit (as glDeleteTextures leaves it), the active "
+            "unit unchanged",
+            bound0 == 0 && bound3 == 0 && active == 0x84C0);
+      {
+        GL::Texture t(*context, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+        const GPUBufferPoolStats s2 = context->texturePoolStats();
+        check("texture pool: the next Texture of the same size and depth gets it",
+              t.index() == name && s2.reuses == s1.reuses + 1 && s2.idle == s0.idle && s2.allocations == s1.allocations);
+        bindTexture(kTex2D, name);
+        int minFilter = 0, magFilter = 0, wrapS = 0, wrapT = 0, maxLevel = 0, swizzleR = 0x1903;
+        float minLod = 0.f, border[4] = { -1.f, -1.f, -1.f, -1.f };
+        getTexParameteriv(kTex2D, 0x2801, &minFilter);
+        getTexParameteriv(kTex2D, 0x2800, &magFilter);
+        getTexParameteriv(kTex2D, 0x2802, &wrapS);
+        getTexParameteriv(kTex2D, 0x2803, &wrapT);
+        getTexParameteriv(kTex2D, 0x813D, &maxLevel);
+        getTexParameterfv(kTex2D, 0x813A, &minLod);
+        getTexParameterfv(kTex2D, 0x1004, border);
+        getTexParameteriv(kTex2D, 0x8E42, &swizzleR); // (unchanged where OpenGL has no swizzle)
+        bindTexture(kTex2D, 0);
+        check("texture pool: the reused texture has a new one's sampling state (GL_NEAREST, GL_CLAMP_TO_EDGE, the "
+              "default levels, LOD, border colour and swizzle)",
+              minFilter == 0x2600 && magFilter == 0x2600 && wrapS == 0x812F && wrapT == 0x812F && maxLevel == 1000 &&
+              minLod == -1000.f && border[0] == 0.f && border[3] == 0.f && swizzleR == 0x1903);
+        TestImage image(bounds, GL::PixelDepth::Float, GL::Components::RGBA, 0, false);
+        image.fill();
+        t.upload(image.rect);
+        TestImage back(bounds, GL::PixelDepth::Float, GL::Components::RGBA, 0, false);
+        t.readback(back.rect);
+        check("texture pool: the reused texture has its own pixels once uploaded",
+              back.get(5, 7, 1) == TestImage::pattern(5, 7, 1) && back.get(33, 26, 3) == TestImage::pattern(33, 26, 3));
+      }
+      // given back again (idle); another size or depth makes its own
+      {
+        GL::Texture t(*context, bounds, GL::PixelDepth::Half, GL::Components::RGBA);
+        GL::Texture u(*context, other, GL::PixelDepth::Float, GL::Components::RGBA);
+        check("texture pool: another depth or size makes its own", t.index() != name && u.index() != name);
+      }
+      context->trimTexturePool();
+      check("texture pool: trimTexturePool() deletes the idle textures",
+            context->texturePoolStats().idle == 0 && context->texturePoolStats().idleBytes == 0 && !isTexture(name));
+
+      // what is deleted instead: re-specified, with mipmap levels, attached to a bound framebuffer
+      const char *const cases[] = { "re-specified at another size", "with a mipmap level", "attached to a bound framebuffer" };
+      for (int i = 0; i < 3; ++i) {
+        unsigned int fb = 0;
+        {
+          GL::Texture t(*context, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+          name = t.index();
+          bindTexture(kTex2D, name);
+          if (i == 0) {
+            texImage2D(kTex2D, 0, 0x8814, 8, 8, 0, 0x1908, 0x1406, nullptr); // GL_RGBA32F, GL_RGBA, GL_FLOAT
+          } else if (i == 1) {
+            texImage2D(kTex2D, 1, 0x8814, 16, 12, 0, 0x1908, 0x1406, nullptr);
+          } else {
+            genFramebuffers(1, &fb);
+            bindFramebuffer(0x8D40, fb);
+            framebufferTexture2D(0x8D40, 0x8CE0, kTex2D, name, 0); // GL_FRAMEBUFFER GL_COLOR_ATTACHMENT0
+          }
+          bindTexture(kTex2D, 0);
+        }
+        check(std::string("texture pool: a texture ") + cases[i] + " is deleted, not kept",
+              !isTexture(name) && context->texturePoolStats().idle == 0);
+        if (fb) {
+          bindFramebuffer(0x8D40, 0);
+          reinterpret_cast<void(OFXH_GLAPIENTRY *)(int, const unsigned int *)>(f("glDeleteFramebuffers"))(1, &fb);
+        }
+      }
+    } catch (const std::exception &e) {
+      check(std::string("texture pool: ") + e.what(), false);
+    }
+
+    // the bound: the oldest deleted beyond it; none kept with 0; flushResources()
+    for (unsigned long long maxBytes : { 0ull, 2ull * 32 * 24 * 16 }) {
+      GL::Hooks h = hooks;
+      h.bufferPoolBytes = maxBytes;
+      std::unique_ptr<GL::Context> bounded = GL::createContext(h, gBackends);
+      if (!bounded) {
+        check("texture pool: a context with a bound", false);
+        continue;
+      }
+      GL::CurrentContext held(*bounded);
+      check("texture pool: the context with a bound current", held.ok());
+      try {
+        std::vector<unsigned int> names;
+        {
+          std::vector<std::unique_ptr<GL::Texture>> textures;
+          for (int i = 0; i < 3; ++i) {
+            textures.emplace_back(new GL::Texture(*bounded, bounds, GL::PixelDepth::Float, GL::Components::RGBA));
+            names.push_back(textures.back()->index());
+          }
+          for (std::unique_ptr<GL::Texture> &t : textures) {
+            t.reset(); // (in order: the first is the oldest given back)
+          }
+        }
+        const GPUBufferPoolStats s = bounded->texturePoolStats();
+        if (maxBytes == 0) {
+          check("texture pool: Hooks::bufferPoolBytes 0 keeps none", s.idle == 0 && !isTexture(names[0]) &&
+                !isTexture(names[2]));
+        } else {
+          check("texture pool: beyond Hooks::bufferPoolBytes, the oldest is deleted",
+                s.idle == 2 && s.idleBytes == static_cast<long long>(maxBytes) && !isTexture(names[0]) &&
+                isTexture(names[1]) && isTexture(names[2]));
+          GL::ContextPool none([] { return std::unique_ptr<GL::Context>(); }, 1);
+          check("texture pool: flushResources() deletes the idle textures of the context the thread holds",
+                GL::flushResources(none) == kOfxStatOK && bounded->texturePoolStats().idle == 0 && !isTexture(names[1]));
+          check("texture pool: flushResources() with nothing to delete: kOfxStatReplyDefault",
+                GL::flushResources(none) == kOfxStatReplyDefault);
+        }
+      } catch (const std::exception &e) {
+        check(std::string("texture pool, bounded: ") + e.what(), false);
+      }
+    }
+
+    // a context that isn't current: trimTexturePool() touches no context (OpenGL would delete the
+    // names in the current one, whose textures may have the same names), and its idle textures go
+    // when it is next current; flushResources() on a pool of two contexts: the held one's now, the
+    // other's when it is next current
+    try {
+      GL::ContextPool pool([hooks] { return GL::createContext(hooks, gBackends); }, 2);
+      int k1 = 0, k2 = 0;
+      GL::ContextPool::Lease l1(pool, &k1), l2(pool, &k2);
+      GL::Context *const c[2] = { l1.context(), l2.context() };
+      if (!c[0] || !c[1] || c[0] == c[1]) {
+        check("texture pool: two contexts of a pool", false);
+      } else {
+        unsigned int names[2] = { 0, 0 };
+        const auto makeIdle = [&](int i) {
+          GL::Texture t(*c[i], bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+          names[i] = t.index();
+        };
+        for (int i = 0; i < 2; ++i) {
+          GL::CurrentContext current(*c[i]);
+          makeIdle(i);
+        }
+        check("texture pool: trimTexturePool() with no context current: false, nothing deleted yet",
+              !c[0]->trimTexturePool() && c[0]->texturePoolStats().idle == 1);
+        {
+          GL::CurrentContext current(*c[1]);
+          check("texture pool: trimTexturePool() of a context while another is current: false, and the current one's "
+                "textures untouched",
+                current.ok() && !c[0]->trimTexturePool() && isTexture(names[1]) && c[1]->texturePoolStats().idle == 1);
+        }
+        {
+          GL::CurrentContext current(*c[0]);
+          check("texture pool: ... its idle textures deleted when it is next current",
+                current.ok() && c[0]->texturePoolStats().idle == 0 && !isTexture(names[0]));
+          makeIdle(0);
+          check("texture pool: flushResources() deletes the idle textures of the context the thread holds: kOfxStatOK",
+                GL::flushResources(pool) == kOfxStatOK && c[0]->texturePoolStats().idle == 0 && !isTexture(names[0]));
+        }
+        check("texture pool: ... and the pool's other contexts keep theirs until they are next current",
+              c[1]->texturePoolStats().idle == 1);
+        {
+          GL::CurrentContext current(*c[1]);
+          check("texture pool: ... then deleted", current.ok() && c[1]->texturePoolStats().idle == 0 && !isTexture(names[1]));
+        }
+      }
+    } catch (const std::exception &e) {
+      check(std::string("texture pool, two contexts: ") + e.what(), false);
+    }
+
+    // a Hooks::driverCall that throws after the call: trimTexturePool() and ~Texture don't throw
+    {
+      bool throwAfter = false, throwBefore = false;
+      GL::Hooks h = hooks;
+      h.driverCall = [&throwAfter, &throwBefore](const std::function<void()> &call) {
+        if (throwBefore) {
+          throw std::runtime_error("the host's hook refuses the call");
+        }
+        call();
+        if (throwAfter) {
+          throw std::runtime_error("the host's hook throws");
+        }
+      };
+      std::unique_ptr<GL::Context> throwing = GL::createContext(h, gBackends);
+      if (!throwing) {
+        check("texture pool: a context with a throwing hook", false);
+      } else {
+        GL::CurrentContext current(*throwing);
+        unsigned int name = 0;
+        bool trimmed = false, destroyed = false, refused = false;
+        try {
+          { GL::Texture t(*throwing, bounds, GL::PixelDepth::Float, GL::Components::RGBA); name = t.index(); }
+          GL::ContextPool none([] { return std::unique_ptr<GL::Context>(); }, 1);
+          throwBefore = true;
+          const bool trimmedRefused = throwing->trimTexturePool();
+          const OfxStatus flushed = GL::flushResources(none);
+          throwBefore = false;
+          refused = !trimmedRefused && flushed == kOfxStatReplyDefault && isTexture(name) &&
+                    throwing->texturePoolStats().idle == 1;
+          throwAfter = true;
+          trimmed = throwing->trimTexturePool();
+          throwAfter = false;
+          trimmed = trimmed && !isTexture(name) && throwing->texturePoolStats().idle == 0;
+          {
+            GL::Texture t(*throwing, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+            throwAfter = true; // (in its destructor)
+          }
+          destroyed = true;
+        } catch (const std::exception &) {
+        }
+        throwAfter = false;
+        check("texture pool: a Hooks::driverCall that throws before the call: trimTexturePool() false, flushResources() "
+              "kOfxStatReplyDefault, the idle texture kept",
+              refused);
+        check("texture pool: a throwing Hooks::driverCall: trimTexturePool() returns, its list emptied, the texture deleted",
+              current.ok() && trimmed);
+        check("texture pool: a throwing Hooks::driverCall: no exception out of ~Texture, which gave the texture back "
+              "before the hook threw",
+              destroyed && throwing->texturePoolStats().idle == 1);
+      }
     }
   }
 
@@ -1411,6 +1708,8 @@ namespace {
     int liveTextures = -1;              ///< after the render action
     bool outputTextureKept = false;     ///< after the plug-in freed its handle
     bool inputTexturesDeleted = false;  ///< by clipFreeTexture
+    /// the context's texture pool just before the session ended
+    GPUBufferPoolStats poolBeforeEnd;
     float maxError = INFINITY;          ///< vs the expected image
     float inputRange = 0.f;             ///< max - min of the input's red in the window
     std::string mismatch;               ///< the first pixel component off by more than 1e-3, and the renderer
@@ -1537,6 +1836,7 @@ namespace {
     }
     instance.clearRenderState();
     outputImage->releaseReference();
+    result.poolBeforeEnd = context.texturePoolStats();
     return result;
   }
 
@@ -2490,13 +2790,19 @@ namespace {
       check("render on c1: Attached, with c1 current",
             instance->actions == std::vector<std::string>({ "attached:c1" }));
       check("clipFreeTexture: the plug-in freed its handles", r.liveTextures == 0);
+      // ("the OpenGL texture it referred to has been deleted (for source clips)", clipFreeTexture;
+      // not given back to the context's idle textures)
       check("clipFreeTexture: input textures deleted", r.inputTexturesDeleted);
       check("clipFreeTexture: the output texture kept for the host", r.outputTextureKept);
       check("attachment: c1", attachment.context() == &c1);
       checkReadbackWindow(*instance, attachment, c1);
 
+      const GPUBufferPoolStats before = c1.texturePoolStats();
       r = glRender(*instance, attachment, c1, window, "checker:5");
       check("second render on c1: no other context action", r.status == kOfxStatOK && instance->actions.size() == 1);
+      check("second render on c1: its output texture is the one an earlier render of the window gave back, and "
+            "given back again (Hooks::bufferPoolBytes)",
+            c1.texturePoolStats().reuses == before.reuses + 1 && c1.texturePoolStats().idle == before.idle);
 
       // a window that doesn't start at 0: the viewport is the render window's
       r = glRender(*instance, attachment, c2, { 16, 8, 80, 40 }, "ramp");
@@ -2510,8 +2816,13 @@ namespace {
       {
         GL::CurrentContext current(c2);
         const IsTextureFn isTexture = reinterpret_cast<IsTextureFn>(c2.getProcAddress("glIsTexture"));
-        check("an input texture not freed: deleted at the end of the session",
-              instance->inputTextures.size() == 1 && instance->inputTextures[0] != 0 && !isTexture(instance->inputTextures[0]));
+        // (the session disposes of it: given back with the output's texture, not deleted as
+        // clipFreeTexture's are)
+        const long long kept = c2.texturePoolStats().idle - r.poolBeforeEnd.idle;
+        const unsigned int t = instance->inputTextures.empty() ? 0 : instance->inputTextures[0];
+        check("an input texture not freed: given back to the context's idle textures at the end of the session, with "
+              "the output's",
+              instance->inputTextures.size() == 1 && t != 0 && isTexture(t) && kept == 2);
       }
 
       {
@@ -2640,6 +2951,7 @@ int main()
         checkTextureClears(*c1);
       }
     }
+    checkTexturePool(hooks);
     checkCreatorThreadEnds(hooks);
     std::unique_ptr<GL::Context> c2 = GL::createContext(hooks, gBackends, -1, &error);
     check("a second context", c2 != nullptr);

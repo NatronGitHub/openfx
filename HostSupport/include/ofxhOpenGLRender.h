@@ -286,6 +286,9 @@ namespace OFX {
         ImageEffect::Image *_outputImage = nullptr;
         std::set<Handle *> _handles;
         bool _failed = false;
+        /// the session ends: the handles left are the host's to dispose of (their textures may be
+        /// reused), not the plug-in's clipFreeTexture (which deletes an input's)
+        bool _ending = false;
         ImageEffect::GPUTransferTimes _times;
       };
 
