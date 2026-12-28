@@ -1,7 +1,8 @@
 """The in-process host and the sample host beyond hostDemo (#212): per-input components, the output files
-and report of extra_args (--format, -o, --report), the bounded planning of the sample host, and ofxhost's own
---gpu-no-software in extra_args. (The worker threads that fetch the output image first, the renders from several
-threads, an Alpha input of Invert and the non-finite statistics are in regression/test_inprocess_regressions.py.)"""
+and report of extra_args (--format, -o, --report), the bounded planning of the sample host, ofxhost's own
+--gpu-no-software in extra_args, and the in-process host's cache of the input images. (The worker threads that fetch
+the output image first, the renders from several threads, an Alpha input of Invert and the non-finite statistics are
+in regression/test_inprocess_regressions.py.)"""
 
 import json
 
@@ -14,7 +15,7 @@ from ofxhost.testing import assert_close, require_ofxh, views
 from ofxhost_helpers import hostdemo_ramp, skip_or_fail
 
 require_ofxh()  # (the whole module: skipped, or failed with OFXH_REQUIRE=1)
-from ofxhost import graphhost  # noqa: E402
+from ofxhost import graphhost, inprocess  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("tmp_cwd")
 
@@ -293,3 +294,70 @@ def test_gpu_no_software_extra_args(sample_plugins, api):
         assert {(x["render"][flag], x["render"]["cpuRetry"], x["render"]["ok"]) for x in r.report["renders"]} == \
             {(hardware, False, True)}, isolate
         np.testing.assert_array_equal(r.output, cpu)
+
+
+def _caches(monkeypatch, max_bytes=None):
+    """The image caches of the in-process runs that follow (one per run), each with max_bytes if given."""
+    made = []
+    original = inprocess._ImageCache.__init__
+
+    def init(self, *args):
+        original(self, *([max_bytes] if max_bytes is not None else args))
+        made.append(self)
+
+    monkeypatch.setattr(inprocess._ImageCache, "__init__", init)
+    return made
+
+
+@pytest.mark.parametrize("spec", ["file", "ramp", "default"])
+def test_input_image_cache(sample_plugins, monkeypatch, tmp_path, spec):
+    """The in-process host makes each input image once (hostDemo makes it again at each fetch): GPUGain fetches its
+    Source once for each view of each of 5 frames, so a file or a ramp, which don't change with time, is made at the
+    first fetch and copied at the others, and the default pattern, drawn with the time and the view, is made at each
+    fetch. The outputs are those of renders without the cache (a cache of 0 bytes, which keeps nothing)."""
+    if spec == "file":
+        ofxhost.write_pfm(tmp_path / "in.pfm", np.random.default_rng(3).random((40, 50, 3), np.float32))
+        spec = f"file:{tmp_path / 'in.pfm'}"
+    frames = [0, 1, 2, 3, 4]
+    fetches = len(frames) * views().count
+    misses = fetches if spec == "default" else 1
+    caches = _caches(monkeypatch)
+    r = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": spec}, params=_gains((2, 0.5, 1, 1)), frames=frames)
+    (cache,) = caches
+    assert (cache.misses, cache.hits) == (misses, fetches - misses)
+    monkeypatch.undo()
+    caches = _caches(monkeypatch, max_bytes=0)
+    d = ofxhost.render(sample_plugins, GPUGAIN, inputs={"Source": spec}, params=_gains((2, 0.5, 1, 1)), frames=frames)
+    assert (caches[0].misses, caches[0].hits) == (fetches, 0)
+    assert len(r.outputs) == fetches and r.outputs.keys() == d.outputs.keys()
+    for k, out in r.outputs.items():
+        assert np.array_equal(out, d.outputs[k]), k
+
+
+def test_input_image_cache_copies_and_bound():
+    """Each fetch gets its own copy of a kept image (a plug-in that writes into an input doesn't change the next
+    fetch's); the least recently used images are dropped beyond the bound, and one larger than the bound isn't
+    kept."""
+    cache = inprocess._ImageCache(max_bytes=3 * 400)
+    made = []
+
+    def make(v):
+        def f():
+            made.append(v)
+            return np.full((10, 10), v, np.float32)  # (400 bytes)
+        return f
+
+    first = cache.get(("a",), make(1.))
+    first[:] = 7.
+    again = cache.get(("a",), make(1.))
+    assert made == [1.] and np.all(again == 1.) and again is not first
+    again[:] = 8.
+    assert np.all(cache.get(("a",), make(1.)) == 1.)
+    for k in "bcd":  # (a is the least recently used when d comes: dropped)
+        cache.get((k,), make(2.))
+    assert cache.get(("a",), make(3.))[0, 0] == 3. and made[-1] == 3.
+    assert (cache.hits, cache.misses) == (2, 5)
+    large = inprocess._ImageCache(max_bytes=100)
+    large.get(("a",), make(4.))
+    large.get(("a",), make(5.))
+    assert made[-2:] == [4., 5.] and large.hits == 0
