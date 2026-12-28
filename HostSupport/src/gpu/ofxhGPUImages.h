@@ -9,12 +9,13 @@
 // memory itself.
 // - PixelLayout, copyRect() and HostRows: the CPU pixels of an image, the copy of a rectangle of
 //   them to and from packed rows (bottom up), and the host side of a device copy (the image's own
-//   rows, or a staging copy of them when its rows are top down, or when a copy that needs
-//   pixel-aligned rows, an OpenCL Image's, doesn't get them);
+//   rows, or a staging copy of them, in a reused host buffer, when its rows are top down, or when a
+//   copy that needs pixel-aligned rows, an OpenCL Image's, doesn't get them);
 // - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
 //   Image subclass, registers them), its output, its failure flag and log, and its transfer times.
 
 #include "ofxhClip.h"
+#include "ofxhGPUPool.h"
 #include "ofxhGPUSupport.h"
 #include "ofxhImageEffect.h"
 #include "ofxhUtilities.h"
@@ -127,11 +128,11 @@ namespace OFX {
       ///   are): data() is l's pixel (r.x1, r.y1) and pitch() its rowBytes, and the device copy
       ///   reads or writes them in place, with no staging copy;
       /// - else (negative rowBytes, top-down rows, which only CPU images may have; or rows that
-      ///   aren't pixel-aligned when the copy needs them), a packed bottom-up copy of them in a new
-      ///   allocation, aligned for any pixel (operator new aligns it to
-      ///   __STDCPP_DEFAULT_NEW_ALIGNMENT__, 16 bytes on 64-bit targets, the largest pixel's size;
-      ///   pitch() the bytes of a row of r): toDevice, filled from
-      ///   l; else filled by the copy from the device, then given back to l with unstage().
+      ///   aren't pixel-aligned when the copy needs them), a packed bottom-up copy of them in a
+      ///   buffer of the device's staging (HostStaging, reused across copies), aligned for any pixel
+      ///   (operator new aligns it to __STDCPP_DEFAULT_NEW_ALIGNMENT__, 16 bytes on 64-bit targets,
+      ///   the largest pixel's size; pitch() the bytes of a row of r): toDevice, filled from l; else
+      ///   filled by the copy from the device, then given back to l with unstage().
       /// pixelAligned: for OpenCL Image copies, whose host data "must follow the same alignment
       /// rules" as image data, "aligned to the granularity of the data representing a single
       /// pixel" (OpenCL 3.0 API specification, Appendix C, Alignment of Application Data Types).
@@ -139,7 +140,8 @@ namespace OFX {
       /// copy is taken over (takeStaging()).
       class HostRows {
       public:
-        HostRows(const PixelLayout &l, const OfxRectI &rect, bool toDevice, bool pixelAligned = false)
+        HostRows(const PixelLayout &l, const OfxRectI &rect, bool toDevice, HostStaging &staging,
+                 bool pixelAligned = false)
           : r(intersect(rect, l.bounds))
           , rowSize(static_cast<size_t>(r.x2 - r.x1) * static_cast<size_t>(l.pixelBytes))
         {
@@ -154,8 +156,8 @@ namespace OFX {
             _pitch = static_cast<size_t>(l.rowBytes);
             return;
           }
-          _staging.resize(rowSize * static_cast<size_t>(height()));
-          _data = _staging.data();
+          _staging = staging.get(rowSize * static_cast<size_t>(height()));
+          _data = _staging.get();
           _pitch = rowSize;
           if (toDevice) {
             copyRect(l, r, _data, rowSize, r.x1, r.y1, /*toRows=*/true);
@@ -177,20 +179,20 @@ namespace OFX {
             copyRect(l, r, _data, rowSize, r.x1, r.y1, /*toRows=*/false);
           }
         }
-        /// the staging copy (empty for l's own rows), for a device copy that may still read it
+        /// the staging copy (null for l's own rows), for a device copy that may still read it
         /// after this ends (SessionImages::keepUntilFence()); data() then points into it
-        std::vector<char> takeStaging() { return std::move(_staging); }
+        std::shared_ptr<char> takeStaging() { return std::move(_staging); }
 
         const OfxRectI r;
         const size_t rowSize;  ///< the bytes of a row of r
 
       private:
         /// the rows are a staging copy, not l's own
-        bool staged() const { return !_staging.empty(); }
+        bool staged() const { return _staging != nullptr; }
 
         char *_data = nullptr;
         size_t _pitch = 0;
-        std::vector<char> _staging;
+        std::shared_ptr<char> _staging;  ///< (back to the device's staging when the last copy goes)
       };
 
       /// The image bookkeeping of a GPU RenderSession: the images it gave out and the plug-in hasn't
@@ -283,12 +285,12 @@ namespace OFX {
         /// OpenCL: "The memory pointed to by ptr cannot be reused by the application after the call
         /// returns" when blocking_write is CL_FALSE (clEnqueueWriteBuffer). The image's reference
         /// count is atomic: any thread may call this.
-        void keepUntilFence(ImageEffect::Image &image, std::vector<char> staging)
+        void keepUntilFence(ImageEffect::Image &image, std::shared_ptr<char> staging)
         {
           image.addReference();
           std::lock_guard<std::mutex> lock(_mutex);
           _pending.push_back(&image);
-          if (!staging.empty()) {
+          if (staging) {
             _pendingStaging.push_back(std::move(staging));
           }
         }
@@ -305,7 +307,7 @@ namespace OFX {
         void fenced()
         {
           std::vector<ImageEffect::Image *> images;
-          std::vector<std::vector<char>> staging;
+          std::vector<std::shared_ptr<char>> staging;
           std::vector<std::shared_ptr<const char>> fills;
           {
             std::lock_guard<std::mutex> lock(_mutex);
@@ -332,8 +334,8 @@ namespace OFX {
             staging = _pendingStaging.size();
             fills = _pendingFills.size();
             _pending.clear();
-            for (std::vector<char> &v : _pendingStaging) {
-              new std::vector<char>(std::move(v));  // (leaked on purpose: a copy may still read it)
+            for (std::shared_ptr<char> &v : _pendingStaging) {
+              new std::shared_ptr<char>(std::move(v));  // (leaked on purpose: a copy may still read it)
             }
             _pendingStaging.clear();
             for (std::shared_ptr<const char> &f : _pendingFills) {
@@ -425,7 +427,7 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
         std::vector<ImageEffect::Image *> _pending;          ///< keepUntilFence()'s host images
-        std::vector<std::vector<char>> _pendingStaging;      ///< and their staging copies
+        std::vector<std::shared_ptr<char>> _pendingStaging;  ///< and their staging copies
         std::vector<std::shared_ptr<const char>> _pendingFills;  ///< the fills of the outputs' uploads
         bool _failed = false;
         ImageEffect::GPUTransferTimes _times;

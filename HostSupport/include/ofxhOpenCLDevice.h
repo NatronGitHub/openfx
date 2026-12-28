@@ -45,7 +45,7 @@
 
 namespace OFX {
   namespace Host {
-    namespace GPU { class BufferPool; } // (internal: src/gpu/ofxhGPUPool.h)
+    namespace GPU { class BufferPool; class HostFill; class HostStaging; } // (internal: src/gpu/ofxhGPUPool.h)
 
     namespace OpenCL {
 
@@ -110,7 +110,11 @@ namespace OFX {
         /// it ends, after its clFinish. Beyond this bound, or beyond 64 idle ones, the oldest idle
         /// ones are released. The idle memory stays held until trimBufferPool() or the Device's
         /// destruction, except that a render whose buffer can't be made releases it and tries once
-        /// more. Default 512 MiB; 0 keeps none (each render makes its own, as without a pool).
+        /// more. Default 512 MiB; 0 keeps none (each render makes its own, as without a pool). The
+        /// idle host buffers of the copies that can't read or write the host image in place
+        /// (top-down rows; rows of an OpenCL Image that aren't pixel-aligned), which the next copies
+        /// reuse (Device::stagingPoolStats()), have a bound of their own of this size: a device may
+        /// keep this many bytes of device memory and as many of host memory.
         unsigned long long bufferPoolBytes = 512ull << 20;
         /// The bits that the float (32-bit) components of a render's output hold before the plug-in
         /// renders (as a float: std::memcpy()), so that the pixels it leaves unwritten can be told
@@ -212,10 +216,14 @@ namespace OFX {
         /// what the pool of idle buffers and Images did so far (Hooks::bufferPoolBytes; a
         /// diagnostic, for tests)
         GPUBufferPoolStats bufferPoolStats() const;
+        /// the same for the host buffers that the copies stage the rows through that they can't
+        /// read or write in place (top-down rows; rows of an OpenCL Image that aren't pixel-aligned),
+        /// reused across copies within Hooks::bufferPoolBytes (a diagnostic, for tests)
+        GPUBufferPoolStats stagingPoolStats() const;
         /// releases the idle buffers and Images (e.g. when the host is short of device memory);
         /// those of the renders in progress are kept again when they end. Also frees the zero host
-        /// buffer of the outputs that can't be cleared on the device, once no queued copy reads it.
-        /// Thread-safe.
+        /// buffer of the outputs that can't be cleared on the device, once no queued copy reads it,
+        /// and the idle staging host buffers of the copies. Thread-safe.
         void trimBufferPool();
 
       private:
@@ -244,6 +252,11 @@ namespace OFX {
         std::string _cacheDirectory;
         /// the idle buffers and Images (Hooks::bufferPoolBytes)
         std::unique_ptr<GPU::BufferPool> _pool;
+        /// the fill host buffers of the outputs that OpenCL can't fill (freed by trimBufferPool())
+        std::unique_ptr<GPU::HostFill> _fills;
+        /// the staging host buffers of the copies of rows that can't be copied in place (a bound
+        /// of their own, of Hooks::bufferPoolBytes; the idle ones freed by trimBufferPool())
+        std::unique_ptr<GPU::HostStaging> _staging;
       };
 
       /// A context on the device device of the platform platform (DeviceInfo::platform and

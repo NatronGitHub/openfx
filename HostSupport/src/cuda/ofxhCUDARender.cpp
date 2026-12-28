@@ -205,8 +205,9 @@ namespace OFX {
                                   bool toDevice)
       {
         const PixelLayout l(image);
-        // (the host image's own rows, unless they are top down: then a packed copy of them)
-        GPU::HostRows host(l, rect, toDevice);
+        // (the host image's own rows, unless they are top down: then a packed copy of them, in a
+        // staging buffer of the device that later copies reuse)
+        GPU::HostRows host(l, rect, toDevice, *_stream.device()._staging);
         if (host.empty()) {
           return kCudaSuccess;
         }

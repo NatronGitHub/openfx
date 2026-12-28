@@ -295,6 +295,8 @@ namespace OFX {
         , _pool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, [this](void *mem) {
             driverCall([&] { _cl->ReleaseMemObject(static_cast<cl_mem>(mem)); });
           }))
+        , _fills(std::make_unique<GPU::HostFill>())
+        , _staging(std::make_unique<GPU::HostStaging>(hooks.bufferPoolBytes))
       {
       }
 
@@ -318,8 +320,15 @@ namespace OFX {
         return _pool->stats();
       }
 
+      GPUBufferPoolStats Device::stagingPoolStats() const
+      {
+        return _staging->stats();
+      }
+
       void Device::trimBufferPool()
       {
+        _fills->clear();
+        _staging->clear();
         _pool->clear();
       }
 

@@ -65,13 +65,14 @@ namespace OFX {
     };
 
     /// What the buffer pool of a GPU device did so far (OpenCL::Device::bufferPoolStats(),
-    /// Metal::Device::bufferPoolStats()): a diagnostic, for tests
+    /// Metal::Device::bufferPoolStats()), or its pool of staging buffers (stagingPoolStats() of
+    /// the OpenCL, Metal and CUDA devices): a diagnostic, for tests
     struct GPUBufferPoolStats {
       /// buffers, images or textures made for a render (none idle had its size)
       long long allocations = 0;
       long long reuses = 0;       ///< idle ones given to a render
       int idle = 0;               ///< idle ones kept now
-      long long idleBytes = 0;    ///< their bytes on the device
+      long long idleBytes = 0;    ///< their bytes (on the device; in host memory, for staging buffers)
     };
 
     /// receives the messages of core HostSupport (setLogHook()): a line without its newline, and

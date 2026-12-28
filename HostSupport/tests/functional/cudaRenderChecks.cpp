@@ -1102,6 +1102,7 @@ namespace {
       c.suffix += " (float outputs cleared to " + GPUChecks::hexBits(c.floatClearBits) + ")";
     }
     c.make = [&] { return std::make_unique<CUDASession>(device, instance); };
+    c.stagingStats = [&device] { return device.stagingPoolStats(); };
     c.copiedWhat = "with packed rowBytes and the CPU image's depth, components and bounds";
     c.copied = [](ImageEffect::Image &out, const TestImage &image) { return out.getIntProperty(kOfxImagePropRowBytes) == image.packed; };
     if (fake) {

@@ -2228,6 +2228,85 @@ namespace {
     }
   }
 
+  /// the staging host buffers of a device (GPU::HostStaging; ofxhGPUPool.h), which the copies of
+  /// top-down rows and of misaligned OpenCL Image rows use: get() gives a new buffer, then the one
+  /// given back (the smallest idle one that is large enough, and at most twice as large), never one
+  /// in use; the bound on the
+  /// idle bytes and on their number releases the oldest; a buffer larger than the bound, or any
+  /// with a bound of 0, isn't kept; clear() frees the idle ones, and a buffer in use stays valid,
+  /// also after the HostStaging is gone
+  void checkHostStaging()
+  {
+    std::shared_ptr<char> outlives;  // (given back after its HostStaging is gone)
+    {
+      GPU::HostStaging staging(1000);
+      std::shared_ptr<char> a = staging.get(100);
+      char *pa = a.get();
+      std::memset(pa, 0x5a, 100);
+      std::shared_ptr<char> b = staging.get(100);
+      check("HostStaging: two buffers in use are different", a && b && a.get() != b.get());
+      a.reset();
+      GPUBufferPoolStats s = staging.stats();
+      check("HostStaging: one given back is idle", s.idle == 1 && s.idleBytes == 100 && s.allocations == 2);
+      std::shared_ptr<char> c = staging.get(60);
+      check("HostStaging: get(60) gives the idle buffer of 100 bytes again, not zeroed",
+            c.get() == pa && static_cast<unsigned char>(c.get()[99]) == 0x5a && staging.stats().reuses == 1 &&
+              staging.stats().idle == 0);
+      std::shared_ptr<char> d = staging.get(200);
+      check("HostStaging: get(200) with none idle large enough makes one", d && d.get() != pa && d.get() != b.get() &&
+            staging.stats().allocations == 3);
+      char *pc = c.get(), *pd = d.get();
+      c.reset();
+      d.reset();
+      std::shared_ptr<char> e = staging.get(50);
+      check("HostStaging: of the idle 100 and 200 bytes, get(50) gives the smallest", e.get() == pc);
+      std::shared_ptr<char> f = staging.get(150);
+      check("HostStaging: get(150) then the 200 bytes", f.get() == pd);
+      e.reset();
+      f.reset();
+      b.reset();
+      s = staging.stats();
+      check("HostStaging: three idle buffers, 400 bytes", s.idle == 3 && s.idleBytes == 400);
+      std::shared_ptr<char> small = staging.get(40);
+      s = staging.stats();
+      check("HostStaging: get(40) takes no idle buffer more than twice as large: it makes one",
+            small && small.get() != pc && small.get() != pd && s.idle == 3 && s.allocations == 4);
+      small.reset();
+      std::shared_ptr<char> g = staging.get(700);
+      g.reset();
+      s = staging.stats();
+      check("HostStaging: beyond the bound (1000 bytes), the oldest idle ones are released",
+            s.idleBytes <= 1000 && s.idle < 4 && s.idleBytes >= 700);
+      std::shared_ptr<char> h = staging.get(2000);
+      h.reset();
+      check("HostStaging: a buffer larger than the bound isn't kept", staging.stats().idleBytes <= 1000);
+      staging.clear();
+      std::vector<std::shared_ptr<char>> many;
+      for (std::size_t i = 0; i < GPU::HostStaging::kMaxIdle + 4; ++i) {
+        many.push_back(staging.get(1));
+      }
+      many.clear();
+      check("HostStaging: at most kMaxIdle idle buffers, whatever their bytes",
+            staging.stats().idle == static_cast<int>(GPU::HostStaging::kMaxIdle));
+      std::shared_ptr<char> held = staging.get(10);
+      std::memset(held.get(), 0x33, 10);
+      staging.clear();
+      s = staging.stats();
+      check("HostStaging: clear() frees the idle ones; one in use stays valid",
+            s.idle == 0 && s.idleBytes == 0 && held.get()[9] == 0x33);
+      outlives = staging.get(10);
+    }
+    // (still valid, and freed by its deleter, which keeps the HostStaging's state alive)
+    std::memset(outlives.get(), 0x44, 10);
+    outlives.reset();
+    GPU::HostStaging none(0);
+    std::shared_ptr<char> a = none.get(16);
+    a.reset();
+    check("HostStaging(0): nothing kept idle", none.stats().idle == 0 && none.stats().idleBytes == 0);
+    std::shared_ptr<char> b = none.get(16);
+    check("HostStaging(0): each get() makes a buffer", b && none.stats().allocations == 2 && none.stats().reuses == 0);
+  }
+
   /// the fill host buffers of a device (GPU::HostFill; ofxhGPUPool.h), which the output uploads of
   /// the fallbacks read: the pattern's bytes in memory order, repeated (0: all zeros), one buffer
   /// per pattern, grown on demand, and a buffer that a copy holds stays valid and unchanged after a
@@ -2683,6 +2762,7 @@ int main()
   checkMemorySuite(host);
   checkBufferPool();
   checkHostFill();
+  checkHostStaging();
   Regression::memoryFree(host);
 
   // the C fetchSuite of the host (ofxCore.h; #187): NULL for a NULL host, a property set that

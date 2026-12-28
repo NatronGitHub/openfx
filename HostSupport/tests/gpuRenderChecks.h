@@ -233,6 +233,9 @@ namespace GPUChecks {
     /// (its output, of the same bounds, depth and components), ordered before readOutput() (on the
     /// session's queue or stream, or waited for); false if that fails
     std::function<bool(Fixture &f, ImageEffect::Image &from, ImageEffect::Image &to)> deviceCopy;
+    /// checkHostRows(): the stagingPoolStats() of the sessions' device (the host buffers of the
+    /// packed copies of the rows)
+    std::function<GPUBufferPoolStats()> stagingStats;
   };
 
   /// changes image's pixels to others (an input of the copies' checks)
@@ -407,7 +410,9 @@ namespace GPUChecks {
   /// the 4-byte offset), a packed copy of the rows, outside the images' memory. In every layout,
   /// the readback writes the window's pixels as the input had them (c.deviceCopy() copies the input
   /// to the output on the device) and no other byte of the storage (the rows' padding, the pixels
-  /// outside the window, the bytes before the data).
+  /// outside the window, the bytes before the data). The packed copies are made in host buffers
+  /// that the device keeps (c.stagingStats()): a second session's upload and readback reuse the
+  /// ones that the first session's copies gave back (none made), with the second session's pixels.
   template <class Fixture>
   void checkHostRows(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip, ImageEffect::ClipInstance &source)
   {
@@ -458,6 +463,35 @@ namespace GPUChecks {
         }
       }
       const HostCopy back = gReadback;
+      // (the copies that go through a packed copy of the rows)
+      const bool staged = layout.rows < 0 || (c.pixelAligned && !(reinterpret_cast<std::uintptr_t>(corner) % px == 0 &&
+                                                                    image.rowBytes % px == 0));
+      bool reused = false, ok2 = false;
+      if (staged) {
+        // a second session, with other input pixels: its upload's staging copy is in the buffer
+        // that the first session's copies gave back to the device's staging (HostStaging)
+        otherPixels(input);
+        for (int y = inner.y1; y < inner.y2; ++y) {
+          const char *p = image.row(y - bounds.y1) + (inner.x1 - bounds.x1) * px;
+          const char *q = input.row(y - bounds.y1) + (inner.x1 - bounds.x1) * px;
+          std::copy(q, q + windowRow, expected.begin() + (p - image.storage.data()));
+        }
+        gUpload = HostCopy();
+        const GPUBufferPoolStats s0 = c.stagingStats();
+        {
+          std::unique_ptr<Fixture> f = c.make();
+          ImageEffect::Image *out = f->session.setOutput(clip, image, inner);
+          ImageEffect::Image *in = out ? f->session.getImage(source, &input) : nullptr;
+          if (in) {
+            std::fill(image.storage.begin(), image.storage.end(), char(0x55));
+            ok2 = c.deviceCopy(*f, *in, *out) && f->session.readOutput() && !f->session.failed() && image.storage == expected;
+            in->releaseReference();
+          }
+        }
+        const GPUBufferPoolStats s1 = c.stagingStats();
+        // (its upload and its readback: idle buffers given again, none made)
+        reused = gUpload.host && s1.allocations == s0.allocations && s1.reuses - s0.reuses == 2 && s1.idle >= 1;
+      }
       // (every row starts at a multiple of a pixel; with a std::vector's storage, aligned to 16
       // bytes, that is all but the 12-byte padding and the 4-byte offset)
       const bool aligned = reinterpret_cast<std::uintptr_t>(corner) % px == 0 && image.rowBytes % px == 0;
@@ -478,6 +512,8 @@ namespace GPUChecks {
         check(what + "go through a packed copy of the rows" + c.suffix,
               ok && up.host && !inStorage(input, up.host) && up.pitch == boundsRow && back.host &&
                 !inStorage(image, back.host) && back.pitch == windowRow);
+        check(what + "of a second session reuse the first's staging buffers, with the second's pixels" + c.suffix,
+              staged && reused && ok2);
       }
     }
   }

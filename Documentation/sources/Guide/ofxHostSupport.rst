@@ -790,7 +790,14 @@ needs from the device's pool, else it makes one, and gives them back when
 it ends, after ``clFinish`` on its queue, so that a sequence of frames of
 one size allocates its device memory once. ``Hooks::bufferPoolBytes``
 bounds the bytes kept idle (512 MiB by default; beyond it, or beyond 64
-idle buffers, the oldest go first, and 0 keeps none). The idle memory stays
+idle buffers, the oldest go first, and 0 keeps none). The rows that a copy
+can't read or write in place, top-down rows (negative ``rowBytes``) and, for
+OpenCL images, rows that aren't a whole number of pixels apart, go through
+host staging buffers, which the OpenCL and CUDA devices keep for the next
+copies too (``Device::stagingPoolStats()``), within a bound of their own of
+``Hooks::bufferPoolBytes`` bytes, so a device may keep that many bytes of
+device memory and as many of host memory, and ``trimBufferPool()`` frees
+with the rest. The idle memory stays
 held until ``Device::trimBufferPool()`` releases it (for example when the
 host is short of device memory, or clears its caches) or the device is
 destroyed; a render whose buffer can't be made releases the idle ones and
