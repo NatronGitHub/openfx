@@ -934,7 +934,11 @@ are given as ``void *``.
    ``GPURenderScope`` only if both the plug-in and the host descriptor
    support its mode, and copies the images of a render to packed Metal
    buffers in shared storage, or to private textures of the spec's pixel
-   formats, through blits, and the render window of the output back. A
+   formats, through blits from shared staging buffers (which the device
+   keeps for the next renders, within a bound of their own of
+   ``Hooks::bufferPoolBytes`` bytes, next to the buffers and textures:
+   copying straight into shared textures was slower), and the render window
+   of the output back. A
    texture's texel (i, j) is the pixel (x1 + i, y1 + j): the spec's bottom
    left origin. The session keeps every buffer and texture until it ends, and
    waits for the plug-in's work on them with a blit that reads and writes
@@ -943,6 +947,18 @@ are given as ``void *``.
    (``Hooks::bufferPoolBytes``; a texture is reused for the same size, pixel
    format and usage). A failed command buffer of the plug-in goes undetected
    (Metal has no queue-wide error).
+
+On macOS, Metal and Apple's OpenCL and OpenGL drivers, which run on Metal,
+autorelease objects on the calling thread, and those objects leak on a
+thread that has no autorelease pool (the Objective-C runtime says so:
+"autoreleased with no pool in place - just leaking"). HostSupport has no
+thread of its own to put a pool on: a host keeps one around each render on
+its render threads, for its OpenCL and OpenGL renders too. A host that links
+HostSupport's Metal component (``openfx::HostSupportMetal``) can use
+``OFX::Host::Metal::AutoreleasePool`` (``ofxhMetalDevice.h``) for all three,
+since it needs no Metal device; another one calls
+``objc_autoreleasePoolPush()`` and ``objc_autoreleasePoolPop()`` from C++,
+or uses ``@autoreleasepool`` from Objective-C.
 
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``).
 ``HostSupport/tests/functional/metalRenderChecks.cpp`` runs a render with the

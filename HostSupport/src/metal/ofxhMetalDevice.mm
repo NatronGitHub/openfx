@@ -157,13 +157,18 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       // Device
 
+      /// the release of the pools: their reference to a resource
+      static void releaseResource(void *resource)
+      {
+        @autoreleasepool {
+          (void)(__bridge_transfer id<MTLResource>)resource;  // (the pool's reference)
+        }
+      }
+
       Device::Device(const Hooks &hooks, const DeviceInfo &info, std::unique_ptr<Impl> impl)
         : _hooks(hooks), _info(info), _impl(std::move(impl))
-        , _pool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, [](void *resource) {
-            @autoreleasepool {
-              (void)(__bridge_transfer id<MTLResource>)resource;  // (the pool's reference)
-            }
-          }))
+        , _pool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, releaseResource))
+        , _stagingPool(std::make_unique<GPU::BufferPool>(hooks.bufferPoolBytes, releaseResource))
       {
       }
 
@@ -172,6 +177,7 @@ namespace OFX {
         // (ARC releases the idle buffers and textures, the device and the idle queues, in a pool: a
         // Metal object's dealloc may autorelease, and the host's thread may have none)
         @autoreleasepool {
+          _stagingPool.reset();
           _pool.reset();
           _impl.reset();
         }
@@ -182,9 +188,15 @@ namespace OFX {
         return _pool->stats();
       }
 
+      GPUBufferPoolStats Device::stagingPoolStats() const
+      {
+        return _stagingPool->stats();
+      }
+
       void Device::trimBufferPool()
       {
         _pool->clear();
+        _stagingPool->clear();
       }
 
       void *Device::nativeDevice() const
