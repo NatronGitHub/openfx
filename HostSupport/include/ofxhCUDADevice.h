@@ -40,6 +40,7 @@
 
 namespace OFX {
   namespace Host {
+    namespace GPU { class HostZeros; } // (internal: src/gpu/ofxhGPUPool.h)
     namespace CUDA {
 
       /// Services the host gives the devices; all optional
@@ -142,7 +143,8 @@ namespace OFX {
         /// streamOrderedMemory(), bufferPoolBytes 0, or the driver failed to make it: logged)
         void *memoryPool() const { return _memoryPool; }
         /// gives the pool's unused memory back to the driver (cuMemPoolTrimTo 0; e.g. when the host
-        /// is short of device memory); nothing without memoryPool()
+        /// is short of device memory; nothing without memoryPool()), and frees the zero host buffer
+        /// of the outputs' uploads without cuMemsetD8Async (once no queued copy reads it)
         void trimBufferPool();
 
       private:
@@ -169,6 +171,9 @@ namespace OFX {
         mutable std::atomic<bool> _usable{ true };
         const bool _streamOrderedMemory;
         void *const _memoryPool;  ///< (a CUmemoryPool, owned)
+        /// the zero host buffer of the sessions' outputs without cuMemsetD8Async (freed by
+        /// trimBufferPool())
+        std::unique_ptr<GPU::HostZeros> _zeros;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:

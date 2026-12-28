@@ -16,6 +16,7 @@
 
 #include "ofxGPURender.h"
 
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -244,7 +245,32 @@ namespace OFX {
         std::mutex mutex;
         std::vector<id<MTLBuffer>> buffers;
         std::vector<id<MTLTexture>> textures;
+        /// the command buffers of the uploads and the output's clear, committed and not waited for
+        /// (waitForCopies()): the plug-in's commands on the queue that use their resources run
+        /// after them (hazard tracking, see waitForWork())
+        std::vector<id<MTLCommandBuffer>> copies;
       };
+
+      /// Waits for the command buffers of resources' copies committed so far: "" or why one failed
+      static std::string waitForCopies(std::mutex &mutex, std::vector<id<MTLCommandBuffer>> &copies)
+      {
+        std::vector<id<MTLCommandBuffer>> pending;
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          pending.swap(copies);
+        }
+        std::string why;
+        @autoreleasepool {
+          for (id<MTLCommandBuffer> cb : pending) {
+            [cb waitUntilCompleted];
+            if (cb.status != MTLCommandBufferStatusCompleted && why.empty()) {
+              why = std::string(cb.label.UTF8String) + ": " +
+                (cb.error ? cb.error.localizedDescription.UTF8String : "the command buffer failed");
+            }
+          }
+        }
+        return why;
+      }
 
       /// an image of the session: one of its Metal buffers or textures, which the session keeps
       /// until it ends (RenderSession::Resources)
@@ -293,6 +319,15 @@ namespace OFX {
             buffers = _resources->buffers;
             textures = _resources->textures;
           }
+          // (the copies' own command buffers, which keep what they use: a failure only logged)
+          const std::string copies = waitForCopies(_resources->mutex, _resources->copies);
+          if (!copies.empty()) {
+            try {
+              _images->log(LogLevel::Error, "the copies to the render's buffers or textures: " + copies);
+            } catch (...) {
+              // (the host's logger threw: dropped, in a destructor; C.36)
+            }
+          }
           if (!buffers.empty() || !textures.empty()) {
             bool committed = false;
             const std::string why = waitForWork((__bridge id<MTLCommandQueue>)_queue.native(), buffers, textures,
@@ -300,7 +335,7 @@ namespace OFX {
             if (!committed) {
               // nothing waited: the plug-in's work may still use them, so they are leaked rather
               // than released under it
-              new Resources{ {}, buffers, textures }; // (never deleted)
+              new Resources{ {}, buffers, textures, {} }; // (never deleted)
             }
             ending = !committed ? GPU::SessionResources::Ending::Leak
                                 : why.empty() ? GPU::SessionResources::Ending::Keep
@@ -342,14 +377,23 @@ namespace OFX {
         return _images->transferTimes();
       }
 
-      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
+      /// commits cb, a command buffer of the session's copies, without waiting: waitForCopies() does
+      static void commitCopy(id<MTLCommandBuffer> cb, std::mutex &mutex, std::vector<id<MTLCommandBuffer>> &copies)
+      {
+        [cb commit];
+        std::lock_guard<std::mutex> lock(mutex);
+        copies.push_back(cb);
+      }
+
+      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                                  const OfxRectI &rect, bool output)
       {
         if (!_ok) {
           _images->fail("no Metal render in this session (see its constructor)");
           return nullptr;
         }
-        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        // (all of the upload: the device memory, and the copy with its staging, or the output's
+        // clear; the blits committed, not waited for)
         auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const GPU::PixelLayout l(image);
         const bool textures = _mode == RenderMode::Textures;
@@ -376,8 +420,10 @@ namespace OFX {
                                                                                            height:static_cast<NSUInteger>(h)
                                                                                         mipmapped:NO];
             // "Source textures MUST be readable from shaders; the output texture MUST be writable
-            // from shaders" (and readable: a plug-in may read what it wrote)
-            desc.usage = output ? (MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : MTLTextureUsageShaderRead;
+            // from shaders" (and readable: a plug-in may read what it wrote); the output is also a
+            // render target, for its clear (below)
+            desc.usage = output ? (MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)
+                                : MTLTextureUsageShaderRead;
             // GPU-only: the pixels go through shared staging buffers and blits, on every Mac
             desc.storageMode = MTLStorageModePrivate;
             GPU::PoolKey key;
@@ -401,14 +447,38 @@ namespace OFX {
               std::lock_guard<std::mutex> lock(_resources->mutex);
               _resources->textures.push_back(texture);
             }
+            // an input: rect's pixels; the output: all of it cleared to 0 (transparent black), not
+            // the host's pixels, which the plug-in overwrites: it renders "the region that should
+            // be written to" (kOfxImageEffectPropRenderWindow), and nothing gives it the output's
+            // pixels before. Metal has no texture fill: an empty render pass whose load action
+            // clears it ("MTLLoadActionClear: The GPU writes a value to every pixel in the
+            // attachment at the start of the render pass", MTLLoadAction), with no memory of its own.
+            // The pass or the blit is on the queue, committed, not waited for: the plug-in's commands
+            // on the queue that read or write the texture run after it (hazard tracking: see
+            // waitForWork()); readOutput() and the session's end wait for it (waitForCopies()).
+            id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)_queue.native();
+            if (output) {
+              MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+              pass.colorAttachments[0].texture = texture;
+              pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+              pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+              pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+              id<MTLCommandBuffer> cb = [queue commandBuffer];
+              id<MTLRenderCommandEncoder> clear = cb ? [cb renderCommandEncoderWithDescriptor:pass] : nil;
+              if (!clear) {
+                _images->fail("clearing a Metal texture: no render command encoder");
+                return nullptr;
+              }
+              cb.label = @"OFX HostSupport clear";
+              [clear endEncoding];
+              commitCopy(cb, _resources->mutex, _resources->copies);
+              return new Handle(*this, clip, image, texture, 0);
+            }
             const OfxRectI r = GPU::intersect(rect, l.bounds);
             if (r.x2 > r.x1) {
-              // the upload, on the queue, waited for (as the OpenCL copies are blocking): the
-              // plug-in's commands find the pixels in place, with no hazard to rely on
               id<MTLBuffer> staging = stagingBuffer(device, l, r, /*toGPU=*/true);
-              id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)_queue.native();
-              // (unretained references: the wait below keeps the staging buffer and the texture alive)
-              id<MTLCommandBuffer> cb = staging ? [queue commandBufferWithUnretainedReferences] : nil;
+              // (retained references: the command buffer keeps the staging buffer until it completes)
+              id<MTLCommandBuffer> cb = staging ? [queue commandBuffer] : nil;
               id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
               if (!blit) {
                 _images->fail("uploading a Metal texture: no blit command buffer");
@@ -421,13 +491,7 @@ namespace OFX {
                    sourceBytesPerImage:rowBytes * region.size.height sourceSize:region.size toTexture:texture
                       destinationSlice:0 destinationLevel:0 destinationOrigin:region.origin];
               [blit endEncoding];
-              [cb commit];
-              [cb waitUntilCompleted];
-              if (cb.status != MTLCommandBufferStatusCompleted) {
-                _images->fail(std::string("uploading a Metal texture: ") +
-                              (cb.error ? cb.error.localizedDescription.UTF8String : "the command buffer failed"));
-                return nullptr;
-              }
+              commitCopy(cb, _resources->mutex, _resources->copies);
             }
             // "::kOfxImagePropRowBytes has no meaning for a texture and is 0"
             return new Handle(*this, clip, image, texture, 0);
@@ -452,9 +516,16 @@ namespace OFX {
             std::lock_guard<std::mutex> lock(_resources->mutex);
             _resources->buffers.push_back(buffer);
           }
-          // the pixels of rect, in the buffer of the bounds
-          GPU::copyRect(l, GPU::intersect(rect, l.bounds), static_cast<char *>(buffer.contents), l.packedRow(),
-                        l.bounds.x1, l.bounds.y1, /*toRows=*/true);
+          if (!output) {
+            // the pixels of rect, in the buffer of the bounds
+            GPU::copyRect(l, GPU::intersect(rect, l.bounds), static_cast<char *>(buffer.contents), l.packedRow(),
+                          l.bounds.x1, l.bounds.y1, /*toRows=*/true);
+          } else {
+            // the output: its pixels cleared to 0 (transparent black), not the host's (see the
+            // textures above), by the CPU as an input's copy is: shared storage, written before the
+            // plug-in's commands, with no GPU command a CPU write by the plug-in could race
+            std::memset(buffer.contents, 0, pixels);
+          }
           return new Handle(*this, clip, image, buffer, static_cast<int>(l.packedRow()));
         }
       }
@@ -462,7 +533,7 @@ namespace OFX {
       ImageEffect::Image *RenderSession::setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                                    const OfxRectI &renderWindow)
       {
-        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
+        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
                                                                     const OfxRectI &r) { return copy(c, i, r, true); });
       }
 
@@ -470,6 +541,12 @@ namespace OFX {
       {
         auto timer = _images->timer(&ImageEffect::GPUTransferTimes::readback);
         if (!_images->hasOutput()) {
+          return false;
+        }
+        // the copies' command buffers first (their status: a failed upload fails the render)
+        const std::string copies = waitForCopies(_resources->mutex, _resources->copies);
+        if (!copies.empty()) {
+          _images->fail("the copies to the render's buffers or textures: " + copies);
           return false;
         }
         @autoreleasepool {
@@ -518,7 +595,7 @@ namespace OFX {
 
       ImageEffect::Image *RenderSession::getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image)
       {
-        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
+        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
                                                      const OfxRectI &r) { return copy(c, i, r, false); });
       }
 

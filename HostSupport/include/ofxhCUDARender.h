@@ -17,8 +17,8 @@
     context current on the thread; and the images the host's ClipInstance::getImage() returns
     meanwhile: the CPU images it would return, copied to device memory ("1 indicates that the
     kOfxImagePropData of each image of each clip is a CUDA memory pointer",
-    kOfxImageEffectPropCudaEnabled); the output's render window is copied back to the host's
-    output image.
+    kOfxImageEffectPropCudaEnabled), and for the output, device memory cleared to 0; the output's
+    render window is copied back to the host's output image.
 
   The device images have the bounds, depth and components of the CPU images, with no conversion,
   packed (kOfxImagePropRowBytes is the width times the pixel size). With a stream (in the actions'
@@ -27,14 +27,20 @@
   (cuMemAllocFromPoolAsync from the Device's memory pool, or cuMemAllocAsync without one;
   cuMemFreeAsync), so that the end of a session waits for no other stream of the device, and the
   pool keeps the memory for the next renders (Hooks::bufferPoolBytes); else, and without a stream,
-  cuMemAlloc and cuMemFree, which waits for every stream of the device. A reused allocation holds
-  an earlier render's pixels (of any effect) outside what is copied to it: an input's bounds are
-  copied whole, the output's render window only, as the contents of new memory are undefined there
-  too. The rows
+  cuMemAlloc and cuMemFree, which waits for every stream of the device. An input's bounds are
+  copied whole; the output is cleared to 0 (cuMemsetD8Async: transparent black, all of its bounds;
+  without it in the driver, zeros are uploaded from a zero host buffer of the Device, freed by
+  trimBufferPool() and with the Device), never the host's output pixels, since the plug-in writes its
+  render window, so that no pixel of an earlier render (of any effect) that a reused allocation
+  holds is read back. The rows
   are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal, OpenCL;
   kOfxImagePropRowBytes is positive). The copies are on the session's stream, after the plug-in's
-  work there (or on the legacy default stream without one), and waited for (cuMemcpy2DAsync,
-  cuStreamSynchronize). Each one reads or writes the host image's rows in place (any positive
+  work there (or on the legacy default stream without one; cuMemcpy2DAsync). With the plug-in's
+  stream, the uploads and the clear are not waited for: the plug-in's work on the stream comes
+  after them, and readOutput()'s copy back, waited for (cuStreamSynchronize), is the session's one
+  wait; the host images of the uploads are kept (a reference) until then, and leaked, not released,
+  if the session's last wait fails (a copy may still read them). Without it, each copy is waited
+  for. Each one reads or writes the host image's rows in place (any positive
   kOfxImagePropRowBytes, padded rows included), except for a host image with negative row bytes
   (top-down rows), which goes through a packed copy of its rows.
 
@@ -130,28 +136,33 @@ namespace OFX {
         Stream &stream() const { return _stream; }
 
         /// Sets the output of a render, before its actions: device memory of image's bounds that
-        /// getImage() returns for clip. Only renderWindow (within the bounds) is copied to it, so
-        /// that the pixels the plug-in doesn't write keep the host's values, and readOutput() copies
-        /// only renderWindow back to image: the plug-in renders "the window (in PixelCoordinates) to
-        /// render" (kOfxImageEffectPropRenderWindow), and the host's other pixels stay as they are
-        /// (another render may be writing them). image must outlive the session. Another call,
+        /// getImage() returns for clip, cleared to 0 (transparent black; without cuMemsetD8Async
+        /// in the driver functions, zeros are uploaded to it instead), and
+        /// readOutput() copies only renderWindow back to image: the plug-in renders "the window (in
+        /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
+        /// doesn't write comes back as 0, and the host's other pixels stay as they are (another
+        /// render may be writing them). image must outlive the session. Another call,
         /// between renders, replaces it (a render of another frame). nullptr if it fails (then
         /// failed()).
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                       const OfxRectI &renderWindow);
-        /// waits for the stream, if the actions had one, since then "the plug-in SHOULD NOT wait
-        /// for final asynchronous operations to complete before returning from the render action"
+        /// copies the output's render window to the host's output image, on the stream after the
+        /// plug-in's work, if the actions had one, since then "the plug-in SHOULD NOT wait for final
+        /// asynchronous operations to complete before returning from the render action"
         /// (kOfxImageEffectPropCudaStream); without one, "the plug-in SHOULD ensure that any
-        /// asynchronous operations it enqueues have completed before returning". Then copies the
-        /// output's render window to the host's output image. false if that fails (then failed()).
+        /// asynchronous operations it enqueues have completed before returning". It waits for that
+        /// copy, and so for the uploads and the plug-in's work. false if that fails (then failed()).
         bool readOutput();
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
-        /// CPU render, not consumed: the caller releases it) copied to new device memory. Each
-        /// result is a new reference, for clipReleaseImage. nullptr if image is nullptr, and if the
-        /// copy fails (then failed(): a CUDA error, an empty image, an unknown depth or
-        /// components). Thread-safe while the output doesn't change (clipGetImage on the plug-in's
+        /// CPU render; the caller releases its own reference) copied to new device memory. With the
+        /// plug-in's stream, the session keeps each CPU image passed to getImage() until the wait
+        /// in readOutput() or the session's end, and releases it there, on the thread that calls
+        /// readOutput() or ends the session, which may differ from the thread that called
+        /// getImage(). Each result is a new reference, for clipReleaseImage. nullptr if image is
+        /// nullptr, and if the copy fails (then failed(): a CUDA error, an empty image, an unknown
+        /// depth or components). Thread-safe while the output doesn't change (clipGetImage on the plug-in's
         /// threads during the actions); setOutput() and readOutput() aren't.
         ImageEffect::Image *getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image);
 
@@ -167,16 +178,24 @@ namespace OFX {
       private:
         class Handle;
         friend class Handle;
-        /// new device memory of image's bounds, with rect's pixels copied to it
-        Handle *copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, const OfxRectI &rect);
+        /// new device memory of image's bounds, with rect's pixels copied to it; output: for
+        /// setOutput(), cleared instead
+        Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
         /// copies the pixels of rect (within image's bounds) between image and memory, device memory
-        /// of image's bounds; a CUresult
-        int transfer(unsigned long long memory, const ImageEffect::Image &image, const OfxRectI &rect, bool toDevice);
+        /// of image's bounds (an upload to the plug-in's stream isn't waited for, see the file's
+        /// doc); a CUresult
+        int transfer(unsigned long long memory, ImageEffect::Image &image, const OfxRectI &rect, bool toDevice);
+        /// uploads zeros to memory, device memory of image's bounds (the output without
+        /// cuMemsetD8Async), as an upload is (transfer()); a CUresult
+        int uploadZeros(unsigned long long memory, const ImageEffect::Image &image);
 
         Stream &_stream;
         ContextScope _context;
         bool _ok;
         ImageEffect::GPURenderScope _scope;
+        /// the plug-in gets the stream (kOfxImageEffectPropCudaStream): its work there is ordered
+        /// after the uploads, which aren't waited for
+        const bool _pluginStream;
         /// the plug-in gets the stream, and the device has Device::streamOrderedMemory(): the
         /// session's memory is allocated and freed on the stream (cuMemAllocAsync, cuMemFreeAsync),
         /// so that freeing waits for no other stream; else cuMemAlloc and cuMemFree

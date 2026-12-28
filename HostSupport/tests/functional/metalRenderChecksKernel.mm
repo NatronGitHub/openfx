@@ -7,6 +7,7 @@
 
 #import <Metal/Metal.h>
 
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
@@ -147,6 +148,34 @@ std::string commitTextureCoordinates(void *queue, void *output, unsigned width, 
   return commit(queue, @"textureCoordinates", width, height, commandBuffer, ^(id<MTLComputeCommandEncoder> enc) {
     [enc setTexture:(__bridge id<MTLTexture>)output atIndex:0];
   });
+}
+
+/// copies bytes of the contents of from to those of to (shared Metal buffers), on the CPU
+void copyBufferContents(void *from, void *to, size_t bytes)
+{
+  @autoreleasepool {
+    std::memcpy([(__bridge id<MTLBuffer>)to contents], [(__bridge id<MTLBuffer>)from contents], bytes);
+  }
+}
+
+/// commits, on queue, a blit of all of texture from to texture to (of the same size and format),
+/// bit for bit, without waiting; "" or why it failed
+std::string commitTextureBlit(void *queue, void *from, void *to)
+{
+  @autoreleasepool {
+    id<MTLTexture> src = (__bridge id<MTLTexture>)from, dst = (__bridge id<MTLTexture>)to;
+    id<MTLCommandBuffer> cb = [(__bridge id<MTLCommandQueue>)queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
+    if (!blit) {
+      return "no blit command buffer";
+    }
+    [blit copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(src.width, src.height, 1) toTexture:dst destinationSlice:0 destinationLevel:0
+        destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [cb commit];
+  }
+  return "";
 }
 
 /// whether commandBuffer (of commit*()) has completed

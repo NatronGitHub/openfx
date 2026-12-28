@@ -14,6 +14,7 @@
 /// Run by ctest (cpp-suiteHandleChecks, cmake/OpenFXTests.cmake) and by the Makefile build
 /// (.github/scripts/make-build-test.sh); exits with 1 if a check fails.
 
+#include <algorithm>
 #include <climits>
 #include <cmath> // std::fabs
 #include <cstdio>
@@ -2226,6 +2227,30 @@ namespace {
     }
   }
 
+  /// the zero host buffer of a device (GPU::HostZeros; ofxhGPUPool.h), which the output uploads of
+  /// the fallbacks read: all zeros, grown on demand, and a buffer that a copy holds stays valid and
+  /// zero after a growth or clear() replaced it
+  void checkHostZeros()
+  {
+    GPU::HostZeros zeros;
+    const auto allZero = [](const std::shared_ptr<const char> &p, std::size_t n) {
+      return p && std::all_of(p.get(), p.get() + n, [](char c) { return c == 0; });
+    };
+    const std::shared_ptr<const char> small = zeros.get(100);
+    check("HostZeros: get(100) gives 100 zero bytes", allZero(small, 100));
+    check("HostZeros: get(50) after get(100) gives the same buffer", zeros.get(50) == small);
+    const std::shared_ptr<const char> large = zeros.get(1000);
+    check("HostZeros: get(1000) after get(100) gives a new buffer of 1000 zero bytes",
+          large && large != small && allZero(large, 1000));
+    check("HostZeros: the buffer held before the growth stays valid and zero", allZero(small, 100));
+    check("HostZeros: get(100) after the growth gives the larger buffer", zeros.get(100) == large);
+    zeros.clear();
+    check("HostZeros: after clear(), a held buffer stays valid and zero", allZero(large, 1000));
+    const std::shared_ptr<const char> again = zeros.get(10);
+    check("HostZeros: get(10) after clear() gives a new buffer of 10 zero bytes",
+          again && again != large && allZero(again, 10));
+  }
+
   /// the memory suite (ofxMemory.h; #204): "Allocated memory will be aligned for any use", and a
   /// large block keeps malloc()'s alignment; 0 bytes; too large is kOfxStatErrMemory with a NULL
   /// output; NULL outputs and pointers are kOfxStatErrBadHandle. (memoryFree of a pointer that
@@ -2621,6 +2646,7 @@ int main()
 
   checkMemorySuite(host);
   checkBufferPool();
+  checkHostZeros();
   Regression::memoryFree(host);
 
   // the C fetchSuite of the host (ofxCore.h; #187): NULL for a NULL host, a property set that

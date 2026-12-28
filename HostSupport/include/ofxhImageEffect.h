@@ -699,19 +699,27 @@ namespace OFX {
       /// The wall-clock seconds (std::chrono::steady_clock) that a GPU RenderSession (OpenGL,
       /// OpenCL, Metal, CUDA: its transferTimes()) has spent moving images between the CPU and the
       /// device, summed over its copies, so that a host can report where a GPU render's time goes.
-      /// Each OpenCL, Metal and CUDA copy waits for its transfer, so its time is its whole cost;
-      /// OpenGL's uploads and the output's clear are queued (no glFinish), so their GPU time falls
-      /// in the render action or in the readback, whose glReadPixels waits for it. The copies made
-      /// at the same time on several threads (inputs fetched from the multi-thread suite) each
-      /// count, so with concurrent fetches upload can exceed the wall-clock time. The render
-      /// action's own time is the host's to measure: its wall-clock time, less the uploads made
-      /// meanwhile. That includes the host's fetches of the CPU input images, which the plug-in's
-      /// clipGetImage or clipLoadTexture makes during the action.
+      /// The uploads and the output's clear are queued without a wait (OpenGL: no glFinish;
+      /// OpenCL: non-blocking writes and fills; Metal: committed blits; CUDA: on the plug-in's
+      /// stream), except with CUDA when the plug-in doesn't use the host's stream, where each copy
+      /// is still waited for. Their device time then falls in the render action or in the
+      /// readback, which waits once for every queued copy and the render, and so includes the
+      /// device side of the inputs' copies. A CUDA upload from pageable memory may still wait in
+      /// its call: the driver "may synchronize with the stream and stage the copy into pinned
+      /// memory" before it returns (CUDA Driver API, "API synchronization behavior", Memcpy,
+      /// Asynchronous: https://docs.nvidia.com/cuda/cuda-driver-api/api-sync-behavior.html), so an
+      /// input fetched during the render action may count the plug-in's work queued before it in
+      /// upload. The copies made at the same time on several threads (inputs fetched from the
+      /// multi-thread suite) each count, so with concurrent fetches upload can exceed the
+      /// wall-clock time. The render action's own time is the host's to measure: its wall-clock
+      /// time, less the uploads made meanwhile. That includes the host's fetches of the CPU input
+      /// images, which the plug-in's clipGetImage or clipLoadTexture makes during the action.
       struct GPUTransferTimes {
-        /// CPU to device: the output's render window (setOutput()) and each input the plug-in
-        /// fetches, with the device memory made for them and their staging copies (with OpenGL,
-        /// the input textures, and the output texture, which is cleared, not uploaded). Not the
-        /// host's fetch of the CPU images themselves.
+        /// CPU to device: the output's clear (setOutput(); an upload of zeros where the device
+        /// can't clear it: OpenCL before 1.2, OpenCL buffers on Apple's OpenCL, a CUDA driver
+        /// without cuMemsetD8Async) and each input the plug-in fetches, with the device memory
+        /// made for them and their staging copies. Not the host's fetch of the CPU images
+        /// themselves.
         double upload = 0;
         /// device to CPU: readOutput(), with its wait for the work that the plug-in queued on the
         /// device and didn't wait for (CUDA streams, OpenCL queues, Metal command buffers, OpenGL)

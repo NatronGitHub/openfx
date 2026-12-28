@@ -72,6 +72,8 @@ unsigned long usageRead();
 unsigned long usageWrite();
 bool commandBufferCompleted(void *commandBuffer);
 void releaseCommandBuffer(void *commandBuffer);
+void copyBufferContents(void *from, void *to, size_t bytes);
+std::string commitTextureBlit(void *queue, void *from, void *to);
 void *makeWeakBuffer(void *buffer);
 void *makeAutoreleasedObject();
 bool weakBufferAlive(void *weak);
@@ -170,6 +172,21 @@ namespace {
     MTL::RenderSession session;
     MetalSession(MTL::Device &device, ImageEffect::Instance &instance, MTL::RenderMode mode = MTL::RenderMode::Buffers)
       : queue(device), session(instance, queue, mode) {}
+
+    /// GPUChecks::CopyChecks::deviceCopy, as a plug-in would: a buffer's contents copied on the CPU
+    /// (shared storage, which nothing on the GPU writes then: the session cleared the output on the
+    /// CPU); a texture's by a blit on the queue (bit for bit), not waited for: readOutput() waits for it
+    static bool deviceCopy(MetalSession &f, ImageEffect::Image &from, ImageEffect::Image &to)
+    {
+      const OfxRectI b = from.getBounds();
+      const int rowBytes = from.getIntProperty(kOfxImagePropRowBytes);
+      void *src = from.getPointerProperty(kOfxImagePropData), *dst = to.getPointerProperty(kOfxImagePropData);
+      if (rowBytes > 0) {
+        copyBufferContents(src, dst, static_cast<size_t>(rowBytes) * static_cast<size_t>(b.y2 - b.y1));
+        return true;
+      }
+      return commitTextureBlit(f.queue.native(), src, dst).empty();
+    }
   };
 
   /// the device's pool of idle buffers and textures (GPUChecks::checkBufferReuse()), in both modes:
@@ -190,6 +207,7 @@ namespace {
       c.make = [&instance, mode](MTL::Device &d) { return std::make_unique<MetalSession>(d, instance, mode); };
       c.stats = [](MTL::Device &d) { return d.bufferPoolStats(); };
       c.trim = [](MTL::Device &d) { d.trimBufferPool(); };
+      c.deviceCopy = &MetalSession::deviceCopy;
       GPUChecks::checkBufferReuse(c, device, 2, output, source);
       if (small && without) {
         GPUChecks::checkBufferReuse(c, *small, 1, output, source);
@@ -211,7 +229,8 @@ namespace {
       return out.getPointerProperty(kOfxImagePropData) != image.getPointerProperty(kOfxImagePropData) &&
         out.getIntProperty(kOfxImagePropRowBytes) == image.packed;
     };
-    GPUChecks::checkCopies(c, clip);
+    c.deviceCopy = &MetalSession::deviceCopy;
+    GPUChecks::checkCopies(c, clip, *instance.getClip(kOfxImageEffectSimpleSourceClipName));
     {
       // an unknown depth: not copied
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { -3, 5, 14, 12 }, 0);

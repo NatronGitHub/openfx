@@ -220,19 +220,40 @@ namespace GPUChecks {
     /// checkHostRows(): the copies read and write the host rows in place only when every row starts
     /// at a multiple of the pixel size in memory (OpenCL Images)
     bool pixelAligned = false;
+    /// the component uploads zeros to the output instead of clearing it on the device (a fallback:
+    /// Apple's OpenCL Buffers, no clEnqueueFill*, no cuMemsetD8Async): the output still reads back
+    /// as 0, and that upload never reads the host's output image (checkHostRows())
+    bool uploadsZeros = false;
+    /// what the plug-in would do: copies the device pixels of from (an input of f's session) to to
+    /// (its output, of the same bounds, depth and components), ordered before readOutput() (on the
+    /// session's queue or stream, or waited for); false if that fails
+    std::function<bool(Fixture &f, ImageEffect::Image &from, ImageEffect::Image &to)> deviceCopy;
   };
 
+  /// changes image's pixels to others (an input of the copies' checks)
+  inline void otherPixels(TestImage &image)
+  {
+    for (int y = 0; y < image.h; ++y) {
+      for (int i = 0; i < image.packed; ++i) {
+        image.row(y)[i] = static_cast<char>((image.row(y)[i] ^ 0x15) & 0x7F);
+      }
+    }
+  }
+
   /// the copies of a GPU session (OpenCL, Metal, CUDA: ofxhGPUImages.h's copyRect() and HostRows,
-  /// and the component's device calls): setOutput() copies a CPU image to the device, for every
-  /// depth, components and rowBytes (packed, padded by 12 or 48 bytes, negative), with the image's
-  /// depth, components and bounds; readOutput() copies it back over garbage; getImage() of the output clip is the
-  /// output, another reference. A render window inside the bounds: only its pixels go to the
-  /// device and come back, and a host pixel outside it, changed after setOutput(), keeps its new
-  /// value. An empty image isn't copied (no device allocation of size 0). transferTimes(): 0 in a
-  /// new session, setOutput()'s time goes to upload only and readOutput()'s to readback only, and
-  /// over all the copies both are > 0 (one copy may take less than the clock's tick).
+  /// and the component's device calls), for every depth, components and rowBytes (packed, padded by
+  /// 12 or 48 bytes, negative): setOutput() makes the device output, with the image's depth,
+  /// components and bounds, cleared to 0, not uploaded: readOutput() gives 0 back over garbage;
+  /// getImage() of an input copies its CPU image to the device, which c.deviceCopy() (the
+  /// "plug-in") copies to the output, and readOutput() gives those pixels back; getImage() of the
+  /// output clip is the output, another reference. A render window inside the bounds: only its
+  /// pixels come back, and a host pixel outside it, and the rows' padding, keep the host's value. An
+  /// empty image isn't copied (no device allocation of size 0). transferTimes(): 0 in a new
+  /// session, setOutput()'s and getImage()'s time goes to upload only and readOutput()'s to
+  /// readback only, and over all the copies both are > 0 (one copy may take less than the clock's
+  /// tick).
   template <class Fixture>
-  void checkCopies(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip)
+  void checkCopies(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip, ImageEffect::ClipInstance &source)
   {
     const char *depths[] = { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat };
     const char *components[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
@@ -243,7 +264,9 @@ namespace GPUChecks {
         for (int rows : { 0, 1, 4, -1 }) {
           const std::string what = c.prefix + d + " " + comps + " " + rowsWord(rows) + c.suffix;
           TestImage image(clip, d, comps, bounds, rows);
-          const std::vector<char> before = image.pixels();
+          TestImage input(source, d, comps, bounds, rows);
+          otherPixels(input);
+          const std::vector<char> before = input.pixels();
           std::unique_ptr<Fixture> f = c.make();
           const ImageEffect::GPUTransferTimes t0 = f->session.transferTimes();
           ImageEffect::Image *out = f->session.setOutput(clip, image, bounds);
@@ -252,25 +275,38 @@ namespace GPUChecks {
             continue;
           }
           const ImageEffect::GPUTransferTimes t1 = f->session.transferTimes();
-          check(what + ": copied, " + c.copiedWhat,
+          check(what + ": the output made, " + c.copiedWhat,
                 out && !f->session.failed() && out->getPointerProperty(kOfxImagePropData) != nullptr &&
                 out->getStringProperty(kOfxImageEffectPropPixelDepth) == d &&
                 out->getStringProperty(kOfxImageEffectPropComponents) == comps &&
                 out->getBounds().x1 == bounds.x1 && out->getBounds().y2 == bounds.y2 && c.copied(*out, image));
-          if (out && c.afterCopy) {
-            c.afterCopy(*out, before, what);
-          }
-          for (char &b : image.storage) {
-            b = 0x55;
-          }
-          check(what + ": read back, the bytes outside the pixels (the rows' padding) untouched",
-                f->session.readOutput() && image.pixels() == before && image.outsidePixelsAre(0x55));
+          std::fill(image.storage.begin(), image.storage.end(), char(0x55));
+          check(what + (c.uploadsZeros ? ": zeros uploaded to the output (not the host's pixels): read back as 0"
+                                       : ": the output not uploaded but cleared: read back as 0") +
+                  ", the bytes outside the pixels untouched",
+                f->session.readOutput() && image.pixels() == std::vector<char>(before.size(), 0) &&
+                  image.outsidePixelsAre(0x55));
           const ImageEffect::GPUTransferTimes t2 = f->session.transferTimes();
-          check(what + ": transferTimes(): 0 at first, setOutput() in upload, readOutput() in readback",
+          ImageEffect::Image *in = f->session.getImage(source, &input);
+          const ImageEffect::GPUTransferTimes t3 = f->session.transferTimes();
+          if (in && c.afterCopy) {
+            c.afterCopy(*in, before, what);
+          }
+          std::fill(image.storage.begin(), image.storage.end(), char(0x55));
+          check(what + ": an input uploaded, copied to the output on the device, read back; the bytes outside the "
+                "pixels (the rows' padding) untouched",
+                in && out && c.deviceCopy(*f, *in, *out) && f->session.readOutput() && image.pixels() == before &&
+                  image.outsidePixelsAre(0x55));
+          const ImageEffect::GPUTransferTimes t4 = f->session.transferTimes();
+          check(what + ": transferTimes(): 0 at first, setOutput() and getImage() in upload, readOutput() in readback",
                 t0.upload == 0 && t0.readback == 0 && t1.upload >= 0 && t1.readback == 0 && t2.upload == t1.upload &&
-                t2.readback >= 0);
-          uploads += t1.upload;
-          readbacks += t2.readback;
+                t2.readback >= 0 && t3.upload >= t2.upload && t3.readback == t2.readback && t4.upload == t3.upload &&
+                t4.readback >= t3.readback);
+          uploads += t3.upload;
+          readbacks += t4.readback;
+          if (in) {
+            in->releaseReference();
+          }
           if (out) {
             ImageEffect::Image *again = f->session.getImage(clip, nullptr);
             check(what + ": getImage() of the output clip is the output, another reference",
@@ -286,27 +322,31 @@ namespace GPUChecks {
     for (int rows : { 0, 1, 4, -1 }) {
       const std::string what = c.prefix + rowsWord(rows) + c.suffix;
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, rows);
+      TestImage input(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, rows);
+      otherPixels(input);
       const OfxRectI inner = { 0, 7, 9, 11 };
       std::unique_ptr<Fixture> f = c.make();
-      const std::vector<char> before = image.pixels();
-      const bool set = f->session.setOutput(clip, image, inner) != nullptr;
-      for (char &b : image.storage) {
-        b = 0x55;
-      }
-      bool ok = set && f->session.readOutput();
+      const std::vector<char> before = input.pixels();
+      ImageEffect::Image *out = f->session.setOutput(clip, image, inner);
+      ImageEffect::Image *in = f->session.getImage(source, &input);
+      std::fill(image.storage.begin(), image.storage.end(), char(0x55));
+      bool ok = out && in && c.deviceCopy(*f, *in, *out) && f->session.readOutput();
       const int px = 4 * 4; // float RGBA
       for (int y = bounds.y1; ok && y < bounds.y2; ++y) {
         for (int x = bounds.x1; ok && x < bounds.x2; ++x) {
-          const bool in = x >= inner.x1 && x < inner.x2 && y >= inner.y1 && y < inner.y2;
+          const bool inside = x >= inner.x1 && x < inner.x2 && y >= inner.y1 && y < inner.y2;
           const char *p = image.row(y - bounds.y1) + (x - bounds.x1) * px;
           const char *b = &before[(static_cast<size_t>(y - bounds.y1) * (bounds.x2 - bounds.x1) + (x - bounds.x1)) * px];
           for (int i = 0; ok && i < px; ++i) {
-            ok = in ? p[i] == b[i] : p[i] == 0x55;
+            ok = inside ? p[i] == b[i] : p[i] == 0x55;
           }
         }
       }
       check(what + ": readOutput() copies the render window back only; a pixel outside it, and the rows' padding, keep the host's value",
             ok && image.outsidePixelsAre(0x55));
+      if (in) {
+        in->releaseReference();
+      }
     }
     {
       // an empty image: no device allocation of size 0
@@ -327,69 +367,88 @@ namespace GPUChecks {
   inline HostCopy gUpload, gReadback;
 
   /// The host side of the copies of a GPU session (ofxhGPUImages.h's HostRows), as gUpload and
-  /// gReadback record it, for a render window inside the bounds of a float RGBA image (16-byte
-  /// pixels): with packed rowBytes, padded by 12 bytes (less than a pixel) or by 48 (3 pixels), or
-  /// packed with its data 4 bytes into an aligned allocation, the device copies read and write the
-  /// host image's own rows in place (from its pixel at the window's bottom left corner, with its
-  /// rowBytes as the pitch); with negative rowBytes (top-down rows, which device memory can't
-  /// mirror), or, if c.pixelAligned, with rows that don't all start at a multiple of 16 bytes (the
-  /// 12-byte padding, the 4-byte offset), a packed copy of the window's rows, outside the image's
-  /// memory. In every layout, the readback writes the window's pixels as they were uploaded and no
-  /// other byte of the storage (the rows' padding, the pixels outside the window, the bytes before
-  /// the data).
+  /// gReadback record it, for float RGBA images (16-byte pixels), an input uploaded whole and the
+  /// output's render window inside its bounds read back: setOutput() uploads nothing (gUpload stays
+  /// empty: the output is cleared on the device). With packed rowBytes, padded by 12 bytes (less
+  /// than a pixel) or by 48 (3 pixels), or packed with its data 4 bytes into an aligned allocation,
+  /// the device copies read and write the host images' own rows in place (from the input's first
+  /// pixel, and the output's pixel at the window's bottom left corner, with their rowBytes as the
+  /// pitch); with negative rowBytes (top-down rows, which device memory can't mirror), or, if
+  /// c.pixelAligned, with rows that don't all start at a multiple of 16 bytes (the 12-byte padding,
+  /// the 4-byte offset), a packed copy of the rows, outside the images' memory. In every layout,
+  /// the readback writes the window's pixels as the input had them (c.deviceCopy() copies the input
+  /// to the output on the device) and no other byte of the storage (the rows' padding, the pixels
+  /// outside the window, the bytes before the data).
   template <class Fixture>
-  void checkHostRows(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip)
+  void checkHostRows(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip, ImageEffect::ClipInstance &source)
   {
     const OfxRectI bounds = { -3, 5, 14, 12 }, inner = { 0, 7, 9, 11 };
     const int px = 4 * 4;  // float RGBA
     const size_t windowRow = static_cast<size_t>(inner.x2 - inner.x1) * px;
+    const size_t boundsRow = static_cast<size_t>(bounds.x2 - bounds.x1) * px;
     struct Layout {
       int rows, offset;
     };
     for (const Layout layout : { Layout{ 0, 0 }, Layout{ 1, 0 }, Layout{ 4, 0 }, Layout{ -1, 0 }, Layout{ 0, 4 } }) {
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, layout.rows, layout.offset);
+      TestImage input(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, layout.rows, layout.offset);
+      otherPixels(input);
       const char *corner = image.row(inner.y1 - bounds.y1) + (inner.x1 - bounds.x1) * px;
-      const char *begin = image.storage.data(), *end = begin + image.storage.size();
-      auto inImage = [begin, end](const void *p) {
-        // (std::less: pointers into other objects may be compared with it)
+      const char *first = input.row(0);
+      // (std::less: pointers into other objects may be compared with it)
+      auto inStorage = [](const TestImage &t, const void *p) {
         const std::less<const char *> lt;
-        const char *q = static_cast<const char *>(p);
+        const char *q = static_cast<const char *>(p), *begin = t.storage.data(), *end = begin + t.storage.size();
         return !lt(q, begin) && lt(q, end);
       };
       gUpload = HostCopy();
       gReadback = HostCopy();
-      // after the upload, every byte of the storage is set to 0x55: the readback must give back
-      // the window's pixels and leave every other byte alone
+      // every byte of the output's storage is set to 0x55: the readback must give back the window's
+      // pixels, as the input has them, and leave every other byte alone
       std::vector<char> expected(image.storage.size(), 0x55);
       for (int y = inner.y1; y < inner.y2; ++y) {
         const char *p = image.row(y - bounds.y1) + (inner.x1 - bounds.x1) * px;
-        std::copy(p, p + windowRow, expected.begin() + (p - begin));
+        const char *q = input.row(y - bounds.y1) + (inner.x1 - bounds.x1) * px;
+        std::copy(q, q + windowRow, expected.begin() + (p - image.storage.data()));
       }
-      bool ok = false;
+      bool ok = false, outputUploaded = true, fromOutput = true;
+      HostCopy up;
       {
         std::unique_ptr<Fixture> f = c.make();
-        if (f->session.setOutput(clip, image, inner)) {
+        ImageEffect::Image *out = f->session.setOutput(clip, image, inner);
+        outputUploaded = gUpload.host != nullptr;
+        // (the upload's host memory: never within the host's output image)
+        const char *h = static_cast<const char *>(gUpload.host);
+        fromOutput = h && h >= image.storage.data() && h < image.storage.data() + image.storage.size();
+        ImageEffect::Image *in = out ? f->session.getImage(source, &input) : nullptr;
+        up = gUpload;
+        if (in) {
           std::fill(image.storage.begin(), image.storage.end(), char(0x55));
-          ok = f->session.readOutput() && !f->session.failed() && image.storage == expected;
+          ok = c.deviceCopy(*f, *in, *out) && f->session.readOutput() && !f->session.failed() && image.storage == expected;
+          in->releaseReference();
         }
       }
-      const HostCopy up = gUpload, back = gReadback;
+      const HostCopy back = gReadback;
       // (every row starts at a multiple of a pixel; with a std::vector's storage, aligned to 16
       // bytes, that is all but the 12-byte padding and the 4-byte offset)
       const bool aligned = reinterpret_cast<std::uintptr_t>(corner) % px == 0 && image.rowBytes % px == 0;
       const std::string what = c.prefix + rowsWord(layout.rows) +
         (layout.offset ? ", the data 4 bytes into its allocation" : "") + ": the device copies ";
+      check(c.prefix + rowsWord(layout.rows) + (layout.offset ? ", the data 4 bytes into its allocation" : "") +
+              (c.uploadsZeros ? ": setOutput() uploads zeros, never the host's output image"
+                              : ": setOutput() uploads nothing (the output is cleared on the device)") + c.suffix,
+            c.uploadsZeros ? outputUploaded && !fromOutput : !outputUploaded);
       if (layout.offset) {
         check(what + "start at a corner that isn't pixel-aligned (the case this layout is for)" + c.suffix, !aligned);
       }
       if (layout.rows >= 0 && (aligned || !c.pixelAligned)) {
-        check(what + "read and write the host image's rows in place (its rowBytes as the pitch)" + c.suffix,
-              ok && up.host == corner && up.pitch == static_cast<size_t>(image.rowBytes) && back.host == corner &&
-                back.pitch == up.pitch);
+        check(what + "read and write the host images' rows in place (their rowBytes as the pitch)" + c.suffix,
+              ok && up.host == first && up.pitch == static_cast<size_t>(input.rowBytes) && back.host == corner &&
+                back.pitch == static_cast<size_t>(image.rowBytes));
       } else {
-        check(what + "go through a packed copy of the window's rows" + c.suffix,
-              ok && up.host && !inImage(up.host) && up.pitch == windowRow && back.host && !inImage(back.host) &&
-                back.pitch == windowRow);
+        check(what + "go through a packed copy of the rows" + c.suffix,
+              ok && up.host && !inStorage(input, up.host) && up.pitch == boundsRow && back.host &&
+                !inStorage(image, back.host) && back.pitch == windowRow);
       }
     }
   }
@@ -402,12 +461,15 @@ namespace GPUChecks {
     std::function<std::unique_ptr<Fixture>(Device &)> make;
     std::function<GPUBufferPoolStats(Device &)> stats;
     std::function<void(Device &)> trim;
+    /// as CopyChecks::deviceCopy
+    std::function<bool(Fixture &f, ImageEffect::Image &from, ImageEffect::Image &to)> deviceCopy;
   };
 
   /// The pool of device (Hooks::bufferPoolBytes) through sessions of output and source images of
-  /// float RGBA: each session sets an output of a new pattern and fetches an input of the same
-  /// size, and reads the output back exactly (an image reused from an earlier session gets the new
-  /// pixels). keeps: how many 64x48 images the pool keeps (2: the default bound; 1: a bound of one
+  /// float RGBA: each session sets an output and fetches an input of a new pattern, of the same
+  /// size, and reads the output back: 0 (cleared: an output reused from an earlier session keeps
+  /// none of its pixels), then, once c.deviceCopy() copied the input to it, the input's pixels (an
+  /// input reused from an earlier session gets the new pixels). keeps: how many 64x48 images the pool keeps (2: the default bound; 1: a bound of one
   /// image, which releases the older of the two; 0: none, as without a pool). A first session of
   /// 64x48 makes 2; a second one reuses keeps of them (the same device handles, kOfxImagePropData)
   /// and makes the others; a 40x30 one in between (another size) makes its own, and doesn't take
@@ -426,10 +488,10 @@ namespace GPUChecks {
       ++pattern;
       TestImage out(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
       TestImage in(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
-      for (size_t k = 0; k < out.storage.size(); ++k) {
-        out.storage[k] = static_cast<char>((k * 13 + static_cast<size_t>(pattern) * 29) & 0x7F);
+      for (size_t k = 0; k < in.storage.size(); ++k) {
+        in.storage[k] = static_cast<char>((k * 13 + static_cast<size_t>(pattern) * 29) & 0x7F);
       }
-      const std::vector<char> before = out.pixels();
+      const std::vector<char> before = in.pixels();
       {
         std::unique_ptr<Fixture> f = c.make(device);
         ImageEffect::Image *o = f->session.setOutput(output, out, bounds);
@@ -439,13 +501,13 @@ namespace GPUChecks {
             handles.insert(image->getPointerProperty(kOfxImagePropData));
           }
         }
+        std::fill(out.storage.begin(), out.storage.end(), char(0x55));
+        ok = o && i && !f->session.failed() && f->session.readOutput() &&
+          out.pixels() == std::vector<char>(before.size(), 0);
+        ok = ok && c.deviceCopy(*f, *i, *o) && f->session.readOutput() && out.pixels() == before;
         if (i) {
           i->releaseReference();
         }
-        for (char &b : out.storage) {
-          b = 0x55;
-        }
-        ok = o && i && !f->session.failed() && f->session.readOutput() && out.pixels() == before;
       }
       return c.stats(device);
     };
@@ -460,9 +522,9 @@ namespace GPUChecks {
     std::vector<void *> shared;
     std::set_intersection(h1.begin(), h1.end(), h2.begin(), h2.end(), std::back_inserter(shared));
     check("the pool, after trimBufferPool(): no idle buffer" + suffix, s0.idle == 0 && s0.idleBytes == 0);
-    check("a first session of 64x48: its pixels, 2 buffers made, " + std::to_string(keeps) + " kept idle after it" + suffix,
+    check("a first session of 64x48: its output cleared, its input's pixels, 2 buffers made, " + std::to_string(keeps) + " kept idle after it" + suffix,
           ok1 && h1.size() == 2 && s1.allocations - s0.allocations == 2 && s1.reuses == s0.reuses && s1.idle == keeps);
-    check("a second one: its pixels (not the first's), " + std::to_string(keeps) + " reused, " + std::to_string(2 - keeps) +
+    check("a second one: its output cleared, its input's pixels (not the first's), " + std::to_string(keeps) + " reused, " + std::to_string(2 - keeps) +
           " made" + suffix,
           ok2 && s2.reuses - s1.reuses == keeps && s2.allocations - s1.allocations == 2 - keeps && s2.idle == keeps);
     // (a new buffer may get a released one's handle: at least keeps are the same)
@@ -506,6 +568,9 @@ namespace GPUChecks {
     bool cpuRetry = false;
     int liveImages = -1;      ///< after the actions
     float maxError = INFINITY; ///< vs the expected pixels
+    /// with halfWindow, every component of the half the action didn't get is 0 (a GPU session's
+    /// cleared output), not the host's NaN sentinel
+    bool unwrittenZero = false;
   };
 
   /// runs actions() (Begin/Render/EndSequenceRender: the first failure), with output's image
@@ -519,7 +584,8 @@ namespace GPUChecks {
   /// (r, g and b times 0.5), with source input (a hostDemo input spec; "none": not connected),
   /// sent by run; then result.maxError compares the output with the expected pixels.
   /// halfWindow: the render action gets the left half of the output's window only, so that the
-  /// other half stays unwritten (hostDemo's NaN sentinel), which the comparison must catch
+  /// other half stays unwritten, which the comparison must catch: hostDemo's NaN sentinel on the
+  /// CPU (an infinite error), 0 with a GPU session, which clears its output (unwrittenZero)
   inline RenderResult renderGPUGain(MyHost::MyEffectInstance &instance, const std::string &input, bool halfWindow,
                                     const RunActions &run)
   {
@@ -611,12 +677,18 @@ namespace GPUChecks {
       MyHost::MyImage *src = dynamic_cast<MyHost::MyImage *>(in);
       if (src) {
         result.maxError = 0.f;
+        result.unwrittenZero = halfWindow;
+        const int half = window.x1 + (window.x2 - window.x1) / 2;
         for (int y = window.y1; y < window.y2; ++y) {
           for (int x = window.x1; x < window.x2; ++x) {
             for (int c = 0; c < 4; ++c) {
               // (GPUGain's scale is on r, g and b; its alpha is scaled by scaleA, 1)
               const float expected = (c < 3 ? 0.5f : 1.f) * src->getComponentFloat(x, y, c);
-              addError(result.maxError, out->getComponentFloat(x, y, c), expected);
+              const float value = out->getComponentFloat(x, y, c);
+              addError(result.maxError, value, expected);
+              if (halfWindow && x >= half && value != 0.f) {
+                result.unwrittenZero = false;
+              }
             }
           }
         }
