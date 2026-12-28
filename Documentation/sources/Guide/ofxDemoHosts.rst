@@ -172,9 +172,13 @@ filled with NaN (float) or ``0xCD`` bytes before each render, and a float
 render that leaves NaN pixels fails, unless ``--allow-unwritten`` is
 given (with ``--nonfinite-inputs``, only the NaN ``0x7fc0cdcd`` counts,
 see below). A render on a GPU (``--gpu``) never uploads the output's
-pixels: its device image starts transparent black (cleared on the device,
-or uploaded as zeros where the device can't clear it), so the pixels that
-the plug-in leaves unwritten come back as 0 and aren't found.
+pixels: its device image (or OpenGL texture) is cleared, on the device
+where it can be, to the same NaN for a float output, so the pixels that
+the plug-in leaves unwritten come back as that NaN and are found too; a
+byte, short or half output starts transparent black on a GPU. The GPU
+components of HostSupport clear the output to 0 unless the host gives
+them another float pattern (``floatOutputClearBits`` in each component's
+``Hooks``; ``gpu_float_output_clear_bits`` in ``ofxh.init()``).
 
 Multiple Resolutions
 --------------------
@@ -638,7 +642,8 @@ and any arithmetic do, quiets it, and a negation or ``fabs()`` changes its
 sign, so
 a plug-in would write the sentinel from such an input. Use ``-d float``:
 byte and short inputs get 0 for a NaN and are clamped to [0, 1] as
-before. With ``--gpu``, unwritten pixels aren't found (see above).
+before. With ``--gpu``, a float output is cleared to ``0x7fc0cdcd`` too
+(see above).
 
 Every clip of hostDemo has the project's pixel aspect ratio, 768/720 (PAL),
 and hostDemo has no multiple clip PARs

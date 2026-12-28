@@ -12,10 +12,14 @@
 //   number.
 // (CUDA keeps its memory in the driver's stream-ordered pool instead: ofxhCUDADevice.h.)
 
+#include "ofxhGPUSupport.h"
 #include "ofxhUtilities.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -45,41 +49,56 @@ namespace OFX {
           std::tie(b.bytes, b.kind, b.width, b.height, b.format, b.usage);
       }
 
-      /// A host buffer of zero bytes that a device's sessions share, for the output's upload where
-      /// the device can't clear it (OpenCL before 1.2 or without clEnqueueFill*, a CUDA driver
-      /// without cuMemsetD8Async): get() gives one of at least n bytes, made (calloc) or grown on
-      /// demand. A copy that may still read it after its call returns keeps the result (a
-      /// shared_ptr) until the session's wait, so a larger one may replace it meanwhile, and
-      /// clear() (the device's trimBufferPool()) or the device's end frees it once no copy holds
-      /// it. Nothing writes it. Thread-safe.
-      class HostZeros {
+      /// Host buffers of a repeated 32-bit pattern that a device's sessions share, for the output's
+      /// upload where the device can't clear it (OpenCL before 1.2 or without clEnqueueFill*, a
+      /// CUDA driver without cuMemsetD8Async or cuMemsetD32Async): one per pattern (0, and the
+      /// device's Hooks::floatOutputClearBits), each the pattern's bytes in memory order, repeated
+      /// (fillPattern()).
+      /// get() gives one of at least n bytes, made or grown on demand. A copy that may still read it
+      /// after its call returns keeps the result (a shared_ptr) until the session's wait, so a
+      /// larger one may replace it meanwhile, and clear() (the device's trimBufferPool()) or the
+      /// device's end frees it once no copy holds it. Nothing writes them once made. Thread-safe.
+      class HostFill {
       public:
         /// nullptr if it can't be allocated
-        std::shared_ptr<const char> get(std::size_t n)
+        std::shared_ptr<const char> get(std::size_t n, std::uint32_t pattern)
         {
           std::lock_guard<std::mutex> lock(_mutex);
-          if (!_zeros || _bytes < n) {
+          auto it = std::find_if(_fills.begin(), _fills.end(), [pattern](const Fill &f) { return f.pattern == pattern; });
+          if (it == _fills.end() || it->bytes < n) {
+            // (calloc for 0: the zeros of a fresh allocation)
             char *p = static_cast<char *>(std::calloc(n ? n : 1, 1));
             if (!p) {
               return nullptr;
             }
-            _zeros = std::shared_ptr<const char>(p, [](const char *q) { std::free(const_cast<char *>(q)); });
-            _bytes = n;
+            if (pattern != 0) {
+              GPU::fillPattern(p, n, pattern);
+            }
+            std::shared_ptr<const char> buffer(p, [](const char *q) { std::free(const_cast<char *>(q)); });
+            if (it == _fills.end()) {
+              _fills.push_back({ pattern, n, std::move(buffer) });
+              return _fills.back().buffer;
+            }
+            it->bytes = n;
+            it->buffer = std::move(buffer);
           }
-          return _zeros;
+          return it->buffer;
         }
         void clear()
         {
-          std::shared_ptr<const char> old;
+          std::vector<Fill> old;
           std::lock_guard<std::mutex> lock(_mutex);
-          old.swap(_zeros);
-          _bytes = 0;
+          old.swap(_fills);
         }
 
       private:
+        struct Fill {
+          std::uint32_t pattern;
+          std::size_t bytes;
+          std::shared_ptr<const char> buffer;
+        };
         std::mutex _mutex;
-        std::shared_ptr<const char> _zeros;
-        std::size_t _bytes = 0;
+        std::vector<Fill> _fills;
       };
 
       /// The idle device resources (an API's handles: cl_mem, a retained id<MTLResource>) of one
@@ -167,13 +186,13 @@ namespace OFX {
           }
         }
 
-        /// the zero host buffer of the pool's device (HostZeros), freed by clear() too
-        HostZeros &zeros() { return _zeros; }
+        /// the fill host buffers of the pool's device (HostFill), freed by clear() too
+        HostFill &fills() { return _fills; }
 
-        /// releases the idle resources, and the zero host buffer; how many resources there were
+        /// releases the idle resources, and the fill host buffers; how many resources there were
         std::size_t clear()
         {
-          _zeros.clear();
+          _fills.clear();
           std::deque<std::pair<PoolKey, void *>> idle;
           {
             std::lock_guard<std::mutex> lock(_mutex);
@@ -212,7 +231,7 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::deque<std::pair<PoolKey, void *>> _idle;  ///< the oldest first
         GPUBufferPoolStats _stats;
-        HostZeros _zeros;
+        HostFill _fills;
       };
 
       /// The resources a RenderSession took from its device's pool, given back when it ends: a
@@ -264,8 +283,8 @@ namespace OFX {
         }
         /// releases the device's idle resources (BufferPool::clear()); how many there were
         std::size_t clearPool() { return _pool.clear(); }
-        /// the zero host buffer of the device (BufferPool::zeros())
-        HostZeros &zeros() { return _pool.zeros(); }
+        /// the fill host buffers of the device (BufferPool::fills())
+        HostFill &fills() { return _pool.fills(); }
         /// the resources taken so far
         std::vector<void *> all() const
         {

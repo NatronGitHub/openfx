@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 
 ofxh = pytest.importorskip("ofxh")
-from ofxh_helpers import (EXPECTED, GPU_APIS, INVERT, OK, SOURCE, WINDOW, child_cmd, gpu_device,  # noqa: E402
-                          gpu_instance, instance, kCPU, render)
+from ofxh_helpers import (EXPECTED, GPU_APIS, INVERT, OK, SOURCE, TESTER, WINDOW, child_cmd,  # noqa: E402
+                          gpu_device, gpu_instance, instance, kCPU, render)
 
 # the render support property whose "needed" refuses the CPU (ImageEffect::canRenderOnCPU())
 NEEDED_PROPS = ("OfxImageEffectPropOpenGLRenderSupported",)
@@ -194,3 +194,29 @@ def test_session_refuses_without_host_support(api, mode):
         stat, cpu = render(inst)
         assert stat == ofxh.Stat.OK
         np.testing.assert_allclose(cpu, EXPECTED, atol=1e-6)
+
+
+@pytest.mark.parametrize("bits", [None, 0x7FC00000, 0x7FC0CDCD], ids=["default", "nan", "nan-payload"])
+@pytest.mark.parametrize("name", [pytest.param(n, marks=getattr(pytest.mark, n), id=n)
+                                  for n in ("opencl", "metal", "cuda")])
+def test_float_output_clear_bits(plugin_dir, name, bits):
+    """init(gpu_float_output_clear_bits=...) (the devices' Hooks::floatOutputClearBits): a GPU render that writes
+    nothing (Tester's gpuRenderWritesNothing: kOfxStatOK) reads its float output back with exactly those bits in
+    every component, on each of the API's paths (OpenCL Buffers and Images, Metal buffers and textures, CUDA), so
+    that the pixels a plug-in leaves unwritten show, as the CPU renders' NaN does; by default 0 (transparent black).
+    A NaN's payload survives the clear."""
+    api = GPU_APIS[name]
+    options = {} if bits is None else {"gpu_float_output_clear_bits": bits}
+    with gpu_device(api, plugin_dir, **options) as device:
+        with instance(TESTER, {"Source": SOURCE}) as inst:
+            assert inst.set_param("gpuRenderWritesNothing", True) in OK
+            inst.props[api.support] = ["true"]
+            if api.other:
+                inst.props[api.other] = ["true"]
+            for mode in api.cpu_modes:
+                if mode == "images" and not device.get("images"):
+                    continue
+                stat, out = render(inst, **api.kw(mode))
+                assert stat == ofxh.Stat.OK and api.result(inst) == "ok", mode
+                assert out.dtype == np.float32 and out.shape == SOURCE.shape, mode
+                assert set(np.ascontiguousarray(out).view(np.uint32).ravel()) == {bits or 0}, mode

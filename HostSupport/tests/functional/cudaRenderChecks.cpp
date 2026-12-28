@@ -28,11 +28,14 @@
 ///   (a driver before 11.2, or a device without them), cuMemAlloc and cuMemFree; the Device's memory
 ///   pool (Hooks::bufferPoolBytes): the sessions with a stream allocate from it, its release
 ///   threshold keeps the memory for the next renders, trimBufferPool(), destroyed with the Device,
-///   and none when it can't be made (then cuMemAllocAsync).
+///   and none when it can't be made (then cuMemAllocAsync); Hooks::floatOutputClearBits: a device
+///   whose float outputs start as the NaN 0x7fc0cdcd (cuMemsetD32Async, or uploaded without it),
+///   the other depths 0, and a render that leaves pixels unwritten reads them back with those bits.
 ///   Without the plug-in, the render checks are skipped, unless OFXH_REQUIRE=1 (CI).
-/// - A real CUDA device, if there is one: the copies, and GPUGain's CUDA render if it was built
-///   with CUDA (OFX_SUPPORTS_CUDARENDER), compared with the expected pixels. Without a device or
-///   that build, skipped, unless OFXH_REQUIRE_CUDA=1.
+/// - A real CUDA device, if there is one: the copies (also with Hooks::floatOutputClearBits), and
+///   GPUGain's CUDA render if it was built with CUDA (OFX_SUPPORTS_CUDARENDER), compared with the
+///   expected pixels (also with Hooks::floatOutputClearBits). Without a device or that build,
+///   skipped, unless OFXH_REQUIRE_CUDA=1.
 /// GPURenderScope itself (another instance, nested scopes of every API) is checked by
 /// suiteHandleChecks (checkGPURenderScope()). All these checks are functional (#388, part 4 of
 /// #361).
@@ -137,7 +140,8 @@ namespace {
       int freedBeforeOwnWork = 0;  ///< cuMemFreeAsync while its stream had work pending (the host didn't wait)
       std::vector<std::string> log;  ///< the library's messages (hooks())
       std::vector<Call> calls;  ///< the memory calls and the synchronizations
-      /// the copies ("cuMemcpy2DAsync HtoD", "DtoH", "DtoD"), the clears ("cuMemsetD8Async") and the
+      /// the copies ("cuMemcpy2DAsync HtoD", "DtoH", "DtoD"), the clears ("cuMemsetD8Async",
+      /// "cuMemsetD32Async") and the
       /// synchronizations ("cuStreamSynchronize", also of the legacy default stream), in order
       std::vector<Call> transfers;
       int badCalls = 0;        ///< calls without the context they need, copies out of their allocation
@@ -580,6 +584,34 @@ namespace {
       return kSuccess;
     }
 
+    /// cuMemsetD32Async: n 32-bit elements of value (in memory order: the driver's little-endian
+    /// devices), as cuMemsetD8Async
+    int FAKE_CUDAAPI memsetD32Async(Ptr p, unsigned int value, size_t n, void *stream)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      Stream *s = static_cast<Stream *>(stream);
+      char *dst = at(p, n * 4);
+      if ((s && !g.streams.count(s)) || !dst || p % 4 != 0) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      g.transfers.push_back({ "cuMemsetD32Async", s });
+      const auto set = [dst, value, n] {
+        for (size_t i = 0; i < n; ++i) {
+          std::memcpy(dst + 4 * i, &value, 4);
+        }
+      };
+      if (s && !s->pending.empty()) {
+        s->pending.push_back(set);
+      } else {
+        set();
+      }
+      return kSuccess;
+    }
+
     /// Hooks::getProcAddress: the exported names of the driver (cuda.h maps cuMemAlloc to
     /// cuMemAlloc_v2...); nothing for the legacy ones
     void *getProcAddress(const char *name)
@@ -604,6 +636,7 @@ namespace {
         { "cuMemFree_v2", reinterpret_cast<void *>(&memFree) },
         { "cuMemcpy2DAsync_v2", reinterpret_cast<void *>(&memcpy2DAsync) },
         { "cuMemsetD8Async", reinterpret_cast<void *>(&memsetD8Async) },
+        { "cuMemsetD32Async", reinterpret_cast<void *>(&memsetD32Async) },
         { "cuMemAllocAsync", reinterpret_cast<void *>(&memAllocAsync) },
         { "cuMemFreeAsync", reinterpret_cast<void *>(&memFreeAsync) },
         { "cuMemPoolCreate", reinterpret_cast<void *>(&memPoolCreate) },
@@ -856,7 +889,7 @@ namespace {
       CU::RenderSession session(instance, stream);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
                               &CU::gpuFailed, &CU::cpuRetryAllowed);
-    });
+    }, device.hooks().floatOutputClearBits);
   }
 
   ////////////////////////////////////////////////////////////////////////////////
@@ -1053,14 +1086,21 @@ namespace {
   /// on a CUDA device: packed rowBytes; on the fake driver, whose device memory is the CPU's, the
   /// device rows are bottom up and packed, the copies read and write the host image's rows in
   /// place unless its rowBytes are negative (GPUChecks::checkHostRows()), and cuMemAlloc out of
-  /// memory fails the session
+  /// memory fails the session. The float outputs read back with the device's
+  /// Hooks::floatOutputClearBits; uploadsClear: the device uploads it (no cuMemsetD32Async)
   /// #388.
-  void checkCopies(CU::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip, bool fake)
+  void checkCopies(CU::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip, bool fake,
+                   bool uploadsClear = false)
   {
     ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
     GPUChecks::CopyChecks<CUDASession> c;
     c.deviceCopy = &CUDASession::deviceCopy;
     c.suffix = fake ? " (fake driver)" : " (CUDA device)";
+    c.floatClearBits = device.hooks().floatOutputClearBits;
+    c.uploadsClear = uploadsClear;
+    if (c.floatClearBits) {
+      c.suffix += " (float outputs cleared to " + GPUChecks::hexBits(c.floatClearBits) + ")";
+    }
     c.make = [&] { return std::make_unique<CUDASession>(device, instance); };
     c.copiedWhat = "with packed rowBytes and the CPU image's depth, components and bounds";
     c.copied = [](ImageEffect::Image &out, const TestImage &image) { return out.getIntProperty(kOfxImagePropRowBytes) == image.packed; };
@@ -1305,29 +1345,71 @@ namespace {
 
   /// a driver without cuMemsetD8Async (as Natron's fake driver, Tests/FakeCUDA): zeros are uploaded to
   /// the output instead of a clear, on the stream, not waited for, never the host's output pixels (a
-  /// render that leaves half the output unwritten gets 0 there); the pixels are the expected ones
+  /// render that leaves half the output unwritten gets 0 there); the pixels are the expected ones.
+  /// The same for a float output with Hooks::floatOutputClearBits and a driver without
+  /// cuMemsetD32Async: the bits uploaded (the unwritten half has them).
   void checkNoMemset(CUDATestInstance &instance)
   {
-    Fake::g.missing = "cuMemsetD8Async";
-    std::unique_ptr<CU::Device> device = CU::createDevice(Fake::hooks());
-    Fake::g.missing.clear();
-    check("a driver without cuMemsetD8Async: a device", device != nullptr);
+    for (const char *missing : { "cuMemsetD8Async", "cuMemsetD32Async" }) {
+      const bool d32 = std::strcmp(missing, "cuMemsetD32Async") == 0;
+      CU::Hooks hooks = Fake::hooks();
+      if (d32) {
+        hooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+      }
+      Fake::g.missing = missing;
+      std::unique_ptr<CU::Device> device = CU::createDevice(hooks);
+      Fake::g.missing.clear();
+      const std::string without = std::string("without ") + missing + (d32 ? ", float outputs cleared to 0x7fc0cdcd" : "");
+      check(std::string("a driver without ") + missing + ": a device", device != nullptr);
+      if (!device) {
+        continue;
+      }
+      Fake::g.transfers.clear();
+      RenderResult r = render(instance, *device, true, "ramp");
+      void *stream = instance.args.size() == 3 ? instance.args[1].stream : nullptr;
+      const std::string trace = transferTrace(stream);
+      check(without + ": " + (d32 ? "the bits" : "zeros") + " uploaded to the output, then the input, both on the stream "
+            "and not waited for, the readback and one wait; the pixels right (" + trace + ")",
+            r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f &&
+              trace.rfind("cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync DtoH@stream, "
+                          "cuStreamSynchronize@stream", 0) == 0);
+      r = render(instance, *device, true, "ramp", /*halfWindow=*/true);
+      check(without + ", a render that leaves half the output unwritten: that half is " +
+              (d32 ? "0x7fc0cdcd (uploaded), an infinite error" : "0 (the zeros uploaded, not the host's NaN), a finite error"),
+            r.status == kOfxStatOK && r.unwrittenCleared && r.maxError > 0.f &&
+              (d32 ? r.maxError == INFINITY : r.maxError < INFINITY));
+      if (d32) {
+        checkCopies(*device, instance, *instance.getClip(kOfxImageEffectOutputClipName), true, /*uploadsClear=*/true);
+      }
+    }
+  }
+
+  /// Hooks::floatOutputClearBits 0x7fc0cdcd on the fake driver: the float output cleared on the
+  /// stream with cuMemsetD32Async, not uploaded; the copies (the other depths 0); a render that leaves
+  /// half the output unwritten has those bits there (an infinite error, as on the CPU); a whole
+  /// render gives the expected pixels
+  void checkClearBits(CUDATestInstance &instance)
+  {
+    CU::Hooks hooks = Fake::hooks();
+    hooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+    std::unique_ptr<CU::Device> device = CU::createDevice(hooks);
+    check("a device with Hooks::floatOutputClearBits 0x7fc0cdcd", device != nullptr);
     if (!device) {
       return;
     }
+    checkCopies(*device, instance, *instance.getClip(kOfxImageEffectOutputClipName), true);
     Fake::g.transfers.clear();
     RenderResult r = render(instance, *device, true, "ramp");
     void *stream = instance.args.size() == 3 ? instance.args[1].stream : nullptr;
     const std::string trace = transferTrace(stream);
-    check("without cuMemsetD8Async: zeros uploaded to the output, then the input, both on the stream and not "
-          "waited for, the readback and one wait; the pixels right (" + trace + ")",
+    check("float outputs cleared to 0x7fc0cdcd: cuMemsetD32Async on the stream, not uploaded; the pixels right (" +
+            trace + ")",
           r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f &&
-            trace.rfind("cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync DtoH@stream, "
-                        "cuStreamSynchronize@stream", 0) == 0);
+            trace.rfind("cuMemsetD32Async@stream, cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync DtoH@stream", 0) == 0);
     r = render(instance, *device, true, "ramp", /*halfWindow=*/true);
-    check("without cuMemsetD8Async, a render that leaves half the output unwritten: that half is 0 (the zeros "
-          "uploaded, not the host's NaN)",
-          r.status == kOfxStatOK && r.unwrittenZero && r.maxError > 0.f && r.maxError < INFINITY);
+    check("float outputs cleared to 0x7fc0cdcd, a render that leaves half the output unwritten: that half has those "
+          "bits, an infinite error",
+          r.status == kOfxStatOK && r.readBack && r.unwrittenCleared && r.maxError == INFINITY);
   }
 
   void checkFakeRenders(MyHost::Host &host, CUDATestInstance &instance, CU::Device &device)
@@ -1384,9 +1466,10 @@ namespace {
           Fake::g.memory.empty() && device.streamCount() >= 1 && Fake::tCurrent.empty());
     r = render(instance, device, true, "ramp", /*halfWindow=*/true);
     check("a CUDA render that leaves half the output unwritten: that half is 0 (the cleared output, not the host's NaN), "
-          "a finite error", r.status == kOfxStatOK && r.unwrittenZero && r.maxError > 0.f && r.maxError < INFINITY);
+          "a finite error", r.status == kOfxStatOK && r.unwrittenCleared && r.maxError > 0.f && r.maxError < INFINITY);
     checkOneWait(instance, device);
     checkNoMemset(instance);
+    checkClearBits(instance);
 
     // no stream unless both support streams: "This property will only be set if the host and
     // plug-in both support CUDA streams"; then the plug-in waits for its work itself
@@ -1688,6 +1771,18 @@ namespace {
     r = render(instance, device, true, "none");
     check("GPUGain's CUDA render without a source: kOfxStatGPURenderFailed, the CPU retry allowed",
           r.status == kOfxStatGPURenderFailed && r.cpuRetry);
+    // (GPUGain's CUDA kernel writes the whole output, so a render can't leave pixels unwritten on a
+    // device: the fake driver's checks and the hosts' tests with Tester cover that)
+    CU::Hooks hooks = device.hooks();
+    hooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+    std::unique_ptr<CU::Device> nanDevice = CU::createDevice(hooks, device.info().index);
+    check("the CUDA device again, with Hooks::floatOutputClearBits 0x7fc0cdcd", nanDevice != nullptr);
+    if (nanDevice) {
+      checkCopies(*nanDevice, instance, *instance.getClip(kOfxImageEffectOutputClipName), false);
+      r = render(instance, *nanDevice, true, "ramp");
+      check("GPUGain's CUDA render of the whole output, float outputs cleared to 0x7fc0cdcd: the expected pixels",
+            r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f);
+    }
   }
 
   std::unique_ptr<CUDATestInstance> createGPUGain(ImageEffect::ImageEffectPlugin &plugin)

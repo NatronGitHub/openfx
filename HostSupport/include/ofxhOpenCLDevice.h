@@ -35,6 +35,7 @@
 #include "ofxhUtilities.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -111,6 +112,14 @@ namespace OFX {
         /// destruction, except that a render whose buffer can't be made releases it and tries once
         /// more. Default 512 MiB; 0 keeps none (each render makes its own, as without a pool).
         unsigned long long bufferPoolBytes = 512ull << 20;
+        /// The bits that the float (32-bit) components of a render's output hold before the plug-in
+        /// renders (as a float: std::memcpy()), so that the pixels it leaves unwritten can be told
+        /// apart: a test host gives a quiet NaN (e.g. 0x7fc00000), and those pixels read back with
+        /// these bits. Quiet NaNs, their payload included, and ordinary values are the ones known to
+        /// keep their bits through a device's fill or clear colour: a signalling NaN may come back
+        /// quieted, a denormal flushed to 0. Outputs of the other depths (byte, short, half) start
+        /// at 0 whatever this is. Default 0: transparent black.
+        std::uint32_t floatOutputClearBits = 0;
       };
 
       /// An OpenCL device of a platform

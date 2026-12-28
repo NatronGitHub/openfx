@@ -15,16 +15,19 @@
 ///   on the CPU, and when the plug-in or the host descriptor doesn't support Metal); a stray "needed" ("true"); the
 ///   images the plug-in released; and the CPU retry after kOfxStatGPURenderFailed (GPUGain without
 ///   a source); the device's pool of idle buffers and textures (reused by the next sessions of their
-///   size, within Hooks::bufferPoolBytes, released by trimBufferPool()).
+///   size, within Hooks::bufferPoolBytes, released by trimBufferPool()); Hooks::floatOutputClearBits:
+///   the outputs of devices whose float outputs start as a NaN (0x7fc00000, 0x7fc0cdcd), in
+///   buffers and textures of every depth, and a render that leaves pixels unwritten.
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
-/// output pixels by cudaRenderChecks (in CI on Linux and Windows). All these checks are functional
-/// (#379, part 3 of #361).
+/// output pixels on the CPU by cudaRenderChecks (in CI on Linux and Windows). All these checks are
+/// functional (#379, part 3 of #361).
 /// Without a Metal device or the plug-in, those checks are skipped, unless OFXH_REQUIRE=1.
 /// Exits with 1 if a check fails.
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -223,6 +226,10 @@ namespace {
   {
     GPUChecks::CopyChecks<MetalSession> c;
     c.prefix = "Metal buffer ";
+    c.floatClearBits = device.hooks().floatOutputClearBits;
+    if (c.floatClearBits) {
+      c.suffix = " (float outputs cleared to " + GPUChecks::hexBits(c.floatClearBits) + ")";
+    }
     c.make = [&] { return std::make_unique<MetalSession>(device, instance); };
     c.copiedWhat = "an id<MTLBuffer> with rowBytes packed";
     c.copied = [](ImageEffect::Image &out, const TestImage &image) {
@@ -475,6 +482,44 @@ namespace {
     }
   }
 
+  /// The output's clear (Hooks::floatOutputClearBits), in buffers and textures of every depth and
+  /// of the texture components (RGBA, Alpha), read back with nothing written: 0, or for float
+  /// outputs exactly the device's bits: 0x7fc00000 and 0x7fc0cdcd, quiet NaNs, whose payload a
+  /// texture's clear colour keeps.
+  void checkOutputClears(MTL::Device &device, ImageEffect::Instance &instance)
+  {
+    ImageEffect::ClipInstance &output = *instance.getClip(kOfxImageEffectOutputClipName);
+    const OfxRectI bounds = { -3, 5, 14, 12 };
+    for (std::uint32_t bits : { 0U, 0x7fc00000U, MyHost::kNonFiniteUnwrittenBits }) {
+      MTL::Hooks hooks;
+      hooks.floatOutputClearBits = bits;
+      std::unique_ptr<MTL::Device> d = MTL::createDevice(hooks, device.info().index);
+      check("a device with Hooks::floatOutputClearBits " + GPUChecks::hexBits(bits), d != nullptr);
+      if (!d) {
+        continue;
+      }
+      for (MTL::RenderMode mode : { MTL::RenderMode::Buffers, MTL::RenderMode::Textures }) {
+        for (const char *depth : { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat }) {
+          for (const char *comps : { kOfxImageComponentRGBA, kOfxImageComponentAlpha }) {
+            TestImage out(output, depth, comps, bounds, 0);
+            std::fill(out.storage.begin(), out.storage.end(), char(0x55));
+            bool read = false;
+            {
+              MTL::Queue queue(*d);
+              MTL::RenderSession session(instance, queue, mode);
+              read = session.setOutput(output, out, bounds) && session.readOutput();
+            }
+            const bool cleared = std::strcmp(depth, kOfxBitDepthFloat) == 0 && bits != 0;
+            check(std::string(mode == MTL::RenderMode::Buffers ? "Metal buffer " : "Metal texture ") + depth + " " + comps +
+                    ", Hooks::floatOutputClearBits " + GPUChecks::hexBits(bits) + ": the output reads back as " +
+                    (cleared ? GPUChecks::hexBits(bits) : std::string("0")),
+                  read && out.pixels() == GPUChecks::clearedPixels(depth, out.pixels().size(), bits));
+          }
+        }
+      }
+    }
+  }
+
   ////////////////////////////////////////////////////////////////////////////////
   // renders
 
@@ -495,7 +540,7 @@ namespace {
       MTL::RenderSession session(instance, queue, mode);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
                               &MTL::gpuFailed, &MTL::cpuRetryAllowed);
-    });
+    }, device.hooks().floatOutputClearBits);
   }
 
   std::vector<GPUArgs> expectedArgs(int enabled, void *queue)
@@ -570,6 +615,13 @@ namespace {
     });
 
     checkCopies(device, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
+    MTL::Hooks nanHooks;
+    nanHooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+    std::unique_ptr<MTL::Device> nanDevice = MTL::createDevice(nanHooks, device.info().index);
+    check("the device again, with Hooks::floatOutputClearBits 0x7fc0cdcd", nanDevice != nullptr);
+    if (nanDevice) {
+      checkCopies(*nanDevice, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
+    }
     checkWaits(device, *instance);
 
     // Metal textures: GPUGain has none, so its instance declares them here for the session checks
@@ -612,6 +664,7 @@ namespace {
     });
     Property::Set &hostProperties = host.getProperties();
     checkTextures(device, *instance);
+    checkOutputClears(device, *instance);
     checkBufferReuse(device, *instance);
     {
       // the inArgs of a texture render, through the core's scope (on the CPU: GPUGain has no texture path)
@@ -650,6 +703,14 @@ namespace {
           instance->args.size() == 3 && instance->args[0].queue != nullptr &&
           instance->args == expectedArgs(1, instance->args[0].queue));
     check("Metal render: the plug-in released its images (the output is left)", r.liveImages == 1);
+    // a render on a device whose float outputs start as the NaN 0x7fc0cdcd (Hooks::floatOutputClearBits):
+    // GPUGain writes them whole, the expected pixels (the pixels a plug-in leaves unwritten:
+    // checkCopies(), checkOutputClears(); test_hostdemo_cli.py's test_gpu_unwritten, with Tester)
+    if (nanDevice) {
+      r = render(*instance, *nanDevice, MTL::RenderMode::Buffers, "ramp");
+      check("Metal render, float outputs cleared to 0x7fc0cdcd: the expected pixels",
+            r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f);
+    }
 
     {
       // a reused input carries the new render's pixels: GPUGain on checker:4, then on ramp, whose

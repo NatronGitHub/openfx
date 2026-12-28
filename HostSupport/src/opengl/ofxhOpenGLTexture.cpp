@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <exception>
 #include <new>
@@ -327,8 +329,13 @@ namespace OFX {
         });
       }
 
-      void Texture::clear()
+      void Texture::clear(std::uint32_t floatBits)
       {
+        const std::uint32_t bits = _depth == PixelDepth::Float ? floatBits : 0;
+        // (glClearColor's floats: a quiet NaN keeps its payload, a signalling NaN may come back
+        // quieted, as on Apple's OpenGL in black-box probes; Hooks::floatOutputClearBits)
+        float value = 0.f;
+        std::memcpy(&value, &bits, sizeof value);
         driver(_context, [&](const GLFunctions &gl) {
           // what glClear honours (a scissor, a colour mask), and the clear colour, as they were
           GLint saved = 0;
@@ -341,7 +348,7 @@ namespace OFX {
           bindFramebuffer();
           gl.Disable(kGLScissorTest);
           gl.ColorMask(1, 1, 1, 1);
-          gl.ClearColor(0.f, 0.f, 0.f, 0.f);
+          gl.ClearColor(value, value, value, value);
           gl.Clear(kGLColorBufferBit);
           gl.ClearColor(colour[0], colour[1], colour[2], colour[3]);
           gl.ColorMask(mask[0], mask[1], mask[2], mask[3]);

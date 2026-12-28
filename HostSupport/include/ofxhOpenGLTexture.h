@@ -30,6 +30,7 @@
 #include "ofxCore.h"
 #include "ofxhOpenGLContext.h"
 
+#include <cstdint>
 #include <new>
 #include <string>
 
@@ -99,9 +100,10 @@ namespace OFX {
         void upload(const ImageRect &image);
         /// copies the texels inside image.bounds to the image (its other pixels are unchanged)
         void readback(const ImageRect &image) const;
-        /// sets all texels to transparent black (whatever the scissor and the colour mask; the
-        /// clear colour is restored)
-        void clear();
+        /// sets all texels to transparent black, or those of a float texture to floatBits (the bits
+        /// of every component, as a float: std::memcpy(); Hooks::floatOutputClearBits), whatever
+        /// the scissor and the colour mask (the clear colour is restored)
+        void clear(std::uint32_t floatBits = 0);
         /// makes the texture the color buffer (render target): binds a framebuffer with it as
         /// color attachment 0 (the viewport is unchanged)
         void bindAsRenderTarget();

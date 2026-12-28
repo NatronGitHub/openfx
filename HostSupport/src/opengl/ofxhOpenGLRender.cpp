@@ -524,7 +524,9 @@ namespace OFX {
         _output.reset(new Texture(context(), bounds, textureDepth(_attachment._effect, nullptr, rect.depth),
                                   rect.components));
         _outputImage = &image;
-        _output->clear();
+        // (Hooks::floatOutputClearBits for a float output only: a float texture of a byte, short or
+        // half output starts at 0, as the other APIs' outputs of those depths do)
+        _output->clear(rect.depth == PixelDepth::Float ? context().hooks().floatOutputClearBits : 0);
         // "Prior to calling the render action the host may also choose to bind the output texture
         // as the current color buffer (render target)"; "The host will create a default OpenGL
         // viewport that is the size of the render window passed to the render action. [...]

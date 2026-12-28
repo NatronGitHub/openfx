@@ -56,7 +56,8 @@ from .specs import (BEGIN_EDIT, CLIP_LENGTH, COMPONENTS_EXPECTED, CONTEXTS, CONT
                     FORMAT_CONFLICT, FORMAT_NEEDS_NATRON, GPU_NAMES, HOST_COMPONENTS, INPUT_FORMS, SCALE_EXPECTED,
                     STRCHOICE_CONFLICT, STRCHOICE_NEEDS_NATRON, WINDOW_EXPECTED, Spec, SpecError, View,
                     check_extra_args, field_order_arg, field_to_render_error, frame_named_twice, from_components,
-                    gpu_build_error, gpu_init_options, gpu_made, gpu_option, gpu_option_error, gpu_renderer_error,
+                    gpu_build_error, gpu_float_output_clear_bits, gpu_init_options, gpu_made, gpu_option,
+                    gpu_option_error, gpu_renderer_error,
                     input_spec, not_found, parse_bool, parse_double, parse_gpu_flag, parse_gpu_renderer,
                     parse_host_components, parse_int, parse_n, parse_threads, pattern, resolve_spec, set_token_error,
                     threads_error, valid_scale, valid_window)
@@ -508,6 +509,7 @@ class HostOptions(NamedTuple):
     transform_edges: bool = False
     strchoice: bool = False
     setable_fielding: bool = False
+    gpu_float_output_clear_bits: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -556,7 +558,7 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
                 components: Sequence[str] = HOST_COMPONENTS, gpu: str = "", gpu_renderer: str = "",
                 gpu_accept_software: bool = True, keep_components: str = "", view_params: bool = False,
                 parametric: bool = True, transform_edges: bool = False, strchoice: bool = False,
-                setable_fielding: bool = False) -> None:
+                setable_fielding: bool = False, nonfinite_inputs: bool = False) -> None:
     """Make sure this module's ofxh host is initialized with these settings.
 
     ofxh has one host per process: a new one replaces this module's own, but not another one.
@@ -600,6 +602,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
             animate (keys by option ID).
         setable_fielding: the host's kOfxImageEffectPropSetableFielding is 1 (hostDemo's --setable-fielding): a
             plug-in may set the output fielding in getClipPreferences.
+        nonfinite_inputs: hostDemo's --nonfinite-inputs: with gpu, the float outputs of the GPU renders start as
+            its NaN (specs.gpu_float_output_clear_bits()), so that the pixels a GPU render leaves unwritten show.
 
     Raises:
         RuntimeError: another ofxh host is initialized.
@@ -607,13 +611,15 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
         OpenGLRendererError: no context can be made on gpu_renderer.
     """
     global _session
+    clear_bits = gpu_float_output_clear_bits(gpu, nonfinite_inputs)
     options = HostOptions(keep_loaded=bool(keep_loaded), use_std_paths=bool(use_std_paths),
                           opengl_render=bool(opengl_render), normalised_defaults=bool(normalised_defaults),
                           multiplane=bool(multiplane), components=tuple(components), gpu=str(gpu),
                           gpu_renderer=str(gpu_renderer), gpu_accept_software=bool(gpu_accept_software),
                           keep_components=str(keep_components), view_params=bool(view_params),
                           parametric=bool(parametric), transform_edges=bool(transform_edges),
-                          strchoice=bool(strchoice), setable_fielding=bool(setable_fielding))
+                          strchoice=bool(strchoice), setable_fielding=bool(setable_fielding),
+                          gpu_float_output_clear_bits=clear_bits)
     gl_choice = gpu == "opengl" and bool(gpu_renderer)  # (gpu_renderer is ignored with another gpu)
     if gl_choice and parse_gpu_renderer(gpu_renderer) is None:
         raise ValueError(gpu_renderer_error(gpu_renderer))
@@ -635,7 +641,8 @@ def ensure_host(dirs: tuple, profile: str, keep_loaded: bool = False, use_std_pa
         ofxh.init(host, list(dirs), use_std_paths=use_std_paths, use_env_path=False, profile=profile,
                   keep_loaded=keep_loaded, normalised_defaults=normalised_defaults, **gpu_options,
                   keep_components=options.keep_components,
-                  view_params=options.view_params, parametric=options.parametric)
+                  view_params=options.view_params, parametric=options.parametric,
+                  gpu_float_output_clear_bits=options.gpu_float_output_clear_bits)
     except ValueError as e:
         if gl_choice and hasattr(e, "opengl_error"):
             raise OpenGLRendererError(gpu_renderer, e.opengl_error) from e
@@ -1458,7 +1465,7 @@ def _run_job(dirs: tuple, job: Job) -> tuple[int, dict, dict]:
                 gpu_accept_software=job.gpu_accept_software, keep_components=job.keep_components,
                 view_params=job.view_params, parametric=job.parametric,
                 transform_edges=job.transform_edges is not None, strchoice=job.strchoice,
-                setable_fielding=job.setable_fielding)
+                setable_fielding=job.setable_fielding, nonfinite_inputs=job.nonfinite_inputs)
     # (with job.gpu_renderer, ensure_host() raised OpenGLRendererError if that renderer gave no context)
     if job.gpu == "opengl" or job.gpu in GPU_NAMES:  # (another value: on the CPU, as without --gpu)
         made = gpu_made(ofxh, job.gpu)

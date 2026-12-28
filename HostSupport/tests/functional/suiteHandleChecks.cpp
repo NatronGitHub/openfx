@@ -18,6 +18,7 @@
 #include <climits>
 #include <cmath> // std::fabs
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <list>
 #include <memory>
@@ -2227,28 +2228,63 @@ namespace {
     }
   }
 
-  /// the zero host buffer of a device (GPU::HostZeros; ofxhGPUPool.h), which the output uploads of
-  /// the fallbacks read: all zeros, grown on demand, and a buffer that a copy holds stays valid and
-  /// zero after a growth or clear() replaced it
-  void checkHostZeros()
+  /// the fill host buffers of a device (GPU::HostFill; ofxhGPUPool.h), which the output uploads of
+  /// the fallbacks read: the pattern's bytes in memory order, repeated (0: all zeros), one buffer
+  /// per pattern, grown on demand, and a buffer that a copy holds stays valid and unchanged after a
+  /// growth or clear() replaced it; fillPattern() ends with a partial pattern when the size isn't a
+  /// multiple of 4
+  void checkHostFill()
   {
-    GPU::HostZeros zeros;
-    const auto allZero = [](const std::shared_ptr<const char> &p, std::size_t n) {
-      return p && std::all_of(p.get(), p.get() + n, [](char c) { return c == 0; });
+    GPU::HostFill fills;
+    const auto filled = [](const std::shared_ptr<const char> &p, std::size_t n, std::uint32_t pattern) {
+      if (!p) {
+        return false;
+      }
+      unsigned char bytes[4];
+      std::memcpy(bytes, &pattern, sizeof bytes);
+      for (std::size_t i = 0; i < n; ++i) {
+        if (static_cast<unsigned char>(p.get()[i]) != bytes[i % 4]) {
+          return false;
+        }
+      }
+      return true;
     };
-    const std::shared_ptr<const char> small = zeros.get(100);
-    check("HostZeros: get(100) gives 100 zero bytes", allZero(small, 100));
-    check("HostZeros: get(50) after get(100) gives the same buffer", zeros.get(50) == small);
-    const std::shared_ptr<const char> large = zeros.get(1000);
-    check("HostZeros: get(1000) after get(100) gives a new buffer of 1000 zero bytes",
-          large && large != small && allZero(large, 1000));
-    check("HostZeros: the buffer held before the growth stays valid and zero", allZero(small, 100));
-    check("HostZeros: get(100) after the growth gives the larger buffer", zeros.get(100) == large);
-    zeros.clear();
-    check("HostZeros: after clear(), a held buffer stays valid and zero", allZero(large, 1000));
-    const std::shared_ptr<const char> again = zeros.get(10);
-    check("HostZeros: get(10) after clear() gives a new buffer of 10 zero bytes",
-          again && again != large && allZero(again, 10));
+    const std::uint32_t nan = 0x7fc0cdcdU;
+    const std::shared_ptr<const char> small = fills.get(100, 0);
+    check("HostFill: get(100, 0) gives 100 zero bytes", filled(small, 100, 0));
+    check("HostFill: get(50, 0) after get(100, 0) gives the same buffer", fills.get(50, 0) == small);
+    const std::shared_ptr<const char> pattern = fills.get(100, nan);
+    check("HostFill: get(100, 0x7fc0cdcd) gives another buffer, the pattern's bytes repeated",
+          pattern && pattern != small && filled(pattern, 100, nan));
+    check("HostFill: get(50, 0) and get(40, 0x7fc0cdcd) then give the buffers of each pattern",
+          fills.get(50, 0) == small && fills.get(40, nan) == pattern);
+    const std::shared_ptr<const char> large = fills.get(1000, 0);
+    check("HostFill: get(1000, 0) after get(100, 0) gives a new buffer of 1000 zero bytes",
+          large && large != small && filled(large, 1000, 0));
+    check("HostFill: the buffer held before the growth stays valid and zero", filled(small, 100, 0));
+    check("HostFill: get(100, 0) after the growth gives the larger buffer, the pattern's is unchanged",
+          fills.get(100, 0) == large && fills.get(100, nan) == pattern);
+    fills.clear();
+    check("HostFill: after clear(), the held buffers stay valid and unchanged",
+          filled(large, 1000, 0) && filled(pattern, 100, nan));
+    const std::shared_ptr<const char> again = fills.get(10, nan);
+    check("HostFill: get(10, 0x7fc0cdcd) after clear() gives a new buffer of the pattern",
+          again && again != pattern && filled(again, 10, nan));
+    char tail[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    GPU::fillPattern(tail, sizeof tail, 0x04030201U);
+    const std::uint32_t one = 0x04030201U;
+    unsigned char b[4];
+    std::memcpy(b, &one, sizeof b);
+    check("fillPattern() of 7 bytes: the pattern, then its first 3 bytes",
+          std::memcmp(tail, b, 4) == 0 && std::memcmp(tail + 4, b, 3) == 0);
+    // a pattern of 4 equal bytes (0 included): a memset of all the bytes, the tail too
+    for (const std::uint32_t same : { 0U, 0xcdcdcdcdU }) {
+      char s[7] = { 1, 1, 1, 1, 1, 1, 1 };
+      GPU::fillPattern(s, sizeof s, same);
+      const std::vector<char> expected(sizeof s, static_cast<char>(same & 0xffU));
+      check("fillPattern() of 7 bytes of a pattern of equal bytes (" + std::to_string(same & 0xffU) + "): all of them",
+            std::memcmp(s, expected.data(), sizeof s) == 0);
+    }
   }
 
   /// the memory suite (ofxMemory.h; #204): "Allocated memory will be aligned for any use", and a
@@ -2646,7 +2682,7 @@ int main()
 
   checkMemorySuite(host);
   checkBufferPool();
-  checkHostZeros();
+  checkHostFill();
   Regression::memoryFree(host);
 
   // the C fetchSuite of the host (ofxCore.h; #187): NULL for a NULL host, a property set that

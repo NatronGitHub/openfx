@@ -12,6 +12,7 @@
 //   "needed" that only OpenGL has;
 // - driverCall(): a call into a driver through the host's Hooks::driverCall;
 // - intersect(): the intersection of two pixel rectangles;
+// - fillPattern(): the output's clear pattern (Hooks::floatOutputClearBits);
 // - ScopedTimer: the time of a copy, for the sessions' transfer times (ImageEffect::GPUTransferTimes).
 
 #include "ofxCore.h"
@@ -20,6 +21,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -104,6 +107,24 @@ namespace OFX {
         } else {
           call();
         }
+      }
+
+      /// fills the n bytes at p with pattern's bytes in memory order, repeated (a partial last one
+      /// if n isn't a multiple of 4): a memset when its 4 bytes are equal (0 included), else whole
+      /// words (a loop that the compiler vectorizes), then the tail
+      inline void fillPattern(char *p, std::size_t n, std::uint32_t pattern)
+      {
+        unsigned char bytes[sizeof pattern];
+        std::memcpy(bytes, &pattern, sizeof pattern);
+        if (bytes[0] == bytes[1] && bytes[0] == bytes[2] && bytes[0] == bytes[3]) {
+          std::memset(p, bytes[0], n);
+          return;
+        }
+        std::size_t i = 0;
+        for (; i + sizeof pattern <= n; i += sizeof pattern) {
+          std::memcpy(p + i, &pattern, sizeof pattern);
+        }
+        std::memcpy(p + i, bytes, n - i);
       }
 
       /// r within b, empty (x1 == x2, y1 == y2) if they don't overlap

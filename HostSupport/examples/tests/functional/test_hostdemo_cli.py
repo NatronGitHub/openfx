@@ -1285,6 +1285,36 @@ def test_gpu_instance_support(tmp_path, hosts, facts, api):
     assert output_files(gd) == output_files(cd)
 
 
+@pytest.mark.parametrize("api", [pytest.param("opengl", id="opengl"), *GPU_DEVICE_APIS])
+def test_gpu_unwritten(tmp_path, hosts, facts, api):
+    """--gpu=opengl, opencl, metal or cuda with a GPU render that writes nothing (Tester's gpuRenderTest with
+    gpuRenderWritesNothing: kOfxStatOK, no pixel written): both hosts fail it as on the CPU, with the unwritten
+    pixels' error, since the GPU output starts as the NaN that fills the CPU output images (the OpenGL context's
+    and the devices' Hooks::floatOutputClearBits; 0 would hide them). With --nonfinite-inputs, that NaN is
+    0x7fc0cdcd, which alone marks unwritten pixels, so its payload must survive the device's clear and the readback;
+    with --allow-unwritten the files hold exactly those bits (0x7fc00000 without --nonfinite-inputs)."""
+    if api == "opengl":
+        _need_opengl(tmp_path, hosts, facts)
+        flag = "openGL"
+    else:
+        _need_gpu(api, tmp_path, hosts, facts)
+        flag = GPU_APIS[api]["flag"]
+    args = [*Q, f"--gpu={api}", "-p", TESTER, "-i", "Source=ramp", "-s", "gpuRenderTest=1", "-s",
+            "gpuRenderWritesNothing=1", "-d", "float", "--window", "0,0,32,24", "--format", "pfm", "-o", "out",
+            "--report", "r.json", "--frames", "0"]
+    for extra, nan, bits in (([], "NaN", 0x7FC00000), (["--nonfinite-inputs"], "the NaN 0x7fc0cdcd", 0x7FC0CDCD)):
+        name = "nonfinite" if extra else "default"
+        (s, sd), (i, idir) = both(tmp_path / name, hosts, [*args, *extra])
+        assert s.returncode == i.returncode == 1, (s.stderr, i.stderr)
+        assert errors(s) == errors(i), (s.stderr, i.stderr)
+        assert errors(s) and f"pixels were not written by the plug-in (they hold {nan})" in errors(s)[0], s.stderr
+        _, _, d, _ = compare(tmp_path / f"{name}-allowed", hosts, [*args, *extra, "--allow-unwritten"])
+        assert _flags(d, flag) == {(True, False, True)}  # (rendered on the GPU, no CPU retry)
+        for f in output_files(d):
+            pixels = read_pfm(d / f).view(np.uint32)  # (every component of every pixel: 3 in a PF, 1 in a Pf)
+            assert pixels.shape[:2] == (24, 32) and set(pixels.ravel()) == {bits}, f
+
+
 @pytest.mark.parametrize("api", list(GPU_APIS))
 def test_gpu_ofx14_refused(tmp_path, hosts, api):
     """--gpu=opencl, metal or cuda with --ofx14 is refused by both, with hostDemo's message (GPU render is OFX

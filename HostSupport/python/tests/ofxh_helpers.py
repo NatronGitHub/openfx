@@ -40,6 +40,7 @@ except ImportError:
 
 GPUGAIN = "com.OpenFXSample.GPUGain"  # renders with each GPU API it was built with, and on the CPU
 INVERT = "net.sf.openfx.invertPlugin"  # no GPU render
+TESTER = "net.sf.openfx.GenericTestPlugin"  # its GPU render fails, or with gpuRenderWritesNothing writes nothing
 OK = (ofxh.Stat.OK, ofxh.Stat.ReplyDefault) if ofxh is not None else ()
 WINDOW = (0, 0, 24, 16)
 SOURCE = np.random.default_rng(1).random((16, 24, 4), dtype=np.float32)
@@ -82,14 +83,14 @@ GPU_APIS = {a.name: a for a in (
 
 
 @contextlib.contextmanager
-def gpu_device(api, plugin_dir):
-    """ofxh initialized with a device of api (init(<name>=True)); gives <name>_device(). Skips (fails with
-    api.require=1) if ofxh was built without the API or there is no device; shuts down after."""
+def gpu_device(api, plugin_dir, **options):
+    """ofxh initialized with a device of api (init(<name>=True), and the init() options); gives <name>_device().
+    Skips (fails with api.require=1) if ofxh was built without the API or there is no device; shuts down after."""
     if not ofxh.build_config.get(f"OFX_HOSTSUPPORT_{api.name.upper()}"):
         skip_or_fail(f"ofxh was built without OFX_HOSTSUPPORT_{api.name.upper()}", api.require)
     from ofxhost import minimal as minimal_host  # (conftest.py puts ofxhost on sys.path)
 
-    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, **{api.name: True})
+    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, **{api.name: True}, **options)
     try:
         d = getattr(ofxh, f"{api.name}_device")()
         if not d or "error" in d:

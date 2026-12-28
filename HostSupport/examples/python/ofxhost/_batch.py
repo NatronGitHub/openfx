@@ -37,6 +37,7 @@ from pathlib import Path
 
 from . import stdio
 from .hostdemo import host_components, host_dirs, host_gpu, host_keep_components, is_batch, scan_options
+from .specs import gpu_float_output_clear_bits
 
 __all__ = ["run_batch", "parse_batch", "parse_command", "Command", "BatchSyntaxError", "OnRecordError", "HOSTS",
            "main", "BATCH_USAGE"]
@@ -223,7 +224,8 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
                         keep_components=host_keep_components(args), view_params="--view-params" in flags,
                         parametric="--parametric" in flags,
                         transform_edges=any(a.startswith("--transform-edges=") for a in flags),
-                        strchoice="--strchoice" in flags, setable_fielding="--setable-fielding" in flags))
+                        strchoice="--strchoice" in flags, setable_fielding="--setable-fielding" in flags,
+                        gpu_float_output_clear_bits=gpu_float_output_clear_bits(gpu, "--nonfinite-inputs" in flags)))
 
 
 _hosts: list = []  # (the test hook "host": the hosts seen, kept so that their ids aren't reused)
