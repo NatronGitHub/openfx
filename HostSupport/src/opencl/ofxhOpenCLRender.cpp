@@ -103,21 +103,17 @@ namespace OFX {
       /// the output of a session in this mode can be cleared on device (clEnqueueFillBuffer,
       /// clEnqueueFillImage): OpenCL 1.2 or later (CL_DEVICE_VERSION "OpenCL<space><major_version.
       /// minor_version><space><vendor-specific information>"), and the library exports them (an
-      /// OpenCL 1.1 driver behind a newer ICD loader has no entry for them). Not Buffers on Apple's
-      /// OpenCL, whose clEnqueueFillBuffer doesn't write the given pattern: in black-box probes on
-      /// an M-series Mac (macOS 27), a buffer filled after a write reads back as other bytes, which
-      /// change from run to run, or as zeros whatever the pattern, with clEnqueueReadBuffer as with
-      /// clEnqueueReadBufferRect, after a clFinish, unless a kernel writes the buffer after the
-      /// fill (so the wrong bytes would be exactly the pixels the plug-in doesn't write). Which of
-      /// the two depends on the program, not on the buffer's size: a 448-byte buffer filled with
-      /// zeros read back right in one probe and wrong in another, where 448, 512, 476 and 1904
-      /// bytes all came back wrong with zero and nonzero patterns. Its clEnqueueFillImage gives the
-      /// right pixels. Zeros are uploaded to Apple's Buffers instead.
+      /// OpenCL 1.1 driver behind a newer ICD loader has no entry for them). Otherwise zeros are
+      /// uploaded instead. Every fill is enqueued with an output event (setOutput()): Apple's OpenCL
+      /// ignores the pattern of a clEnqueueFillBuffer enqueued without one (event NULL), and the
+      /// buffer then reads back as other bytes or as zeros whatever the pattern; with an event, even
+      /// one released at once and never waited for, it is filled right. Confirmed by black-box
+      /// probes on an M-series Mac (macOS 27, OpenCL 1.2), and reported by ILGPU, whose open pull
+      /// request fixes it the same way (https://github.com/m4rs-mt/ILGPU/pull/1790).
       static bool canFill(const Device &device, bool images)
       {
         int major = 0, minor = 0;
-        return (images ? device.cl().EnqueueFillImage != nullptr
-                       : device.cl().EnqueueFillBuffer != nullptr && device.info().platformName != "Apple") &&
+        return (images ? device.cl().EnqueueFillImage != nullptr : device.cl().EnqueueFillBuffer != nullptr) &&
           std::sscanf(device.info().version.c_str(), "OpenCL %d.%d", &major, &minor) == 2 &&
           (major > 1 || (major == 1 && minor >= 2));
       }
@@ -364,6 +360,8 @@ namespace OFX {
         const bool clear = output && canFill(device, images);
         const auto fill = [&](cl_mem m) {
           cl_int e = kCLSuccess;
+          // (never without an output event: Apple's OpenCL ignores the pattern of a clEnqueueFillBuffer
+          // enqueued without one; see canFill())
           cl_event event = nullptr;
           cl_command_queue q = static_cast<cl_command_queue>(_queue.native());
           device.driverCall([&] {

@@ -46,7 +46,7 @@ namespace OFX {
       }
 
       /// A host buffer of zero bytes that a device's sessions share, for the output's upload where
-      /// the device can't clear it (OpenCL before 1.2, Apple's OpenCL Buffers, a CUDA driver
+      /// the device can't clear it (OpenCL before 1.2 or without clEnqueueFill*, a CUDA driver
       /// without cuMemsetD8Async): get() gives one of at least n bytes, made (calloc) or grown on
       /// demand. A copy that may still read it after its call returns keeps the result (a
       /// shared_ptr) until the session's wait, so a larger one may replace it meanwhile, and
