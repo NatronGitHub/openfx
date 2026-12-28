@@ -605,7 +605,23 @@ don't have their own:
    library serializes its own Xlib calls but doesn't call it;
 -  ``ofxhOpenGLTexture.h``: textures of OFX image rectangles (RGBA, RGB
    and Alpha, in each depth), with upload, readback and the render
-   target;
+   target. Each context keeps the textures that a render's session
+   disposes of for the next renders (``Hooks::bufferPoolBytes``, 512 MiB
+   by default, at most 64 textures; 0 keeps none): the output's, and the
+   inputs' that the plug-in didn't free. The bound is per context, so a
+   pool of N contexts may keep N times it. The input textures that it frees
+   are deleted: ``clipFreeTexture``'s postcondition is that "the OpenGL
+   texture it referred to has been deleted (for source clips)". A texture
+   given back takes its sampling state back to a new one's (the filters,
+   wrap modes, swizzle, levels, LOD, border colour, comparison mode and
+   anisotropy that a plug-in may set on a colour texture) and is unbound
+   from the texture units, as ``glDeleteTextures`` would leave it, and the
+   next texture of the same size and depth takes it. One that the plug-in
+   re-specified, gave mipmap levels, or left attached to a framebuffer
+   bound at the time is deleted instead. A framebuffer of the plug-in that
+   isn't bound, and the image units, keep a texture given back, where
+   ``glDeleteTextures`` would have detached it: a plug-in that draws
+   through such a stale binding writes into a later render's texture;
 -  ``ofxhOpenGLRender.h``: ``chooseRenderMode()`` (OpenGL, CPU, or
    neither, from :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` and
    :c:macro:`kOfxImageEffectPropCPURenderSupported`), ``Attachment``
@@ -623,10 +639,15 @@ don't have their own:
 
 ``flushResources`` ("request the host to flush its GPU resources if it
 holds any") calls the host's ``flushOpenGLResources()``. A host with a
-``ContextPool`` returns ``OpenGL::flushResources(pool)``, which destroys
-the idle contexts no instance is attached to and returns
-:c:macro:`kOfxStatOK` if it destroyed one, :c:macro:`kOfxStatReplyDefault`
-otherwise.
+``ContextPool`` returns ``OpenGL::flushResources(pool)``, which deletes
+the idle textures of the context the calling thread holds, asks the pool's
+other contexts to delete theirs (``ContextPool::trimTexturePools()``:
+they do when they are next made current, since OpenGL deletes a texture
+in the context current on the calling thread, and the plug-in's context
+stays current), destroys the idle contexts no instance is attached to,
+and returns :c:macro:`kOfxStatOK` if it deleted or destroyed one,
+:c:macro:`kOfxStatReplyDefault` otherwise. ``Context::trimTexturePool()``
+does the same for one context.
 
 The host still decides when to render with OpenGL: it sets
 :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` to ``"true"`` on its

@@ -149,6 +149,15 @@ namespace OFX {
         /// texture isn't float (a plug-in's kOfxOpenGLPropPixelDepth without float). Default 0:
         /// transparent black.
         std::uint32_t floatOutputClearBits = 0;
+        /// The bytes of idle textures that each context keeps for later renders: a Texture
+        /// (ofxhOpenGLTexture.h; a RenderSession's input and output textures) gives its texture
+        /// back when it is destroyed, and the next one of the same size and depth on the context
+        /// takes it instead of allocating one, after its sampling state is put back as a new
+        /// texture's (see Texture). The bound is per context: a pool of N contexts may keep N
+        /// times it. The oldest are deleted beyond the bound, the others by
+        /// Context::trimTexturePool() and ContextPool::trimTexturePools() (flushResources()), and
+        /// with the context (ContextPool::releaseIdle()). 0 keeps none.
+        unsigned long long bufferPoolBytes = 512ull << 20;
       };
 
       /// A renderer (a GPU or a software rasterizer) a backend can create contexts on
@@ -187,8 +196,11 @@ namespace OFX {
         std::int64_t videoMemoryBytes = 0;
       };
 
+      class Texture;
+
       namespace Detail {
         struct GLFunctions;
+        struct TexturePool;
         /// the order in which a default renderer tries the renderers whose software flags are
         /// software: the hardware ones, then the software ones, each in list order (EGLDevice's
         /// default device). Public for the tests only.
@@ -222,6 +234,15 @@ namespace OFX {
         /// the instances attached to it (kOfxActionOpenGLContextAttached without Detached yet,
         /// see Attachment in ofxhOpenGLRender.h)
         int attachments() const;
+        /// what its pool of idle textures did so far (Hooks::bufferPoolBytes; a diagnostic, for
+        /// tests); read it on the thread that holds the context, or while none does
+        GPUBufferPoolStats texturePoolStats() const;
+        /// Deletes its idle textures now if the context is current on the calling thread, and
+        /// returns true if there were any. Otherwise it touches no context (OpenGL deletes a name
+        /// in the context current on the calling thread, which may be another one) and returns
+        /// false: the textures are deleted the next time a thread makes the context current, or
+        /// makes or destroys a Texture on it. Thread-safe.
+        bool trimTexturePool();
 
       protected:
         explicit Context(const Hooks &hooks);
@@ -240,15 +261,22 @@ namespace OFX {
         friend class CurrentContext;
         friend class ContextPool;
         friend class Attachment;
+        friend class Texture;
         /// claimed (held, or reserved by a suspended render) by a thread other than the caller
         bool claimedByAnotherThread() const;
         /// no thread holds or reserves it, and no instance is attached to it: it can be destroyed
         bool unused() const;
         /// Attachment: an instance was attached (+1) or detached (-1)
         void attachmentChanged(int delta);
+        /// with the context current: deletes the idle textures if trimTexturePool() asked for it
+        /// while the context wasn't current
+        void trimIfAsked() const noexcept;
+        /// with the context current: deletes the idle textures; true if there were any
+        bool trimNow() const noexcept;
         Hooks _hooks;
         RendererInfo _info;
         std::unique_ptr<Detail::GLFunctions> _gl;
+        std::unique_ptr<Detail::TexturePool> _texturePool;   ///< (Hooks::bufferPoolBytes)
         mutable std::mutex _mutex;
         std::condition_variable _released;
         /// the CurrentContext scopes of the thread that holds it (0: free). The holder keeps it
@@ -429,6 +457,11 @@ namespace OFX {
         /// Attachment, whose contexts stay). An Attachment destroyed without sending Detached on a
         /// context no longer counts there.
         int releaseIdle();
+        /// Context::trimTexturePool() on each of its contexts: the idle textures of the context
+        /// the calling thread holds are deleted now, those of the others when they are next
+        /// current (their threads may be rendering: no other context is made current here).
+        /// Returns true if it deleted some now.
+        bool trimTexturePools();
 
         /// acquire() and release() as a scope (release() only if acquire() gave a context)
         class Lease {
@@ -464,9 +497,12 @@ namespace OFX {
 
       /// flushResources (OfxImageEffectOpenGLRenderSuiteV1) for a host whose contexts are pool's: a
       /// host's ImageEffect::Host::flushOpenGLResources() returns flushResources(pool), which
-      /// releases pool's idle contexts (ContextPool::releaseIdle()) and returns "kOfxStatOK - the
-      /// host has actually released some resources" if it destroyed one, else "kOfxStatReplyDefault -
-      /// nothing the host could do.." (ofxGPURender.h)
+      /// deletes the idle textures of the context the calling thread holds (the plug-in's) and
+      /// asks the pool's other contexts to delete theirs when they are next current
+      /// (ContextPool::trimTexturePools()), releases pool's idle contexts
+      /// (ContextPool::releaseIdle()) and returns "kOfxStatOK - the host has actually released
+      /// some resources" if it deleted or destroyed one now, else "kOfxStatReplyDefault - nothing
+      /// the host could do.." (ofxGPURender.h)
       OfxStatus flushResources(ContextPool &pool);
 
     } // OpenGL
