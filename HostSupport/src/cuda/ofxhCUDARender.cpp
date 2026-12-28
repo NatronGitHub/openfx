@@ -6,6 +6,7 @@
 #include "ofxhCUDARender.h"
 #include "ofxhCUDAFunctions.h"
 #include "../gpu/ofxhGPUImages.h"
+#include "../gpu/ofxhGPUPool.h"
 
 #include "ofxGPURender.h"
 
@@ -99,8 +100,8 @@ namespace OFX {
                  _ok ? stream.native() : nullptr)
         // (only if the plug-in gets the stream: one without streams may have used any stream; and a
         // Stream that another session opened, for a frame, has a stream it doesn't get)
-        , _streamOrdered(_ok && stream.native() && ImageEffect::cudaStreamsSupported(effect) &&
-                         stream.device().streamOrderedMemory())
+        , _pluginStream(_ok && stream.native() && ImageEffect::cudaStreamsSupported(effect))
+        , _streamOrdered(_pluginStream && stream.device().streamOrderedMemory())
         , _allocations(new Allocations)
         , _images(new GPU::SessionImages("CUDA", [&stream](LogLevel level, const std::string &message) {
             stream.device().log(level, message);
@@ -117,10 +118,25 @@ namespace OFX {
           std::lock_guard<std::mutex> lock(_allocations->mutex);
           all.swap(_allocations->all);
         }
+        bool waited = false;
         try {
           // (also after an aborted render: CUDA can't cancel the work enqueued)
-          if (!_stream.synchronize()) {
+          waited = _stream.synchronize();
+          if (!waited) {
             _images->log(LogLevel::Error, "waiting for the render's stream (cuStreamSynchronize) before freeing its memory");
+          }
+        } catch (...) {
+          // (Hooks::driverCall or the host's logger threw: nothing was waited for)
+        }
+        // the uploads not read back are done: their host memory can go. Not if the wait failed or
+        // threw: a copy on the stream may still read it (a failed cuStreamSynchronize may report
+        // an error of an earlier operation, and a hook that threw waited for nothing), so it is
+        // leaked (SessionImages::abandonPending())
+        try {
+          if (waited) {
+            _images->fenced();
+          } else {
+            _images->abandonPending();
           }
           const Device &device = _stream.device();
           // (a sticky error may show only here, e.g. without a stream: the device becomes unusable)
@@ -151,7 +167,41 @@ namespace OFX {
         return _images->transferTimes();
       }
 
-      int RenderSession::transfer(unsigned long long memory, const ImageEffect::Image &image, const OfxRectI &rect,
+      int RenderSession::uploadZeros(unsigned long long memory, const ImageEffect::Image &image)
+      {
+        // the output without cuMemsetD8Async: zeros from the device's zero host buffer (never the
+        // host's output image: the host's, which it may write before readOutput()), on the stream
+        // and, as an input's upload, not waited for with the plug-in's stream: the zeros are kept
+        // until the session's wait
+        const PixelLayout l(image);
+        const size_t bytes = l.packedRow() * static_cast<size_t>(l.height());
+        std::shared_ptr<const char> zeros = _stream.device()._zeros->get(bytes);
+        if (!zeros) {
+          return kCudaErrorOutOfMemory;
+        }
+        CUDA_MEMCPY2D params = {};
+        params.srcMemoryType = kCuMemoryTypeHost;
+        params.srcHost = zeros.get();
+        params.srcPitch = l.packedRow();
+        params.dstMemoryType = kCuMemoryTypeDevice;
+        params.dstDevice = memory;
+        params.dstPitch = l.packedRow();
+        params.WidthInBytes = l.packedRow();
+        params.Height = static_cast<size_t>(l.height());
+        const Device &device = _stream.device();
+        CUstream stream = static_cast<CUstream>(_stream.native());
+        CUresult err = device.withContext([&] {
+          const CUresult e = device.cu().Memcpy2DAsync(&params, stream);
+          return e != kCudaSuccess || _pluginStream ? e : device.cu().StreamSynchronize(stream);
+        });
+        device.checkError(err);
+        if (err == kCudaSuccess && _pluginStream) {
+          _images->keepUntilFence(std::move(zeros));
+        }
+        return err;
+      }
+
+      int RenderSession::transfer(unsigned long long memory, ImageEffect::Image &image, const OfxRectI &rect,
                                   bool toDevice)
       {
         const PixelLayout l(image);
@@ -186,32 +236,42 @@ namespace OFX {
         }
         params.WidthInBytes = host.rowSize;
         params.Height = static_cast<size_t>(host.height());
-        // on the session's stream (after the plug-in's work there), or the legacy default stream
-        // without one; then waited for: the host rows are the caller's image (or the staging copy,
-        // which goes), and with a non-blocking stream a copy on the default stream wouldn't be
-        // ordered with the plug-in's work
+        // On the session's stream (after the plug-in's work there), or the legacy default stream
+        // without one. An upload to the plug-in's stream isn't waited for: the plug-in's work
+        // there comes after it ("the plug-in SHOULD ensure that its render action enqueues any
+        // asynchronous CUDA operations onto the supplied queue", kOfxImageEffectPropCudaStream),
+        // and the host rows (the caller's image, or the staging copy) are kept until the session's
+        // next wait (keepUntilFence(): from pinned memory the copy is "fully asynchronous"; from
+        // pageable memory the driver has staged the rows when the call returns). Without that
+        // stream, the plug-in's work isn't ordered after the copy, so it is waited for. A readback
+        // is waited for: the host reads the pixels next.
+        const bool wait = !toDevice || !_pluginStream;
         const Device &device = _stream.device();
         CUstream stream = static_cast<CUstream>(_stream.native());
         CUresult err = device.withContext([&] {
-          CUresult e = device.cu().Memcpy2DAsync(&params, stream);
-          const CUresult s = device.cu().StreamSynchronize(stream);
-          return e != kCudaSuccess ? e : s;
+          const CUresult e = device.cu().Memcpy2DAsync(&params, stream);
+          return e != kCudaSuccess || !wait ? e : device.cu().StreamSynchronize(stream);
         });
         device.checkError(err);
-        if (err == kCudaSuccess && !toDevice) {
-          host.unstage(l);
+        if (err == kCudaSuccess) {
+          if (!wait) {
+            _images->keepUntilFence(image, host.takeStaging());
+          } else if (!toDevice) {
+            host.unstage(l);
+          }
         }
         return err;
       }
 
-      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
-                                                 const OfxRectI &rect)
+      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
+                                                 const OfxRectI &rect, bool output)
       {
         if (!_ok) {
           _images->fail("no CUDA render in this session (see its constructor)");
           return nullptr;
         }
-        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        // (all of the upload: the device memory, and the copy or the clear, with its staging and
+        // its wait, if any; enqueued only, on the plug-in's stream)
         auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const PixelLayout l(image);
         if (!_images->copyable(l, "copied to CUDA memory")) {
@@ -222,7 +282,7 @@ namespace OFX {
         const Device &device = _stream.device();
         const std::string what = std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName + " " + l.depth;
         CUdeviceptr memory = 0;
-        // (ordered before the copy on the stream, which is waited for: the plug-in gets memory that is ready)
+        // (ordered before the copy on the stream: the plug-in's work there comes after both)
         // (with the stream-ordered allocator: from the device's pool, which keeps the memory of the
         // renders before, if it has one; Hooks::bufferPoolBytes)
         CUstream stream = static_cast<CUstream>(_stream.native());
@@ -242,10 +302,26 @@ namespace OFX {
           std::lock_guard<std::mutex> lock(_allocations->mutex);
           _allocations->all.push_back(memory);
         }
-        err = transfer(memory, image, rect, /*toDevice=*/true);
-        if (err != kCudaSuccess) {
-          _images->fail("copying " + what + " to CUDA memory (cuMemcpy2DAsync): " + errorName(err));
-          return nullptr;
+        if (output && device.cu().MemsetD8Async) {
+          // the output: zero on the device (transparent black), not the host's pixels, which the
+          // plug-in overwrites: it renders "the region that should be written to"
+          // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
+          // Waited for as an upload is (transfer()).
+          err = device.withContext([&] {
+            const CUresult e = device.cu().MemsetD8Async(memory, 0, bytes, stream);
+            return e != kCudaSuccess || _pluginStream ? e : device.cu().StreamSynchronize(stream);
+          });
+          device.checkError(err);
+          if (err != kCudaSuccess) {
+            _images->fail("clearing " + what + " of CUDA memory (cuMemsetD8Async): " + errorName(err));
+            return nullptr;
+          }
+        } else {
+          err = output ? uploadZeros(memory, image) : transfer(memory, image, rect, /*toDevice=*/true);
+          if (err != kCudaSuccess) {
+            _images->fail("copying " + what + " to CUDA memory (cuMemcpy2DAsync): " + errorName(err));
+            return nullptr;
+          }
         }
         return new Handle(*this, clip, image, memory, static_cast<int>(l.packedRow()));
       }
@@ -253,8 +329,8 @@ namespace OFX {
       ImageEffect::Image *RenderSession::setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                                    const OfxRectI &renderWindow)
       {
-        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
-                                                                    const OfxRectI &r) { return copy(c, i, r); });
+        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
+                                                                    const OfxRectI &r) { return copy(c, i, r, true); });
       }
 
       bool RenderSession::readOutput()
@@ -263,30 +339,36 @@ namespace OFX {
         if (!_images->hasOutput()) {
           return false;
         }
-        if (!_stream.synchronize()) {  // (which checks its error: Device::usable())
-          _images->fail("the render's work on its stream failed (cuStreamSynchronize)");
-          return false;
-        }
         ImageEffect::Image &outputImage = *_images->outputImage();
         if (!outputImage.getPointerProperty(kOfxImagePropData)) {
           _images->fail("an output image without pixel data");
           return false;
         }
         // the render window only: the plug-in renders "the window (in PixelCoordinates) to render"
-        // (kOfxImageEffectPropRenderWindow), and the host's other pixels stay as they are
+        // (kOfxImageEffectPropRenderWindow), and the host's other pixels stay as they are. On the
+        // stream after the uploads and the plug-in's work ("the plug-in SHOULD NOT wait for final
+        // asynchronous operations to complete before returning from the render action",
+        // kOfxImageEffectPropCudaStream), and waited for: the session's one wait for all of them
+        // (without a stream, "the plug-in SHOULD ensure that any asynchronous operations it
+        // enqueues have completed before returning"). transfer() checks the error: Device::usable().
         const CUresult err = transfer(static_cast<Handle *>(_images->output())->memory(), outputImage,
                                       _images->renderWindow(), /*toDevice=*/false);
         if (err != kCudaSuccess) {
-          _images->fail("reading the output back: " + errorName(err));
+          // (the uploads' host memory stays kept: the session's end waits again, and releases or
+          // leaks it)
+          _images->fail("reading the output back, after the render's work on its stream (cuMemcpy2DAsync, "
+                        "cuStreamSynchronize): " + errorName(err));
           return false;
         }
+        // (the uploads are done: their host memory can go)
+        _images->fenced();
         return true;
       }
 
       ImageEffect::Image *RenderSession::getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image)
       {
-        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
-                                                     const OfxRectI &r) { return copy(c, i, r); });
+        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
+                                                     const OfxRectI &r) { return copy(c, i, r, false); });
       }
 
     } // CUDA

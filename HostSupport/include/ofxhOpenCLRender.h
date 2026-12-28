@@ -37,11 +37,23 @@
   same size (and, for an Image, format) left by an earlier render, else a new one. The session keeps
   each one until it ends, then waits for its queue (clFinish) and gives them back: an image that the
   plug-in releases (clipReleaseImage) keeps its device memory until then, so a session's peak device
-  memory is that of all the images it fetched, as with CUDA and Metal. A reused one holds an earlier
-  render's pixels (of any effect) outside what is copied to it: an input's bounds are copied whole,
-  the output's render window only, as the contents of a new one are undefined there too. The copies
-  are blocking (clEnqueueWriteBufferRect, clEnqueueReadBufferRect, clEnqueueWriteImage,
-  clEnqueueReadImage) and read or write the host image's rows in place, with its row bytes as the
+  memory is that of all the images it fetched, as with CUDA and Metal. An input's bounds are copied
+  whole; the output is cleared to 0 (clEnqueueFillBuffer, clEnqueueFillImage: transparent black,
+  all of its bounds), not copied from the host, since the plug-in writes its render window, so that
+  no pixel of an earlier render (of any effect) that a reused one holds is read back. Where the
+  device can't clear it, zeros are uploaded to it instead, from a zero host buffer of the Device
+  (freed by trimBufferPool() and with the Device), never the host's output pixels: before OpenCL
+  1.2, and for Buffers on Apple's OpenCL, whose clEnqueueFillBuffer doesn't write the given pattern
+  (black-box probes on an M-series Mac: the buffer reads back as other bytes, which change from run
+  to run, or as zeros, with clEnqueueReadBuffer as with clEnqueueReadBufferRect; its
+  clEnqueueFillImage is right). The uploads and the clear don't block (clEnqueueWriteBufferRect,
+  clEnqueueWriteImage, clEnqueueWriteBuffer, the fills): the queue is in order, so the plug-in's
+  commands on it come after them, and the host memory they read (the inputs' images, a reference;
+  the zeros) is kept until readOutput()'s clFinish, the session's one wait, after which it checks
+  their events (a failed upload fails the render) and reads the output back
+  (clEnqueueReadBufferRect, clEnqueueReadImage, blocking). If that wait fails, or never happens
+  (the session's end waits too), the host memory that a write may still read is leaked, not
+  released. The copies read or write the host image's rows in place, with its row bytes as the
   host row pitch (padded rows included), except for a host image with negative row bytes (top-down
   rows), and for an OpenCL Image whose host rows don't all start at a multiple of the pixel size
   (OpenCL requires that alignment of an Image copy's host data: OpenCL 3.0 API specification,
@@ -66,6 +78,7 @@
 #include "ofxhOpenCLDevice.h"
 
 #include <memory>
+#include <string>
 
 namespace OFX {
   namespace Host {
@@ -139,7 +152,7 @@ namespace OFX {
         /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged)
         /// the actions get kOfxImageEffectPropOpenCLEnabled 0 and no queue, and nothing is copied.
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
-        /// deletes the images the plug-in didn't release; waits for the queue (clFinish), then gives
+        /// waits for the queue (clFinish), deletes the images the plug-in didn't release, then gives
         /// the session's buffers and Images back to the device's pool (released instead if the
         /// wait failed)
         ~RenderSession();
@@ -151,22 +164,28 @@ namespace OFX {
         Queue &queue() const { return _queue; }
 
         /// Sets the output of a render, before its actions: an OpenCL buffer or image of image's
-        /// bounds, in the session's mode, that getImage() returns for clip. Only renderWindow (within
-        /// the bounds) is copied to it, so that the pixels the plug-in doesn't write keep the host's
-        /// values, and readOutput() copies only renderWindow back to image: the plug-in renders "the
-        /// window (in PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), and the host's
-        /// other pixels stay as they are (another render may be writing them). image must outlive the
-        /// session. Another call, between renders, replaces it (a render of another frame). nullptr if
-        /// it fails (then failed()).
+        /// bounds, in the session's mode, that getImage() returns for clip, cleared to 0
+        /// (transparent black; before OpenCL 1.2, and for Buffers on Apple's OpenCL, zeros are
+        /// uploaded to it instead: see the file's doc), and readOutput()
+        /// copies only renderWindow back to image: the plug-in renders "the window (in
+        /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
+        /// doesn't write comes back as 0, and the host's other pixels stay as they are (another
+        /// render may be writing them). image must outlive the session. Another call, between
+        /// renders, replaces it (a render of another frame). nullptr if it fails (then failed()).
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                       const OfxRectI &renderWindow);
-        /// waits for the queue (clFinish), and copies the output to the host's output image;
-        /// false if that fails (then failed())
+        /// waits for the queue (clFinish: the uploads and the plug-in's commands), checks that the
+        /// uploads succeeded, and copies the output to the host's output image; false if that
+        /// fails (then failed())
         bool readOutput();
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
-        /// CPU render, not consumed: the caller releases it) copied to a buffer or image of the pool.
+        /// CPU render; the caller releases its own reference) copied to a buffer or image of the
+        /// pool. The session keeps each CPU image passed to getImage() until the wait in
+        /// readOutput() or the session's end, and releases it there, on the thread that calls
+        /// readOutput() or ends the session, which may differ from the thread that called
+        /// getImage().
         /// Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr, and
         /// if the copy fails (then failed(): an OpenCL error, an empty image, components that
         /// can't be an OpenCL Image). Thread-safe while the output doesn't change (clipGetImage on
@@ -186,11 +205,18 @@ namespace OFX {
         class Handle;
         friend class Handle;
         /// a buffer or image of image's bounds (from the device's pool), with rect's pixels copied
-        /// to it
-        Handle *copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, const OfxRectI &rect);
+        /// to it; output: for setOutput(), cleared instead
+        Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
         /// copies the pixels of rect (within image's bounds) between image and mem, an OpenCL buffer
-        /// or image of image's bounds; a cl_int status
-        int transfer(void *mem, const ImageEffect::Image &image, const OfxRectI &rect, bool write);
+        /// or image of image's bounds (a write doesn't block, see the file's doc); a cl_int status
+        int transfer(void *mem, ImageEffect::Image &image, const OfxRectI &rect, bool write);
+
+        /// the events of the non-blocking writes and fills, checked after the session's wait
+        /// (checkEvents())
+        struct Events;
+        /// after a clFinish that succeeded: "" if every write and fill enqueued since the last check
+        /// completed, else the first failure; releases their events
+        std::string checkEvents();
 
         Queue &_queue;
         RenderMode _mode;
@@ -199,6 +225,7 @@ namespace OFX {
         /// the buffers and Images, from the device's pool
         std::unique_ptr<GPU::SessionResources> _resources;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
+        std::unique_ptr<Events> _events;
       };
 
     } // OpenCL

@@ -171,7 +171,10 @@ The exit status is 0 if every action succeeded. The output image is
 filled with NaN (float) or ``0xCD`` bytes before each render, and a float
 render that leaves NaN pixels fails, unless ``--allow-unwritten`` is
 given (with ``--nonfinite-inputs``, only the NaN ``0x7fc0cdcd`` counts,
-see below).
+see below). A render on a GPU (``--gpu``) never uploads the output's
+pixels: its device image starts transparent black (cleared on the device,
+or uploaded as zeros where the device can't clear it), so the pixels that
+the plug-in leaves unwritten come back as 0 and aren't found.
 
 Multiple Resolutions
 --------------------
@@ -200,7 +203,15 @@ The JSON Documents
   definition, isIdentity, the frames needed, the regions of interest, the
   render (its status and its wall-clock time in seconds; for a frame
   rendered on a GPU, also the time of its uploads, of the render action
-  and of the readback), and statistics
+  and of the readback: with OpenCL, CUDA and Metal, the uploads are only
+  queued, except with CUDA when the plug-in doesn't use the host's
+  stream, and the readback first waits for every queued copy and the
+  render, so a copy still running when the render action starts counts in
+  the render or the readback; a CUDA copy from pageable memory may still
+  wait for the stream before it returns, as `CUDA's API synchronization
+  behavior
+  <https://docs.nvidia.com/cuda/cuda-driver-api/api-sync-behavior.html>`__
+  allows), and statistics
   and a CRC of the output image. It ends with the
   parameter values, the messages and the progress calls of the plug-in.
 - ``--describe file.json`` describes the plug-in in all its contexts,
@@ -627,9 +638,7 @@ and any arithmetic do, quiets it, and a negation or ``fabs()`` changes its
 sign, so
 a plug-in would write the sentinel from such an input. Use ``-d float``:
 byte and short inputs get 0 for a NaN and are clamped to [0, 1] as
-before. With ``--gpu``, an unwritten pixel is found only where the GPU API
-keeps the NaN's payload through the upload and the download, which
-OpenGL, OpenCL, CUDA and Metal don't promise.
+before. With ``--gpu``, unwritten pixels aren't found (see above).
 
 Every clip of hostDemo has the project's pixel aspect ratio, 768/720 (PAL),
 and hostDemo has no multiple clip PARs

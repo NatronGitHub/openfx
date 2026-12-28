@@ -66,6 +66,7 @@
 #include "hostDemoClipInstance.h"
 #include "hostDemoHostDescriptor.h"
 #include "gpuRenderChecks.h"
+#include "../../src/cuda/ofxhCUDAFunctions.h"  // (internal: CUDASession::deviceCopy())
 
 using namespace OFX::Host;
 namespace CU = OFX::Host::CUDA;
@@ -136,6 +137,9 @@ namespace {
       int freedBeforeOwnWork = 0;  ///< cuMemFreeAsync while its stream had work pending (the host didn't wait)
       std::vector<std::string> log;  ///< the library's messages (hooks())
       std::vector<Call> calls;  ///< the memory calls and the synchronizations
+      /// the copies ("cuMemcpy2DAsync HtoD", "DtoH", "DtoD"), the clears ("cuMemsetD8Async") and the
+      /// synchronizations ("cuStreamSynchronize", also of the legacy default stream), in order
+      std::vector<Call> transfers;
       int badCalls = 0;        ///< calls without the context they need, copies out of their allocation
       std::string missing;     ///< a function the loader doesn't find
       bool uuidV2 = false;     ///< offer cuDeviceGetUuid_v2 (driver 11.4+)
@@ -308,6 +312,7 @@ namespace {
         if (!hasContext()) {
           return kInvalidContext;
         }
+        g.transfers.push_back({ "cuStreamSynchronize", s });
         if (!s) {
           ++g.nullSyncs;  // (the legacy default stream: its copies ran at once)
           return kSuccess;
@@ -513,6 +518,10 @@ namespace {
           ++g.badCalls;
           return kInvalidValue;
         }
+        g.transfers.push_back({ c->srcMemoryType == kHost   ? "cuMemcpy2DAsync HtoD"
+                                : c->dstMemoryType == kHost ? "cuMemcpy2DAsync DtoH"
+                                                            : "cuMemcpy2DAsync DtoD",
+                                s });
         // (the host side, for GPUChecks::checkHostRows())
         if (c->srcMemoryType == kHost) {
           GPUChecks::gUpload = { c->srcHost, c->srcPitch };
@@ -540,11 +549,33 @@ namespace {
           ? static_cast<char *>(c->dstHost) + (c->dstY + y) * c->dstPitch + c->dstXInBytes
           : c->dstMemoryType == kDevice ? at(c->dstDevice + (c->dstY + y) * c->dstPitch + c->dstXInBytes, c->WidthInBytes)
                                         : nullptr;
-        if (!src || !dst || c->srcMemoryType == c->dstMemoryType) {
+        if (!src || !dst || (c->srcMemoryType == kHost && c->dstMemoryType == kHost)) {
           ++g.badCalls;
           return kInvalidValue;
         }
         std::memcpy(dst, src, c->WidthInBytes);
+      }
+      return kSuccess;
+    }
+
+    /// cuMemsetD8Async: on stream, after the work pending there; at once on the legacy default stream
+    int FAKE_CUDAAPI memsetD8Async(Ptr p, unsigned char value, size_t n, void *stream)
+    {
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!hasContext()) {
+        return kInvalidContext;
+      }
+      Stream *s = static_cast<Stream *>(stream);
+      char *dst = at(p, n);
+      if ((s && !g.streams.count(s)) || !dst) {
+        ++g.badCalls;
+        return kInvalidValue;
+      }
+      g.transfers.push_back({ "cuMemsetD8Async", s });
+      if (s && !s->pending.empty()) {
+        s->pending.push_back([dst, value, n] { std::memset(dst, value, n); });
+      } else {
+        std::memset(dst, value, n);
       }
       return kSuccess;
     }
@@ -572,6 +603,7 @@ namespace {
         { "cuMemAlloc_v2", reinterpret_cast<void *>(&memAlloc) },
         { "cuMemFree_v2", reinterpret_cast<void *>(&memFree) },
         { "cuMemcpy2DAsync_v2", reinterpret_cast<void *>(&memcpy2DAsync) },
+        { "cuMemsetD8Async", reinterpret_cast<void *>(&memsetD8Async) },
         { "cuMemAllocAsync", reinterpret_cast<void *>(&memAllocAsync) },
         { "cuMemFreeAsync", reinterpret_cast<void *>(&memFreeAsync) },
         { "cuMemPoolCreate", reinterpret_cast<void *>(&memPoolCreate) },
@@ -995,6 +1027,26 @@ namespace {
     CU::Stream stream;
     CU::RenderSession session;
     CUDASession(CU::Device &device, ImageEffect::Instance &instance) : stream(device), session(instance, stream) {}
+
+    /// GPUChecks::CopyChecks::deviceCopy: a device-to-device copy (cuMemcpy2DAsync) of from's memory to to's, on
+    /// the session's stream (the legacy default stream without one), as a plug-in's work there
+    static bool deviceCopy(CUDASession &f, ImageEffect::Image &from, ImageEffect::Image &to)
+    {
+      namespace D = CU::Detail;
+      const OfxRectI b = from.getBounds();
+      D::CUDA_MEMCPY2D p = {};
+      p.srcMemoryType = D::kCuMemoryTypeDevice;
+      p.srcDevice = static_cast<D::CUdeviceptr>(reinterpret_cast<uintptr_t>(from.getPointerProperty(kOfxImagePropData)));
+      p.srcPitch = static_cast<size_t>(from.getIntProperty(kOfxImagePropRowBytes));
+      p.dstMemoryType = D::kCuMemoryTypeDevice;
+      p.dstDevice = static_cast<D::CUdeviceptr>(reinterpret_cast<uintptr_t>(to.getPointerProperty(kOfxImagePropData)));
+      p.dstPitch = static_cast<size_t>(to.getIntProperty(kOfxImagePropRowBytes));
+      p.WidthInBytes = p.srcPitch;
+      p.Height = static_cast<size_t>(b.y2 - b.y1);
+      const CU::Device &d = f.stream.device();
+      return d.withContext([&] { return d.cu().Memcpy2DAsync(&p, static_cast<D::CUstream>(f.stream.native())); }) ==
+        D::kCudaSuccess;
+    }
   };
 
   /// the copies to device memory and back (GPUChecks::checkCopies()), on the fake driver (fake) or
@@ -1005,7 +1057,9 @@ namespace {
   /// #388.
   void checkCopies(CU::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip, bool fake)
   {
+    ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
     GPUChecks::CopyChecks<CUDASession> c;
+    c.deviceCopy = &CUDASession::deviceCopy;
     c.suffix = fake ? " (fake driver)" : " (CUDA device)";
     c.make = [&] { return std::make_unique<CUDASession>(device, instance); };
     c.copiedWhat = "with packed rowBytes and the CPU image's depth, components and bounds";
@@ -1016,9 +1070,9 @@ namespace {
         check(what + ": the device rows are bottom up and packed", std::vector<char>(mem, mem + before.size()) == before);
       };
     }
-    GPUChecks::checkCopies(c, clip);
+    GPUChecks::checkCopies(c, clip, source);
     if (fake) {
-      GPUChecks::checkHostRows(c, clip);
+      GPUChecks::checkHostRows(c, clip, source);
       // out of memory: the session failed, the CPU retry is allowed; with memory pools from
       // cuMemAllocAsync, without them from cuMemAlloc
       std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
@@ -1140,6 +1194,142 @@ namespace {
 
   /// the renders of GPUGain on the fake driver (the checks' "kernel" for its CUDA one)
   /// #388.
+  /// the transfers of a render (Fake::g.transfers), as "name@s" with s "stream" (the session's), "null" (the
+  /// legacy default stream) or "other", for the messages
+  std::string transferTrace(void *stream)
+  {
+    std::string t;
+    for (const Fake::Call &c : Fake::g.transfers) {
+      t += (t.empty() ? "" : ", ") + c.name + (!c.stream ? "@null" : c.stream == stream ? "@stream" : "@other");
+    }
+    return t;
+  }
+
+  /// One wait per session with the plug-in's stream (the fake GPUGain "kernel", which the host's
+  /// synchronization runs): the output cleared on the stream (cuMemsetD8Async), not uploaded; the input
+  /// uploaded on the stream (cuMemcpy2DAsync HtoD), neither waited for; the readback (DtoH) on the stream,
+  /// then one cuStreamSynchronize; the session's end synchronizes once more, before it frees (and the
+  /// Stream once more, when it gives its stream back to the device). Without the
+  /// plug-in's stream, every upload and the clear are waited for, as before. An upload whose copy is still
+  /// pending keeps its host image alive until the session's wait, also when the session ends without a
+  /// readback (an error path): the host releases its image when getImage() returns. The pixels are the
+  /// expected ones either way.
+  void checkOneWait(CUDATestInstance &instance, CU::Device &device)
+  {
+    Fake::g.transfers.clear();
+    RenderResult r = render(instance, device, true, "ramp");
+    void *stream = instance.args.size() == 3 ? instance.args[1].stream : nullptr;
+    const std::string trace = transferTrace(stream);
+    const std::string expected = "cuMemsetD8Async@stream, cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync DtoH@stream, "
+                                 "cuStreamSynchronize@stream, cuStreamSynchronize@stream, cuStreamSynchronize@stream";
+    check("a CUDA render with the plug-in's stream: the output cleared, not uploaded, the input uploaded, both on the "
+          "stream and not waited for, then the readback and one wait, and the session's end (" + trace + ")",
+          r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f && stream && trace == expected);
+
+    Property::Set &props = instance.getProps();
+    props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "false");
+    Fake::g.transfers.clear();
+    r = render(instance, device, true, "ramp");
+    props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
+    const std::string plain = transferTrace(nullptr);
+    check("without the plug-in's stream: the clear and the upload each waited for, on the legacy default stream (" +
+          plain + ")",
+          r.status == kOfxStatOK && r.maxError <= 1e-6f &&
+          plain == "cuMemsetD8Async@null, cuStreamSynchronize@null, cuMemcpy2DAsync HtoD@null, cuStreamSynchronize@null, "
+                   "cuMemcpy2DAsync DtoH@null, cuStreamSynchronize@null");
+
+    // a host image that the host releases once getImage() returns, while its copy is pending on the
+    // stream (behind earlier work there): kept until the session's wait, here the end of a session that
+    // didn't read back
+    // (its release recorded in Fake::g.transfers, as "released", to check that it comes after the wait)
+    struct Watched : TestImage {
+      Watched(ImageEffect::ClipInstance &clip, bool &gone)
+        : TestImage(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 8, 4 }, 0), _gone(gone) {}
+      ~Watched() override
+      {
+        _gone = true;
+        std::lock_guard<std::mutex> lock(Fake::g.mutex);
+        Fake::g.transfers.push_back({ "released", nullptr });
+      }
+      bool &_gone;
+    };
+    ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+    bool gone = false, keptWhilePending = false, ran = false;
+    void *sessionStream = nullptr;
+    Fake::g.transfers.clear();
+    {
+      CUDASession f(device, instance);
+      if (f.session.ok() && f.stream.native()) {
+        sessionStream = f.stream.native();
+        Fake::enqueue(f.stream.native(), [&ran] { ran = true; });
+        Watched *image = new Watched(source, gone);
+        ImageEffect::Image *in = f.session.getImage(source, image);
+        image->releaseReference();  // (as the host does)
+        keptWhilePending = in && !gone && !ran;
+        if (in) {
+          in->releaseReference();
+        }
+      }
+    }
+    const std::string ended = transferTrace(sessionStream);
+    check("an upload still pending on the stream keeps its host image after the host released it; the session's end "
+          "waits for the stream, then releases it (" + ended + ")",
+          keptWhilePending && ran && gone &&
+            ended.find("cuMemcpy2DAsync HtoD@stream, cuStreamSynchronize@stream, released") != std::string::npos);
+
+    // the session's wait fails (an error of the work on the stream, which the fake then drops): the host
+    // image of the pending upload is leaked, not released, since a copy may still read it
+    gone = false;
+    Watched *leaked = nullptr;
+    {
+      CUDASession f(device, instance);
+      if (f.session.ok() && f.stream.native()) {
+        Fake::enqueue(f.stream.native(), [] {});
+        leaked = new Watched(source, gone);
+        ImageEffect::Image *in = f.session.getImage(source, leaked);
+        leaked->releaseReference();
+        if (in) {
+          in->releaseReference();
+        }
+        Fake::g.failSync = Fake::kLaunchOutOfResources;
+        Fake::g.failAfterWork = true;
+      }
+    }
+    Fake::g.failSync = Fake::kSuccess;
+    Fake::g.failAfterWork = false;
+    check("the session's wait fails: the pending upload's host image is leaked, not released", leaked && !gone);
+    if (leaked && !gone) {
+      leaked->releaseReference();  // (the checks' own clean-up of what the session leaked)
+    }
+  }
+
+  /// a driver without cuMemsetD8Async (as Natron's fake driver, Tests/FakeCUDA): zeros are uploaded to
+  /// the output instead of a clear, on the stream, not waited for, never the host's output pixels (a
+  /// render that leaves half the output unwritten gets 0 there); the pixels are the expected ones
+  void checkNoMemset(CUDATestInstance &instance)
+  {
+    Fake::g.missing = "cuMemsetD8Async";
+    std::unique_ptr<CU::Device> device = CU::createDevice(Fake::hooks());
+    Fake::g.missing.clear();
+    check("a driver without cuMemsetD8Async: a device", device != nullptr);
+    if (!device) {
+      return;
+    }
+    Fake::g.transfers.clear();
+    RenderResult r = render(instance, *device, true, "ramp");
+    void *stream = instance.args.size() == 3 ? instance.args[1].stream : nullptr;
+    const std::string trace = transferTrace(stream);
+    check("without cuMemsetD8Async: zeros uploaded to the output, then the input, both on the stream and not "
+          "waited for, the readback and one wait; the pixels right (" + trace + ")",
+          r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f &&
+            trace.rfind("cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync HtoD@stream, cuMemcpy2DAsync DtoH@stream, "
+                        "cuStreamSynchronize@stream", 0) == 0);
+    r = render(instance, *device, true, "ramp", /*halfWindow=*/true);
+    check("without cuMemsetD8Async, a render that leaves half the output unwritten: that half is 0 (the zeros "
+          "uploaded, not the host's NaN)",
+          r.status == kOfxStatOK && r.unwrittenZero && r.maxError > 0.f && r.maxError < INFINITY);
+  }
+
   void checkFakeRenders(MyHost::Host &host, CUDATestInstance &instance, CU::Device &device)
   {
     Property::Set &props = instance.getProps();
@@ -1172,7 +1362,8 @@ namespace {
     check("CPU render: kOfxImageEffectPropCudaEnabled 0 and no kOfxImageEffectPropCudaStream in the inArgs",
           instance.args == expectedArgs(0, false, nullptr, nullptr));
     // the comparison of every GPU component's checks (GPUChecks::renderGPUGain()) catches the pixels
-    // a render leaves unwritten (hostDemo's NaN sentinel), on the CPU here, with CUDA below
+    // a render leaves unwritten: hostDemo's NaN sentinel on the CPU here; with CUDA below, 0 (the
+    // session's cleared output)
     r = render(instance, device, false, "ramp", /*halfWindow=*/true);
     check("a CPU render that leaves half the output unwritten (NaN): an infinite error", r.status == kOfxStatOK && r.maxError == INFINITY);
 
@@ -1192,7 +1383,10 @@ namespace {
     check("CUDA render: the session freed all its device memory, the stream given back",
           Fake::g.memory.empty() && device.streamCount() >= 1 && Fake::tCurrent.empty());
     r = render(instance, device, true, "ramp", /*halfWindow=*/true);
-    check("a CUDA render that leaves half the output unwritten (NaN): an infinite error", r.status == kOfxStatOK && r.maxError == INFINITY);
+    check("a CUDA render that leaves half the output unwritten: that half is 0 (the cleared output, not the host's NaN), "
+          "a finite error", r.status == kOfxStatOK && r.unwrittenZero && r.maxError > 0.f && r.maxError < INFINITY);
+    checkOneWait(instance, device);
+    checkNoMemset(instance);
 
     // no stream unless both support streams: "This property will only be set if the host and
     // plug-in both support CUDA streams"; then the plug-in waits for its work itself

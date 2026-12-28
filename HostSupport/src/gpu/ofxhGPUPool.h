@@ -15,8 +15,10 @@
 #include "ofxhUtilities.h"
 
 #include <cstddef>
+#include <cstdlib>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <tuple>
@@ -42,6 +44,43 @@ namespace OFX {
         return std::tie(a.bytes, a.kind, a.width, a.height, a.format, a.usage) ==
           std::tie(b.bytes, b.kind, b.width, b.height, b.format, b.usage);
       }
+
+      /// A host buffer of zero bytes that a device's sessions share, for the output's upload where
+      /// the device can't clear it (OpenCL before 1.2, Apple's OpenCL Buffers, a CUDA driver
+      /// without cuMemsetD8Async): get() gives one of at least n bytes, made (calloc) or grown on
+      /// demand. A copy that may still read it after its call returns keeps the result (a
+      /// shared_ptr) until the session's wait, so a larger one may replace it meanwhile, and
+      /// clear() (the device's trimBufferPool()) or the device's end frees it once no copy holds
+      /// it. Nothing writes it. Thread-safe.
+      class HostZeros {
+      public:
+        /// nullptr if it can't be allocated
+        std::shared_ptr<const char> get(std::size_t n)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          if (!_zeros || _bytes < n) {
+            char *p = static_cast<char *>(std::calloc(n ? n : 1, 1));
+            if (!p) {
+              return nullptr;
+            }
+            _zeros = std::shared_ptr<const char>(p, [](const char *q) { std::free(const_cast<char *>(q)); });
+            _bytes = n;
+          }
+          return _zeros;
+        }
+        void clear()
+        {
+          std::shared_ptr<const char> old;
+          std::lock_guard<std::mutex> lock(_mutex);
+          old.swap(_zeros);
+          _bytes = 0;
+        }
+
+      private:
+        std::mutex _mutex;
+        std::shared_ptr<const char> _zeros;
+        std::size_t _bytes = 0;
+      };
 
       /// The idle device resources (an API's handles: cl_mem, a retained id<MTLResource>) of one
       /// device, for its RenderSessions: take() gives an idle one of a key, or makes one; give()
@@ -128,9 +167,13 @@ namespace OFX {
           }
         }
 
-        /// releases the idle resources; how many there were
+        /// the zero host buffer of the pool's device (HostZeros), freed by clear() too
+        HostZeros &zeros() { return _zeros; }
+
+        /// releases the idle resources, and the zero host buffer; how many resources there were
         std::size_t clear()
         {
+          _zeros.clear();
           std::deque<std::pair<PoolKey, void *>> idle;
           {
             std::lock_guard<std::mutex> lock(_mutex);
@@ -169,6 +212,7 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::deque<std::pair<PoolKey, void *>> _idle;  ///< the oldest first
         GPUBufferPoolStats _stats;
+        HostZeros _zeros;
       };
 
       /// The resources a RenderSession took from its device's pool, given back when it ends: a
@@ -220,6 +264,8 @@ namespace OFX {
         }
         /// releases the device's idle resources (BufferPool::clear()); how many there were
         std::size_t clearPool() { return _pool.clear(); }
+        /// the zero host buffer of the device (BufferPool::zeros())
+        HostZeros &zeros() { return _pool.zeros(); }
         /// the resources taken so far
         std::vector<void *> all() const
         {

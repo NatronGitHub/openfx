@@ -59,6 +59,7 @@
 #include "hostDemoClipInstance.h"
 #include "hostDemoHostDescriptor.h"
 #include "gpuRenderChecks.h"
+#include "../../src/opencl/ofxhOpenCLFunctions.h"  // (internal: CLSession::deviceCopy())
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"
 #endif
@@ -186,6 +187,33 @@ namespace {
     CL::RenderSession session;
     CLSession(CL::Device &device, ImageEffect::Instance &instance, CL::RenderMode mode)
       : queue(device), session(instance, queue, mode) {}
+
+    /// GPUChecks::CopyChecks::deviceCopy: from's pixels read and written to to on the session's queue
+    /// (blocking clEnqueueReadBuffer and clEnqueueWriteBuffer, or the Image ones), as a plug-in's work there
+    static bool deviceCopy(CLSession &f, ImageEffect::Image &from, ImageEffect::Image &to)
+    {
+      namespace D = CL::Detail;
+      const D::CLFunctions &cl = f.queue.device().cl();
+      D::cl_command_queue q = static_cast<D::cl_command_queue>(f.queue.native());
+      D::cl_mem src = static_cast<D::cl_mem>(from.getPointerProperty(kOfxImagePropData));
+      D::cl_mem dst = static_cast<D::cl_mem>(to.getPointerProperty(kOfxImagePropData));
+      const OfxRectI b = from.getBounds();
+      const size_t w = static_cast<size_t>(b.x2 - b.x1), h = static_cast<size_t>(b.y2 - b.y1);
+      const bool images = from.getPointerProperty(kOfxImageEffectPropOpenCLImage) != nullptr;
+      const std::string depth = from.getStringProperty(kOfxImageEffectPropPixelDepth);
+      // (OpenCL Images are RGBA; buffers are packed: rowBytes per row)
+      const size_t bytes = images ? w * h * 4 * (depth == kOfxBitDepthByte ? 1 : depth == kOfxBitDepthFloat ? 4 : 2)
+                                  : static_cast<size_t>(from.getIntProperty(kOfxImagePropRowBytes)) * h;
+      std::vector<char> pixels(bytes);
+      const size_t origin[3] = { 0, 0, 0 }, region[3] = { w, h, 1 };
+      D::cl_int e = images ? cl.EnqueueReadImage(q, src, D::kCLTrue, origin, region, 0, 0, pixels.data(), 0, nullptr, nullptr)
+                           : cl.EnqueueReadBuffer(q, src, D::kCLTrue, 0, bytes, pixels.data(), 0, nullptr, nullptr);
+      if (e == D::kCLSuccess) {
+        e = images ? cl.EnqueueWriteImage(q, dst, D::kCLTrue, origin, region, 0, 0, pixels.data(), 0, nullptr, nullptr)
+                   : cl.EnqueueWriteBuffer(q, dst, D::kCLTrue, 0, bytes, pixels.data(), 0, nullptr, nullptr);
+      }
+      return e == D::kCLSuccess;
+    }
   };
 
   /// the device's pool of idle buffers and Images (GPUChecks::checkBufferReuse()), in both modes:
@@ -211,6 +239,7 @@ namespace {
       c.make = [&instance, mode](CL::Device &d) { return std::make_unique<CLSession>(d, instance, mode); };
       c.stats = [](CL::Device &d) { return d.bufferPoolStats(); };
       c.trim = [](CL::Device &d) { d.trimBufferPool(); };
+      c.deviceCopy = &CLSession::deviceCopy;
       GPUChecks::checkBufferReuse(c, device, 2, output, source);
       if (small && without) {
         GPUChecks::checkBufferReuse(c, *small, 1, output, source);
@@ -227,12 +256,77 @@ namespace {
                                                size_t, size_t, size_t, size_t, void *, uint32_t, const void *, void *);
   typedef int32_t (CHECKS_CLAPI *ImageCopyFn)(void *, void *, uint32_t, const size_t *, const size_t *, size_t, size_t,
                                               void *, uint32_t, const void *, void *);
+  typedef int32_t (CHECKS_CLAPI *FillBufferFn)(void *, void *, const void *, size_t, size_t, size_t, uint32_t, const void *,
+                                               void *);
+  typedef int32_t (CHECKS_CLAPI *FillImageFn)(void *, void *, const void *, const size_t *, const size_t *, uint32_t,
+                                              const void *, void *);
   BufferRectFn gRealWriteBufferRect = nullptr, gRealReadBufferRect = nullptr;
+  typedef int32_t (CHECKS_CLAPI *BufferCopyFn)(void *, void *, uint32_t, size_t, size_t, const void *, uint32_t,
+                                               const void *, void *);
+  BufferCopyFn gRealWriteBuffer = nullptr;
   ImageCopyFn gRealWriteImage = nullptr, gRealReadImage = nullptr;
+  typedef int32_t (CHECKS_CLAPI *RecordedFinishFn)(void *);
+  RecordedFinishFn gRecordedFinish = nullptr;
+  FillBufferFn gRealFillBuffer = nullptr;
+  FillImageFn gRealFillImage = nullptr;
+  typedef int32_t (CHECKS_CLAPI *EventInfoFn)(void *, uint32_t, size_t, void *, size_t *);
+  EventInfoFn gRealGetEventInfo = nullptr;
+  /// what the recorded clGetEventInfo reports as every command's execution status, if not 0 (a
+  /// negative error code: a write or fill that failed when it ran)
+  int32_t gFailedStatus = 0;
+  /// recordingDevice(): hide clEnqueueFillBuffer and clEnqueueFillImage from the device (an OpenCL
+  /// 1.1 library), so that the output is uploaded
+  bool gHideFills = false;
+  /// the recorded calls of the sessions' copy functions, clFinish and the fills, in order: "write",
+  /// "write blocking", "read", "read blocking", "clFinish", "fill"; and "released", a host image's
+  /// release (checkOneWait())
+  std::vector<std::string> gCLCalls;
+  int32_t CHECKS_CLAPI getEventInfo(void *e, uint32_t what, size_t n, void *v, size_t *r)
+  {
+    const int32_t err = gRealGetEventInfo(e, what, n, v, r);
+    if (err == 0 && gFailedStatus != 0 && what == 0x11D3 /* CL_EVENT_COMMAND_EXECUTION_STATUS */ && v &&
+        n >= sizeof(int32_t)) {
+      *static_cast<int32_t *>(v) = gFailedStatus;
+    }
+    return err;
+  }
+  /// how many of the next recorded clFinish calls report CL_OUT_OF_RESOURCES (after the real clFinish,
+  /// which waits): a session's wait that fails (checkOneWait())
+  int gFailedFinishes = 0;
+  int32_t CHECKS_CLAPI finish(void *q)
+  {
+    gCLCalls.push_back("clFinish");
+    const int32_t err = gRecordedFinish(q);
+    if (gFailedFinishes > 0) {
+      --gFailedFinishes;
+      return -5;  // CL_OUT_OF_RESOURCES
+    }
+    return err;
+  }
+  int32_t CHECKS_CLAPI fillBuffer(void *q, void *m, const void *p, size_t ps, size_t o, size_t sz, uint32_t n, const void *w,
+                                  void *e)
+  {
+    gCLCalls.push_back("fill");
+    return gRealFillBuffer(q, m, p, ps, o, sz, n, w, e);
+  }
+  int32_t CHECKS_CLAPI fillImage(void *q, void *m, const void *c, const size_t *o, const size_t *r, uint32_t n, const void *w,
+                                 void *e)
+  {
+    gCLCalls.push_back("fill");
+    return gRealFillImage(q, m, c, o, r, n, w, e);
+  }
+  int32_t CHECKS_CLAPI writeBuffer(void *q, void *m, uint32_t b, size_t o, size_t n, const void *p, uint32_t k,
+                                   const void *w, void *e)
+  {
+    gCLCalls.push_back(b ? "write blocking" : "write");
+    GPUChecks::gUpload = { p, n };
+    return gRealWriteBuffer(q, m, b, o, n, p, k, w, e);
+  }
   int32_t CHECKS_CLAPI writeBufferRect(void *q, void *m, uint32_t b, const size_t *bo, const size_t *ho, const size_t *r,
                                        size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
                                        void *e)
   {
+    gCLCalls.push_back(b ? "write blocking" : "write");
     GPUChecks::gUpload = { p, hrp };
     return gRealWriteBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
   }
@@ -240,30 +334,38 @@ namespace {
                                       size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
                                       void *e)
   {
+    gCLCalls.push_back(b ? "read blocking" : "read");
     GPUChecks::gReadback = { p, hrp };
     return gRealReadBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
   }
   int32_t CHECKS_CLAPI writeImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
                                   void *p, uint32_t n, const void *w, void *e)
   {
+    gCLCalls.push_back(b ? "write blocking" : "write");
     GPUChecks::gUpload = { p, rp };
     return gRealWriteImage(q, m, b, o, r, rp, sp, p, n, w, e);
   }
   int32_t CHECKS_CLAPI readImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
                                  void *p, uint32_t n, const void *w, void *e)
   {
+    gCLCalls.push_back(b ? "read blocking" : "read");
     GPUChecks::gReadback = { p, rp };
     return gRealReadImage(q, m, b, o, r, rp, sp, p, n, w, e);
   }
 
   /// device's device again, with its copy functions recorded; nullptr if it can't be made
-  std::unique_ptr<CL::Device> recordingDevice(const CL::Device &device, const CL::Hooks &hooks)
+  std::unique_ptr<CL::Device> recordingDevice(const CL::Device &device, const CL::Hooks &hooks, bool hideFills = false)
   {
+    gHideFills = hideFills;  // (read by getProcAddress while the device is made)
     CL::Hooks recording = hooks;
     recording.getProcAddress = [](const char *name) -> void * {
       void *real = openCLSymbol(name);
       if (!real) {
         return nullptr;
+      }
+      if (std::strcmp(name, "clEnqueueWriteBuffer") == 0) {
+        gRealWriteBuffer = reinterpret_cast<BufferCopyFn>(real);
+        return reinterpret_cast<void *>(&writeBuffer);
       }
       if (std::strcmp(name, "clEnqueueWriteBufferRect") == 0) {
         gRealWriteBufferRect = reinterpret_cast<BufferRectFn>(real);
@@ -281,9 +383,149 @@ namespace {
         gRealReadImage = reinterpret_cast<ImageCopyFn>(real);
         return reinterpret_cast<void *>(&readImage);
       }
+      if (std::strcmp(name, "clFinish") == 0) {
+        gRecordedFinish = reinterpret_cast<RecordedFinishFn>(real);
+        return reinterpret_cast<void *>(&finish);
+      }
+      if (std::strcmp(name, "clGetEventInfo") == 0) {
+        gRealGetEventInfo = reinterpret_cast<EventInfoFn>(real);
+        return reinterpret_cast<void *>(&getEventInfo);
+      }
+      if (gHideFills && (std::strcmp(name, "clEnqueueFillBuffer") == 0 || std::strcmp(name, "clEnqueueFillImage") == 0)) {
+        return nullptr;
+      }
+      if (std::strcmp(name, "clEnqueueFillBuffer") == 0) {
+        gRealFillBuffer = reinterpret_cast<FillBufferFn>(real);
+        return reinterpret_cast<void *>(&fillBuffer);
+      }
+      if (std::strcmp(name, "clEnqueueFillImage") == 0) {
+        gRealFillImage = reinterpret_cast<FillImageFn>(real);
+        return reinterpret_cast<void *>(&fillImage);
+      }
       return real;
     };
-    return CL::createDevice(recording, device.info().platform, device.info().device);
+    std::unique_ptr<CL::Device> made = CL::createDevice(recording, device.info().platform, device.info().device);
+    gHideFills = false;
+    return made;
+  }
+
+  /// One wait per session, on device (whose calls are recorded, gCLCalls): setOutput() clears the output
+  /// (clEnqueueFillBuffer or clEnqueueFillImage), not uploaded; getImage() uploads an input without
+  /// blocking; readOutput() is one clFinish, then a blocking read; the session's end, one more clFinish.
+  /// The input's host image is kept until that clFinish: a TestImage released by its host right after
+  /// getImage() (as hostDemo does) is gone only after it. The pixels come back.
+  void checkOneWait(CL::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip,
+                    ImageEffect::ClipInstance &source, CL::RenderMode mode, bool fills)
+  {
+    struct Watched : TestImage {
+      Watched(ImageEffect::ClipInstance &c, bool &gone)
+        : TestImage(c, kOfxBitDepthFloat, kOfxImageComponentRGBA, { -3, 5, 14, 12 }, 0), _gone(gone) {}
+      ~Watched() override
+      {
+        _gone = true;
+        gCLCalls.push_back("released");
+      }
+      bool &_gone;
+    };
+    const OfxRectI bounds = { -3, 5, 14, 12 };
+    TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+    bool gone = false, keptUntilWait = false, ok = false;
+    std::vector<char> before;
+    std::vector<std::string> beforeReadback, readback;
+    gCLCalls.clear();
+    {
+      CLSession f(device, instance, mode);
+      ImageEffect::Image *out = f.session.setOutput(clip, image, bounds);
+      Watched *input = new Watched(source, gone);
+      before = input->pixels();
+      ImageEffect::Image *in = out ? f.session.getImage(source, input) : nullptr;
+      input->releaseReference();  // (as the host does)
+      keptUntilWait = in && !gone;
+      beforeReadback = gCLCalls;
+      gCLCalls.clear();
+      ok = in && CLSession::deviceCopy(f, *in, *out);
+      gCLCalls.clear();
+      if (in) {
+        in->releaseReference();
+      }
+      ok = ok && f.session.readOutput() && image.pixels() == before;
+      readback = gCLCalls;
+      keptUntilWait = keptUntilWait && gone;  // (released after readOutput()'s clFinish)
+      gCLCalls.clear();
+    }
+    const std::string what = std::string(modeName(mode)) + (fills ? "" : " (zeros uploaded)") + ": ";
+    auto join = [](const std::vector<std::string> &v) {
+      std::string t;
+      for (const std::string &x : v) {
+        t += (t.empty() ? "" : ", ") + x;
+      }
+      return t;
+    };
+    check(what + "setOutput() " + (fills ? "clears the output (a fill, no write)" : "uploads zeros to the output, without blocking") +
+          ", getImage() uploads without blocking (" + join(beforeReadback) + ")",
+          beforeReadback == std::vector<std::string>{ fills ? "fill" : "write", "write" });
+    check(what + "readOutput(): one clFinish, the input's host image released, then a blocking read, the input's "
+          "pixels (" + join(readback) + ")",
+          ok && readback == std::vector<std::string>{ "clFinish", "released", "read blocking" });
+    check(what + "the end of the session: one clFinish, and its queue's (" + join(gCLCalls) + ")",
+          gCLCalls == std::vector<std::string>{ "clFinish", "clFinish" });
+    check(what + "the input's host image kept after its host released it, until readOutput()'s clFinish", keptUntilWait);
+    // an error path: a session that ends without readOutput() waits (clFinish) before it releases the host image
+    gone = false;
+    gCLCalls.clear();
+    bool keptToEnd = false;
+    {
+      CLSession f(device, instance, mode);
+      Watched *input = new Watched(source, gone);
+      ImageEffect::Image *in = f.session.getImage(source, input);
+      input->releaseReference();
+      if (in) {
+        in->releaseReference();
+      }
+      keptToEnd = in && !gone;
+    }
+    check(what + "a session that ends without readOutput(): clFinish, then the host image released (" + join(gCLCalls) +
+          ")", keptToEnd && gone && gCLCalls == std::vector<std::string>{ "write", "clFinish", "released", "clFinish" });
+    // the same session whose wait fails (its clFinish reports an error): the pending upload's host image is
+    // leaked, not released, since the write may still read it (SessionImages::abandonPending())
+    gone = false;
+    gCLCalls.clear();
+    Watched *leaked = nullptr;
+    {
+      CLSession f(device, instance, mode);
+      leaked = new Watched(source, gone);
+      ImageEffect::Image *in = f.session.getImage(source, leaked);
+      leaked->releaseReference();
+      if (in) {
+        in->releaseReference();
+      } else {
+        leaked = nullptr;  // (released by its host already)
+      }
+      gFailedFinishes = 1;
+    }
+    gFailedFinishes = 0;
+    check(what + "a session whose wait fails: the pending upload's host image leaked, not released (" + join(gCLCalls) +
+          ")", leaked && !gone && gCLCalls == std::vector<std::string>{ "write", "clFinish", "clFinish" });
+    if (leaked && !gone) {
+      leaked->releaseReference();  // (the checks' own clean-up of what the session leaked)
+    }
+    // an upload that fails when it runs (its event's CL_EVENT_COMMAND_EXECUTION_STATUS negative: clFinish
+    // doesn't report it): readOutput() fails the render
+    gCLCalls.clear();
+    bool failedRender = false;
+    {
+      CLSession f(device, instance, mode);
+      TestImage in(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      ImageEffect::Image *out = f.session.setOutput(clip, image, bounds);
+      ImageEffect::Image *dev = out ? f.session.getImage(source, &in) : nullptr;
+      if (dev) {
+        dev->releaseReference();
+      }
+      gFailedStatus = -5;  // CL_OUT_OF_RESOURCES
+      failedRender = out && dev && !f.session.readOutput() && f.session.failed();
+      gFailedStatus = 0;
+    }
+    check(what + "an upload whose event reports CL_OUT_OF_RESOURCES: readOutput() fails, failed()", failedRender);
   }
 
   /// the copies to OpenCL buffers and images and back (GPUChecks::checkCopies()): OpenCL Images
@@ -317,11 +559,28 @@ namespace {
         c.refuses = [](const char *components) { return std::strcmp(components, kOfxImageComponentRGBA) != 0; };
         c.refusedWhat = "not an OpenCL Image, failed()";
       }
-      GPUChecks::checkCopies(c, clip);
+      c.deviceCopy = &CLSession::deviceCopy;
+      // (Apple's OpenCL Buffers: zeros uploaded, not cleared on the device; canFill() in ofxhOpenCLRender.cpp)
+      c.uploadsZeros = !images && device.info().platformName == "Apple";
+      ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+      GPUChecks::checkCopies(c, clip, source);
       if (recording) {
         c.make = [&] { return std::make_unique<CLSession>(*recording, instance, mode); };
         c.pixelAligned = images;
-        GPUChecks::checkHostRows(c, clip);
+        GPUChecks::checkHostRows(c, clip, source);
+        // (Apple's OpenCL Buffers: uploaded, without blocking either; see canFill() in ofxhOpenCLRender.cpp)
+        checkOneWait(*recording, instance, clip, source, mode, images || device.info().platformName != "Apple");
+      }
+      // a library without clEnqueueFillBuffer and clEnqueueFillImage (OpenCL 1.1): the output uploaded
+      // instead, its pixels right
+      std::unique_ptr<CL::Device> noFill = recordingDevice(device, hooks, /*hideFills=*/true);
+      check(c.prefix + "the device again, without clEnqueueFill*", noFill != nullptr);
+      if (noFill) {
+        c.make = [&] { return std::make_unique<CLSession>(*noFill, instance, mode); };
+        c.prefix = std::string(modeName(mode)) + " without clEnqueueFill*: ";
+        c.uploadsZeros = true;
+        GPUChecks::checkCopies(c, clip, source);
+        checkOneWait(*noFill, instance, clip, source, mode, false);
       }
     }
     {

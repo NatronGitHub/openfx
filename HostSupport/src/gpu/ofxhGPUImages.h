@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -127,7 +128,8 @@ namespace OFX {
       /// pixelAligned: for OpenCL Image copies, whose host data "must follow the same alignment
       /// rules" as image data, "aligned to the granularity of the data representing a single
       /// pixel" (OpenCL 3.0 API specification, Appendix C, Alignment of Application Data Types).
-      /// The device copy must be complete before it ends (or before unstage()).
+      /// The device copy must be complete before it ends (or before unstage()), unless the staging
+      /// copy is taken over (takeStaging()).
       class HostRows {
       public:
         HostRows(const PixelLayout &l, const OfxRectI &rect, bool toDevice, bool pixelAligned = false)
@@ -168,6 +170,9 @@ namespace OFX {
             copyRect(l, r, _data, rowSize, r.x1, r.y1, /*toRows=*/false);
           }
         }
+        /// the staging copy (empty for l's own rows), for a device copy that may still read it
+        /// after this ends (SessionImages::keepUntilFence()); data() then points into it
+        std::vector<char> takeStaging() { return std::move(_staging); }
 
         const OfxRectI r;
         const size_t rowSize;  ///< the bytes of a row of r
@@ -189,9 +194,11 @@ namespace OFX {
         typedef std::function<void(LogLevel level, const std::string &message)> Log;
         /// api: "OpenCL", "Metal" or "CUDA", the prefix of the messages, which go to log
         SessionImages(const char *api, Log log) : _api(api), _log(std::move(log)) {}
-        /// releases the output, and deletes the images the plug-in didn't release
+        /// releases the output, and deletes the images the plug-in didn't release; releases what
+        /// keepUntilFence() kept (the session waited for its copies first)
         ~SessionImages()
         {
+          fenced();
           if (_output) {
             _output->releaseReference();
           }
@@ -262,6 +269,77 @@ namespace OFX {
             _times.*phase += seconds;
           });
         }
+        /// The host memory of an upload that the device may still read after the call that made it
+        /// returns (a non-blocking OpenCL write, a stream-ordered CUDA copy): a reference to image,
+        /// the host's CPU image, which the host releases once getImage() returns, and staging, the
+        /// packed copy of its rows, if any (HostRows::takeStaging()); both kept until fenced().
+        /// OpenCL: "The memory pointed to by ptr cannot be reused by the application after the call
+        /// returns" when blocking_write is CL_FALSE (clEnqueueWriteBuffer). The image's reference
+        /// count is atomic: any thread may call this.
+        void keepUntilFence(ImageEffect::Image &image, std::vector<char> staging)
+        {
+          image.addReference();
+          std::lock_guard<std::mutex> lock(_mutex);
+          _pending.push_back(&image);
+          if (!staging.empty()) {
+            _pendingStaging.push_back(std::move(staging));
+          }
+        }
+        /// the host memory of an upload of zeros (HostZeros::get()) that the device may still read
+        /// after the call returns: kept until fenced(), as keepUntilFence(image, staging)'s
+        void keepUntilFence(std::shared_ptr<const char> zeros)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          _pendingZeros.push_back(std::move(zeros));
+        }
+        /// after a wait for every copy enqueued before it (a stream synchronization, clFinish):
+        /// releases what keepUntilFence() kept for them. The session's destructor calls it after its
+        /// own wait, and ~SessionImages releases what is left.
+        void fenced()
+        {
+          std::vector<ImageEffect::Image *> images;
+          std::vector<std::vector<char>> staging;
+          std::vector<std::shared_ptr<const char>> zeros;
+          {
+            std::lock_guard<std::mutex> lock(_mutex);
+            images.swap(_pending);
+            staging.swap(_pendingStaging);
+            zeros.swap(_pendingZeros);
+          }
+          for (ImageEffect::Image *i : images) {
+            i->releaseReference();
+          }
+        }
+        /// when the session's wait failed or couldn't be made (a driver error, a hook that threw):
+        /// the copies may still read the host memory that keepUntilFence() kept, so it is leaked,
+        /// not released, as a Metal session leaks what nothing waited for
+        /// (ofxhMetalRender.mm, Ending::Leak): "The memory pointed to by ptr cannot be reused by the
+        /// application after the call returns" (clEnqueueWriteBuffer) until the command completes.
+        /// Logs a warning with the counts, whenever anything is leaked.
+        void abandonPending()
+        {
+          size_t images = 0, staging = 0, zeros = 0;
+          {
+            std::lock_guard<std::mutex> lock(_mutex);
+            images = _pending.size();
+            staging = _pendingStaging.size();
+            zeros = _pendingZeros.size();
+            _pending.clear();
+            for (std::vector<char> &v : _pendingStaging) {
+              new std::vector<char>(std::move(v));  // (leaked on purpose: a copy may still read it)
+            }
+            _pendingStaging.clear();
+            for (std::shared_ptr<const char> &z : _pendingZeros) {
+              new std::shared_ptr<const char>(std::move(z));  // (leaked on purpose, as the staging)
+            }
+            _pendingZeros.clear();
+          }
+          if (images + staging + zeros > 0) {
+            log(LogLevel::Warning, "the wait for the copies failed: the host memory that they may still read is "
+                "leaked, not released: " + std::to_string(images) + " host image(s), " + std::to_string(staging) +
+                " staging copy(ies), " + std::to_string(zeros) + " zero buffer(s)");
+          }
+        }
         /// the message to the session's log, prefixed with "<api>: "
         void log(LogLevel level, const std::string &message) const
         {
@@ -286,7 +364,8 @@ namespace OFX {
           return true;
         }
 
-        /// RenderSession::setOutput(): replaces the output by copy(clip, image, renderWindow)
+        /// RenderSession::setOutput(): replaces the output by copy(clip, image, renderWindow), the
+        /// device output (whose pixels the session chooses: see the components)
         template <class Copy>
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                       const OfxRectI &renderWindow, Copy copy)
@@ -338,6 +417,9 @@ namespace OFX {
         ImageEffect::Image *_output = nullptr;      ///< (the session's reference)
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
+        std::vector<ImageEffect::Image *> _pending;          ///< keepUntilFence()'s host images
+        std::vector<std::vector<char>> _pendingStaging;      ///< and their staging copies
+        std::vector<std::shared_ptr<const char>> _pendingZeros;  ///< the zeros of the outputs' uploads
         bool _failed = false;
         ImageEffect::GPUTransferTimes _times;
       };

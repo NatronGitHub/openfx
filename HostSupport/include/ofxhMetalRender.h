@@ -19,8 +19,8 @@
     copied to Metal buffers ("1 indicates that the kOfxImagePropData of each image of each clip is a
     Metal id<MTLBuffer>", kOfxImageEffectPropMetalEnabled) or textures ("1 indicates that
     ::kOfxImagePropData of each image of each clip is a Metal id<MTLTexture>",
-    kOfxImageEffectPropMetalTextureEnabled); the output's render window is copied back to the
-    host's output image.
+    kOfxImageEffectPropMetalTextureEnabled), and for the output, a buffer or texture cleared to 0;
+    the output's render window is copied back to the host's output image.
 
   The buffers have the bounds, depth and components of the CPU images, with no conversion, packed
   (kOfxImagePropRowBytes is the width times the pixel size), in shared storage
@@ -39,18 +39,21 @@
   need to flip". Sources are MTLTextureUsageShaderRead, the output ShaderRead and ShaderWrite
   ("Source textures MUST be readable from shaders; the output texture MUST be writable from
   shaders"); kOfxImagePropRowBytes is 0 ("has no meaning for a texture and is 0"). They are
-  private (GPU-only): the pixels go through shared staging buffers and blits on the queue (the
-  uploads are waited for, as the buffers' copies are synchronous).
+  private (GPU-only): the pixels go through shared staging buffers and blits on the queue.
 
   The buffers and textures come from the Device's pool (Hooks::bufferPoolBytes): an idle one of the
   same length (a texture: size, pixel format and usage) left by an earlier render, else a new one.
   The session gives them back when it ends, after its wait for the work on them ("The plug-in MUST
   NOT release them and MUST NOT assume that the same textures are passed in the next render. The
   host MUST keep them alive until the work the plug-in enqueued on the command queue has
-  completed"). A reused one holds an earlier render's pixels (of any effect) outside what is copied
-  to it: an input's bounds are copied whole, the output's render window only. (A new buffer is zero
-  there: newBufferWithLength:options: "Creates a buffer the method clears with zero values"; Apple's
-  documentation says nothing of a new texture's contents.)
+  completed"). An input's bounds are copied whole (a buffer's by the CPU, a texture's by a blit);
+  the output is cleared to 0 (transparent black, all of its bounds: a buffer by the CPU, a texture
+  by an empty render pass that clears it, so the output texture is also a render target), not
+  copied from the host, since the plug-in writes its render window, so that no pixel of an earlier
+  render (of any effect) that a reused one holds is read back. The textures' blits and clears are
+  committed and not waited for: the plug-in's commands on the queue that use the same buffers and
+  textures run after them (Metal's hazard tracking, see ofxhMetalRender.mm), and readOutput() waits
+  for them, then for the plug-in's work, then copies back.
 
   A host's render with Metal, one queue per render:
 
@@ -152,18 +155,18 @@ namespace OFX {
         RenderMode mode() const { return _mode; }
         Queue &queue() const { return _queue; }
 
-        /// Sets the output of a render, before its actions: a Metal buffer or texture of image's bounds that
-        /// getImage() returns for clip. Only renderWindow (within the bounds) is copied to it, so
-        /// that the pixels the plug-in doesn't write keep the host's values, and readOutput() copies
-        /// only renderWindow back to image: the plug-in renders "the window (in PixelCoordinates) to
-        /// render" (kOfxImageEffectPropRenderWindow), and the host's other pixels stay as they are
-        /// (another render may be writing them). image must outlive the session. Another call,
-        /// between renders, replaces it (a render of another frame). nullptr if it fails (then
-        /// failed()).
+        /// Sets the output of a render, before its actions: a Metal buffer or texture of image's
+        /// bounds that getImage() returns for clip, cleared to 0 (transparent black), and
+        /// readOutput() copies only renderWindow back to image: the plug-in renders "the window (in
+        /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
+        /// doesn't write comes back as 0, and the host's other pixels stay as they are (another
+        /// render may be writing them). image must outlive the session. Another call, between
+        /// renders, replaces it (a render of another frame). nullptr if it fails (then failed()).
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                       const OfxRectI &renderWindow);
-        /// waits for the plug-in's writes to the output buffer, since "The plug-in SHOULD NOT wait
-        /// for final asynchronous operations to complete before returning from the render action"
+        /// waits for the session's copies (their command buffers), then for the plug-in's writes to
+        /// the output buffer, since "The plug-in SHOULD NOT wait for final asynchronous operations
+        /// to complete before returning from the render action"
         /// (kOfxImageEffectPropMetalCommandQueue): a blit on the queue that reads the buffer, which
         /// Metal's hazard tracking runs after them (see ofxhMetalRender.mm); then copies the output's
         /// render window to the host's output image. false if that fails (then failed()).
@@ -192,8 +195,9 @@ namespace OFX {
         class Handle;
         friend class Handle;
         /// a buffer or texture (in the session's mode, from the device's pool) of image's bounds,
-        /// with rect's pixels copied to it; output: for setOutput() (a texture the plug-in writes)
-        Handle *copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, const OfxRectI &rect, bool output);
+        /// with rect's pixels copied to it; output: for setOutput() (a texture the plug-in writes),
+        /// cleared instead
+        Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
 
         Queue &_queue;
         RenderMode _mode;

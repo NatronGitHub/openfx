@@ -87,6 +87,8 @@ namespace OFX {
           OFXH_CL(EnqueueWriteImage)
           OFXH_CL(EnqueueReadImage)
           OFXH_CL(Finish)
+          OFXH_CL(GetEventInfo)
+          OFXH_CL(ReleaseEvent)
           OFXH_CL(GetCommandQueueInfo)
           OFXH_CL(CreateProgramWithSource)
           OFXH_CL(CreateProgramWithBinary)
@@ -95,6 +97,9 @@ namespace OFX {
           OFXH_CL(GetProgramBuildInfo)
           OFXH_CL(ReleaseProgram)
 #undef OFXH_CL
+          // OpenCL 1.2, optional: the output's clear (RenderSession::setOutput(); uploaded without them)
+          cl->EnqueueFillBuffer = reinterpret_cast<decltype(cl->EnqueueFillBuffer)>(get("clEnqueueFillBuffer"));
+          cl->EnqueueFillImage = reinterpret_cast<decltype(cl->EnqueueFillImage)>(get("clEnqueueFillImage"));
           return cl;
         }
 

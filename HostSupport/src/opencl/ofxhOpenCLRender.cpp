@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -98,6 +100,28 @@ namespace OFX {
         return depth == kOfxBitDepthHalf ? kCLHalfFloat : kCLFloat;
       }
 
+      /// the output of a session in this mode can be cleared on device (clEnqueueFillBuffer,
+      /// clEnqueueFillImage): OpenCL 1.2 or later (CL_DEVICE_VERSION "OpenCL<space><major_version.
+      /// minor_version><space><vendor-specific information>"), and the library exports them (an
+      /// OpenCL 1.1 driver behind a newer ICD loader has no entry for them). Not Buffers on Apple's
+      /// OpenCL, whose clEnqueueFillBuffer doesn't write the given pattern: in black-box probes on
+      /// an M-series Mac (macOS 27), a buffer filled after a write reads back as other bytes, which
+      /// change from run to run, or as zeros whatever the pattern, with clEnqueueReadBuffer as with
+      /// clEnqueueReadBufferRect, after a clFinish, unless a kernel writes the buffer after the
+      /// fill (so the wrong bytes would be exactly the pixels the plug-in doesn't write). Which of
+      /// the two depends on the program, not on the buffer's size: a 448-byte buffer filled with
+      /// zeros read back right in one probe and wrong in another, where 448, 512, 476 and 1904
+      /// bytes all came back wrong with zero and nonzero patterns. Its clEnqueueFillImage gives the
+      /// right pixels. Zeros are uploaded to Apple's Buffers instead.
+      static bool canFill(const Device &device, bool images)
+      {
+        int major = 0, minor = 0;
+        return (images ? device.cl().EnqueueFillImage != nullptr
+                       : device.cl().EnqueueFillBuffer != nullptr && device.info().platformName != "Apple") &&
+          std::sscanf(device.info().version.c_str(), "OpenCL %d.%d", &major, &minor) == 2 &&
+          (major > 1 || (major == 1 && minor >= 2));
+      }
+
       ////////////////////////////////////////////////////////////////////////////////
       // RenderSession
 
@@ -125,6 +149,15 @@ namespace OFX {
         cl_mem _mem;
       };
 
+      /// The events of the non-blocking writes and fills (transfer(), copy()): clFinish doesn't
+      /// report a command that failed, its event does ("CL_EVENT_COMMAND_EXECUTION_STATUS ... Error
+      /// code given by a negative integer value", clGetEventInfo). Any thread may add one (inputs
+      /// fetched from the multi-thread suite).
+      struct RenderSession::Events {
+        std::mutex mutex;
+        std::vector<cl_event> events;
+      };
+
       RenderSession::RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode)
         : _queue(queue)
         , _mode(mode)
@@ -135,21 +168,62 @@ namespace OFX {
         , _images(new GPU::SessionImages("OpenCL", [&queue](LogLevel level, const std::string &message) {
             queue.device().log(level, message);
           }))
+        , _events(std::make_unique<Events>())
       {
+      }
+
+      std::string RenderSession::checkEvents()
+      {
+        std::vector<cl_event> events;
+        {
+          std::lock_guard<std::mutex> lock(_events->mutex);
+          events.swap(_events->events);
+        }
+        const Device &device = _queue.device();
+        const CLFunctions &cl = device.cl();
+        std::string failure;
+        device.driverCall([&] {
+          for (cl_event e : events) {
+            cl_int status = kCLSuccess;
+            const cl_int err = cl.GetEventInfo(e, kCLEventCommandExecutionStatus, sizeof status, &status, nullptr);
+            if (failure.empty() && (err != kCLSuccess || status < 0)) {
+              failure = err != kCLSuccess ? "clGetEventInfo: " + errorName(err) : errorName(status);
+            }
+            cl.ReleaseEvent(e);
+          }
+        });
+        return failure;
       }
 
       RenderSession::~RenderSession()
       {
-        // the images the plug-in didn't release, and the output; then the buffers and Images go back
-        // to the pool once the commands that may use them are done (released instead if that
-        // fails: OpenCL keeps a released object alive while its commands run)
-        _images.reset();
+        // the commands that may use the buffers and Images first (the uploads not waited for
+        // included, whose host memory goes then); then the images the plug-in didn't release, and
+        // the output; then the buffers and Images go back to the pool (released instead if the wait
+        // failed: OpenCL keeps a released object alive while its commands run)
         bool finished = false;
         try {
           finished = _resources->all().empty() || _queue.finish();
+          if (finished) {
+            const std::string failure = checkEvents();
+            if (!failure.empty()) {
+              _images->log(LogLevel::Error, "an upload failed: " + failure);
+            }
+          }
         } catch (...) {
-          // (Hooks::driverCall threw: released, not kept; C.36)
+          // (Hooks::driverCall or the host's logger threw: released, not kept; C.36)
         }
+        try {
+          // the host memory of the uploads: released after the wait; leaked if it failed or threw,
+          // since a write may still read it (SessionImages::abandonPending()). (Their events are
+          // leaked then too: releasing one would need the driver that just failed.)
+          if (!finished) {
+            _images->abandonPending();
+          }
+        } catch (...) {
+          // (the host's logger threw)
+        }
+        _images.reset();
         _resources->end(finished ? GPU::SessionResources::Ending::Keep : GPU::SessionResources::Ending::Release);
       }
 
@@ -168,7 +242,7 @@ namespace OFX {
         return _images->transferTimes();
       }
 
-      int RenderSession::transfer(void *memory, const ImageEffect::Image &image, const OfxRectI &rect, bool write)
+      int RenderSession::transfer(void *memory, ImageEffect::Image &image, const OfxRectI &rect, bool write)
       {
         cl_mem mem = static_cast<cl_mem>(memory);
         const PixelLayout l(image);
@@ -190,13 +264,22 @@ namespace OFX {
         const CLFunctions &cl = device.cl();
         cl_command_queue q = static_cast<cl_command_queue>(_queue.native());
         cl_int err = kCLSuccess;
-        // (blocking: the host rows are read or written only during the call)
+        // A write (an input's) doesn't block: the queue is in order (made without
+        // CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE), so the plug-in's commands on it come after it
+        // ("The plug-in SHOULD ensure that its render action enqueues any asynchronous OpenCL
+        // operations onto the supplied queue", kOfxImageEffectPropOpenCLCommandQueue), and the host
+        // rows are kept until the session's next wait (keepUntilFence()): "The memory pointed to by
+        // ptr cannot be reused by the application after the call returns" (clEnqueueWriteBuffer).
+        // A read blocks: the host reads the pixels next.
+        const cl_bool blocking = write ? kCLFalse : kCLTrue;
+        cl_event event = nullptr;
+        cl_event *done = write ? &event : nullptr;
         device.driverCall([&] {
           if (_mode == RenderMode::Images) {
             const size_t origin[3] = { static_cast<size_t>(r.x1 - l.bounds.x1), static_cast<size_t>(r.y1 - l.bounds.y1), 0 };
             const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
-            err = write ? cl.EnqueueWriteImage(q, mem, kCLTrue, origin, region, pitch, 0, rows, 0, nullptr, nullptr)
-                        : cl.EnqueueReadImage(q, mem, kCLTrue, origin, region, pitch, 0, rows, 0, nullptr, nullptr);
+            err = write ? cl.EnqueueWriteImage(q, mem, blocking, origin, region, pitch, 0, rows, 0, nullptr, done)
+                        : cl.EnqueueReadImage(q, mem, blocking, origin, region, pitch, 0, rows, 0, nullptr, nullptr);
           } else {
             // the device buffer is packed: (width * pixel bytes) per row
             const size_t bufferRow = l.packedRow();
@@ -204,26 +287,35 @@ namespace OFX {
                                              static_cast<size_t>(r.y1 - l.bounds.y1), 0 };
             const size_t hostOrigin[3] = { 0, 0, 0 };
             const size_t region[3] = { host.rowSize, static_cast<size_t>(h), 1 };
-            err = write ? cl.EnqueueWriteBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
-                                                    rows, 0, nullptr, nullptr)
-                        : cl.EnqueueReadBufferRect(q, mem, kCLTrue, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
+            err = write ? cl.EnqueueWriteBufferRect(q, mem, blocking, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
+                                                    rows, 0, nullptr, done)
+                        : cl.EnqueueReadBufferRect(q, mem, blocking, bufferOrigin, hostOrigin, region, bufferRow, 0, pitch, 0,
                                                    rows, 0, nullptr, nullptr);
           }
         });
-        if (err == kCLSuccess && !write) {
-          host.unstage(l);
+        if (err == kCLSuccess) {
+          if (write) {
+            {
+              std::lock_guard<std::mutex> lock(_events->mutex);
+              _events->events.push_back(event);
+            }
+            _images->keepUntilFence(image, host.takeStaging());
+          } else {
+            host.unstage(l);
+          }
         }
         return err;
       }
 
-      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
-                                                 const OfxRectI &rect)
+      RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
+                                                 const OfxRectI &rect, bool output)
       {
         if (!_ok) {
           _images->fail("no OpenCL render in this session (see its constructor)");
           return nullptr;
         }
-        // (all of the upload: the device memory, and the copy with its staging and its wait, if any)
+        // (all of the upload: the device memory, and the copy or the clear with its staging,
+        // enqueued, not waited for)
         auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const PixelLayout l(image);
         const int w = l.width(), h = l.height();
@@ -262,16 +354,86 @@ namespace OFX {
           });
           return made;
         };
+        // the output: zero (transparent black, all of its bounds), not the host's pixels, which the
+        // plug-in overwrites: it renders "the region that should be written to"
+        // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
+        // Enqueued, as an input's write is (transfer()). Where the device can't clear it
+        // (canFill()), zeros are uploaded instead, from the device's zero host buffer
+        // (GPU::HostZeros), never the host's output image (the host's, which it may write before
+        // readOutput()), and not waited for either: the zeros are kept until the session's wait.
+        const bool clear = output && canFill(device, images);
+        const auto fill = [&](cl_mem m) {
+          cl_int e = kCLSuccess;
+          cl_event event = nullptr;
+          cl_command_queue q = static_cast<cl_command_queue>(_queue.native());
+          device.driverCall([&] {
+            if (images) {
+              // ("the fill color is a four component RGBA floating-point color value if the image
+              // channel data type is not an unnormalized signed or unsigned integer type")
+              const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
+              const size_t origin[3] = { 0, 0, 0 };
+              const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
+              e = cl.EnqueueFillImage(q, m, zero, origin, region, 0, nullptr, &event);
+            } else {
+              // (pattern_size "must be one of {1, 2, 4, 8, 16, 32, 64, 128}", and size "must be a
+              // multiple of pattern_size": the largest such size up to 8 that divides it)
+              static const unsigned char zero[8] = {};
+              size_t pattern = 8;
+              while (key.bytes % pattern != 0) {
+                pattern /= 2;
+              }
+              e = cl.EnqueueFillBuffer(q, m, zero, pattern, 0, key.bytes, 0, nullptr, &event);
+            }
+          });
+          if (e == kCLSuccess) {
+            std::lock_guard<std::mutex> lock(_events->mutex);
+            _events->events.push_back(event);
+          }
+          return e;
+        };
+        const auto zeros = [&](cl_mem m) {
+          std::shared_ptr<const char> z = _resources->zeros().get(key.bytes);
+          if (!z) {
+            return kCLOutOfHostMemory;
+          }
+          cl_int e = kCLSuccess;
+          cl_event event = nullptr;
+          cl_command_queue q = static_cast<cl_command_queue>(_queue.native());
+          device.driverCall([&] {
+            if (images) {
+              const size_t origin[3] = { 0, 0, 0 };
+              const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
+              e = cl.EnqueueWriteImage(q, m, kCLFalse, origin, region, packed, 0, z.get(), 0, nullptr, &event);
+            } else {
+              e = cl.EnqueueWriteBuffer(q, m, kCLFalse, 0, key.bytes, z.get(), 0, nullptr, &event);
+            }
+          });
+          if (e == kCLSuccess) {
+            {
+              std::lock_guard<std::mutex> lock(_events->mutex);
+              _events->events.push_back(event);
+            }
+            _images->keepUntilFence(std::move(z));
+          }
+          return e;
+        };
+        const auto init = [&](cl_mem m) {
+          return !output ? transfer(m, image, rect, /*write=*/true) : clear ? fill(m) : zeros(m);
+        };
         cl_mem mem = static_cast<cl_mem>(_resources->take(key, make));
         if (mem) {
-          err = transfer(mem, image, rect, /*write=*/true);
+          err = init(mem);
           // OpenCL may allocate the memory at its first use: if that fails while the pool holds
-          // idle memory, that is given back and the buffer made again, once
+          // idle memory, that is given back and the buffer made again, once. This catches the
+          // failures that the enqueue call reports. A driver that reports one only when the
+          // non-blocking write or fill runs gives it in the command's event: readOutput() then
+          // fails the render after its wait (checkEvents()), with no retry here, since the
+          // plug-in's commands already ran after it; the host may render on the CPU instead
           if ((err == kCLMemObjectAllocationFailure || err == kCLOutOfResources) && _resources->clearPool() > 0) {
             _resources->discard(mem);
             mem = static_cast<cl_mem>(_resources->take(key, make));
             if (mem) {
-              err = transfer(mem, image, rect, /*write=*/true);
+              err = init(mem);
             }
           }
         }
@@ -287,8 +449,8 @@ namespace OFX {
       ImageEffect::Image *RenderSession::setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                                    const OfxRectI &renderWindow)
       {
-        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
-                                                                    const OfxRectI &r) { return copy(c, i, r); });
+        return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
+                                                                    const OfxRectI &r) { return copy(c, i, r, true); });
       }
 
       bool RenderSession::readOutput()
@@ -297,8 +459,16 @@ namespace OFX {
         if (!_images->hasOutput()) {
           return false;
         }
+        // the session's one wait: for the uploads and the plug-in's commands
         if (!_queue.finish()) {
           _images->fail("the render's commands failed (clFinish)");
+          return false;
+        }
+        // (the uploads are done: their host memory can go; a failed one fails the render)
+        _images->fenced();
+        const std::string failure = checkEvents();
+        if (!failure.empty()) {
+          _images->fail("an upload failed: " + failure);
           return false;
         }
         ImageEffect::Image &outputImage = *_images->outputImage();
@@ -319,8 +489,8 @@ namespace OFX {
 
       ImageEffect::Image *RenderSession::getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image)
       {
-        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, const ImageEffect::Image &i,
-                                                     const OfxRectI &r) { return copy(c, i, r); });
+        return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
+                                                     const OfxRectI &r) { return copy(c, i, r, false); });
       }
 
     } // OpenCL

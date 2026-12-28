@@ -6,6 +6,7 @@
 #include "ofxhCUDADevice.h"
 #include "ofxhCUDAFunctions.h"
 #include "../gpu/ofxhGPULibrary.h"
+#include "../gpu/ofxhGPUPool.h"
 #include "../gpu/ofxhGPUSupport.h"
 
 #include <cstdio>
@@ -114,6 +115,8 @@ namespace OFX {
           cu->MemPoolSetAttribute = reinterpret_cast<decltype(cu->MemPoolSetAttribute)>(get("cuMemPoolSetAttribute"));
           cu->MemPoolTrimTo = reinterpret_cast<decltype(cu->MemPoolTrimTo)>(get("cuMemPoolTrimTo"));
           cu->MemAllocFromPoolAsync = reinterpret_cast<decltype(cu->MemAllocFromPoolAsync)>(get("cuMemAllocFromPoolAsync"));
+          // the output's clear (RenderSession::setOutput()), optional: without it, the output is uploaded
+          cu->MemsetD8Async = reinterpret_cast<decltype(cu->MemsetD8Async)>(get("cuMemsetD8Async"));
           return cu;
         }
 
@@ -352,6 +355,7 @@ namespace OFX {
                      void *context, bool streamOrderedMemory, void *memoryPool)
         : _hooks(hooks), _cu(std::move(cu)), _info(info), _device(device), _context(context)
         , _streamOrderedMemory(streamOrderedMemory), _memoryPool(memoryPool)
+        , _zeros(std::make_unique<GPU::HostZeros>())
       {
       }
 
@@ -418,6 +422,7 @@ namespace OFX {
 
       void Device::trimBufferPool()
       {
+        _zeros->clear();
         if (_memoryPool) {
           withContext([this] { return _cu->MemPoolTrimTo(static_cast<CUmemoryPool>(_memoryPool), 0); });
         }

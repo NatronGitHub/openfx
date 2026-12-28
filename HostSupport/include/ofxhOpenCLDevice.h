@@ -204,7 +204,9 @@ namespace OFX {
         /// diagnostic, for tests)
         GPUBufferPoolStats bufferPoolStats() const;
         /// releases the idle buffers and Images (e.g. when the host is short of device memory);
-        /// those of the renders in progress are kept again when they end. Thread-safe.
+        /// those of the renders in progress are kept again when they end. Also frees the zero host
+        /// buffer of the outputs that can't be cleared on the device, once no queued copy reads it.
+        /// Thread-safe.
         void trimBufferPool();
 
       private:

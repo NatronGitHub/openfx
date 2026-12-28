@@ -47,6 +47,7 @@ namespace OFX {
         static const cl_int kCLOutOfResources = -5;
         static const cl_int kCLOutOfHostMemory = -6;
         static const cl_bool kCLTrue = 1;
+        static const cl_bool kCLFalse = 0;
         static const cl_uint kCLPlatformVersion = 0x0901;
         static const cl_uint kCLPlatformName = 0x0902;
         static const cl_ulong kCLDeviceTypeGPU = 1 << 2;
@@ -67,6 +68,7 @@ namespace OFX {
         static const cl_uint kCLHalfFloat = 0x10DD;
         static const cl_uint kCLFloat = 0x10DE;
         static const cl_uint kCLQueueContext = 0x1090;
+        static const cl_uint kCLEventCommandExecutionStatus = 0x11D3;
         static const cl_uint kCLProgramBinarySizes = 0x1165;
         static const cl_uint kCLProgramBinaries = 0x1166;
         static const cl_uint kCLProgramBuildLog = 0x1183;
@@ -105,6 +107,13 @@ namespace OFX {
           cl_int (OFXH_CLAPI *EnqueueReadImage)(cl_command_queue, cl_mem, cl_bool, const size_t *, const size_t *,
                                                 size_t, size_t, void *, cl_uint, const cl_event *, cl_event *) = nullptr;
           cl_int (OFXH_CLAPI *Finish)(cl_command_queue) = nullptr;
+          cl_int (OFXH_CLAPI *GetEventInfo)(cl_event, cl_uint, size_t, void *, size_t *) = nullptr;
+          cl_int (OFXH_CLAPI *ReleaseEvent)(cl_event) = nullptr;
+          /// OpenCL 1.2, optional (nullptr if the library lacks them): the output's clear
+          cl_int (OFXH_CLAPI *EnqueueFillBuffer)(cl_command_queue, cl_mem, const void *, size_t, size_t, size_t, cl_uint,
+                                                 const cl_event *, cl_event *) = nullptr;
+          cl_int (OFXH_CLAPI *EnqueueFillImage)(cl_command_queue, cl_mem, const void *, const size_t *, const size_t *,
+                                                cl_uint, const cl_event *, cl_event *) = nullptr;
           cl_int (OFXH_CLAPI *GetCommandQueueInfo)(cl_command_queue, cl_uint, size_t, void *, size_t *) = nullptr;
           cl_program (OFXH_CLAPI *CreateProgramWithSource)(cl_context, cl_uint, const char **, const size_t *,
                                                            cl_int *) = nullptr;
