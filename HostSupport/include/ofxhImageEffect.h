@@ -716,7 +716,7 @@ namespace OFX {
       /// images, which the plug-in's clipGetImage or clipLoadTexture makes during the action.
       struct GPUTransferTimes {
         /// CPU to device: the output's clear (setOutput(); an upload of zeros where the device
-        /// can't clear it: OpenCL before 1.2, OpenCL buffers on Apple's OpenCL, a CUDA driver
+        /// can't clear it: OpenCL before 1.2 or without clEnqueueFill*, a CUDA driver
         /// without cuMemsetD8Async) and each input the plug-in fetches, with the device memory
         /// made for them and their staging copies. Not the host's fetch of the CPU images
         /// themselves.

@@ -278,8 +278,8 @@ namespace {
   /// 1.1 library), so that the output is uploaded
   bool gHideFills = false;
   /// the recorded calls of the sessions' copy functions, clFinish and the fills, in order: "write",
-  /// "write blocking", "read", "read blocking", "clFinish", "fill"; and "released", a host image's
-  /// release (checkOneWait())
+  /// "write blocking", "read", "read blocking", "clFinish", "fill" (with an output event), "fill
+  /// without an event"; and "released", a host image's release (checkOneWait())
   std::vector<std::string> gCLCalls;
   int32_t CHECKS_CLAPI getEventInfo(void *e, uint32_t what, size_t n, void *v, size_t *r)
   {
@@ -306,13 +306,13 @@ namespace {
   int32_t CHECKS_CLAPI fillBuffer(void *q, void *m, const void *p, size_t ps, size_t o, size_t sz, uint32_t n, const void *w,
                                   void *e)
   {
-    gCLCalls.push_back("fill");
+    gCLCalls.push_back(e ? "fill" : "fill without an event");
     return gRealFillBuffer(q, m, p, ps, o, sz, n, w, e);
   }
   int32_t CHECKS_CLAPI fillImage(void *q, void *m, const void *c, const size_t *o, const size_t *r, uint32_t n, const void *w,
                                  void *e)
   {
-    gCLCalls.push_back("fill");
+    gCLCalls.push_back(e ? "fill" : "fill without an event");
     return gRealFillImage(q, m, c, o, r, n, w, e);
   }
   int32_t CHECKS_CLAPI writeBuffer(void *q, void *m, uint32_t b, size_t o, size_t n, const void *p, uint32_t k,
@@ -410,10 +410,11 @@ namespace {
   }
 
   /// One wait per session, on device (whose calls are recorded, gCLCalls): setOutput() clears the output
-  /// (clEnqueueFillBuffer or clEnqueueFillImage), not uploaded; getImage() uploads an input without
-  /// blocking; readOutput() is one clFinish, then a blocking read; the session's end, one more clFinish.
-  /// The input's host image is kept until that clFinish: a TestImage released by its host right after
-  /// getImage() (as hostDemo does) is gone only after it. The pixels come back.
+  /// (clEnqueueFillBuffer or clEnqueueFillImage, with an output event: Apple's OpenCL ignores the pattern of
+  /// a clEnqueueFillBuffer enqueued without one), not uploaded; getImage() uploads an input without blocking;
+  /// readOutput() is one clFinish, then a blocking read; the session's end, one more clFinish. The input's
+  /// host image is kept until that clFinish: a TestImage released by its host right after getImage() (as
+  /// hostDemo does) is gone only after it. The pixels come back.
   void checkOneWait(CL::Device &device, ImageEffect::Instance &instance, ImageEffect::ClipInstance &clip,
                     ImageEffect::ClipInstance &source, CL::RenderMode mode, bool fills)
   {
@@ -461,7 +462,8 @@ namespace {
       }
       return t;
     };
-    check(what + "setOutput() " + (fills ? "clears the output (a fill, no write)" : "uploads zeros to the output, without blocking") +
+    check(what + "setOutput() " +
+            (fills ? "clears the output (a fill with an output event, no write)" : "uploads zeros to the output, without blocking") +
           ", getImage() uploads without blocking (" + join(beforeReadback) + ")",
           beforeReadback == std::vector<std::string>{ fills ? "fill" : "write", "write" });
     check(what + "readOutput(): one clFinish, the input's host image released, then a blocking read, the input's "
@@ -560,16 +562,13 @@ namespace {
         c.refusedWhat = "not an OpenCL Image, failed()";
       }
       c.deviceCopy = &CLSession::deviceCopy;
-      // (Apple's OpenCL Buffers: zeros uploaded, not cleared on the device; canFill() in ofxhOpenCLRender.cpp)
-      c.uploadsZeros = !images && device.info().platformName == "Apple";
       ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
       GPUChecks::checkCopies(c, clip, source);
       if (recording) {
         c.make = [&] { return std::make_unique<CLSession>(*recording, instance, mode); };
         c.pixelAligned = images;
         GPUChecks::checkHostRows(c, clip, source);
-        // (Apple's OpenCL Buffers: uploaded, without blocking either; see canFill() in ofxhOpenCLRender.cpp)
-        checkOneWait(*recording, instance, clip, source, mode, images || device.info().platformName != "Apple");
+        checkOneWait(*recording, instance, clip, source, mode, /*fills=*/true);
       }
       // a library without clEnqueueFillBuffer and clEnqueueFillImage (OpenCL 1.1): the output uploaded
       // instead, its pixels right

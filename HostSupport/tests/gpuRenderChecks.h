@@ -221,7 +221,7 @@ namespace GPUChecks {
     /// at a multiple of the pixel size in memory (OpenCL Images)
     bool pixelAligned = false;
     /// the component uploads zeros to the output instead of clearing it on the device (a fallback:
-    /// Apple's OpenCL Buffers, no clEnqueueFill*, no cuMemsetD8Async): the output still reads back
+    /// OpenCL without clEnqueueFill*, no cuMemsetD8Async): the output still reads back
     /// as 0, and that upload never reads the host's output image (checkHostRows())
     bool uploadsZeros = false;
     /// what the plug-in would do: copies the device pixels of from (an input of f's session) to to

@@ -43,21 +43,20 @@
   no pixel of an earlier render (of any effect) that a reused one holds is read back. Where the
   device can't clear it, zeros are uploaded to it instead, from a zero host buffer of the Device
   (freed by trimBufferPool() and with the Device), never the host's output pixels: before OpenCL
-  1.2, and for Buffers on Apple's OpenCL, whose clEnqueueFillBuffer doesn't write the given pattern
-  (black-box probes on an M-series Mac: the buffer reads back as other bytes, which change from run
-  to run, or as zeros, with clEnqueueReadBuffer as with clEnqueueReadBufferRect; its
-  clEnqueueFillImage is right). The uploads and the clear don't block (clEnqueueWriteBufferRect,
-  clEnqueueWriteImage, clEnqueueWriteBuffer, the fills): the queue is in order, so the plug-in's
-  commands on it come after them, and the host memory they read (the inputs' images, a reference;
-  the zeros) is kept until readOutput()'s clFinish, the session's one wait, after which it checks
-  their events (a failed upload fails the render) and reads the output back
-  (clEnqueueReadBufferRect, clEnqueueReadImage, blocking). If that wait fails, or never happens
-  (the session's end waits too), the host memory that a write may still read is leaked, not
-  released. The copies read or write the host image's rows in place, with its row bytes as the
-  host row pitch (padded rows included), except for a host image with negative row bytes (top-down
-  rows), and for an OpenCL Image whose host rows don't all start at a multiple of the pixel size
-  (OpenCL requires that alignment of an Image copy's host data: OpenCL 3.0 API specification,
-  Appendix C, Alignment of Application Data Types), which go through a packed copy of their rows.
+  1.2, or when the library doesn't export the fills. Each fill is enqueued with an output event:
+  Apple's OpenCL ignores the pattern of a clEnqueueFillBuffer enqueued without one. The uploads and
+  the clear don't block (clEnqueueWriteBufferRect, clEnqueueWriteImage, clEnqueueWriteBuffer, the
+  fills): the queue is in order, so the plug-in's commands on it come after them, and the host
+  memory they read (the inputs' images, a reference; the zeros) is kept until readOutput()'s
+  clFinish, the session's one wait, after which it checks their events (a failed upload fails the
+  render) and reads the output back (clEnqueueReadBufferRect, clEnqueueReadImage, blocking). If that
+  wait fails, or never happens (the session's end waits too), the host memory that a write may still
+  read is leaked, not released. The copies read or write the host image's rows in place, with its
+  row bytes as the host row pitch (padded rows included), except for a host image with negative row
+  bytes (top-down rows), and for an OpenCL Image whose host rows don't all start at a multiple of
+  the pixel size (OpenCL requires that alignment of an Image copy's host data: OpenCL 3.0 API
+  specification, Appendix C, Alignment of Application Data Types), which go through a packed copy of
+  their rows.
 
   A host's render with OpenCL, one queue per render:
 
@@ -165,7 +164,7 @@ namespace OFX {
 
         /// Sets the output of a render, before its actions: an OpenCL buffer or image of image's
         /// bounds, in the session's mode, that getImage() returns for clip, cleared to 0
-        /// (transparent black; before OpenCL 1.2, and for Buffers on Apple's OpenCL, zeros are
+        /// (transparent black; before OpenCL 1.2, or without the fills in the library, zeros are
         /// uploaded to it instead: see the file's doc), and readOutput()
         /// copies only renderWindow back to image: the plug-in renders "the window (in
         /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
