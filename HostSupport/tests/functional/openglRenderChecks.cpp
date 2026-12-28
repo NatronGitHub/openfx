@@ -10,7 +10,8 @@
 ///   made current after the thread that created it ended (WGL: a new window), texture
 ///   upload and readback (all depths, RGBA, RGB and Alpha, padded and negative rowBytes, partial
 ///   rectangles), Alpha and RGB textures sampled as (0, 0, 0, a) and (r, g, b, 1), clear and render
-///   target (RGB too);
+///   target (RGB too), clear(floatBits) (a float texture holds the bits of a quiet NaN, its
+///   payload included);
 /// - with Examples/OpenGL (com.genarts:OpenGLSamplePlugin, from OFX_PLUGIN_PATH): OpenGL renders
 ///   in RenderSession compared with the input (RGBA and Alpha; the output in a depth of the
 ///   plug-in's kOfxOpenGLPropPixelDepth), kOfxActionOpenGLContextAttached and Detached (their
@@ -1051,6 +1052,34 @@ namespace {
     }
   }
 
+  /// Texture::clear(floatBits): a float texture holds exactly those bits in every component (quiet
+  /// NaNs, whose payload glClearColor keeps); byte, short and half textures hold 0 whatever the bits
+  void checkTextureClears(GL::Context &context)
+  {
+    const OfxRectI bounds = { -3, 0, 13, 9 };
+    const GL::PixelDepth depths[] = { GL::PixelDepth::Byte, GL::PixelDepth::Short, GL::PixelDepth::Half, GL::PixelDepth::Float };
+    const GL::Components comps[] = { GL::Components::RGBA, GL::Components::Alpha };
+    for (const std::uint32_t bits : { 0U, 0x7fc00000U, 0x7fc0cdcdU }) {
+      for (const GL::PixelDepth depth : depths) {
+        for (const GL::Components c : comps) {
+          const std::string what = "clear(" + GPUChecks::hexBits(bits) + ") of a " + depthName(depth) + " " + GL::componentsToOfx(c) + " texture";
+          try {
+            GL::Texture texture(context, bounds, depth, c);
+            texture.clear(bits);
+            TestImage back(bounds, depth, c, 0, false);
+            texture.readback(back.rect);
+            const std::uint32_t expected = depth == GL::PixelDepth::Float ? bits : 0;
+            const std::vector<char> cleared = GPUChecks::clearedPixels(depthName(depth), back.memory.size(), bits);
+            check(what + ": every component reads back " + GPUChecks::hexBits(expected),
+                  std::memcmp(back.memory.data(), cleared.data(), cleared.size()) == 0);
+          } catch (const std::exception &e) {
+            check(what + ": " + e.what(), false);
+          }
+        }
+      }
+    }
+  }
+
   ////////////////////////////////////////////////////////////////////////////////
   // with Examples/OpenGL: renders
 
@@ -1513,9 +1542,12 @@ namespace {
 
   /// readOutput() copies the render window back, and leaves the host's other pixels: a pixel outside the
   /// window, changed after setOutput(), keeps its new value (the output image is the clip's, over window;
-  /// the session's render window is smaller)
+  /// the session's render window is smaller); inside the window, the cleared texture: 0, or for a
+  /// float output image floatBits, the context's Hooks::floatOutputClearBits (a byte or short
+  /// output's texture, float or not, starts at 0)
   /// #370.
-  void checkReadbackWindow(GLTestInstance &instance, GL::Attachment &attachment, GL::Context &context)
+  void checkReadbackWindow(GLTestInstance &instance, GL::Attachment &attachment, GL::Context &context,
+                           std::uint32_t floatBits = 0)
   {
     const OfxPointD scale = { 1., 1. };
     const OfxRectI window = { 0, 0, 64, 48 }, inner = { 8, 8, 32, 24 };
@@ -1529,20 +1561,34 @@ namespace {
       GL::CurrentContext current(context);
       GL::RenderSession session(attachment, current);
       if (session.ok() && out) {
-        session.setOutput(*image, inner);
+        GL::Texture &texture = session.setOutput(*image, inner);
+        const bool isFloat = out->getBytesPerComponent() == 4;
+        bool textureCleared = true; // (the texture itself, read as float: 0 for a byte or short output)
+        if (!isFloat) {
+          TestImage t(texture.bounds(), GL::PixelDepth::Float, texture.components(), 0, false);
+          texture.readback(t.rect);
+          const std::vector<char> zeros(t.memory.size(), 0);
+          textureCleared = std::memcmp(t.memory.data(), zeros.data(), zeros.size()) == 0;
+        }
         const size_t pixel = static_cast<size_t>(out->getNComponents() * out->getBytesPerComponent());
         unsigned char *outside = const_cast<unsigned char *>(out->getPixelData(40, 30));
         std::vector<unsigned char> marker(pixel, 0x5A);
         std::memcpy(outside, marker.data(), pixel); // (after setOutput())
         session.readOutput();
         const bool kept = std::memcmp(out->getPixelData(40, 30), marker.data(), pixel) == 0;
-        // inside: the cleared texture (transparent black)
-        bool cleared = true;
+        // inside: the cleared texture (transparent black, or floatBits)
+        bool cleared = textureCleared;
         for (int c = 0; c < out->getNComponents(); ++c) {
-          cleared = cleared && out->getComponentFloat(10, 10, c) == 0.f;
+          const float v = out->getComponentFloat(10, 10, c);
+          std::uint32_t bits;
+          std::memcpy(&bits, &v, sizeof bits);
+          cleared = cleared && (isFloat ? bits == floatBits : v == 0.f);
         }
         check("readOutput() with a render window smaller than the output image: a pixel outside it, changed after "
-              "setOutput(), keeps its value, and the window is read back", kept && cleared);
+              "setOutput(), keeps its value, and the window is read back, cleared to " +
+                (isFloat ? GPUChecks::hexBits(floatBits) : std::string("0")) + " (" +
+                image->getStringProperty(kOfxImageEffectPropPixelDepth) + ")",
+              kept && cleared);
       } else {
         check("a RenderSession and an output image for the readback window check", false);
       }
@@ -2509,6 +2555,25 @@ namespace {
     checkMarkedRendersWait(plugin);
     checkPoolLowered();
     checkFlushResources(host, *instance);
+    {
+      // a host's float clear value (Hooks::floatOutputClearBits): the output texture starts with it
+      GL::Hooks nanHooks;
+      nanHooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+      std::unique_ptr<GL::Context> nan = GL::createContext(nanHooks, gBackends);
+      check("a context with Hooks::floatOutputClearBits", nan != nullptr);
+      if (nan) {
+        // float, byte and short output images (the texture is float: kOfxOpenGLPropPixelDepth
+        // float only, above): the bits for the float one only
+        ImageEffect::ClipInstance *output = instance->getClip(kOfxImageEffectOutputClipName);
+        const std::string depth = output->getPixelDepth();
+        for (const char *d : { kOfxBitDepthFloat, kOfxBitDepthByte, kOfxBitDepthShort }) {
+          output->setPixelDepth(d);
+          GL::Attachment attachment(*instance);
+          checkReadbackWindow(*instance, attachment, *nan, nanHooks.floatOutputClearBits);
+        }
+        output->setPixelDepth(depth);
+      }
+    }
     instance->destroyInstanceAction();
     delete instance;
   }
@@ -2572,6 +2637,7 @@ int main()
       }
       if (current.ok()) {
         checkTextures(*c1);
+        checkTextureClears(*c1);
       }
     }
     checkCreatorThreadEnds(hooks);

@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -1023,7 +1024,8 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
                  bool keepLoaded, bool normalisedDefaults, bool opengl, nb::object openglBackends, int openglRenderer,
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
                  const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware,
-                 const std::string &keepComponents, bool viewParams, bool parametric)
+                 const std::string &keepComponents, bool viewParams, bool parametric,
+                 std::uint32_t gpuFloatOutputClearBits)
 {
   State &st = state();
   if (st.initialized) {
@@ -1130,6 +1132,7 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     withoutGil([&] {
       GL::Hooks hooks;
       hooks.acceptSoftware = openglAcceptSoftware;
+      hooks.floatOutputClearBits = gpuFloatOutputClearBits;
       glContext = GL::createContext(hooks, glBackends, openglRenderer, &glError);
       return 0;
     });
@@ -1170,6 +1173,7 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     withoutGil([&] {
       CL::Hooks hooks;
       hooks.acceptSoftware = openclAcceptSoftware;
+      hooks.floatOutputClearBits = gpuFloatOutputClearBits;
       h->_clDevice = CL::createDevice(hooks, clPlatform, clDevice, &h->_clError);
       return 0;
     });
@@ -1184,7 +1188,9 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     // before the scan: without a device, the host doesn't say it supports Metal
     PyHost *h = st.host.get();
     withoutGil([&] {
-      h->_mtDevice = MT::createDevice(MT::Hooks(), metalDevice, &h->_mtError);
+      MT::Hooks hooks;
+      hooks.floatOutputClearBits = gpuFloatOutputClearBits;
+      h->_mtDevice = MT::createDevice(hooks, metalDevice, &h->_mtError);
       return 0;
     });
   }
@@ -1196,8 +1202,10 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
     // before the scan: without a device, the host doesn't say it supports CUDA
     PyHost *h = st.host.get();
     withoutGil([&] {
-      h->_cuDevice = cudaUUID.empty() ? CU::createDevice(CU::Hooks(), cudaDevice, &h->_cuError)
-                                      : CU::createDeviceWithUUID(CU::Hooks(), cudaUUID, &h->_cuError);
+      CU::Hooks hooks;
+      hooks.floatOutputClearBits = gpuFloatOutputClearBits;
+      h->_cuDevice = cudaUUID.empty() ? CU::createDevice(hooks, cudaDevice, &h->_cuError)
+                                      : CU::createDeviceWithUUID(hooks, cudaUUID, &h->_cuError);
       return 0;
     });
   }
@@ -2863,7 +2871,7 @@ static void bindFunctions(nb::module_ &m)
         "opencl"_a = false, "opencl_device"_a.none() = nb::none(), "metal"_a = false, "metal_device"_a = -1,
         "cuda"_a = false, "cuda_device"_a = -1, "cuda_uuid"_a = "", "opengl_accept_software"_a = true,
         "opencl_accept_software"_a = true, "keep_components"_a = "", "view_params"_a = false,
-        "parametric"_a = true,
+        "parametric"_a = true, "gpu_float_output_clear_bits"_a = 0,
         "Initialize HostSupport with this host (an ofxh.Host), and scan the plug-ins of plugin_dirs, of\n"
         "OFX_PLUGIN_PATH if use_env_path, and of the standard locations if use_std_paths. One host per\n"
         "process: RuntimeError if one is initialized; call shutdown() before another init(). If it raises,\n"
@@ -2952,7 +2960,14 @@ static void bindFunctions(nb::module_ &m)
         "kOfxImageEffectPropCudaStreamSupported are \"true\", and the actions may take cuda=True. See\n"
         "cuda_device().\n"
         "opencl_device and opencl_accept_software, metal_device, and cuda_device or cuda_uuid need opencl=True,\n"
-        "metal=True and cuda=True: ValueError otherwise.");
+        "metal=True and cuda=True: ValueError otherwise.\n"
+        "gpu_float_output_clear_bits: the bits (a 32-bit unsigned int) that the float components of a GPU\n"
+        "render's output hold before the plug-in renders (the Hooks::floatOutputClearBits of the OpenGL context\n"
+        "and of the OpenCL, Metal and CUDA devices), so that the pixels it leaves unwritten can be told apart:\n"
+        "e.g. the output_nan_bits of the instances, a quiet NaN; those pixels then read back with these bits.\n"
+        "Quiet NaNs, their payload included, and ordinary values are the ones known to keep their bits through a\n"
+        "device's fill or clear colour: a signalling NaN may come back quieted, a denormal flushed to 0. The\n"
+        "outputs of the other depths start at 0. Default 0: transparent black.");
 
   m.def("opengl_renderers", [](nb::object backends) {
     nb::list r;

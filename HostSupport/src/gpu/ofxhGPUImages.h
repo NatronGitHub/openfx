@@ -94,6 +94,13 @@ namespace OFX {
         }
       };
 
+      /// the 32-bit pattern that an output of layout l starts with on the device: floatBits (the
+      /// device's Hooks::floatOutputClearBits) for float components, else 0
+      inline std::uint32_t outputClearBits(const PixelLayout &l, std::uint32_t floatBits)
+      {
+        return l.depth == kOfxBitDepthFloat ? floatBits : 0;
+      }
+
       /// Copies the pixels of r (within l's bounds) between l's CPU pixels and rows, packed bottom
       /// up memory whose pixel (x, y) is at rows + (y - originY) * rowsBytes + (x - originX) *
       /// l.pixelBytes: toRows from the CPU image to rows, else back.
@@ -285,12 +292,12 @@ namespace OFX {
             _pendingStaging.push_back(std::move(staging));
           }
         }
-        /// the host memory of an upload of zeros (HostZeros::get()) that the device may still read
+        /// the host memory of an output's upload (HostFill::get()) that the device may still read
         /// after the call returns: kept until fenced(), as keepUntilFence(image, staging)'s
-        void keepUntilFence(std::shared_ptr<const char> zeros)
+        void keepUntilFence(std::shared_ptr<const char> fill)
         {
           std::lock_guard<std::mutex> lock(_mutex);
-          _pendingZeros.push_back(std::move(zeros));
+          _pendingFills.push_back(std::move(fill));
         }
         /// after a wait for every copy enqueued before it (a stream synchronization, clFinish):
         /// releases what keepUntilFence() kept for them. The session's destructor calls it after its
@@ -299,12 +306,12 @@ namespace OFX {
         {
           std::vector<ImageEffect::Image *> images;
           std::vector<std::vector<char>> staging;
-          std::vector<std::shared_ptr<const char>> zeros;
+          std::vector<std::shared_ptr<const char>> fills;
           {
             std::lock_guard<std::mutex> lock(_mutex);
             images.swap(_pending);
             staging.swap(_pendingStaging);
-            zeros.swap(_pendingZeros);
+            fills.swap(_pendingFills);
           }
           for (ImageEffect::Image *i : images) {
             i->releaseReference();
@@ -318,26 +325,26 @@ namespace OFX {
         /// Logs a warning with the counts, whenever anything is leaked.
         void abandonPending()
         {
-          size_t images = 0, staging = 0, zeros = 0;
+          size_t images = 0, staging = 0, fills = 0;
           {
             std::lock_guard<std::mutex> lock(_mutex);
             images = _pending.size();
             staging = _pendingStaging.size();
-            zeros = _pendingZeros.size();
+            fills = _pendingFills.size();
             _pending.clear();
             for (std::vector<char> &v : _pendingStaging) {
               new std::vector<char>(std::move(v));  // (leaked on purpose: a copy may still read it)
             }
             _pendingStaging.clear();
-            for (std::shared_ptr<const char> &z : _pendingZeros) {
-              new std::shared_ptr<const char>(std::move(z));  // (leaked on purpose, as the staging)
+            for (std::shared_ptr<const char> &f : _pendingFills) {
+              new std::shared_ptr<const char>(std::move(f));  // (leaked on purpose, as the staging)
             }
-            _pendingZeros.clear();
+            _pendingFills.clear();
           }
-          if (images + staging + zeros > 0) {
+          if (images + staging + fills > 0) {
             log(LogLevel::Warning, "the wait for the copies failed: the host memory that they may still read is "
                 "leaked, not released: " + std::to_string(images) + " host image(s), " + std::to_string(staging) +
-                " staging copy(ies), " + std::to_string(zeros) + " zero buffer(s)");
+                " staging copy(ies), " + std::to_string(fills) + " fill buffer(s)");
           }
         }
         /// the message to the session's log, prefixed with "<api>: "
@@ -419,7 +426,7 @@ namespace OFX {
         std::set<ImageEffect::Image *> _images;
         std::vector<ImageEffect::Image *> _pending;          ///< keepUntilFence()'s host images
         std::vector<std::vector<char>> _pendingStaging;      ///< and their staging copies
-        std::vector<std::shared_ptr<const char>> _pendingZeros;  ///< the zeros of the outputs' uploads
+        std::vector<std::shared_ptr<const char>> _pendingFills;  ///< the fills of the outputs' uploads
         bool _failed = false;
         ImageEffect::GPUTransferTimes _times;
       };

@@ -225,8 +225,9 @@ namespace OFX {
         bool ok() const { return _status == kOfxStatOK || _status == kOfxStatReplyDefault; }
         Context &context() const { return _current.context(); }
 
-        /// Sets the output of the render: a cleared texture of renderWindow (within image's
-        /// bounds) with image's depth and components, bound as the render target, with the
+        /// Sets the output of the render: a texture of renderWindow (within image's bounds) with
+        /// image's depth and components, cleared (Texture::clear(), with the context's
+        /// Hooks::floatOutputClearBits if image is float), bound as the render target, with the
         /// viewport on it (the matrices are left to the plug-in); readOutput() copies it to image.
         /// image must outlive the session. Throws std::bad_alloc if OpenGL is out of memory
         /// (Texture::TooLarge for a render window larger than GL_MAX_TEXTURE_SIZE), and

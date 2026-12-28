@@ -292,14 +292,17 @@ public :
     setGPURenderSupport();
   }
 
-  // a test of the Support library and of hosts (gpuRenderTest): the descriptor declares OpenCL
-  // (Buffers and Images), Metal (buffers and textures) and CUDA render, and the instance sets them "false" unless gpuRenderTest is checked, as
+  // a test of the Support library and of hosts (gpuRenderTest): the descriptor declares OpenGL,
+  // OpenCL (Buffers and Images), Metal (buffers and textures) and CUDA render, and the instance sets them "false" unless gpuRenderTest is checked, as
   // a plug-in does whose parameters choose a path without a GPU kernel. The host must use the
   // instance's values ("An instance inherits the value set on the plug-in descriptor until the
   // plug-in sets this property on the instance", ofxGPURender.h).
   void setGPURenderSupport()
   {
     const bool gpu = fetchBooleanParam("gpuRenderTest")->getValue();
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    setSupportsOpenGLRender(gpu);
+#endif
     setSupportsOpenCLRender(gpu);
     setSupportsOpenCLImagesRender(gpu);
     setSupportsMetalRender(gpu);
@@ -720,9 +723,17 @@ void GenericTestPlugin::setupAndProcess(GenericTestBase &processor, const OFX::R
 void GenericTestPlugin::render(const OFX::RenderArguments &args)
 {
   // gpuRenderTest: Tester has no GPU kernel. A GPU render fails as a GPU failure, after which the
-  // host may render on the CPU ("kOfxStatGPURenderFailed", ofxGPURender.h)
-  if (args.isEnabledOpenCLRender || args.isEnabledMetalRender || args.isEnabledMetalTextureRender ||
-      args.isEnabledCudaRender) {
+  // host may render on the CPU ("kOfxStatGPURenderFailed", ofxGPURender.h); with
+  // gpuRenderWritesNothing, it succeeds without writing the output
+  bool gpuRender = args.isEnabledOpenCLRender || args.isEnabledMetalRender ||
+                   args.isEnabledMetalTextureRender || args.isEnabledCudaRender;
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  gpuRender = gpuRender || args.openGLEnabled;
+#endif
+  if (gpuRender) {
+    if (fetchBooleanParam("gpuRenderWritesNothing")->getValue()) {
+      return;
+    }
     OFX::throwSuiteStatusException(kOfxStatGPURenderFailed);
   }
   // a test of hosts: paramGetValue during a render is the value at the render's time
@@ -844,6 +855,9 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
 
   // gpuRenderTest: GPU render on the descriptor, which the instance turns off unless
   // gpuRenderTest is checked (setGPURenderSupport())
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  desc.setSupportsOpenGLRender(true);
+#endif
   desc.setSupportsOpenCLRender(true);
   desc.setSupportsOpenCLImagesRender(true);
   desc.setSupportsMetalRender(true);
@@ -1034,11 +1048,19 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
   // test_hostdemo_cli.py: the instance's GPU render support (setGPURenderSupport())
   BooleanParamDescriptor* gpuRenderTest = desc.defineBooleanParam("gpuRenderTest");
   gpuRenderTest->setLabels("GPU Render Test", "GPU Render Test", "GPU Render Test");
-  gpuRenderTest->setHint("Keep the OpenCL, Metal and CUDA render support (and OpenCL Images, Metal textures) of the descriptor on the instance "
+  gpuRenderTest->setHint("Keep the OpenGL, OpenCL, Metal and CUDA render support (and OpenCL Images, Metal textures) of the descriptor on the instance "
                          "(unchecked: the instance sets them to false). Tester has no GPU kernel: a GPU render "
                          "fails with kOfxStatGPURenderFailed.");
   gpuRenderTest->setAnimates(false);
   gpuRenderTest->setIsSecret(true);
+
+  // test_hostdemo_cli.py: a GPU render that leaves the output unwritten (the host's check of it)
+  BooleanParamDescriptor* gpuRenderWritesNothing = desc.defineBooleanParam("gpuRenderWritesNothing");
+  gpuRenderWritesNothing->setLabels("GPU Render Writes Nothing", "GPU Render Writes Nothing", "GPU Render Writes Nothing");
+  gpuRenderWritesNothing->setHint("With GPU Render Test, a GPU render returns kOfxStatOK without writing the output, as "
+                                  "a plug-in that forgets its pixels, instead of failing.");
+  gpuRenderWritesNothing->setAnimates(false);
+  gpuRenderWritesNothing->setIsSecret(true);
 
   BooleanParamDescriptor* bparam2 = desc.defineBooleanParam("secretTest");
   bparam2->setLabels("SECRET!", "SECRET!", "SECRET!");

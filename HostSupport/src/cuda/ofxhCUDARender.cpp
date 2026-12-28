@@ -167,21 +167,21 @@ namespace OFX {
         return _images->transferTimes();
       }
 
-      int RenderSession::uploadZeros(unsigned long long memory, const ImageEffect::Image &image)
+      int RenderSession::uploadFill(unsigned long long memory, const ImageEffect::Image &image, std::uint32_t bits)
       {
-        // the output without cuMemsetD8Async: zeros from the device's zero host buffer (never the
+        // the output without the memset: the pattern from the device's fill host buffer (never the
         // host's output image: the host's, which it may write before readOutput()), on the stream
-        // and, as an input's upload, not waited for with the plug-in's stream: the zeros are kept
+        // and, as an input's upload, not waited for with the plug-in's stream: that buffer is kept
         // until the session's wait
         const PixelLayout l(image);
         const size_t bytes = l.packedRow() * static_cast<size_t>(l.height());
-        std::shared_ptr<const char> zeros = _stream.device()._zeros->get(bytes);
-        if (!zeros) {
+        std::shared_ptr<const char> fill = _stream.device()._fills->get(bytes, bits);
+        if (!fill) {
           return kCudaErrorOutOfMemory;
         }
         CUDA_MEMCPY2D params = {};
         params.srcMemoryType = kCuMemoryTypeHost;
-        params.srcHost = zeros.get();
+        params.srcHost = fill.get();
         params.srcPitch = l.packedRow();
         params.dstMemoryType = kCuMemoryTypeDevice;
         params.dstDevice = memory;
@@ -196,7 +196,7 @@ namespace OFX {
         });
         device.checkError(err);
         if (err == kCudaSuccess && _pluginStream) {
-          _images->keepUntilFence(std::move(zeros));
+          _images->keepUntilFence(std::move(fill));
         }
         return err;
       }
@@ -302,22 +302,27 @@ namespace OFX {
           std::lock_guard<std::mutex> lock(_allocations->mutex);
           _allocations->all.push_back(memory);
         }
-        if (output && device.cu().MemsetD8Async) {
-          // the output: zero on the device (transparent black), not the host's pixels, which the
-          // plug-in overwrites: it renders "the region that should be written to"
-          // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
-          // Waited for as an upload is (transfer()).
+        // the output: cleared on the device, to 0 (transparent black), or float components to
+        // Hooks::floatOutputClearBits (bits, 4-byte elements: the memory is packed, and a float
+        // image's bytes are a multiple of 4), not the host's pixels, which the plug-in overwrites:
+        // it renders "the region that should be written to" (kOfxImageEffectPropRenderWindow), and
+        // nothing gives it the output's pixels before. Waited for as an upload is (transfer()).
+        const std::uint32_t bits = output ? GPU::outputClearBits(l, device.hooks().floatOutputClearBits) : 0;
+        const bool memset = output && (bits == 0 ? device.cu().MemsetD8Async != nullptr : device.cu().MemsetD32Async != nullptr);
+        if (memset) {
           err = device.withContext([&] {
-            const CUresult e = device.cu().MemsetD8Async(memory, 0, bytes, stream);
+            const CUresult e = bits == 0 ? device.cu().MemsetD8Async(memory, 0, bytes, stream)
+                                         : device.cu().MemsetD32Async(memory, bits, bytes / 4, stream);
             return e != kCudaSuccess || _pluginStream ? e : device.cu().StreamSynchronize(stream);
           });
           device.checkError(err);
           if (err != kCudaSuccess) {
-            _images->fail("clearing " + what + " of CUDA memory (cuMemsetD8Async): " + errorName(err));
+            _images->fail("clearing " + what + " of CUDA memory (" + (bits == 0 ? "cuMemsetD8Async" : "cuMemsetD32Async") +
+                          "): " + errorName(err));
             return nullptr;
           }
         } else {
-          err = output ? uploadZeros(memory, image) : transfer(memory, image, rect, /*toDevice=*/true);
+          err = output ? uploadFill(memory, image, bits) : transfer(memory, image, rect, /*toDevice=*/true);
           if (err != kCudaSuccess) {
             _images->fail("copying " + what + " to CUDA memory (cuMemcpy2DAsync): " + errorName(err));
             return nullptr;

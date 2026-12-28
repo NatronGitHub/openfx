@@ -731,7 +731,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
                            transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                           setable_fielding=o["setable_fielding"])
+                           setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -745,7 +745,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
                            transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                           setable_fielding=o["setable_fielding"])
+                           setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], ofx11=o["ofx11"],
@@ -782,7 +782,7 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
                    gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"],
                    view_params=o["view_params"], parametric=o["parametric"],
                    transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                   setable_fielding=o["setable_fielding"])
+                   setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

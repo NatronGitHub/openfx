@@ -16,6 +16,7 @@
 
 #include "ofxGPURender.h"
 
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -447,21 +448,27 @@ namespace OFX {
               std::lock_guard<std::mutex> lock(_resources->mutex);
               _resources->textures.push_back(texture);
             }
-            // an input: rect's pixels; the output: all of it cleared to 0 (transparent black), not
-            // the host's pixels, which the plug-in overwrites: it renders "the region that should
-            // be written to" (kOfxImageEffectPropRenderWindow), and nothing gives it the output's
-            // pixels before. Metal has no texture fill: an empty render pass whose load action
-            // clears it ("MTLLoadActionClear: The GPU writes a value to every pixel in the
-            // attachment at the start of the render pass", MTLLoadAction), with no memory of its own.
-            // The pass or the blit is on the queue, committed, not waited for: the plug-in's commands
+            // an input: rect's pixels; the output: all of it cleared to 0 (transparent black), or a
+            // float one to Hooks::floatOutputClearBits (bits), not the host's pixels, which the
+            // plug-in overwrites: it renders "the region that should be written to"
+            // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
+            // Metal has no texture fill: an empty render pass whose load action clears it
+            // ("MTLLoadActionClear: The GPU writes a value to every pixel in the attachment at the
+            // start of the render pass", MTLLoadAction), with no memory of its own. Its clear colour
+            // is a double: a quiet NaN keeps its payload through it, a signalling NaN comes back
+            // quieted (black-box probes on Apple silicon; Hooks::floatOutputClearBits).
+            // The pass is on the queue, committed, not waited for: the plug-in's commands
             // on the queue that read or write the texture run after it (hazard tracking: see
             // waitForWork()); readOutput() and the session's end wait for it (waitForCopies()).
             id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)_queue.native();
             if (output) {
+              const std::uint32_t bits = GPU::outputClearBits(l, _queue.device().hooks().floatOutputClearBits);
+              float value = 0.f;
+              std::memcpy(&value, &bits, sizeof value);
               MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
               pass.colorAttachments[0].texture = texture;
               pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-              pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+              pass.colorAttachments[0].clearColor = MTLClearColorMake(value, value, value, value);
               pass.colorAttachments[0].storeAction = MTLStoreActionStore;
               id<MTLCommandBuffer> cb = [queue commandBuffer];
               id<MTLRenderCommandEncoder> clear = cb ? [cb renderCommandEncoderWithDescriptor:pass] : nil;
@@ -521,10 +528,12 @@ namespace OFX {
             GPU::copyRect(l, GPU::intersect(rect, l.bounds), static_cast<char *>(buffer.contents), l.packedRow(),
                           l.bounds.x1, l.bounds.y1, /*toRows=*/true);
           } else {
-            // the output: its pixels cleared to 0 (transparent black), not the host's (see the
-            // textures above), by the CPU as an input's copy is: shared storage, written before the
-            // plug-in's commands, with no GPU command a CPU write by the plug-in could race
-            std::memset(buffer.contents, 0, pixels);
+            // the output: its pixels cleared to 0 (transparent black), or a float one's to
+            // Hooks::floatOutputClearBits, not the host's (see the textures above), by the CPU as an
+            // input's copy is: shared storage, written before the plug-in's commands, with no GPU
+            // command a CPU write by the plug-in could race
+            GPU::fillPattern(static_cast<char *>(buffer.contents), pixels,
+                             GPU::outputClearBits(l, _queue.device().hooks().floatOutputClearBits));
           }
           return new Handle(*this, clip, image, buffer, static_cast<int>(l.packedRow()));
         }

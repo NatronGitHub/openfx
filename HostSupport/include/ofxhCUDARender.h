@@ -17,7 +17,7 @@
     context current on the thread; and the images the host's ClipInstance::getImage() returns
     meanwhile: the CPU images it would return, copied to device memory ("1 indicates that the
     kOfxImagePropData of each image of each clip is a CUDA memory pointer",
-    kOfxImageEffectPropCudaEnabled), and for the output, device memory cleared to 0; the output's
+    kOfxImageEffectPropCudaEnabled), and for the output, cleared device memory; the output's
     render window is copied back to the host's output image.
 
   The device images have the bounds, depth and components of the CPU images, with no conversion,
@@ -28,9 +28,10 @@
   cuMemFreeAsync), so that the end of a session waits for no other stream of the device, and the
   pool keeps the memory for the next renders (Hooks::bufferPoolBytes); else, and without a stream,
   cuMemAlloc and cuMemFree, which waits for every stream of the device. An input's bounds are
-  copied whole; the output is cleared to 0 (cuMemsetD8Async: transparent black, all of its bounds;
-  without it in the driver, zeros are uploaded from a zero host buffer of the Device, freed by
-  trimBufferPool() and with the Device), never the host's output pixels, since the plug-in writes its
+  copied whole; the output is cleared, all of its bounds, to 0 (cuMemsetD8Async: transparent black),
+  or a float output to Hooks::floatOutputClearBits if not 0 (cuMemsetD32Async; without these in the
+  driver, the pattern is uploaded from a host buffer of the Device, freed by trimBufferPool() and
+  with the Device), never the host's output pixels, since the plug-in writes its
   render window, so that no pixel of an earlier render (of any effect) that a reused allocation
   holds is read back. The rows
   are bottom up, as in CPU memory: this library's rule for all its devices (CUDA, Metal, OpenCL;
@@ -61,6 +62,7 @@
 #include "ofxhCUDADevice.h"
 #include "ofxhImageEffect.h"
 
+#include <cstdint>
 #include <memory>
 
 namespace OFX {
@@ -136,11 +138,12 @@ namespace OFX {
         Stream &stream() const { return _stream; }
 
         /// Sets the output of a render, before its actions: device memory of image's bounds that
-        /// getImage() returns for clip, cleared to 0 (transparent black; without cuMemsetD8Async
-        /// in the driver functions, zeros are uploaded to it instead), and
+        /// getImage() returns for clip, cleared to 0 (transparent black), or a float one to
+        /// Hooks::floatOutputClearBits (without cuMemsetD8Async or cuMemsetD32Async in the driver
+        /// functions, the pattern is uploaded to it instead), and
         /// readOutput() copies only renderWindow back to image: the plug-in renders "the window (in
         /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
-        /// doesn't write comes back as 0, and the host's other pixels stay as they are (another
+        /// doesn't write comes back cleared, and the host's other pixels stay as they are (another
         /// render may be writing them). image must outlive the session. Another call,
         /// between renders, replaces it (a render of another frame). nullptr if it fails (then
         /// failed()).
@@ -185,9 +188,10 @@ namespace OFX {
         /// of image's bounds (an upload to the plug-in's stream isn't waited for, see the file's
         /// doc); a CUresult
         int transfer(unsigned long long memory, ImageEffect::Image &image, const OfxRectI &rect, bool toDevice);
-        /// uploads zeros to memory, device memory of image's bounds (the output without
-        /// cuMemsetD8Async), as an upload is (transfer()); a CUresult
-        int uploadZeros(unsigned long long memory, const ImageEffect::Image &image);
+        /// uploads the 32-bit pattern bits, repeated, to memory, device memory of image's bounds
+        /// (the output without cuMemsetD8Async or cuMemsetD32Async), as an upload is (transfer());
+        /// a CUresult
+        int uploadFill(unsigned long long memory, const ImageEffect::Image &image, std::uint32_t bits);
 
         Stream &_stream;
         ContextScope _context;

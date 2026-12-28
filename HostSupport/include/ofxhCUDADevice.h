@@ -32,6 +32,7 @@
 #include "ofxhUtilities.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -40,7 +41,7 @@
 
 namespace OFX {
   namespace Host {
-    namespace GPU { class HostZeros; } // (internal: src/gpu/ofxhGPUPool.h)
+    namespace GPU { class HostFill; } // (internal: src/gpu/ofxhGPUPool.h)
     namespace CUDA {
 
       /// Services the host gives the devices; all optional
@@ -70,6 +71,14 @@ namespace OFX {
         /// reserved memory serves only the host's sessions, not the plug-in's own allocations: call
         /// Device::trimBufferPool() when device memory runs short.
         unsigned long long bufferPoolBytes = 512ull << 20;
+        /// The bits that the float (32-bit) components of a render's output hold before the plug-in
+        /// renders (as a float: std::memcpy()), so that the pixels it leaves unwritten can be told
+        /// apart: a test host gives a quiet NaN (e.g. 0x7fc00000), and those pixels read back with
+        /// these bits. Quiet NaNs, their payload included, and ordinary values are the ones known to
+        /// keep their bits through a device's fill or clear colour: a signalling NaN may come back
+        /// quieted, a denormal flushed to 0. Outputs of the other depths (byte, short, half) start
+        /// at 0 whatever this is. Default 0: transparent black.
+        std::uint32_t floatOutputClearBits = 0;
       };
 
       /// A CUDA device
@@ -143,8 +152,9 @@ namespace OFX {
         /// streamOrderedMemory(), bufferPoolBytes 0, or the driver failed to make it: logged)
         void *memoryPool() const { return _memoryPool; }
         /// gives the pool's unused memory back to the driver (cuMemPoolTrimTo 0; e.g. when the host
-        /// is short of device memory; nothing without memoryPool()), and frees the zero host buffer
-        /// of the outputs' uploads without cuMemsetD8Async (once no queued copy reads it)
+        /// is short of device memory; nothing without memoryPool()), and frees the host buffers of
+        /// the outputs' uploads without cuMemsetD8Async or cuMemsetD32Async (once no queued copy
+        /// reads them)
         void trimBufferPool();
 
       private:
@@ -171,9 +181,9 @@ namespace OFX {
         mutable std::atomic<bool> _usable{ true };
         const bool _streamOrderedMemory;
         void *const _memoryPool;  ///< (a CUmemoryPool, owned)
-        /// the zero host buffer of the sessions' outputs without cuMemsetD8Async (freed by
-        /// trimBufferPool())
-        std::unique_ptr<GPU::HostZeros> _zeros;
+        /// the host buffers of the sessions' outputs without cuMemsetD8Async or cuMemsetD32Async
+        /// (freed by trimBufferPool())
+        std::unique_ptr<GPU::HostFill> _fills;
       };
 
       /// The device of DeviceInfo::index index, or by default (-1) the first one (CUDA's order:

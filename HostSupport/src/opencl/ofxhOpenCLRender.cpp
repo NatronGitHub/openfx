@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -101,15 +102,16 @@ namespace OFX {
       }
 
       /// the output of a session in this mode can be cleared on device (clEnqueueFillBuffer,
-      /// clEnqueueFillImage): OpenCL 1.2 or later (CL_DEVICE_VERSION "OpenCL<space><major_version.
-      /// minor_version><space><vendor-specific information>"), and the library exports them (an
-      /// OpenCL 1.1 driver behind a newer ICD loader has no entry for them). Otherwise zeros are
-      /// uploaded instead. Every fill is enqueued with an output event (setOutput()): Apple's OpenCL
-      /// ignores the pattern of a clEnqueueFillBuffer enqueued without one (event NULL), and the
-      /// buffer then reads back as other bytes or as zeros whatever the pattern; with an event, even
-      /// one released at once and never waited for, it is filled right. Confirmed by black-box
-      /// probes on an M-series Mac (macOS 27, OpenCL 1.2), and reported by ILGPU, whose open pull
-      /// request fixes it the same way (https://github.com/m4rs-mt/ILGPU/pull/1790).
+      /// clEnqueueFillImage): OpenCL 1.2 or later (CL_DEVICE_VERSION
+      /// "OpenCL<space><major_version.minor_version><space><vendor-specific information>"), and the
+      /// library exports them (an OpenCL 1.1 driver behind a newer ICD loader has no entry for
+      /// them). Otherwise the clear's pattern is uploaded instead. Every fill is enqueued with an
+      /// output event (setOutput()): Apple's OpenCL ignores the pattern of a clEnqueueFillBuffer
+      /// enqueued without one (event NULL), and the buffer then reads back as other bytes or as
+      /// zeros whatever the pattern; with an event, even one released at once and never waited for,
+      /// it is filled right. Confirmed by black-box probes on an M-series Mac (macOS 27, OpenCL
+      /// 1.2), and reported by ILGPU, whose open pull request fixes it the same way
+      /// (https://github.com/m4rs-mt/ILGPU/pull/1790).
       static bool canFill(const Device &device, bool images)
       {
         int major = 0, minor = 0;
@@ -350,14 +352,16 @@ namespace OFX {
           });
           return made;
         };
-        // the output: zero (transparent black, all of its bounds), not the host's pixels, which the
-        // plug-in overwrites: it renders "the region that should be written to"
-        // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
-        // Enqueued, as an input's write is (transfer()). Where the device can't clear it
-        // (canFill()), zeros are uploaded instead, from the device's zero host buffer
-        // (GPU::HostZeros), never the host's output image (the host's, which it may write before
-        // readOutput()), and not waited for either: the zeros are kept until the session's wait.
+        // the output: its pixels cleared (all of its bounds), not the host's, which the plug-in
+        // overwrites: it renders "the region that should be written to"
+        // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before. To 0
+        // (transparent black), or float components to Hooks::floatOutputClearBits (bits). Enqueued,
+        // as an input's write is (transfer()). Where the device can't clear it (canFill()), the
+        // pattern is uploaded instead, from the device's fill host buffer (GPU::HostFill), never the
+        // host's output image (the host's, which it may write before readOutput()), and not waited
+        // for either: that buffer is kept until the session's wait.
         const bool clear = output && canFill(device, images);
+        const std::uint32_t bits = GPU::outputClearBits(l, device.hooks().floatOutputClearBits);
         const auto fill = [&](cl_mem m) {
           cl_int e = kCLSuccess;
           // (never without an output event: Apple's OpenCL ignores the pattern of a clEnqueueFillBuffer
@@ -367,20 +371,27 @@ namespace OFX {
           device.driverCall([&] {
             if (images) {
               // ("the fill color is a four component RGBA floating-point color value if the image
-              // channel data type is not an unnormalized signed or unsigned integer type")
-              const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
+              // channel data type is not an unnormalized signed or unsigned integer type": for
+              // CL_FLOAT, the bits as they are, a NaN's payload included, on the drivers tried:
+              // Apple's, NVIDIA's)
+              float colour[4];
+              for (float &c : colour) {
+                std::memcpy(&c, &bits, sizeof c);
+              }
               const size_t origin[3] = { 0, 0, 0 };
               const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
-              e = cl.EnqueueFillImage(q, m, zero, origin, region, 0, nullptr, &event);
+              e = cl.EnqueueFillImage(q, m, colour, origin, region, 0, nullptr, &event);
             } else {
               // (pattern_size "must be one of {1, 2, 4, 8, 16, 32, 64, 128}", and size "must be a
-              // multiple of pattern_size": the largest such size up to 8 that divides it)
-              static const unsigned char zero[8] = {};
-              size_t pattern = 8;
-              while (key.bytes % pattern != 0) {
-                pattern /= 2;
+              // multiple of pattern_size": the largest such size up to 8 that divides it; a float
+              // image's size is a multiple of 4)
+              unsigned char pattern[8];
+              GPU::fillPattern(reinterpret_cast<char *>(pattern), sizeof pattern, bits);
+              size_t patternSize = sizeof pattern;
+              while (key.bytes % patternSize != 0) {
+                patternSize /= 2;
               }
-              e = cl.EnqueueFillBuffer(q, m, zero, pattern, 0, key.bytes, 0, nullptr, &event);
+              e = cl.EnqueueFillBuffer(q, m, pattern, patternSize, 0, key.bytes, 0, nullptr, &event);
             }
           });
           if (e == kCLSuccess) {
@@ -389,9 +400,9 @@ namespace OFX {
           }
           return e;
         };
-        const auto zeros = [&](cl_mem m) {
-          std::shared_ptr<const char> z = _resources->zeros().get(key.bytes);
-          if (!z) {
+        const auto upload = [&](cl_mem m) {
+          std::shared_ptr<const char> f = _resources->fills().get(key.bytes, bits);
+          if (!f) {
             return kCLOutOfHostMemory;
           }
           cl_int e = kCLSuccess;
@@ -401,9 +412,9 @@ namespace OFX {
             if (images) {
               const size_t origin[3] = { 0, 0, 0 };
               const size_t region[3] = { static_cast<size_t>(w), static_cast<size_t>(h), 1 };
-              e = cl.EnqueueWriteImage(q, m, kCLFalse, origin, region, packed, 0, z.get(), 0, nullptr, &event);
+              e = cl.EnqueueWriteImage(q, m, kCLFalse, origin, region, packed, 0, f.get(), 0, nullptr, &event);
             } else {
-              e = cl.EnqueueWriteBuffer(q, m, kCLFalse, 0, key.bytes, z.get(), 0, nullptr, &event);
+              e = cl.EnqueueWriteBuffer(q, m, kCLFalse, 0, key.bytes, f.get(), 0, nullptr, &event);
             }
           });
           if (e == kCLSuccess) {
@@ -411,12 +422,12 @@ namespace OFX {
               std::lock_guard<std::mutex> lock(_events->mutex);
               _events->events.push_back(event);
             }
-            _images->keepUntilFence(std::move(z));
+            _images->keepUntilFence(std::move(f));
           }
           return e;
         };
         const auto init = [&](cl_mem m) {
-          return !output ? transfer(m, image, rect, /*write=*/true) : clear ? fill(m) : zeros(m);
+          return !output ? transfer(m, image, rect, /*write=*/true) : clear ? fill(m) : upload(m);
         };
         cl_mem mem = static_cast<cl_mem>(_resources->take(key, make));
         if (mem) {

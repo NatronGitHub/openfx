@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -220,10 +221,14 @@ namespace GPUChecks {
     /// checkHostRows(): the copies read and write the host rows in place only when every row starts
     /// at a multiple of the pixel size in memory (OpenCL Images)
     bool pixelAligned = false;
-    /// the component uploads zeros to the output instead of clearing it on the device (a fallback:
-    /// OpenCL without clEnqueueFill*, no cuMemsetD8Async): the output still reads back
-    /// as 0, and that upload never reads the host's output image (checkHostRows())
-    bool uploadsZeros = false;
+    /// the component uploads the clear's pattern to the output instead of clearing it on the
+    /// device (a fallback: OpenCL without clEnqueueFill*, no cuMemsetD8Async or cuMemsetD32Async):
+    /// the output still reads back cleared, and that upload never reads the host's output image
+    /// (checkHostRows())
+    bool uploadsClear = false;
+    /// the Hooks::floatOutputClearBits of the sessions' device: a float output reads back with
+    /// these bits in every component before the plug-in writes it, the other depths 0
+    std::uint32_t floatClearBits = 0;
     /// what the plug-in would do: copies the device pixels of from (an input of f's session) to to
     /// (its output, of the same bounds, depth and components), ordered before readOutput() (on the
     /// session's queue or stream, or waited for); false if that fails
@@ -240,10 +245,32 @@ namespace GPUChecks {
     }
   }
 
+  /// the bytes of n bytes of pixels of depth cleared by a session whose device has
+  /// Hooks::floatOutputClearBits floatBits: those bits in each float component, else 0
+  inline std::vector<char> clearedPixels(const std::string &depth, std::size_t n, std::uint32_t floatBits)
+  {
+    std::vector<char> v(n, 0);
+    if (depth == kOfxBitDepthFloat) {
+      for (std::size_t i = 0; i + sizeof floatBits <= n; i += sizeof floatBits) {
+        std::memcpy(&v[i], &floatBits, sizeof floatBits);
+      }
+    }
+    return v;
+  }
+
+  /// "0x7fc0cdcd"
+  inline std::string hexBits(std::uint32_t bits)
+  {
+    char s[16];
+    std::snprintf(s, sizeof s, "0x%08x", static_cast<unsigned>(bits));
+    return s;
+  }
+
   /// the copies of a GPU session (OpenCL, Metal, CUDA: ofxhGPUImages.h's copyRect() and HostRows,
   /// and the component's device calls), for every depth, components and rowBytes (packed, padded by
   /// 12 or 48 bytes, negative): setOutput() makes the device output, with the image's depth,
-  /// components and bounds, cleared to 0, not uploaded: readOutput() gives 0 back over garbage;
+  /// components and bounds, cleared (to 0, a float one to c.floatClearBits), not uploaded:
+  /// readOutput() gives the cleared pixels back over garbage;
   /// getImage() of an input copies its CPU image to the device, which c.deviceCopy() (the
   /// "plug-in") copies to the output, and readOutput() gives those pixels back; getImage() of the
   /// output clip is the output, another reference. A render window inside the bounds: only its
@@ -281,10 +308,12 @@ namespace GPUChecks {
                 out->getStringProperty(kOfxImageEffectPropComponents) == comps &&
                 out->getBounds().x1 == bounds.x1 && out->getBounds().y2 == bounds.y2 && c.copied(*out, image));
           std::fill(image.storage.begin(), image.storage.end(), char(0x55));
-          check(what + (c.uploadsZeros ? ": zeros uploaded to the output (not the host's pixels): read back as 0"
-                                       : ": the output not uploaded but cleared: read back as 0") +
+          const std::uint32_t cleared = std::string(d) == kOfxBitDepthFloat ? c.floatClearBits : 0;
+          check(what + (c.uploadsClear ? ": the clear's pattern uploaded to the output (not the host's pixels)"
+                                       : ": the output not uploaded but cleared") +
+                  ": read back as " + (cleared ? hexBits(cleared) : std::string("0")) +
                   ", the bytes outside the pixels untouched",
-                f->session.readOutput() && image.pixels() == std::vector<char>(before.size(), 0) &&
+                f->session.readOutput() && image.pixels() == clearedPixels(d, before.size(), c.floatClearBits) &&
                   image.outsidePixelsAre(0x55));
           const ImageEffect::GPUTransferTimes t2 = f->session.transferTimes();
           ImageEffect::Image *in = f->session.getImage(source, &input);
@@ -435,9 +464,9 @@ namespace GPUChecks {
       const std::string what = c.prefix + rowsWord(layout.rows) +
         (layout.offset ? ", the data 4 bytes into its allocation" : "") + ": the device copies ";
       check(c.prefix + rowsWord(layout.rows) + (layout.offset ? ", the data 4 bytes into its allocation" : "") +
-              (c.uploadsZeros ? ": setOutput() uploads zeros, never the host's output image"
+              (c.uploadsClear ? ": setOutput() uploads the clear's pattern, never the host's output image"
                               : ": setOutput() uploads nothing (the output is cleared on the device)") + c.suffix,
-            c.uploadsZeros ? outputUploaded && !fromOutput : !outputUploaded);
+            c.uploadsClear ? outputUploaded && !fromOutput : !outputUploaded);
       if (layout.offset) {
         check(what + "start at a corner that isn't pixel-aligned (the case this layout is for)" + c.suffix, !aligned);
       }
@@ -568,9 +597,10 @@ namespace GPUChecks {
     bool cpuRetry = false;
     int liveImages = -1;      ///< after the actions
     float maxError = INFINITY; ///< vs the expected pixels
-    /// with halfWindow, every component of the half the action didn't get is 0 (a GPU session's
-    /// cleared output), not the host's NaN sentinel
-    bool unwrittenZero = false;
+    /// with halfWindow, every component of the half the action didn't get has the bits of
+    /// renderGPUGain()'s clearBits (a GPU session's cleared output: 0, or the device's
+    /// Hooks::floatOutputClearBits), not the host's NaN sentinel
+    bool unwrittenCleared = false;
   };
 
   /// runs actions() (Begin/Render/EndSequenceRender: the first failure), with output's image
@@ -585,9 +615,10 @@ namespace GPUChecks {
   /// sent by run; then result.maxError compares the output with the expected pixels.
   /// halfWindow: the render action gets the left half of the output's window only, so that the
   /// other half stays unwritten, which the comparison must catch: hostDemo's NaN sentinel on the
-  /// CPU (an infinite error), 0 with a GPU session, which clears its output (unwrittenZero)
+  /// CPU (an infinite error), with a GPU session clearBits, its device's Hooks::floatOutputClearBits
+  /// (the output is float; unwrittenCleared: 0 by default, a finite error)
   inline RenderResult renderGPUGain(MyHost::MyEffectInstance &instance, const std::string &input, bool halfWindow,
-                                    const RunActions &run)
+                                    const RunActions &run, std::uint32_t clearBits = 0)
   {
     RenderResult result;
     MyHost::MyClipInstance *output = dynamic_cast<MyHost::MyClipInstance *>(instance.getClip(kOfxImageEffectOutputClipName));
@@ -677,7 +708,7 @@ namespace GPUChecks {
       MyHost::MyImage *src = dynamic_cast<MyHost::MyImage *>(in);
       if (src) {
         result.maxError = 0.f;
-        result.unwrittenZero = halfWindow;
+        result.unwrittenCleared = halfWindow;
         const int half = window.x1 + (window.x2 - window.x1) / 2;
         for (int y = window.y1; y < window.y2; ++y) {
           for (int x = window.x1; x < window.x2; ++x) {
@@ -686,8 +717,10 @@ namespace GPUChecks {
               const float expected = (c < 3 ? 0.5f : 1.f) * src->getComponentFloat(x, y, c);
               const float value = out->getComponentFloat(x, y, c);
               addError(result.maxError, value, expected);
-              if (halfWindow && x >= half && value != 0.f) {
-                result.unwrittenZero = false;
+              std::uint32_t bits = 0;
+              std::memcpy(&bits, &value, sizeof bits);
+              if (halfWindow && x >= half && bits != clearBits) {
+                result.unwrittenCleared = false;
               }
             }
           }

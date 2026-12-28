@@ -23,7 +23,7 @@ import numpy as np
 from . import Image, _time_name, resolve_file_spec, split_components
 from .constants import (kOfxImageComponentAlpha, kOfxImageComponentRGB, kOfxImageComponentRGBA,
                         kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral, kOfxImageEffectContextGenerator)
-from .pfm import merge_alpha, read_pfm
+from .pfm import NONFINITE_UNWRITTEN_BITS, UNWRITTEN_BITS, merge_alpha, read_pfm
 from .pixels import check_array, to_rgba
 from .rects import INT_MAX, INT_MIN, MAX_IMAGE_PIXELS
 
@@ -607,11 +607,24 @@ def gpu_renderer_error(text: str) -> str:
     return f"'{text}': expected BACKEND:ID (see --gpu-renderers)"
 
 
-# (GPU_NAMES, parse_gpu_flag(), parse_gpu_device(), gpu_device_error(), gpu_option_error(), gpu_build_error() and
-# gpu_init_options(), gpu_made() and gpu_option(): ofxhost's own, not in __all__)
+# (GPU_NAMES, gpu_float_output_clear_bits(), parse_gpu_flag(), parse_gpu_device(), gpu_device_error(),
+# gpu_option_error(), gpu_build_error() and gpu_init_options(), gpu_made() and gpu_option(): ofxhost's own, not in
+# __all__)
 
 # the APIs of --gpu besides OpenGL, with their names in hostDemo's messages: OFX 1.5 render, not with --ofx14 or --ofx11
 GPU_NAMES = {"opencl": "OpenCL", "metal": "Metal", "cuda": "CUDA"}
+
+
+def gpu_float_output_clear_bits(gpu: str, nonfinite_inputs: bool) -> int:
+    """The bits that the float outputs of the GPU renders start with (ofxh.init(gpu_float_output_clear_bits=...)).
+
+    With a GPU (gpu "opengl" or one of GPU_NAMES), the NaN that the CPU renders' outputs are filled with, so that the
+    pixels a GPU render leaves unwritten show too: NONFINITE_UNWRITTEN_BITS with hostDemo's --nonfinite-inputs, else
+    UNWRITTEN_BITS. 0 without a GPU (the value is then unused).
+    """
+    if gpu != "opengl" and gpu not in GPU_NAMES:
+        return 0
+    return NONFINITE_UNWRITTEN_BITS if nonfinite_inputs else UNWRITTEN_BITS
 
 
 def parse_gpu_flag(arg: str) -> str | None:

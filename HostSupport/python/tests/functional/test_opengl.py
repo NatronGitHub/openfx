@@ -16,7 +16,7 @@ import pytest
 
 ofxh = pytest.importorskip("ofxh")
 from ofxhost import minimal as minimal_host  # noqa: E402
-from ofxh_helpers import skip_or_fail  # noqa: E402
+from ofxh_helpers import TESTER, skip_or_fail  # noqa: E402
 
 INVERT = "net.sf.openfx.invertPlugin"  # kOfxImageEffectPropOpenGLRenderSupported "false"
 
@@ -261,5 +261,43 @@ def test_software_refused_renders_on_the_cpu(plugin_dir):
         gl = ofxh.opengl_context()
         assert "error" not in gl, gl  # (a software renderer if there is no hardware one)
         assert hardware or gl["software"], gl
+    finally:
+        ofxh.shutdown()
+
+
+@pytest.mark.parametrize("bits", [None, 0x7FC00000, 0x7FC0CDCD], ids=["default", "nan", "nan-payload"])
+def test_float_output_clear_bits(plugin_dir, bits):
+    """init(gpu_float_output_clear_bits=...) (the OpenGL context's Hooks::floatOutputClearBits): an OpenGL render
+    that writes nothing (Tester's gpuRenderWritesNothing, with OpenGL render on: kOfxStatOK) reads its float output
+    back with exactly those bits in every component, so that the pixels a plug-in leaves unwritten show; by default
+    0 (transparent black). (The other APIs: test_gpu_apis.py.)"""
+    _need_built()
+    options = {} if bits is None else {"gpu_float_output_clear_bits": bits}
+    if BACKENDS:
+        options["opengl_backends"] = BACKENDS
+    ofxh.init(minimal_host.Host(), [plugin_dir], use_env_path=False, opengl=True, **options)
+    try:
+        gl = ofxh.opengl_context()
+        if not gl or "error" in gl:
+            skip_or_fail(f"no OpenGL context: {(gl or {}).get('error')}")
+        plugin = ofxh.get_plugin(TESTER)
+        if plugin is None:
+            skip_or_fail(f"{TESTER} is not built")
+        source = np.zeros((24, 32, 4), np.float32)
+        inst = ofxh.create_instance(plugin, "filter", minimal_host.Instance({"Source": source}))
+        with inst:
+            assert inst.create_instance_action() in OK
+            assert inst.set_param("gpuRenderWritesNothing", True) in OK
+            # (what Tester's gpuRenderTest sets: set_param sends no instance changed action)
+            inst.props["OfxImageEffectPropOpenGLRenderSupported"] = ["true"]
+            assert inst.get_clip_preferences_action() in OK
+            assert inst.render_mode() == "opengl"
+            assert inst.begin_sequence_render_action(0., 0., opengl=True) in OK
+            stat, outputs = inst.render_action(0., (0, 0, 32, 24), opengl=True)
+            assert stat == ofxh.Stat.OK and inst.opengl_result == "ok", (stat, inst.opengl_error)
+            assert inst.end_sequence_render_action(0., 0., opengl=True) in OK
+            out = np.array(outputs["Colour"].pixels)
+            assert out.dtype == np.float32 and out.shape == source.shape
+            assert set(np.ascontiguousarray(out).view(np.uint32).ravel()) == {bits or 0}
     finally:
         ofxh.shutdown()

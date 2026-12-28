@@ -115,8 +115,10 @@ namespace OFX {
           cu->MemPoolSetAttribute = reinterpret_cast<decltype(cu->MemPoolSetAttribute)>(get("cuMemPoolSetAttribute"));
           cu->MemPoolTrimTo = reinterpret_cast<decltype(cu->MemPoolTrimTo)>(get("cuMemPoolTrimTo"));
           cu->MemAllocFromPoolAsync = reinterpret_cast<decltype(cu->MemAllocFromPoolAsync)>(get("cuMemAllocFromPoolAsync"));
-          // the output's clear (RenderSession::setOutput()), optional: without it, the output is uploaded
+          // the output's clear (RenderSession::setOutput()), optional: without them, its pattern is
+          // uploaded
           cu->MemsetD8Async = reinterpret_cast<decltype(cu->MemsetD8Async)>(get("cuMemsetD8Async"));
+          cu->MemsetD32Async = reinterpret_cast<decltype(cu->MemsetD32Async)>(get("cuMemsetD32Async"));
           return cu;
         }
 
@@ -355,7 +357,7 @@ namespace OFX {
                      void *context, bool streamOrderedMemory, void *memoryPool)
         : _hooks(hooks), _cu(std::move(cu)), _info(info), _device(device), _context(context)
         , _streamOrderedMemory(streamOrderedMemory), _memoryPool(memoryPool)
-        , _zeros(std::make_unique<GPU::HostZeros>())
+        , _fills(std::make_unique<GPU::HostFill>())
       {
       }
 
@@ -422,7 +424,7 @@ namespace OFX {
 
       void Device::trimBufferPool()
       {
-        _zeros->clear();
+        _fills->clear();
         if (_memoryPool) {
           withContext([this] { return _cu->MemPoolTrimTo(static_cast<CUmemoryPool>(_memoryPool), 0); });
         }

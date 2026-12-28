@@ -2669,6 +2669,8 @@ static int run(int argc, char **argv)
   OpenGLHost gl;
   if (gpuOpenGL) {
     GL::Hooks hooks;
+    // (the output images' fill: unwritten pixels show)
+    hooks.floatOutputClearBits = MyHost::unwrittenBits();
     std::string why;
     gl.context = GL::createContext(hooks, gpuBackends, gpuRendererId, &why);
     if (!gl.context && !gpuRenderer.empty()) {
@@ -2690,7 +2692,10 @@ static int run(int argc, char **argv)
   OpenCLHost cl;
   if (gpuOpenCL) {
     std::string why;
-    cl.device = CL::createDevice(CL::Hooks(), -1, -1, &why);
+    CL::Hooks hooks;
+    // (the output images' fill: unwritten pixels show)
+    hooks.floatOutputClearBits = MyHost::unwrittenBits();
+    cl.device = CL::createDevice(hooks, -1, -1, &why);
     if (!cl.device) {
       std::cerr << "Warning: --gpu=opencl: no OpenCL device (" << why << "): rendering on the CPU" << std::endl;
     }
@@ -2706,7 +2711,10 @@ static int run(int argc, char **argv)
   MetalHost mt;
   if (gpuMetal) {
     std::string why;
-    mt.device = MT::createDevice(MT::Hooks(), -1, &why);
+    MT::Hooks hooks;
+    // (the output images' fill: unwritten pixels show)
+    hooks.floatOutputClearBits = MyHost::unwrittenBits();
+    mt.device = MT::createDevice(hooks, -1, &why);
     if (!mt.device) {
       std::cerr << "Warning: --gpu=metal: no Metal device (" << why << "): rendering on the CPU" << std::endl;
     }
@@ -2721,7 +2729,10 @@ static int run(int argc, char **argv)
   CUDAHost cu;
   if (gpuCUDA) {
     std::string why;
-    cu.device = CU::createDevice(CU::Hooks(), -1, &why);
+    CU::Hooks hooks;
+    // (the output images' fill: unwritten pixels show)
+    hooks.floatOutputClearBits = MyHost::unwrittenBits();
+    cu.device = CU::createDevice(hooks, -1, &why);
     if (!cu.device) {
       std::cerr << "Warning: --gpu=cuda: no CUDA device (" << why << "): rendering on the CPU" << std::endl;
     }

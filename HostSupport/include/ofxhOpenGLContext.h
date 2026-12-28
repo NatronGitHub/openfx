@@ -139,6 +139,16 @@ namespace OFX {
         /// with a warning each time. A host decides once, at startup (e.g. createContext() or
         /// listRenderers()), whether it has OpenGL, and doesn't retry per render.
         bool acceptSoftware = true;
+        /// The bits that the float (32-bit) components of a render's float output hold before the
+        /// plug-in renders (RenderSession::setOutput()'s texture; as a float: std::memcpy()), so
+        /// that the pixels it leaves unwritten can be told apart: a test host gives a quiet NaN
+        /// (e.g. 0x7fc00000), and those pixels read back with these bits. Quiet NaNs, their payload
+        /// included, and ordinary values are the ones known to keep their bits through glClearColor:
+        /// a signalling NaN may come back quieted, a denormal flushed to 0. Outputs of the other
+        /// depths (byte, short, half) start at 0 whatever this is, and so does a float output whose
+        /// texture isn't float (a plug-in's kOfxOpenGLPropPixelDepth without float). Default 0:
+        /// transparent black.
+        std::uint32_t floatOutputClearBits = 0;
       };
 
       /// A renderer (a GPU or a software rasterizer) a backend can create contexts on

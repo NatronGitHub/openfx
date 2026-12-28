@@ -117,6 +117,11 @@ namespace MyHost {
     return bits == kNonFiniteUnwrittenBits;
   }
 
+  std::uint32_t unwrittenBits()
+  {
+    return gNonFiniteInputs ? kNonFiniteUnwrittenBits : 0x7fc00000U;
+  }
+
   bool parseFiniteDouble(const std::string& s, double& d)
   {
     if (s.empty()) {
@@ -739,7 +744,7 @@ namespace MyHost {
         // -ffast-math (-ffinite-math-only) would assume not to be NaN
         // (copied with memcpy, so that the float buffer is not accessed through another type)
         // (--nonfinite-inputs: a NaN that no input holds, see gNonFiniteInputs)
-        const unsigned int quietNaNBits = gNonFiniteInputs ? kNonFiniteUnwrittenBits : 0x7fc00000U;
+        const std::uint32_t quietNaNBits = unwrittenBits();
         for (size_t i = 0; i + sizeof(float) <= size; i += sizeof(float)) {
           std::memcpy(_data + i, &quietNaNBits, sizeof(float));
         }

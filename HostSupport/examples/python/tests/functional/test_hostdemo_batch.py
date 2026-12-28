@@ -252,6 +252,35 @@ def test_host_key_gpu(ofxh_dir, args, expected):
     assert (options.gpu, options.gpu_renderer) == expected
 
 
+@pytest.mark.parametrize("args,bits", [
+    ([], 0),
+    (["--gpu=opencl"], 0x7FC00000),
+    (["--gpu=opengl", "--nonfinite-inputs"], 0x7FC0CDCD),
+    (["--nonfinite-inputs", "--gpu=cuda"], 0x7FC0CDCD),
+    (["--gpu=cpu", "--nonfinite-inputs"], 0),
+], ids=["cpu", "opencl", "opengl-nonfinite", "cuda-nonfinite", "gpu-cpu"])
+def test_host_key_clear_bits(ofxh_dir, args, bits):
+    """The host options that a command needs have the float clear value of its GPU renders, as ensure_host() gives
+    it to the host (specs.gpu_float_output_clear_bits()): without it, a kept host never matched a --gpu command,
+    and the reuse modes restarted the host before each one."""
+    assert _batch._host_key(scan_options(args)[1], args)[2].gpu_float_output_clear_bits == bits
+
+
+@pytest.mark.opencl
+def test_host_reused_with_gpu(tmp_path, env):
+    """--gpu=opencl commands in the reuse mode run on one host, and a new one starts when --nonfinite-inputs changes
+    the float clear value of the GPU renders (the test hook "host")."""
+    import ofxh
+    if not ofxh.build_config.get("OFX_HOSTSUPPORT_OPENCL") or not ofxh.opencl_devices():
+        pytest.skip("ofxh was built without OFX_HOSTSUPPORT_OPENCL, or there is no OpenCL device")
+    cmds = [hook_line("host", "--gpu=opencl"), hook_line("host", "--gpu=opencl"),
+            hook_line("host", "--gpu=opencl", "--nonfinite-inputs"),
+            hook_line("host", "--gpu=opencl", "--nonfinite-inputs")]
+    recs = run_batch(cmds, jobs=1, host="reuse", cwd=tmp_path, env=env)
+    assert all(r["ok"] for r in recs), [r["stderr"] for r in recs]
+    assert _host_numbers(recs) == ["1", "1", "2", "2"]
+
+
 @pytest.mark.parametrize("args", [[], ["--strchoice"]], ids=["choice", "strchoice"])
 def test_host_key_strchoice(ofxh_dir, args):
     """--strchoice is a host option (its host descriptor's properties): a kept host without it can't run a command

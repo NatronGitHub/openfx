@@ -19,7 +19,7 @@
     copied to Metal buffers ("1 indicates that the kOfxImagePropData of each image of each clip is a
     Metal id<MTLBuffer>", kOfxImageEffectPropMetalEnabled) or textures ("1 indicates that
     ::kOfxImagePropData of each image of each clip is a Metal id<MTLTexture>",
-    kOfxImageEffectPropMetalTextureEnabled), and for the output, a buffer or texture cleared to 0;
+    kOfxImageEffectPropMetalTextureEnabled), and for the output, a buffer or texture cleared;
     the output's render window is copied back to the host's output image.
 
   The buffers have the bounds, depth and components of the CPU images, with no conversion, packed
@@ -47,13 +47,14 @@
   NOT release them and MUST NOT assume that the same textures are passed in the next render. The
   host MUST keep them alive until the work the plug-in enqueued on the command queue has
   completed"). An input's bounds are copied whole (a buffer's by the CPU, a texture's by a blit);
-  the output is cleared to 0 (transparent black, all of its bounds: a buffer by the CPU, a texture
-  by an empty render pass that clears it, so the output texture is also a render target), not
-  copied from the host, since the plug-in writes its render window, so that no pixel of an earlier
-  render (of any effect) that a reused one holds is read back. The textures' blits and clears are
-  committed and not waited for: the plug-in's commands on the queue that use the same buffers and
-  textures run after them (Metal's hazard tracking, see ofxhMetalRender.mm), and readOutput() waits
-  for them, then for the plug-in's work, then copies back.
+  the output is cleared, all of its bounds, to 0 (transparent black), or a float output to
+  Hooks::floatOutputClearBits (a buffer by the CPU, a texture by an empty render pass that clears
+  it, so the output texture is also a render target; its clear colour may quiet a signalling NaN),
+  not copied from the host, since the plug-in writes its render window, so that no pixel of an
+  earlier render (of any effect) that a reused one holds is read back. The textures' blits and
+  clears are committed and not waited for: the plug-in's commands on the queue that use the same
+  buffers and textures run after them (Metal's hazard tracking, see ofxhMetalRender.mm), and
+  readOutput() waits for them, then for the plug-in's work, then copies back.
 
   A host's render with Metal, one queue per render:
 
@@ -156,10 +157,11 @@ namespace OFX {
         Queue &queue() const { return _queue; }
 
         /// Sets the output of a render, before its actions: a Metal buffer or texture of image's
-        /// bounds that getImage() returns for clip, cleared to 0 (transparent black), and
+        /// bounds that getImage() returns for clip, cleared to 0 (transparent black), or a float
+        /// one to Hooks::floatOutputClearBits, and
         /// readOutput() copies only renderWindow back to image: the plug-in renders "the window (in
         /// PixelCoordinates) to render" (kOfxImageEffectPropRenderWindow), so a pixel there that it
-        /// doesn't write comes back as 0, and the host's other pixels stay as they are (another
+        /// doesn't write comes back cleared, and the host's other pixels stay as they are (another
         /// render may be writing them). image must outlive the session. Another call, between
         /// renders, replaces it (a render of another frame). nullptr if it fails (then failed()).
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,

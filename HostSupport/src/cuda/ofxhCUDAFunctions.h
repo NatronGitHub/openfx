@@ -146,8 +146,9 @@ namespace OFX {
         /// maps cuMemAlloc to cuMemAlloc_v2...); it stays loaded while a CUFunctions refers to it.
         /// The stream-ordered allocator (MemAllocAsync, MemFreeAsync) and its memory pools (MemPool*,
         /// MemAllocFromPoolAsync), all CUDA 11.2, are optional: nullptr with an older driver.
-        /// MemsetD8Async (every driver has it) is optional too, for a host's getProcAddress that
-        /// lacks it: zeros are then uploaded to the output instead (RenderSession::setOutput()).
+        /// MemsetD8Async and MemsetD32Async (every driver has them) are optional too, for a host's
+        /// getProcAddress that lacks them: the output's clear pattern is then uploaded instead
+        /// (RenderSession::setOutput()).
         struct CUFunctions {
           std::shared_ptr<void> library;
           CUresult (OFXH_CUDAAPI *Init)(unsigned) = nullptr;
@@ -169,6 +170,7 @@ namespace OFX {
           CUresult (OFXH_CUDAAPI *MemFree)(CUdeviceptr) = nullptr;                         ///< _v2
           CUresult (OFXH_CUDAAPI *Memcpy2DAsync)(const CUDA_MEMCPY2D *, CUstream) = nullptr; ///< _v2
           CUresult (OFXH_CUDAAPI *MemsetD8Async)(CUdeviceptr, unsigned char, size_t, CUstream) = nullptr; ///< optional
+          CUresult (OFXH_CUDAAPI *MemsetD32Async)(CUdeviceptr, unsigned int, size_t, CUstream) = nullptr; ///< optional
           CUresult (OFXH_CUDAAPI *MemAllocAsync)(CUdeviceptr *, size_t, CUstream) = nullptr;  ///< optional
           CUresult (OFXH_CUDAAPI *MemFreeAsync)(CUdeviceptr, CUstream) = nullptr;            ///< optional
           CUresult (OFXH_CUDAAPI *MemPoolCreate)(CUmemoryPool *, const CUmemPoolProps *) = nullptr;  ///< optional

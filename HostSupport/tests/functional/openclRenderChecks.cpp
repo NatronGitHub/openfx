@@ -18,11 +18,13 @@
 ///   doesn't support the session's mode); a stray "needed" for Buffers ("true"); the images the plug-in released;
 ///   the CPU retry after kOfxStatGPURenderFailed (GPUGain without a source); and the device's pool
 ///   of idle buffers and Images (reused by the next sessions of their size and format, within
-///   Hooks::bufferPoolBytes, released by trimBufferPool()).
+///   Hooks::bufferPoolBytes, released by trimBufferPool()); Hooks::floatOutputClearBits: a device
+///   whose float outputs start as the NaN 0x7fc0cdcd (filled on the device, or uploaded without
+///   clEnqueueFill*), so that a render that leaves pixels unwritten reads them back with those bits.
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
-/// output pixels by cudaRenderChecks (in CI on Linux and Windows). All these checks are functional
-/// (#370, part 2 of #361).
+/// output pixels on the CPU by cudaRenderChecks (in CI on Linux and Windows). All these checks are
+/// functional (#370, part 2 of #361).
 /// Hooks::acceptSoftware false (#409): Detail::chooseDevice(), the device selection, on made-up device lists
 /// (everywhere, also without OpenCL), and createDevice() on this machine's devices: the default takes a GPU
 /// or none, a device that isn't a GPU is refused (with the error and a Warning), listDevices() still lists it.
@@ -33,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -537,11 +540,28 @@ namespace {
   /// pixel size (GPUChecks::checkHostRows(), on device again with its copy functions recorded); a
   /// session in RenderMode::CPU copies nothing
   /// #370 (part 2 of #361).
+  /// With hooks.floatOutputClearBits set (clearBits), the device again with it: the float outputs
+  /// read back with those bits before the plug-in writes them, filled on the device or uploaded
+  /// (without clEnqueueFill*), the other depths 0.
   void checkCopies(CL::Device &device, const CL::Hooks &hooks, ImageEffect::Instance &instance,
-                   ImageEffect::ClipInstance &clip)
+                   ImageEffect::ClipInstance &clip, std::uint32_t clearBits = 0)
   {
-    std::unique_ptr<CL::Device> recording = recordingDevice(device, hooks);
-    check("the device again, with its copy functions recorded", recording != nullptr);
+    std::unique_ptr<CL::Device> cleared;
+    CL::Hooks clearHooks = hooks;
+    if (clearBits != 0) {
+      clearHooks.floatOutputClearBits = clearBits;
+      cleared = CL::createDevice(clearHooks, device.info().platform, device.info().device);
+      check("the device again, with Hooks::floatOutputClearBits " + GPUChecks::hexBits(clearBits), cleared != nullptr);
+      if (!cleared) {
+        return;
+      }
+    }
+    CL::Device &d = cleared ? *cleared : device;
+    const std::string bitsWord = clearBits ? " (float outputs cleared to " + GPUChecks::hexBits(clearBits) + ")" : "";
+    std::unique_ptr<CL::Device> recording = clearBits ? nullptr : recordingDevice(device, hooks);
+    if (!clearBits) {
+      check("the device again, with its copy functions recorded", recording != nullptr);
+    }
     for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
       if (mode == CL::RenderMode::Images && !device.info().imageSupport) {
         skip("OpenCL Images: the device has no image support (CL_DEVICE_IMAGE_SUPPORT)");
@@ -550,7 +570,9 @@ namespace {
       const bool images = mode == CL::RenderMode::Images;
       GPUChecks::CopyChecks<CLSession> c;
       c.prefix = std::string(modeName(mode)) + " ";
-      c.make = [&] { return std::make_unique<CLSession>(device, instance, mode); };
+      c.suffix = bitsWord;
+      c.floatClearBits = clearBits;
+      c.make = [&] { return std::make_unique<CLSession>(d, instance, mode); };
       c.copiedWhat = std::string("with kOfxImageEffectPropOpenCLImage ") + (images ? "set" : "NULL") + " and rowBytes " +
         (images ? "0" : "packed");
       c.copied = [images](ImageEffect::Image &out, const TestImage &image) {
@@ -572,15 +594,20 @@ namespace {
       }
       // a library without clEnqueueFillBuffer and clEnqueueFillImage (OpenCL 1.1): the output uploaded
       // instead, its pixels right
-      std::unique_ptr<CL::Device> noFill = recordingDevice(device, hooks, /*hideFills=*/true);
-      check(c.prefix + "the device again, without clEnqueueFill*", noFill != nullptr);
+      std::unique_ptr<CL::Device> noFill = recordingDevice(device, clearHooks, /*hideFills=*/true);
+      check(c.prefix + "the device again, without clEnqueueFill*" + bitsWord, noFill != nullptr);
       if (noFill) {
         c.make = [&] { return std::make_unique<CLSession>(*noFill, instance, mode); };
         c.prefix = std::string(modeName(mode)) + " without clEnqueueFill*: ";
-        c.uploadsZeros = true;
+        c.uploadsClear = true;
         GPUChecks::checkCopies(c, clip, source);
-        checkOneWait(*noFill, instance, clip, source, mode, false);
+        if (!clearBits) {
+          checkOneWait(*noFill, instance, clip, source, mode, false);
+        }
       }
+    }
+    if (clearBits) {
+      return;
     }
     {
       CL::Queue queue(device);
@@ -610,7 +637,7 @@ namespace {
       CL::RenderSession session(instance, queue, mode);
       GPUChecks::runInSession(session, instance.session, instance, output, outputImage, window, actions, result,
                               &CL::gpuFailed, &CL::cpuRetryAllowed);
-    });
+    }, device.hooks().floatOutputClearBits);
   }
 
   std::vector<GPUArgs> expectedArgs(int enabled, void *queue)
@@ -1026,6 +1053,7 @@ namespace {
     }
 
     checkCopies(device, hooks, *instance, *instance->getClip(kOfxImageEffectOutputClipName));
+    checkCopies(device, hooks, *instance, *instance->getClip(kOfxImageEffectOutputClipName), MyHost::kNonFiniteUnwrittenBits);
     checkBufferReuse(device, hooks, *instance);
 
     if (Param::DoubleInstance *scale = dynamic_cast<Param::DoubleInstance *>(instance->getParam("scale"))) {
@@ -1064,6 +1092,31 @@ namespace {
               first.status == kOfxStatOK && first.readBack && first.maxError <= 1e-6f && second.status == kOfxStatOK &&
                 second.readBack && second.maxError <= 1e-6f && after.reuses - before.reuses >= 2 &&
                 after.allocations == before.allocations);
+      }
+    }
+
+    // renders on a device whose float outputs start as the NaN 0x7fc0cdcd (Hooks::floatOutputClearBits),
+    // filled on the device or uploaded without clEnqueueFill*: GPUGain writes them whole, the expected
+    // pixels (the pixels a plug-in leaves unwritten: checkCopies(); test_hostdemo_cli.py's
+    // test_gpu_unwritten, with Tester)
+    {
+      CL::Hooks nanHooks = hooks;
+      nanHooks.floatOutputClearBits = MyHost::kNonFiniteUnwrittenBits;
+      std::unique_ptr<CL::Device> nanDevice = CL::createDevice(nanHooks, device.info().platform, device.info().device);
+      std::unique_ptr<CL::Device> nanNoFill = recordingDevice(device, nanHooks, /*hideFills=*/true);
+      check("the device again with Hooks::floatOutputClearBits 0x7fc0cdcd, and without clEnqueueFill*",
+            nanDevice && nanNoFill);
+      for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
+        const std::string name = modeName(mode);
+        if ((mode == CL::RenderMode::Images && !device.info().imageSupport) || !nanDevice || !nanNoFill) {
+          continue;
+        }
+        r = render(*instance, *nanDevice, mode, "ramp");
+        check(name + " render, float outputs cleared to 0x7fc0cdcd: the expected pixels",
+              r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f);
+        r = render(*instance, *nanNoFill, mode, "ramp");
+        check(name + " render, float outputs cleared to 0x7fc0cdcd without clEnqueueFill*: the expected pixels",
+              r.status == kOfxStatOK && r.readBack && r.maxError <= 1e-6f);
       }
     }
 

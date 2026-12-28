@@ -715,11 +715,11 @@ namespace OFX {
       /// time, less the uploads made meanwhile. That includes the host's fetches of the CPU input
       /// images, which the plug-in's clipGetImage or clipLoadTexture makes during the action.
       struct GPUTransferTimes {
-        /// CPU to device: the output's clear (setOutput(); an upload of zeros where the device
-        /// can't clear it: OpenCL before 1.2 or without clEnqueueFill*, a CUDA driver
-        /// without cuMemsetD8Async) and each input the plug-in fetches, with the device memory
-        /// made for them and their staging copies. Not the host's fetch of the CPU images
-        /// themselves.
+        /// CPU to device: the output's clear (setOutput(); an upload of the clear's pattern where
+        /// the device can't clear it: OpenCL before 1.2 or without clEnqueueFill*, a CUDA driver
+        /// without cuMemsetD8Async or cuMemsetD32Async) and each input the plug-in fetches, with
+        /// the device memory made for them and their staging copies. Not the host's fetch of the
+        /// CPU images themselves.
         double upload = 0;
         /// device to CPU: readOutput(), with its wait for the work that the plug-in queued on the
         /// device and didn't wait for (CUDA streams, OpenCL queues, Metal command buffers, OpenGL)

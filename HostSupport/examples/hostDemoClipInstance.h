@@ -6,6 +6,7 @@
 
 #define OFXHOSTDEMOCLIPLENGTH 1.0
 
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <optional>
@@ -147,6 +148,10 @@ namespace MyHost {
   /// is this value of a float output image the sentinel of an unwritten pixel? (any NaN, or with
   /// gNonFiniteInputs only kNonFiniteUnwrittenBits; bit tests, which -ffast-math doesn't remove)
   bool isUnwritten(float v);
+  /// the bits of the NaN that the float output images are filled with: 0x7fc00000, or with
+  /// gNonFiniteInputs kNonFiniteUnwrittenBits (also the GPU devices' Hooks::floatOutputClearBits,
+  /// so that the pixels a GPU render leaves unwritten show too)
+  std::uint32_t unwrittenBits();
 
   /// an image with the clip's (mapped) pixel depth and components, and the given bounds,
   /// region of definition and render scale.

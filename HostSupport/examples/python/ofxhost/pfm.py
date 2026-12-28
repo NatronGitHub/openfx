@@ -27,6 +27,8 @@ _MAX_TOKEN = 64
 # whatever its sign and quiet bit (NONFINITE_PAYLOAD_MASK): the input path's float to double to float conversion quiets
 # a signalling NaN, a negation or fabs() changes the sign, and the plug-in would then write the sentinel
 NONFINITE_UNWRITTEN_BITS = 0x7FC0CDCD
+# the NaN that fills them otherwise (ofxh's default output_nan_bits, as hostDemo's)
+UNWRITTEN_BITS = 0x7FC00000
 NONFINITE_PAYLOAD_MASK = 0x7FBFFFFF
 
 
