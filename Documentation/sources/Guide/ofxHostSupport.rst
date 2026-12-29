@@ -290,6 +290,21 @@ and return images (``getImage()``). HostSupport answers the plug-in's
 property reads on a clip by calling these functions, so the values are
 always current.
 
+The plug-in's ``clipGetRegionOfDefinition`` gets the region from
+``getRegionOfDefinitionStatus()``, which also returns a status. The
+spec gives that function "kOfxStatFailed - the region could not be
+determined" (``ofxImageEffect.h``). The default calls
+``getRegionOfDefinition()`` and fails only for a rectangle that isn't
+valid (x2 < x1, y2 < y1 or a NaN coordinate): the empty rectangle is
+the valid RoD of a disconnected clip, so ``getRegionOfDefinition()``
+alone can't report a failure. A host that knows when the region can't
+be determined, for example because the RoD action of the effect
+upstream failed, overrides ``getRegionOfDefinitionStatus()`` and
+returns ``kOfxStatFailed``. The plug-in then gets that status and the
+empty rectangle. With the Nuke extensions there are two overloads, with
+and without a view. Override both, as for ``getRegionOfDefinition()``:
+overriding only one hides the other (clang's ``-Woverloaded-virtual``).
+
 ``getImage()`` returns an ``OFX::Host::ImageEffect::Image``, usually of
 a derived class that owns the pixels. Its constructor from the clip
 instance takes the render scale, the pixel data pointer, the bounds,
@@ -648,6 +663,39 @@ stays current), destroys the idle contexts no instance is attached to,
 and returns :c:macro:`kOfxStatOK` if it deleted or destroyed one,
 :c:macro:`kOfxStatReplyDefault` otherwise. ``Context::trimTexturePool()``
 does the same for one context.
+
+A host's own trims (clearing its caches, under memory pressure, after
+it turns OpenGL off or drops a GPU) run on threads that hold no
+context, where ``trimTexturePools()`` would only ask each context to
+delete its textures when it is next made current: a context that is
+never current again keeps up to ``Hooks::bufferPoolBytes`` of textures
+until it is destroyed. ``ContextPool::trimUnclaimedTexturePools()``
+deletes them now. It takes each context that is lent to no render, held
+by no thread and attached to no instance, one at a time, so that no
+other thread can acquire or claim it meanwhile, makes it current on the
+calling thread, deletes its idle textures, makes the thread's previous
+context current again (also on an exception), and gives the context
+back to the pool. While a context is being trimmed it counts as lent: a
+render that acquires a context meanwhile may wait for it briefly or get
+another one, a ``tryAcquire()`` may get none, and the pool's other
+contexts stay available. It asks the
+other contexts to delete theirs when they are next current, as
+``trimTexturePools()`` does, and on a thread that holds a context it is
+``trimTexturePools()``.
+
+The previous context that the trim saves and restores is the one of the
+pool's own API (EGL or GLX on Linux), or none. On Linux, call it from a
+thread where no context of another API is current, such as a thread
+with no current context: on a thread where the GUI toolkit's GLX
+context is current while the pool's contexts are EGL, making the pool's
+context current fails under libglvnd (``EGL_BAD_ACCESS``), so that the
+trim only asks it to delete its textures later, and without libglvnd
+the toolkit's context may be replaced and not made current again.
+
+``OpenGL::flushResources()`` doesn't call the trim: the plug-in calls
+``flushResources`` on a thread that holds its context, and the contexts
+that the trim would reach are the idle ones, which
+``flushResources()`` destroys with their textures.
 
 The host still decides when to render with OpenGL: it sets
 :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` to ``"true"`` on its

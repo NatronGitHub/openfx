@@ -4363,14 +4363,19 @@ namespace OFX {
         }
       }
       
+      /// does the optional region of an image fetch have a NaN coordinate? (the host converts it
+      /// to pixels, ints)
+      static bool hasNaN(const OfxRectD *region)
+      {
+        return region && (OFX::IsNaN(region->x1) || OFX::IsNaN(region->y1) ||
+                          OFX::IsNaN(region->x2) || OFX::IsNaN(region->y2));
+      }
+
       static OfxStatus clipGetImage(OfxImageClipHandle h1, 
                                     OfxTime time, 
                                     const OfxRectD *h2,
                                     OfxPropertySetHandle *h3)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
         try {
         if (!h3) {
           return kOfxStatErrBadHandle;
@@ -4381,6 +4386,13 @@ namespace OFX {
         if (!clipInstance) {
           *h3 = NULL;
           return kOfxStatErrBadHandle;
+        }
+
+        // no image at a NaN time or over a NaN region: "kOfxStatFailed - the image could not be
+        // fetched" (ofxImageEffect.h), and the handle NULL, as on the other failures
+        if (OFX::IsNaN(time) || hasNaN(h2)) {
+          *h3 = NULL;
+          return kOfxStatFailed;
         }
 
         Image* image = clipInstance->getImage(time,h2);
@@ -4414,9 +4426,6 @@ namespace OFX {
                                                 OfxRectD *h2,
                                                 OfxPropertySetHandle *h3)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
         try {
         if (!h3) {
           return kOfxStatErrBadHandle;
@@ -4427,6 +4436,12 @@ namespace OFX {
           *h3 = NULL;
 
           return kOfxStatErrBadHandle;
+        }
+        // (see clipGetImage)
+        if (OFX::IsNaN(time) || hasNaN(h2)) {
+          *h3 = NULL;
+
+          return kOfxStatFailed;
         }
 
         Image* image = clipInstance->getStereoscopicImage(time,view,h2);
@@ -4516,40 +4531,52 @@ namespace OFX {
         }
       }
       
-      static OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle clip,
-                                                 OfxTime time,
-                                                 OfxRectD *bounds)
+      /// clipGetRegionOfDefinition, with or without a view: getRoD(clipInstance, rod) calls the
+      /// matching ClipInstance::getRegionOfDefinitionStatus(). On every failure, bounds is the
+      /// empty rectangle; the RoD at a NaN time, a RoD that the host can't determine or that
+      /// isn't valid, and an exception from the host are "kOfxStatFailed - the region could not
+      /// be determined" (ofxImageEffect.h)
+      template <class GetRoD>
+      static OfxStatus clipRegionOfDefinition(OfxImageClipHandle clip, OfxTime time, OfxRectD *bounds,
+                                              GetRoD getRoD)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
-        try {
         if (!bounds) {
           return kOfxStatErrBadHandle;
         }
+        bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
+        try {
+          ClipInstance *clipInstance = clipHandleToInstance(clip); // (doesn't throw)
 
-        ClipInstance *clipInstance = clipHandleToInstance(clip);
+          if (!clipInstance) {
+            return kOfxStatErrBadHandle;
+          }
+          if (OFX::IsNaN(time)) {
+            return kOfxStatFailed;
+          }
+          OfxRectD rod;
+          const OfxStatus stat = getRoD(*clipInstance, rod);
+          if (stat != kOfxStatOK) {
+            return stat == kOfxStatErrMemory ? stat : kOfxStatFailed;
+          }
+          *bounds = rod;
 
-        if (!clipInstance) {
-          bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
-
-          return kOfxStatErrBadHandle;
-        }
-
-        *bounds = clipInstance->getRegionOfDefinition(time);
-        if (bounds->x2 < bounds->x1 || bounds->y2 < bounds->y1) {
-          // the RoD is invalid (empty is OK)
-
-          return kOfxStatFailed;
-        }
-
-        return kOfxStatOK;
+          return kOfxStatOK;
         } catch (const std::bad_alloc&) {
           // kOfxStatErrMemory (see clipGetImage)
           return kOfxStatErrMemory;
         } catch (...) {
-          return kOfxStatErrBadHandle;
+          // the handle is valid: the host couldn't determine the region
+          return kOfxStatFailed;
         }
+      }
+
+      static OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle clip,
+                                                 OfxTime time,
+                                                 OfxRectD *bounds)
+      {
+        return clipRegionOfDefinition(clip, time, bounds, [time](const ClipInstance &c, OfxRectD &rod) {
+          return c.getRegionOfDefinitionStatus(time, rod);
+        });
       }
 
       // OfxImageEffectSuiteV1::abort: should processing be aborted? "@returns - 0 if the effect
@@ -4647,10 +4674,23 @@ namespace OFX {
         Memory::Instance *memoryInstance = fromHandle<Memory::Instance>(memoryHandle);
 
         if(memoryInstance) {
-          memoryInstance->lock();          
-          *returnedPtr = memoryInstance->getPtr();
+          memoryInstance->lock();
+          void *ptr = NULL;
+          try {
+            ptr = memoryInstance->getPtr();
+          } catch (...) {
+            memoryInstance->unlock();
+            throw;
+          }
+          if (!ptr) {
+            // a lock that failed isn't counted: the next imageMemoryUnlock() unlocks a lock that
+            // succeeded ("kOfxStatErrMemory, if there was not enough memory to satisfy the call,
+            // *returnedPtr is set to NULL", ofxImageEffect.h)
+            memoryInstance->unlock();
+          }
+          *returnedPtr = ptr;
 
-          return (*returnedPtr) ? kOfxStatOK : kOfxStatErrMemory;
+          return ptr ? kOfxStatOK : kOfxStatErrMemory;
         }
 
         *returnedPtr = NULL;
@@ -4725,7 +4765,8 @@ namespace OFX {
 
             return kOfxStatErrBadHandle;
           }
-          if ( OFX::IsNaN(time) ) {
+          // (see clipGetImage)
+          if (OFX::IsNaN(time) || hasNaN(region)) {
             *imageHandle = NULL;
 
             return kOfxStatFailed;
@@ -4770,37 +4811,9 @@ namespace OFX {
                                                  int                view,
                                                  OfxRectD           *bounds)
       {
-        try {
-          if (!bounds) {
-            return kOfxStatErrBadHandle;
-          }
-
-          ClipInstance *clipInstance = clipHandleToInstance(clip);
-
-          if (!clipInstance) {
-            bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
-
-            return kOfxStatErrBadHandle;
-          }
-
-          if ( OFX::IsNaN(time) ) {
-            return kOfxStatFailed;
-          }
-          *bounds = clipInstance->getRegionOfDefinition(time, view);
-          if (bounds->x2 < bounds->x1 || bounds->y2 < bounds->y1) {
-            // the RoD is invalid (empty is OK)
-
-            return kOfxStatFailed;
-          }
-
-          return kOfxStatOK;
-        } catch (const std::bad_alloc&) {
-          // kOfxStatErrMemory (see clipGetImage)
-          return kOfxStatErrMemory;
-        } catch (...) {
-          return kOfxStatErrBadHandle;
-        }
-
+        return clipRegionOfDefinition(clip, time, bounds, [time, view](const ClipInstance &c, OfxRectD &rod) {
+          return c.getRegionOfDefinitionStatus(time, view, rod);
+        });
       }
 
       /// get the textual representation of the view
@@ -4899,7 +4912,8 @@ namespace OFX {
         }
 
         if(clipInstance){
-          if ( OFX::IsNaN(time) ) {
+          // (see clipGetImage)
+          if (OFX::IsNaN(time) || hasNaN(h2)) {
             *h3 = NULL;
 
             return kOfxStatFailed;
@@ -5022,23 +5036,33 @@ namespace OFX {
         return dynamic_cast<ImageEffect::Instance*>(effectBase);
       }
 
-      /// message suite function for an image effect
+      /// message suite function for an image effect. A NULL type or format, or no host to post
+      /// the message on, is "kOfxStatFailed - if the message could not be posted for some reason"
+      /// (ofxMessage.h): the host's vmessage() is not called with them
       static OfxStatus message(void *handle, const char *type, const char *id, const char *format, ...)
       {
         try {
+          if (!type || !format) {
+            return kOfxStatFailed;
+          }
           bool isValidEffect;
           ImageEffect::Instance *effectInstance = messageHandleToInstance(handle, isValidEffect);
+          if (!effectInstance && !gImageEffectHost) {
+            return kOfxStatFailed;
+          }
           OfxStatus stat;
           va_list args;
           va_start(args,format);
-          if (effectInstance) {
-            stat = effectInstance->vmessage(type,id,format,args);
-          } else if (gImageEffectHost) {
-            // NULL handle or descriptor handle: post the message on the host
-            stat = gImageEffectHost->vmessage(type,id,format,args);
-          } else {
-            vprintf(format,args);
-            stat = kOfxStatOK;
+          try {
+            if (effectInstance) {
+              stat = effectInstance->vmessage(type,id,format,args);
+            } else {
+              // NULL handle or descriptor handle: post the message on the host
+              stat = gImageEffectHost->vmessage(type,id,format,args);
+            }
+          } catch (...) {
+            va_end(args);
+            throw;
           }
           va_end(args);
           return stat;
@@ -5047,20 +5071,28 @@ namespace OFX {
         }
       }
 
+      /// the handle must be an effect instance handle, "may NOT be null": else "kOfxStatErrBadHandle -
+      /// the handle was rubbish", and nothing is printed; a NULL type or format is "kOfxStatFailed - if
+      /// the message could not be posted for some reason" (ofxMessage.h)
       static OfxStatus setPersistentMessage(void *handle, const char *type, const char *id, const char *format, ...)
       {
         try {
           bool isValidEffect;
           ImageEffect::Instance *effectInstance = messageHandleToInstance(handle, isValidEffect);
+          if (!effectInstance) {
+            return kOfxStatErrBadHandle;
+          }
+          if (!type || !format) {
+            return kOfxStatFailed;
+          }
           OfxStatus stat;
           va_list args;
           va_start(args,format);
-          if (effectInstance) {
+          try {
             stat = effectInstance->setPersistentMessage(type,id,format,args);
-          } else {
-            // the handle must be an effect instance handle, "may NOT be null"
-            vprintf(format,args);
-            stat = kOfxStatErrBadHandle;
+          } catch (...) {
+            va_end(args);
+            throw;
           }
           va_end(args);
           return stat;

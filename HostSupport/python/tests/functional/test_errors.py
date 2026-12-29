@@ -150,6 +150,68 @@ class BadSource(ofxh.ClipInstance):
         return ofxh.ImageData(np.zeros((4, 8, 4), np.float32), (0, 0, 8, 8))  # wrong shape
 
 
+class RoDSource(ofxh.ClipInstance):
+    """An input whose RoD is rod, a rectangle; or a status: the RoD can't be determined (OfxError(rod))."""
+    unmapped_bit_depth = "float"
+
+    def __init__(self, rod):
+        super().__init__()
+        self.rod = rod
+
+    def region_of_definition(self, time, view):
+        if self.is_output:
+            return super().region_of_definition(time, view)
+        if not isinstance(self.rod, tuple):
+            raise ofxh.OfxError(self.rod)
+        return self.rod
+
+
+class RoDInstance(ofxh.ImageEffectInstance):
+    def __init__(self, rod):
+        super().__init__()
+        self.rod = rod
+
+    def new_clip_instance(self, desc, index):
+        return RoDSource(self.rod)
+
+
+GET_HANDLE, GET_ROD = 3, 7  # OfxImageEffectSuiteV1.clipGetHandle, clipGetRegionOfDefinition
+
+
+class _RectD(ctypes.Structure):
+    _fields_ = [("x1", ctypes.c_double), ("y1", ctypes.c_double), ("x2", ctypes.c_double), ("y2", ctypes.c_double)]
+
+
+def _plugin_clip_rod(inst, clip_name):
+    """clipGetRegionOfDefinition of a clip at time 0, as a plug-in calls it: (the status, the bounds)."""
+    get_handle = suite_function("OfxImageEffectSuite", 1, GET_HANDLE, ctypes.CFUNCTYPE(
+        ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p))
+    get_rod = suite_function("OfxImageEffectSuite", 1, GET_ROD, ctypes.CFUNCTYPE(
+        ctypes.c_int, ctypes.c_void_p, ctypes.c_double, ctypes.POINTER(_RectD)))
+    clip = ctypes.c_void_p()
+    assert get_handle(inst.handle, clip_name.encode(), ctypes.byref(clip), None) == ofxh.Stat.OK
+    r = _RectD(1., 2., 3., 4.)
+    st = get_rod(clip, 0., ctypes.byref(r))
+    return st, (r.x1, r.y1, r.x2, r.y2)
+
+
+@pytest.mark.parametrize("rod,status,bounds", [((0., 0., 8., 8.), ofxh.Stat.OK, (0., 0., 8., 8.)),
+                                               ((0., 0., 0., 0.), ofxh.Stat.OK, (0., 0., 0., 0.)),
+                                               ((0., 0., -1., 8.), ofxh.Stat.Failed, (0., 0., 0., 0.)),
+                                               ((0., 0., float("nan"), 8.), ofxh.Stat.Failed, (0., 0., 0., 0.)),
+                                               (ofxh.Stat.Failed, ofxh.Stat.Failed, (0., 0., 0., 0.)),
+                                               (ofxh.Stat.ErrMemory, ofxh.Stat.ErrMemory, (0., 0., 0., 0.))])
+def test_plugin_clip_rod_failure(plugin_dir, rod, status, bounds):
+    """The plug-in's clipGetRegionOfDefinition: "kOfxStatFailed - the region could not be determined"
+    (ofxImageEffect.h) when region_of_definition() raises OfxError(Stat.Failed) (e.g. the RoD upstream failed; not an
+    error) or returns an invalid rectangle, with the empty rectangle; an empty RoD is valid. OfxError(Stat.ErrMemory)
+    gives kOfxStatErrMemory, as a C++ host's does."""
+    ofxh.init(ofxh.Host(), [plugin_dir], use_env_path=False)
+    with ofxh.create_instance(ofxh.get_plugin(INVERT), "filter", RoDInstance(rod)) as inst:
+        assert inst.create_instance_action() in OK
+        assert _plugin_clip_rod(inst, "Source") == (status, bounds)
+
+
 class BadInstance(ofxh.ImageEffectInstance):
     def __init__(self, error):
         super().__init__()

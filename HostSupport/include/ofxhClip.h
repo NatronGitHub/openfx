@@ -336,7 +336,11 @@ namespace OFX {
                     
         /// override this to return the rod on the clip for the given view
         virtual OfxRectD getRegionOfDefinition(OfxTime time, int view) const = 0;
-                             
+
+        /// the RoD that the image plane suite's clipGetRegionOfDefinition gives the plug-in, for
+        /// the given view, and its status (see getRegionOfDefinitionStatus(OfxTime, OfxRectD&));
+        /// the default calls getRegionOfDefinition(time, view)
+        virtual OfxStatus getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &rod) const;
 #     endif
 
 #     ifdef OFX_SUPPORTS_OPENGLRENDER
@@ -370,6 +374,17 @@ namespace OFX {
 
         /// override this to return the rod on the clip
         virtual OfxRectD getRegionOfDefinition(OfxTime time) const = 0;
+
+        /// the RoD that clipGetRegionOfDefinition gives the plug-in, and its status: kOfxStatOK, or
+        /// kOfxStatFailed if "the region could not be determined" (ofxImageEffect.h), e.g. when the
+        /// RoD action of the effect upstream failed, and then rod is the empty rectangle. The default
+        /// calls getRegionOfDefinition(time) and fails if its rectangle is not valid
+        /// (isValidRegionOfDefinition()). Override it to report a failure that getRegionOfDefinition()
+        /// can't: its empty rectangle is a valid RoD (that of a disconnected clip).
+        virtual OfxStatus getRegionOfDefinitionStatus(OfxTime time, OfxRectD &rod) const;
+
+        /// is rod a RoD: no NaN coordinate, x1 <= x2 and y1 <= y2 (empty is valid)
+        static bool isValidRegionOfDefinition(const OfxRectD &rod);
 
         /// given the colour component, find the nearest set of supported colour components
         /// override this for extra wierd custom component depths

@@ -861,13 +861,18 @@ namespace OFX {
 
       /// The parameter properties that OFX 1.5.1 ofxParam.h and ofxParametricParam.h document as
       /// "plugin parameter descriptor (read/write) and instance (read only)", or "plugin parameter
-      /// instance (read only)", plus kOfxParamInterpType, kOfxParamParametricInterpolationCustomInterpCallbackV1
+      /// instance (read only)"; kOfxPropName, kOfxPropIcon and kOfxParamPropDefaultCoordinateSystem,
+      /// which ofxPropertiesByObject.rst (OFX 1.5.1) lists as "read/write in the descriptor, read only
+      /// on an instance" (kOfxPropName: "read only" on every object, ofxCore.h); plus kOfxParamInterpType, kOfxParamParametricInterpolationCustomInterpCallbackV1
       /// and kOfxParamPropColourManagement ("A plug-in MUST NOT change it on a parameter instance"). An
       /// instance copies them from its descriptor; a plug-in write on the instance is handled by
       /// Property::PluginReadOnlyPolicyEnum. kOfxParamPropGroupOpen is also "instance (read only)", but
       /// stays writable: the Natron toolbar and dialog extensions (ofxNatron.h, extensions 4 and 9) let
       /// plug-ins open or close a group instance (GroupInstance::setOpen()).
       static const char* const gInstanceReadOnlyProps[] = {
+        kOfxPropName,
+        kOfxPropIcon,
+        kOfxParamPropDefaultCoordinateSystem,
         kOfxParamPropInteractV1,
         kOfxParamPropInteractSize,
         kOfxParamPropInteractSizeAspect,
@@ -936,6 +941,9 @@ namespace OFX {
         _properties.addNotifyHook(kOfxParamPropDisplayMin, this);
         _properties.addNotifyHook(kOfxParamPropDisplayMax, this);
         _properties.addNotifyHook(kOfxParamPropEvaluateOnChange, this);
+        // (double params only: the others have neither property)
+        _properties.addNotifyHook(kOfxParamPropIncrement, this);
+        _properties.addNotifyHook(kOfxParamPropDigits, this);
         // after this instance's hooks: setRange(), then setDisplayRange() for the display range
         // that follows the range (a no-op for the params without a range). If the host's setRange()
         // throws, the plug-in's Min (Max) stays set and the display range is left unchanged.
@@ -987,6 +995,16 @@ namespace OFX {
       
       /// callback which should set evaluate on change
       void Instance::setEvaluateOnChange()
+      {
+      }
+
+      /// callback which should set the slider increment
+      void Instance::setIncrement()
+      {
+      }
+
+      /// callback which should set the number of digits displayed
+      void Instance::setDigits()
       {
       }
 
@@ -1065,6 +1083,12 @@ namespace OFX {
         }
         else if (name == kOfxParamPropEvaluateOnChange) {
           setEvaluateOnChange();
+        }
+        else if (name == kOfxParamPropIncrement) {
+          setIncrement();
+        }
+        else if (name == kOfxParamPropDigits) {
+          setDigits();
         }
 #ifdef OFX_EXTENSIONS_NATRON
         else if (name == kNatronOfxParamPropInViewerContextLabel) {
@@ -1965,11 +1989,11 @@ namespace OFX {
       //
 
       OfxStatus Integer2DInstance::derive(OfxTime /*time*/, int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can have their derivatives found" (ofxParam.h)
       }
 
       OfxStatus Integer2DInstance::integrate(OfxTime /*time1*/, OfxTime /*time2*/, int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can be integrated" (ofxParam.h)
       }
 
       OfxStatus Integer2DInstance::getV(va_list arg)
@@ -2172,11 +2196,11 @@ namespace OFX {
       // Integer3DInstance
       //
       OfxStatus Integer3DInstance::derive(OfxTime /*time*/, int&,int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can have their derivatives found" (ofxParam.h)
       }
 
       OfxStatus Integer3DInstance::integrate(OfxTime /*time1*/, OfxTime /*time2*/, int&,int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can be integrated" (ofxParam.h)
       }
 
       OfxStatus Integer3DInstance::getV(va_list arg)
@@ -3158,6 +3182,18 @@ namespace OFX {
         return stat;
       }
 
+      /// the key functions of a parameter instance: its own (KeyframeParam), or those of a
+      /// parameter without keys for the instances that have none (groups, pages, and a host's
+      /// classes that don't derive from KeyframeParam). A group or page handle is a valid handle:
+      /// kOfxStatErrBadHandle is only "if the parameter handle was invalid" (ofxParam.h,
+      /// paramGetNumKeys to paramDeleteAllKeys)
+      static KeyframeParam *keyframeParamOf(Instance *instance)
+      {
+        static KeyframeParam noKeys; // (stateless: shared by every thread)
+        KeyframeParam *keys = dynamic_cast<KeyframeParam*>(instance);
+        return keys ? keys : &noKeys;
+      }
+
       static OfxStatus paramGetNumKeysImpl(OfxParamHandle  paramHandle,
                                        unsigned int  *numberOfKeys)
       {
@@ -3173,13 +3209,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#       ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#       endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!numberOfKeys) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3227,13 +3257,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#       ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#       endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!time) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3282,13 +3306,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!index) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3335,13 +3353,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         OfxStatus stat = paramInstance->deleteKey(time);
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(stat) << std::endl;
@@ -3377,13 +3389,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         OfxStatus stat = paramInstance->deleteAllKeys();
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(stat) << std::endl;
@@ -3420,6 +3426,18 @@ namespace OFX {
           std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #         endif
           return kOfxStatErrBadHandle;
+        }
+
+        // the params without a value or animation (group, page, push button): nothing to copy, and
+        // paramCopy's statuses are kOfxStatOK and kOfxStatErrBadHandle only (ofxParam.h), whereas
+        // the default copyFrom() is kOfxStatErrMissingHostFeature
+        const std::string &type = paramInstanceTo->getType();
+        if (type == paramInstanceFrom->getType() &&
+            (type == kOfxParamTypeGroup || type == kOfxParamTypePage || type == kOfxParamTypePushButton)) {
+#         ifdef OFX_DEBUG_PARAMETERS
+          std::cout << ' ' << StatStr(kOfxStatOK) << std::endl;
+#         endif
+          return kOfxStatOK;
         }
 
         OfxStatus stat = paramInstanceTo->copyFrom(*paramInstanceFrom,dstOffset,frameRange);

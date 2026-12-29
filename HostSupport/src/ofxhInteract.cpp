@@ -117,28 +117,28 @@ namespace OFX {
       };
 
       static const Property::PropSpec interactArgsStuffs[] = {
-        { kOfxPropEffectInstance, Property::ePointer, 1, false, NULL },
-        { kOfxPropTime, Property::eDouble, 1, false, "0.0" },
-        { kOfxInteractPropDrawContext, Property::ePointer, 1, false, NULL }, // OFX 1.5 DrawSuite, set during kOfxInteractActionDraw
-        { kOfxImageEffectPropRenderScale, Property::eDouble, 2, false, "0.0" },
+        { kOfxPropEffectInstance, Property::ePointer, 1, true, NULL },
+        { kOfxPropTime, Property::eDouble, 1, true, "0.0" },
+        { kOfxInteractPropDrawContext, Property::ePointer, 1, true, NULL }, // OFX 1.5 DrawSuite, set during kOfxInteractActionDraw
+        { kOfxImageEffectPropRenderScale, Property::eDouble, 2, true, "0.0" },
 #ifdef OFX_EXTENSIONS_NUKE
-        { kFnOfxImageEffectPropView, Property::eInt, 1, false, "0" },
+        { kFnOfxImageEffectPropView, Property::eInt, 1, true, "0" },
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
-        { kNatronOfxPropPickerColour, Property::eDouble, 4, false, "-1.0f" },
-        { kOfxInteractPropScreenPixelRatio, Property::eDouble, 1, false, "1.f" },
-        { kNatronOfxInteractPropDrawSuiteShadows, Property::eInt, 1, false, "0" }, // set during kOfxInteractActionDraw
+        { kNatronOfxPropPickerColour, Property::eDouble, 4, true, "-1.0f" },
+        { kOfxInteractPropScreenPixelRatio, Property::eDouble, 1, true, "1.f" },
+        { kNatronOfxInteractPropDrawSuiteShadows, Property::eInt, 1, true, "0" }, // set during kOfxInteractActionDraw
 #endif
-        { kOfxInteractPropBackgroundColour , Property::eDouble, 3, false, "0.0f" },
+        { kOfxInteractPropBackgroundColour , Property::eDouble, 3, true, "0.0f" },
 #ifdef kOfxInteractPropViewportSize // removed in OFX 1.4
-        { kOfxInteractPropViewportSize, Property::eDouble, 2, false, "0.0f" },
+        { kOfxInteractPropViewportSize, Property::eDouble, 2, true, "0.0f" },
 #endif
-        { kOfxInteractPropPixelScale, Property::eDouble, 2, false, "1.0f" },
-        { kOfxInteractPropPenPosition, Property::eDouble, 2, false, "0.0" },
-        { kOfxInteractPropPenViewportPosition, Property::eInt, 2, false, "0" }, // new in OFX 1.2
-        { kOfxInteractPropPenPressure, Property::eDouble, 1, false, "0.0" },
-        { kOfxPropKeyString, Property::eString, 1, false, "" },
-        { kOfxPropKeySym, Property::eInt, 1, false, "0" },
+        { kOfxInteractPropPixelScale, Property::eDouble, 2, true, "1.0f" },
+        { kOfxInteractPropPenPosition, Property::eDouble, 2, true, "0.0" },
+        { kOfxInteractPropPenViewportPosition, Property::eInt, 2, true, "0" }, // new in OFX 1.2
+        { kOfxInteractPropPenPressure, Property::eDouble, 1, true, "0.0" },
+        { kOfxPropKeyString, Property::eString, 1, true, "" },
+        { kOfxPropKeySym, Property::eInt, 1, true, "0" },
         Property::propSpecEnd
       };
 

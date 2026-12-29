@@ -23,6 +23,7 @@
 #include <list>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <atomic>
@@ -33,10 +34,12 @@
 #include "ofxProgress.h"
 #include "ofxTimeLine.h"
 #include "ofxMemory.h"
+#include "ofxMessage.h"
 
 #include "ofxhPropertySuite.h"
 #include "ofxhParam.h"
 #include "ofxhImageEffect.h"
+#include "ofxhMemory.h"
 #include "hostDemoHostDescriptor.h"
 
 // the interact and draw suites, and an effect instance of a plug-in found in OFX_PLUGIN_PATH
@@ -169,6 +172,9 @@ namespace {
 #endif
   std::set<std::string> gDrawArgs; ///< the offered arguments (kOfferedArgs) in the draw action's inArgs
   int gDrawKeyModifiers = -1; ///< kOfxInteractPropKeyModifiers in the draw action's inArgs, -1 if absent
+  /// the plug-in writes (through the property suite) of the draw action's inArgs that were refused
+  /// (kOfxStatErrValue), and those that weren't
+  std::string gDrawArgWritesRefused, gDrawArgWritesAccepted;
 
   /// the interact's entry point: in kOfxInteractActionDraw, use the DrawSuite with the draw
   /// context, with the descriptor's handle and with NULL
@@ -187,6 +193,25 @@ namespace {
     gDrawScreenPixelRatio = gDrawArgs.count(kOfxInteractPropScreenPixelRatio) ?
       reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio) : 0.;
 #endif
+    // the interact actions' inArgs are "read only" (ofxInteract.h: kOfxInteractPropPixelScale,
+    // kOfxInteractPropBackgroundColour, kOfxInteractPropPenPosition, kOfxInteractPropPenViewportPosition,
+    // kOfxInteractPropPenPressure; ofxDrawSuite.h: kOfxInteractPropDrawContext), as the render actions' are
+    {
+      const OfxPropertySuiteV1 *props = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+      gDrawArgWritesRefused.clear();
+      gDrawArgWritesAccepted.clear();
+      const auto record = [](const char *name, OfxStatus st) {
+        (st == kOfxStatErrValue ? gDrawArgWritesRefused : gDrawArgWritesAccepted) += std::string(name) + " ";
+      };
+      record(kOfxInteractPropPixelScale, props->propSetDouble(inArgs, kOfxInteractPropPixelScale, 0, 2.));
+      record(kOfxInteractPropBackgroundColour, props->propSetDouble(inArgs, kOfxInteractPropBackgroundColour, 0, 1.));
+      record(kOfxInteractPropPenPosition, props->propSetDouble(inArgs, kOfxInteractPropPenPosition, 0, 1.));
+      record(kOfxInteractPropPenViewportPosition, props->propSetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, 1));
+      record(kOfxInteractPropPenPressure, props->propSetDouble(inArgs, kOfxInteractPropPenPressure, 0, 1.));
+      record(kOfxInteractPropDrawContext, props->propSetPointer(inArgs, kOfxInteractPropDrawContext, 0, NULL));
+      record(kOfxPropTime, props->propSetDouble(inArgs, kOfxPropTime, 0, 1.));
+      record(kOfxImageEffectPropRenderScale, props->propSetDouble(inArgs, kOfxImageEffectPropRenderScale, 0, 2.));
+    }
     // the base Instance doesn't implement the DrawSuite: "kOfxStatErrMissingHostFeature" means
     // that the call reached the instance
     gDrawInstanceStatus = gDrawSuite->setLineWidth((OfxDrawContextHandle)context, 1.f);
@@ -248,6 +273,8 @@ namespace {
                                                  );
     check("drawAction = kOfxStatOK", drawStatus == kOfxStatOK && gDraws == 1);
     check("kOfxInteractPropDrawContext is the interact handle", gDrawContextIsHandle);
+    check("the draw action's inArgs are read-only for the plug-in (kOfxStatErrValue): " + gDrawArgWritesAccepted + "accepted",
+          gDrawArgWritesAccepted.empty() && !gDrawArgWritesRefused.empty());
     check("DrawSuite(draw context, in the draw action) reaches the instance", gDrawInstanceStatus == kOfxStatErrMissingHostFeature);
     check("DrawSuite(descriptor, in the draw action) = kOfxStatFailed", gDrawDescriptorStatus == kOfxStatFailed);
     check("DrawSuite(NULL, in the draw action) = kOfxStatFailed", gDrawNullStatus == kOfxStatFailed);
@@ -1140,8 +1167,8 @@ namespace {
     check((what + ": propReset(kOfxPropLabel) again").c_str(), ps->propReset(h, kOfxPropLabel) == kOfxStatOK && labels(name, name, name));
   }
 
-  /// a Double2D instance that logs the host's setRange() and setDisplayRange() calls, and counts
-  /// its setLabel() calls with the labels the last one saw
+  /// a Double2D instance that logs the host's setRange(), setDisplayRange(), setIncrement() and
+  /// setDigits() calls, and counts its setLabel() calls with the labels the last one saw
   class TestDouble2D : public Param::Double2DInstance {
   public:
     std::string calls;
@@ -1154,6 +1181,8 @@ namespace {
     virtual OfxStatus set(OfxTime, double, double) { return kOfxStatOK; }
     virtual void setRange() { calls += "range "; }
     virtual void setDisplayRange() { calls += "display "; }
+    virtual void setIncrement() { calls += "increment "; }
+    virtual void setDigits() { calls += "digits "; }
     virtual void setLabel()
     {
       ++labelCalls;
@@ -1416,6 +1445,19 @@ namespace {
     check("Double2D instance: then the plug-in's propSetDouble(kOfxParamPropMin): the display min follows",
           ps->propSetDouble(ih, kOfxParamPropMin, 0, -8.) == kOfxStatOK && inst.calls == "range display " &&
           inst.getProperties().getDoubleProperty(kOfxParamPropDisplayMin, 0) == -8.);
+
+    // kOfxParamPropIncrement and kOfxParamPropDigits: "plugin parameter descriptor (read/write) and
+    // instance (read/write)" (ofxParam.h), and the host is told
+    inst.calls.clear();
+    double increment = 0.;
+    check("Double2D instance: propSetDouble(kOfxParamPropIncrement): setIncrement()",
+          ps->propSetDouble(ih, kOfxParamPropIncrement, 0, 0.25) == kOfxStatOK && inst.calls == "increment " &&
+          ps->propGetDouble(ih, kOfxParamPropIncrement, 0, &increment) == kOfxStatOK && increment == 0.25);
+    inst.calls.clear();
+    int digits = 0;
+    check("Double2D instance: propSetInt(kOfxParamPropDigits): setDigits()",
+          ps->propSetInt(ih, kOfxParamPropDigits, 0, 5) == kOfxStatOK && inst.calls == "digits " &&
+          ps->propGetInt(ih, kOfxParamPropDigits, 0, &digits) == kOfxStatOK && digits == 5);
 
     // an integer param, whose range is int
     OfxPropertySetHandle ip = setInst.getParams().find("i")->second->getPropHandle();
@@ -1766,6 +1808,237 @@ namespace {
     }
   }
 
+  /// a clip instance whose RoD is rod, and whose getRegionOfDefinitionStatus() returns
+  /// rodStatus unless it is kOfxStatOK (a host that knows the RoD upstream failed, as Natron), or
+  /// throws if rodThrows; it counts the image fetches that reach it
+  class RoDClip : public ImageEffect::ClipInstance {
+    std::string _s;
+  public:
+    OfxRectD rod = { 0., 0., 10., 10. };
+    OfxStatus rodStatus = kOfxStatOK;
+    bool rodThrows = false;
+    int fetches = 0;
+    RoDClip(ImageEffect::ClipDescriptor &d) : ImageEffect::ClipInstance(NULL, d), _s(kOfxBitDepthFloat) {}
+    const std::string &getUnmappedBitDepth() const override { return _s; }
+    const std::string &getUnmappedComponents() const override { return _s; }
+    const std::string &getPremult() const override { return _s; }
+#ifdef OFX_EXTENSIONS_NATRON
+    OfxRectI getFormat() const override { OfxRectI r = { 0, 0, 1, 1 }; return r; }
+#endif
+    double getAspectRatio() const override { return 1.; }
+    double getFrameRate() const override { return 25.; }
+    void getFrameRange(double &s, double &e) const override { s = 0.; e = 1.; }
+    const std::string &getFieldOrder() const override { return _s; }
+    bool getConnected() const override { return true; }
+    double getUnmappedFrameRate() const override { return 25.; }
+    void getUnmappedFrameRange(double &s, double &e) const override { s = 0.; e = 1.; }
+    bool getContinuousSamples() const override { return false; }
+    ImageEffect::Image *getImage(OfxTime, const OfxRectD *) override { ++fetches; return NULL; }
+#ifdef OFX_EXTENSIONS_NUKE
+    ImageEffect::Image *getImagePlane(OfxTime, int, const std::string &, const OfxRectD *) override { ++fetches; return NULL; }
+    OfxRectD getRegionOfDefinition(OfxTime, int) const override { return rod; }
+    OfxStatus getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &r) const override
+    {
+      if (rodThrows) {
+        throw std::runtime_error("no RoD");
+      }
+      if (rodStatus != kOfxStatOK) {
+        r = rod;
+        return rodStatus;
+      }
+      return ImageEffect::ClipInstance::getRegionOfDefinitionStatus(time, view, r);
+    }
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    ImageEffect::Texture *loadTexture(OfxTime, const char *, const OfxRectD *) override { ++fetches; return NULL; }
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    ImageEffect::Image *getStereoscopicImage(OfxTime, int, const OfxRectD *) override { ++fetches; return NULL; }
+#endif
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+    void setView(int) override {}
+#endif
+    OfxRectD getRegionOfDefinition(OfxTime) const override { return rod; }
+    OfxStatus getRegionOfDefinitionStatus(OfxTime time, OfxRectD &r) const override
+    {
+      if (rodThrows) {
+        throw std::runtime_error("no RoD");
+      }
+      if (rodStatus != kOfxStatOK) {
+        r = rod;
+        return rodStatus;
+      }
+      return ImageEffect::ClipInstance::getRegionOfDefinitionStatus(time, r);
+    }
+  };
+
+  /// clipGetRegionOfDefinition: "kOfxStatFailed - the region could not be determined"
+  /// (ofxImageEffect.h): when the host says so (ClipInstance::getRegionOfDefinitionStatus()) or
+  /// throws, at a NaN time, and for an invalid rectangle (x2 < x1, or a NaN coordinate) from the
+  /// default; the host's kOfxStatErrMemory is passed on; an empty rectangle is a valid RoD. On a
+  /// failure, the bounds are the empty rectangle
+  void checkClipRegionOfDefinition(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    check("image effect suite", ies != NULL);
+    if (!ies) {
+      return;
+    }
+    ImageEffect::ClipDescriptor desc(kOfxImageEffectSimpleSourceClipName);
+    RoDClip clip(desc);
+    const OfxImageClipHandle ch = clip.getHandle();
+    const auto isEmpty = [](const OfxRectD &r) { return r.x1 == 0. && r.y1 == 0. && r.x2 == 0. && r.y2 == 0.; };
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+    check("image plane suite V2", planes != NULL);
+#endif
+    const auto rodIs = [&](const std::string &what, OfxStatus expected, bool empty) {
+      OfxRectD b = { 1., 2., 3., 4. };
+      check("clipGetRegionOfDefinition, " + what,
+            ies->clipGetRegionOfDefinition(ch, 0., &b) == expected && (empty ? isEmpty(b) : b.x2 == clip.rod.x2));
+#ifdef OFX_EXTENSIONS_NUKE
+      OfxRectD v = { 1., 2., 3., 4. };
+      check("clipGetRegionOfDefinition V2 (view), " + what,
+            planes && planes->clipGetRegionOfDefinition(ch, 0., 0, &v) == expected && (empty ? isEmpty(v) : v.x2 == clip.rod.x2));
+#endif
+    };
+    rodIs("a RoD = kOfxStatOK", kOfxStatOK, false);
+    clip.rod.x1 = clip.rod.y1 = clip.rod.x2 = clip.rod.y2 = 0.;
+    rodIs("the empty RoD (a valid one) = kOfxStatOK", kOfxStatOK, true);
+    clip.rod.x2 = -1.;
+    rodIs("x2 < x1 = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rod.x2 = std::numeric_limits<double>::quiet_NaN();
+    rodIs("a NaN coordinate = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rod.x2 = 10.;
+    clip.rodStatus = kOfxStatFailed;
+    rodIs("the host's kOfxStatFailed (the RoD upstream failed) = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rodStatus = kOfxStatErrMemory;
+    rodIs("the host's kOfxStatErrMemory = kOfxStatErrMemory, empty", kOfxStatErrMemory, true);
+    clip.rodStatus = kOfxStatOK;
+    clip.rodThrows = true;
+    rodIs("the host throws = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rodThrows = false;
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    OfxRectD b = { 1., 2., 3., 4. };
+    check("clipGetRegionOfDefinition(NaN time) = kOfxStatFailed, empty",
+          ies->clipGetRegionOfDefinition(ch, nan, &b) == kOfxStatFailed && isEmpty(b));
+#ifdef OFX_EXTENSIONS_NUKE
+    b.x1 = 1.;
+    check("clipGetRegionOfDefinition V2 (view)(NaN time) = kOfxStatFailed, empty",
+          planes && planes->clipGetRegionOfDefinition(ch, nan, 0, &b) == kOfxStatFailed && isEmpty(b));
+#endif
+  }
+
+  /// a NaN time or region: the image fetches (clipGetImage and its variants) fail before they
+  /// reach the host (which converts the region to ints), and set the handle to NULL, as on the
+  /// other failures
+  void checkClipNaNArguments(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    if (!ies) {
+      return;
+    }
+    ImageEffect::ClipDescriptor desc(kOfxImageEffectSimpleSourceClipName);
+    RoDClip clip(desc);
+    const OfxImageClipHandle ch = clip.getHandle();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+#endif
+    const OfxRectD region = { 0., 0., 1., 1. }, nanRegion = { 0., 0., nan, 1. };
+    void *bad = &clip; // not NULL: the functions must set it to NULL
+    OfxPropertySetHandle img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(NaN time) = kOfxStatFailed, NULL, not fetched",
+          ies->clipGetImage(ch, nan, &region, &img) == kOfxStatFailed && img == NULL && clip.fetches == 0);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(NaN region) = kOfxStatFailed, NULL, not fetched",
+          ies->clipGetImage(ch, 0., &nanRegion, &img) == kOfxStatFailed && img == NULL && clip.fetches == 0);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(no image) = kOfxStatFailed, NULL, fetched",
+          ies->clipGetImage(ch, 0., &region, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#ifdef OFX_EXTENSIONS_NUKE
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImagePlane(NaN region) = kOfxStatFailed, NULL, not fetched",
+          planes && planes->clipGetImagePlane(ch, 0., 0, kFnOfxImagePlaneColour, &nanRegion, &img) == kOfxStatFailed &&
+          img == NULL && clip.fetches == 1);
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    const OfxVegasStereoscopicImageSuiteV1 *stereo =
+      (const OfxVegasStereoscopicImageSuiteV1 *)host.fetchSuite(kOfxVegasStereoscopicImageEffectSuite, 1);
+    OfxRectD r = region, nr = nanRegion;
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetStereoscopicImage(NaN time) = kOfxStatFailed, NULL, not fetched",
+          stereo && stereo->clipGetStereoscopicImage(ch, nan, 0, &r, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetStereoscopicImage(NaN region) = kOfxStatFailed, NULL, not fetched",
+          stereo && stereo->clipGetStereoscopicImage(ch, 0., 0, &nr, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    const OfxImageEffectOpenGLRenderSuiteV1 *gl = (const OfxImageEffectOpenGLRenderSuiteV1 *)host.fetchSuite(kOfxOpenGLRenderSuite, 1);
+    img = (OfxPropertySetHandle)bad;
+    check("clipLoadTexture(NaN region) = kOfxStatFailed, NULL, not fetched",
+          gl && gl->clipLoadTexture(ch, 0., NULL, &nanRegion, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#endif
+  }
+
+  /// image memory whose lock gives no memory (getPtr() is NULL), e.g. a host that can't page it
+  /// back in; locks() is its lock count
+  class NoMemory : public Memory::Instance {
+  public:
+    void *getPtr() override { return NULL; }
+    int locks() const { return _locked; }
+  };
+
+  /// imageMemoryLock: "kOfxStatErrMemory, if there was not enough memory to satisfy the call,
+  /// *returnedPtr is set to NULL" (ofxImageEffect.h); the lock that failed isn't counted, so the
+  /// plug-in's next unlock balances a lock that succeeded
+  void checkImageMemoryLockFailure(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    if (!ies) {
+      return;
+    }
+    NoMemory mem;
+    void *ptr = &mem;
+    check("imageMemoryLock(no memory) = kOfxStatErrMemory, NULL, not counted",
+          ies->imageMemoryLock(mem.getHandle(), &ptr) == kOfxStatErrMemory && ptr == NULL && mem.locks() == 0);
+  }
+
+  /// the message suite (ofxMessage.h): a NULL message type or format can't be posted ("kOfxStatFailed -
+  /// if the message could not be posted for some reason"), and neither can a message when there is no
+  /// host; setPersistentMessage on a handle that isn't an effect instance is "kOfxStatErrBadHandle - the
+  /// handle was rubbish". None of them reaches the host's vmessage() (hostDemo's would dereference the
+  /// type) or prints the format. instance: an effect instance (NULL: its checks are skipped)
+  void checkMessageSuite(MyHost::Host &host, ImageEffect::Instance *instance)
+  {
+    const OfxMessageSuiteV2 *ms = (const OfxMessageSuiteV2 *)host.fetchSuite(kOfxMessageSuite, 2);
+    check("message suite V2", ms != NULL);
+    if (!ms) {
+      return;
+    }
+    std::vector<unsigned char> notAnEffect(2 * sizeof(ImageEffect::Instance), 0);
+    void *h = &notAnEffect[0];
+    check("message(NULL type) = kOfxStatFailed", ms->message(NULL, NULL, NULL, "x") == kOfxStatFailed);
+    check("message(NULL format) = kOfxStatFailed", ms->message(NULL, kOfxMessageLog, NULL, NULL) == kOfxStatFailed);
+    check("setPersistentMessage(not an effect, NULL format) = kOfxStatErrBadHandle",
+          ms->setPersistentMessage(h, kOfxMessageError, NULL, NULL) == kOfxStatErrBadHandle);
+    check("setPersistentMessage(NULL, NULL format) = kOfxStatErrBadHandle",
+          ms->setPersistentMessage(NULL, kOfxMessageError, NULL, NULL) == kOfxStatErrBadHandle);
+    ImageEffect::Host *saved = ImageEffect::gImageEffectHost;
+    ImageEffect::gImageEffectHost = NULL;
+    check("message(NULL handle, no host) = kOfxStatFailed", ms->message(NULL, kOfxMessageLog, NULL, "%s", "x") == kOfxStatFailed);
+    ImageEffect::gImageEffectHost = saved;
+    if (instance) {
+      void *ih = instance->getHandle();
+      check("message(instance, NULL type), (NULL format) = kOfxStatFailed",
+            ms->message(ih, NULL, NULL, "x") == kOfxStatFailed && ms->message(ih, kOfxMessageLog, NULL, NULL) == kOfxStatFailed);
+      check("setPersistentMessage(instance, NULL type), (NULL format) = kOfxStatFailed",
+            ms->setPersistentMessage(ih, NULL, NULL, "x") == kOfxStatFailed &&
+            ms->setPersistentMessage(ih, kOfxMessageError, NULL, NULL) == kOfxStatFailed);
+    }
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -1779,6 +2052,7 @@ namespace {
         std::printf("suiteHandleChecks: OFX_PLUGIN_PATH is not set: the effect instance checks are skipped\n");
       }
       checkProgressAndTimeline(host, (void *)descriptor, nullptr);
+      checkMessageSuite(host, nullptr);
       Regression::abort(host, descriptor, nullptr);
       return;
     }
@@ -1831,10 +2105,12 @@ namespace {
                     plugin->getIdentifier());
       }
       checkProgressAndTimeline(host, (void *)descriptor, myInstance);
+      checkMessageSuite(host, instance);
       // before deleting the instance, while it is whole (ofxhImageEffect.h)
       instance->destroyInstanceAction();
     } else {
       checkProgressAndTimeline(host, (void *)descriptor, nullptr);
+      checkMessageSuite(host, nullptr);
       Regression::abort(host, descriptor, nullptr);
     }
     delete instance;
@@ -1879,6 +2155,14 @@ namespace {
       check("propSetInt(instance, kOfxParamPropPersistant) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropPersistant, 0, 0) == kOfxStatErrValue);
       check("propSetString(instance, kOfxParamPropParent) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxParamPropParent, 0, "g") == kOfxStatErrValue);
       check("propSetInt(instance, kOfxParamPropIsAnimating) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropIsAnimating, 0, 1) == kOfxStatErrValue);
+      // ofxPropertiesByObject.rst (OFX 1.5.1): kOfxPropName and kOfxPropIcon are "read/write in the
+      // descriptor, read only on an instance"
+      const char *name = NULL;
+      check("propSetString(instance, kOfxPropName) = kOfxStatErrValue, unchanged",
+            propSuite->propSetString(ip, kOfxPropName, 0, "renamed") == kOfxStatErrValue &&
+            propSuite->propGetString(ip, kOfxPropName, 0, &name) == kOfxStatOK && name && std::string(name) == "i");
+      check("propSetString(descriptor, kOfxPropIcon) = kOfxStatOK", propSuite->propSetString(dp, kOfxPropIcon, 0, "i.svg") == kOfxStatOK);
+      check("propSetString(instance, kOfxPropIcon) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxPropIcon, 1, "i.png") == kOfxStatErrValue);
       // under ePluginReadOnlyWarn (Natron's policy), the write is accepted (with a warning)
       const Property::PluginReadOnlyPolicyEnum policy = Property::getPluginReadOnlyPolicy();
       Property::setPluginReadOnlyPolicy(Property::ePluginReadOnlyWarn);
@@ -1894,6 +2178,25 @@ namespace {
       Param::Instance *inst = setInst.getParams().find("i")->second;
       inst->getProperties().setIntProperty(kOfxParamPropIsAnimating, 1);
       check("host setIntProperty(instance, kOfxParamPropIsAnimating)", inst->getProperties().getIntProperty(kOfxParamPropIsAnimating) == 1);
+    }
+    // kOfxParamPropDefaultCoordinateSystem, on the non-normalised spatial double params: "read/write in the
+    // descriptor, read only on an instance" (ofxPropertiesByObject.rst, OFX 1.5.1)
+    OfxParamHandle spatialDesc = NULL;
+    OfxPropertySetHandle sp = NULL;
+    check("paramDefine(double2D spatial) = kOfxStatOK",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeDouble2D, "spatial", &sp) == kOfxStatOK && sp != NULL &&
+          ps->paramGetHandle(setDesc.getParamSetHandle(), "spatial", &spatialDesc, NULL) == kOfxStatOK);
+    if (sp) {
+      check("propSetString(descriptor, kOfxParamPropDoubleType, XY), (kOfxParamPropDefaultCoordinateSystem, normalised) = kOfxStatOK",
+            propSuite->propSetString(sp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXY) == kOfxStatOK &&
+            propSuite->propSetString(sp, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised) == kOfxStatOK);
+      TestDouble2D spatial(*setDesc.getParams().find("spatial")->second, &setInst);
+      const char *system = NULL;
+      check("propSetString(instance, kOfxParamPropDefaultCoordinateSystem) = kOfxStatErrValue, unchanged",
+            propSuite->propSetString(spatial.getPropHandle(), kOfxParamPropDefaultCoordinateSystem, 0,
+                                     kOfxParamCoordinatesCanonical) == kOfxStatErrValue &&
+            propSuite->propGetString(spatial.getPropHandle(), kOfxParamPropDefaultCoordinateSystem, 0, &system) == kOfxStatOK &&
+            system && std::string(system) == kOfxParamCoordinatesNormalised);
     }
     // kOfxParamPropGroupOpen on a group instance: writable, and the host is told
     Param::Descriptor *groupDesc = setDesc.paramDefine(kOfxParamTypeGroup, "group");
@@ -1978,6 +2281,85 @@ namespace {
               propSuite->propSetString(cp, kOfxParamPropColourManagement, 0, kOfxParamColourManagementManaged) == kOfxStatErrUnknown);
       }
       ImageEffect::gImageEffectHost = &host;
+    }
+  }
+
+  /// Integer2D and Integer3D instances with a constant value, (1, 2) and (1, 2, 3)
+  class TestInteger2D : public Param::Integer2DInstance {
+  public:
+    TestInteger2D(Param::Descriptor &d, Param::SetInstance *s) : Param::Integer2DInstance(d, s) {}
+    OfxStatus get(int &x, int &y) override { x = 1; y = 2; return kOfxStatOK; }
+    OfxStatus get(OfxTime, int &x, int &y) override { return get(x, y); }
+    OfxStatus set(int, int) override { return kOfxStatOK; }
+    OfxStatus set(OfxTime, int, int) override { return kOfxStatOK; }
+  };
+  class TestInteger3D : public Param::Integer3DInstance {
+  public:
+    TestInteger3D(Param::Descriptor &d, Param::SetInstance *s) : Param::Integer3DInstance(d, s) {}
+    OfxStatus get(int &x, int &y, int &z) override { x = 1; y = 2; z = 3; return kOfxStatOK; }
+    OfxStatus get(OfxTime, int &x, int &y, int &z) override { return get(x, y, z); }
+    OfxStatus set(int, int, int) override { return kOfxStatOK; }
+    OfxStatus set(OfxTime, int, int, int) override { return kOfxStatOK; }
+  };
+
+  /// the statuses of the key functions, paramCopy, paramGetDerivative and paramGetIntegral on the
+  /// params that have no keys, no value or no derivative:
+  /// - a group or a page handle is a valid handle, of a param without keys: kOfxStatErrBadHandle is
+  ///   only "if the parameter handle was invalid" (ofxParam.h, paramGetNumKeys to paramDeleteAllKeys);
+  ///   their statuses are those of KeyframeParam's defaults;
+  /// - paramCopy of a group, page or push button to one of its type copies nothing: kOfxStatOK
+  ///   (its statuses are kOfxStatOK and kOfxStatErrBadHandle);
+  /// - "Only double and colour params can have their derivatives found", "can be integrated"
+  ///   (ofxParam.h): the integer params of any dimension return kOfxStatErrUnsupported, as the
+  ///   other params without a derivative do (Instance::deriveV(), integrateV())
+  void checkKeylessParams(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc, TestSetInstance &setInst)
+  {
+    const char *const types[] = { kOfxParamTypeGroup, kOfxParamTypePage, kOfxParamTypePushButton };
+    const char *const names[] = { "keylessGroup", "keylessPage", "keylessButton" };
+    for (int t = 0; t < 3; ++t) {
+      Param::Descriptor *d = setDesc.paramDefine(types[t], names[t]);
+      check(std::string("paramDefine(") + types[t] + ")", d != NULL);
+      if (!d) {
+        continue;
+      }
+      std::unique_ptr<Param::Instance> a, b;
+      if (t == 0) {
+        a.reset(new Param::GroupInstance(*d, &setInst));
+        b.reset(new Param::GroupInstance(*d, &setInst));
+      } else if (t == 1) {
+        a.reset(new Param::PageInstance(*d, &setInst));
+        b.reset(new Param::PageInstance(*d, &setInst));
+      } else {
+        a.reset(new Param::PushbuttonInstance(*d, &setInst));
+        b.reset(new Param::PushbuttonInstance(*d, &setInst));
+      }
+      const OfxParamHandle h = a->getHandle();
+      const std::string what = std::string(types[t]) + " instance: ";
+      unsigned int n = 99;
+      OfxTime time = -1.;
+      int index = 99;
+      check(what + "paramGetNumKeys = kOfxStatOK, 0", ps->paramGetNumKeys(h, &n) == kOfxStatOK && n == 0);
+      check(what + "paramGetKeyTime = kOfxStatErrBadIndex", ps->paramGetKeyTime(h, 0, &time) == kOfxStatErrBadIndex);
+      check(what + "paramGetKeyIndex = kOfxStatFailed, -1", ps->paramGetKeyIndex(h, 0., 0, &index) == kOfxStatFailed && index == -1);
+      check(what + "paramDeleteKey = kOfxStatErrBadIndex", ps->paramDeleteKey(h, 0.) == kOfxStatErrBadIndex);
+      check(what + "paramDeleteAllKeys = kOfxStatOK", ps->paramDeleteAllKeys(h) == kOfxStatOK);
+      check(what + "paramGetNumKeys(NULL output) = kOfxStatErrBadHandle", ps->paramGetNumKeys(h, NULL) == kOfxStatErrBadHandle);
+      check(what + "paramCopy(same type) = kOfxStatOK", ps->paramCopy(h, b->getHandle(), 0., NULL) == kOfxStatOK);
+    }
+
+    Param::Descriptor *i2 = setDesc.paramDefine(kOfxParamTypeInteger2D, "deriveInt2D");
+    Param::Descriptor *i3 = setDesc.paramDefine(kOfxParamTypeInteger3D, "deriveInt3D");
+    check("paramDefine(integer2D), (integer3D)", i2 != NULL && i3 != NULL);
+    if (i2 && i3) {
+      TestInteger2D int2D(*i2, &setInst);
+      TestInteger3D int3D(*i3, &setInst);
+      int x = 0, y = 0, z = 0;
+      check("integer2D: paramGetDerivative, paramGetIntegral = kOfxStatErrUnsupported",
+            ps->paramGetDerivative(int2D.getHandle(), 0., &x, &y) == kOfxStatErrUnsupported &&
+            ps->paramGetIntegral(int2D.getHandle(), 0., 1., &x, &y) == kOfxStatErrUnsupported);
+      check("integer3D: paramGetDerivative, paramGetIntegral = kOfxStatErrUnsupported",
+            ps->paramGetDerivative(int3D.getHandle(), 0., &x, &y, &z) == kOfxStatErrUnsupported &&
+            ps->paramGetIntegral(int3D.getHandle(), 0., 1., &x, &y, &z) == kOfxStatErrUnsupported);
     }
   }
 
@@ -2735,6 +3117,8 @@ int main()
     Regression::paramInstanceType(ps, propSuite, descParam, instParam);
   }
 
+  checkKeylessParams(ps, setDesc, setInst);
+
   Regression::bytesDefault(propSuite, setDesc, setInst);
 
   // concurrent reads of string-valued and bytes params (#422)
@@ -2758,6 +3142,9 @@ int main()
 #endif
   // std::bad_alloc in the image, image memory and texture functions (no plug-in needed: test clips)
   Regression::badAlloc(host);
+  checkClipRegionOfDefinition(host);
+  checkClipNaNArguments(host);
+  checkImageMemoryLockFailure(host);
 
   checkMemorySuite(host);
   checkBufferPool();

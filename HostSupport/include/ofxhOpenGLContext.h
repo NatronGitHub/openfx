@@ -251,6 +251,11 @@ namespace OFX {
         virtual void doneCurrentImpl() = 0;
         /// backend: its own loader
         virtual ProcAddress backendProcAddress(const char *name) const = 0;
+        /// backend: the context current on the calling thread, whoever made it current (the
+        /// host, or none), as a function that makes it current again (with none, releases this
+        /// context from the thread). createContext() and
+        /// ContextPool::trimUnclaimedTexturePools() call both through Hooks::driverCall.
+        virtual std::function<void()> saveCurrentImpl() = 0;
         /// backend: called once current, fills _info's GL strings and loads the functions
         bool initialize(Backend backend, int rendererId, bool software, std::string *error);
         /// backend: info() as it fills it, after initialize(), with what the backend knows and
@@ -360,11 +365,16 @@ namespace OFX {
 
       private:
         friend class Attachment;
+        friend class ContextPool;
         /// Attachment's scope on the context an instance leaves (Detached): as the public
         /// constructor, but if !waitIfReserved, it doesn't wait for a context that a suspended
         /// render of another thread reserves (ok() false at once, or as soon as it is reserved):
         /// that render may be waiting for the caller (a fetch's tile renders)
         CurrentContext(Context &context, bool waitIfReserved);
+        /// ContextPool::trimUnclaimedTexturePools()'s scope: as the public constructor, but
+        /// never waits (ok() false if another thread holds or reserves the context)
+        struct NoWait {};
+        CurrentContext(Context &context, NoWait);
         bool claim(int depth, bool wait, bool waitIfReserved = true);
         bool reservedHere() const;
         bool makeCurrent();
@@ -462,6 +472,30 @@ namespace OFX {
         /// current (their threads may be rendering: no other context is made current here).
         /// Returns true if it deleted some now.
         bool trimTexturePools();
+        /// Deletes now the idle textures of each context of the pool that no render is lent
+        /// (acquire()), no thread holds or reserves, and no instance is attached to, one context
+        /// at a time: it lends the context to itself, so that no other thread can acquire or
+        /// claim it meanwhile, makes it current on the calling thread, deletes its textures,
+        /// makes the context that was current before current again (also on an exception), and
+        /// gives the context back with the key it had. A context being trimmed counts as lent: an
+        /// acquire() meanwhile may wait for it briefly or create another context, and a
+        /// tryAcquire() may get none; the pool's other contexts stay available. It asks the pool's
+        /// other contexts to delete theirs when they are next current, as trimTexturePools()
+        /// does. For a host's trims outside the renders (clearing its caches, memory pressure,
+        /// after it turns OpenGL off or drops a GPU), which run on threads that hold no context:
+        /// trimTexturePools() alone would leave up to Hooks::bufferPoolBytes per context until
+        /// each one is next current. Called on a thread that holds or reserves a context (a
+        /// render), it is trimTexturePools(): a thread holds at most one context.
+        /// The context it saves and restores is the one of the pool's own API (CGL, EGL, GLX or
+        /// WGL; on Linux, EGL or GLX) that was current on the thread, or none. On Linux, a thread
+        /// where a context of another API is current (a GLX context of the GUI toolkit while the
+        /// pool's contexts are EGL, for example) must not call it: call it from a thread with no
+        /// current context. Otherwise, under libglvnd, making the pool's context current fails
+        /// (EGL_BAD_ACCESS) and it only asks the context to delete its textures later; without
+        /// libglvnd, the other API's context may be replaced and is not made current again.
+        /// No pool lock is held while a context is current. Returns true if it deleted some
+        /// now. Any thread; flushResources() doesn't call it (see there).
+        bool trimUnclaimedTexturePools();
 
         /// acquire() and release() as a scope (release() only if acquire() gave a context)
         class Lease {
@@ -488,6 +522,10 @@ namespace OFX {
           Key key = nullptr;    ///< the render holding it, or the last one if idle
           int holds = 0;        ///< acquire() calls not released yet
         };
+        /// trimUnclaimedTexturePools(): slot's context, lent to the call, made current on the
+        /// calling thread, its idle textures deleted, the previous context current again, and the
+        /// slot given back with key; true if it deleted some
+        bool trimLent(Slot &slot, Key key);
         Factory _factory;
         int _max;
         mutable std::mutex _mutex;
@@ -502,7 +540,11 @@ namespace OFX {
       /// (ContextPool::trimTexturePools()), releases pool's idle contexts
       /// (ContextPool::releaseIdle()) and returns "kOfxStatOK - the host has actually released
       /// some resources" if it deleted or destroyed one now, else "kOfxStatReplyDefault - nothing
-      /// the host could do.." (ofxGPURender.h)
+      /// the host could do.." (ofxGPURender.h). It doesn't call
+      /// ContextPool::trimUnclaimedTexturePools(): the plug-in calls flushResources inside a render
+      /// action, on a thread that holds its context, where it would only be trimTexturePools();
+      /// and the contexts it reaches (not lent, held nor attached) are those that releaseIdle()
+      /// destroys here, with their textures.
       OfxStatus flushResources(ContextPool &pool);
 
     } // OpenGL

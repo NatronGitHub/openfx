@@ -472,8 +472,10 @@ def test_python_param_changed(plugin_dir):
 
 
 def test_python_param_defaults(plugin_dir):
-    """The defaults of ofxh.Param: no keys; derive and integrate give HostSupport's status. (#197)"""
-    obj = Recorder(python=("keysDouble", "keysInt"), param_class=Value)
+    """The defaults of ofxh.Param: no keys; derive and integrate give HostSupport's status, kOfxStatErrUnsupported for
+    the integers of any dimension ("Only double and colour params can have their derivatives found", ofxParam.h;
+    viewPair is an Integer2D without the view params). (#197)"""
+    obj = Recorder(python=("keysDouble", "keysInt", "viewPair"), param_class=Value)
     with _tester(plugin_dir, obj) as inst:
         p = inst.param("keysDouble")
         assert p.num_keys() == 0 and p.key_index(0., 0) == -1 and p.delete_all_keys() is None
@@ -486,6 +488,50 @@ def test_python_param_defaults(plugin_dir):
         assert inst.param_keys("keysDouble") == []
         with pytest.raises(NotImplementedError):
             ofxh.Param.get(p, 0.)
+        if not ofxh.build_config["OFX_EXTENSIONS_NUKE"]:
+            return  # (the Tester defines viewPair with OFX_EXTENSIONS_NUKE only)
+        assert inst.param("viewPair").type == "integer2d"
+        for f in (lambda q: q.derive(0.), lambda q: q.integrate(0., 1.)):
+            with pytest.raises(ofxh.OfxError) as e:
+                f(inst.param("viewPair"))
+            assert e.value.status == ofxh.Stat.ErrUnsupported
+
+
+def test_param_instance_read_only(plugin_dir):
+    """A plug-in's writes of kOfxPropName, kOfxPropIcon and kOfxParamPropDefaultCoordinateSystem on a parameter
+    instance are refused with kOfxStatErrValue (ValueError), and the values are unchanged: they are "read/write in
+    the descriptor, read only on an instance" (ofxPropertiesByObject.rst, OFX 1.5.1), as on the C++ parameters
+    (suiteHandleChecks)."""
+    refused = rf"status {int(ofxh.Stat.ErrValue)}$"
+    obj = Recorder(python=("keysDouble", "keysInt"), param_class=Value)
+    with _tester(plugin_dir, obj) as inst:
+        for param in (inst.param("keysDouble"), inst.param("keysInt")):
+            icon = param.props["OfxPropIcon"]
+            with pytest.raises(ValueError, match=refused):
+                param.props.set_as_plugin("OfxPropName", ("renamed",))
+            with pytest.raises(ValueError, match=refused):
+                param.props.set_as_plugin("OfxPropIcon", ("icon.svg", "icon.png"))
+            assert param.props["OfxPropName"] == (param.name,) and param.props["OfxPropIcon"] == icon
+        p = inst.param("keysDouble")
+        system = p.props["OfxParamPropDefaultCoordinateSystem"]
+        other = ("OfxParamCoordinatesCanonical" if system == ("OfxParamCoordinatesNormalised",)
+                 else "OfxParamCoordinatesNormalised")
+        with pytest.raises(ValueError, match=refused):
+            p.props.set_as_plugin("OfxParamPropDefaultCoordinateSystem", (other,))
+        assert p.props["OfxParamPropDefaultCoordinateSystem"] == system
+
+
+def test_python_param_increment_digits(plugin_dir):
+    """kOfxParamPropIncrement and kOfxParamPropDigits are "instance (read/write)" (ofxParam.h): a plug-in's write
+    tells the Python parameter (changed()), as HostSupport's setIncrement() and setDigits() tell a C++ host."""
+    obj = Recorder(python=("keysDouble",), param_class=Value)
+    with _tester(plugin_dir, obj) as inst:
+        p = inst.param("keysDouble")
+        p.props.set_as_plugin("OfxParamPropIncrement", (0.25,))
+        p.props.set_as_plugin("OfxParamPropDigits", (5,))
+        assert ("changed", "keysDouble", "OfxParamPropIncrement") in obj.log
+        assert ("changed", "keysDouble", "OfxParamPropDigits") in obj.log
+        assert p.props["OfxParamPropIncrement"] == (0.25,) and p.props["OfxParamPropDigits"] == (5,)
 
 
 def test_python_param_errors(plugin_dir):

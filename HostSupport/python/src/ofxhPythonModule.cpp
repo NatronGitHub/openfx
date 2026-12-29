@@ -2498,7 +2498,11 @@ static void bindClipInstance(nb::module_ &m)
        "The RoD in canonical coordinates. The default: the effect's RoD for the output, the project for\n"
        "a connected input, (0, 0, 0, 0) for a disconnected one. The output's default runs the plug-in's\n"
        "RoD action: a plug-in's worker thread that asks for it is refused (RuntimeError, so its call\n"
-       "fails), as it would run the action concurrently with the one in progress.")
+       "fails), as it would run the action concurrently with the one in progress. Raise\n"
+       "OfxError(Stat.Failed) when the RoD can't be determined (e.g. the RoD action upstream failed):\n"
+       "the plug-in's clipGetRegionOfDefinition returns kOfxStatFailed, as it does for a rectangle\n"
+       "with x2 < x1, y2 < y1 or a NaN coordinate (OfxError(Stat.ErrMemory) gives it kOfxStatErrMemory);\n"
+       "HostSupport's own uses of the RoD get (0, 0, 0, 0).")
     .def("changed", [](ClipBase &, const std::string &) {}, "prop_name"_a);
   overridable(clip, "connected", [](ClipBase &) { return nb::cast(true); });
   overridable(clip, "unmapped_bit_depth", [](ClipBase &) { return nb::cast(std::string("byte")); });

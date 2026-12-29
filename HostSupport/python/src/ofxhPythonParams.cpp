@@ -1054,10 +1054,11 @@ std::vector<double> paramKeyTimes(P::Instance *p)
 /// status, which the plug-in gets (they are errors: HostSupport has no approximation)
 static OfxStatus hostSupportDeriveStatus(const std::string &type)
 {
-  if (valueParamType(type) == kOfxParamTypeInteger) {
-    return kOfxStatErrUnsupported;  // (IntegerInstance::derive, integrate)
+  const std::string t = valueParamType(type);
+  if (t == kOfxParamTypeInteger || t == kOfxParamTypeInteger2D || t == kOfxParamTypeInteger3D) {
+    return kOfxStatErrUnsupported;  // (IntegerInstance, Integer2DInstance, Integer3DInstance::derive, integrate)
   }
-  // RGBA, RGB, 2D, 3D: kOfxStatErrMissingHostFeature; DoubleInstance has no default: the same
+  // RGBA, RGB, Double2D, Double3D: kOfxStatErrMissingHostFeature; DoubleInstance has no default: the same
   return kOfxStatErrMissingHostFeature;
 }
 
@@ -1094,11 +1095,12 @@ void bindParams(nb::module_ &m)
     "  time if the parameter has keys; at a time (paramSetValueAtTime): a key if the parameter\n"
     "  animates, else the value. Required. Return None or a Stat.\n"
     "- derive(time), integrate(t1, t2): the defaults raise OfxError with HostSupport's status\n"
-    "  (Stat.ErrUnsupported for integers, Stat.ErrMissingHostFeature for doubles).\n"
+    "  (Stat.ErrUnsupported for integers of any dimension, Stat.ErrMissingHostFeature for doubles).\n"
     "- num_keys(), key_time(nth), key_index(time, direction) (-1 or None: no key), delete_key(time),\n"
     "  delete_all_keys(): the defaults have no keys.\n"
     "- changed(prop_name): a property of the parameter changed (kOfxParamPropEnabled,\n"
-    "  kOfxParamPropSecret, kOfxParamPropLabel...), e.g. the plug-in's setEnabled(); default: nothing.\n"
+    "  kOfxParamPropSecret, kOfxParamPropLabel..., and kOfxParamPropIncrement and kOfxParamPropDigits\n"
+    "  of the double and colour parameters), e.g. the plug-in's setEnabled(); default: nothing.\n"
     "Raise OfxError(status) to return a status to the plug-in. The calls happen during the actions\n"
     "(with the GIL taken again), and from get_param()/set_param(), maybe on a plug-in's worker\n"
     "thread (paramGetValue from a render thread). A Python string choice checks its values in\n"
