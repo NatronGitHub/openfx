@@ -325,6 +325,15 @@ namespace OFX {
         /// callback which should set evaluate on change
         virtual void setEvaluateOnChange();
 
+        /// callback which should set the slider increment: called when kOfxParamPropIncrement is
+        /// set on a double param, RGB and RGBA included ("instance (read/write)", ofxParam.h)
+        virtual void setIncrement();
+
+        /// callback which should set the number of digits displayed: called when
+        /// kOfxParamPropDigits is set on a double param, RGB and RGBA included ("instance
+        /// (read/write)", ofxParam.h)
+        virtual void setDigits();
+
 #ifdef OFX_EXTENSIONS_NATRON
         /// callback which should update the label on the viewport
         virtual void setInViewportLabel();

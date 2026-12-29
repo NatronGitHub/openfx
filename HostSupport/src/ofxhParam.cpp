@@ -941,6 +941,9 @@ namespace OFX {
         _properties.addNotifyHook(kOfxParamPropDisplayMin, this);
         _properties.addNotifyHook(kOfxParamPropDisplayMax, this);
         _properties.addNotifyHook(kOfxParamPropEvaluateOnChange, this);
+        // (double params only: the others have neither property)
+        _properties.addNotifyHook(kOfxParamPropIncrement, this);
+        _properties.addNotifyHook(kOfxParamPropDigits, this);
         // after this instance's hooks: setRange(), then setDisplayRange() for the display range
         // that follows the range (a no-op for the params without a range). If the host's setRange()
         // throws, the plug-in's Min (Max) stays set and the display range is left unchanged.
@@ -992,6 +995,16 @@ namespace OFX {
       
       /// callback which should set evaluate on change
       void Instance::setEvaluateOnChange()
+      {
+      }
+
+      /// callback which should set the slider increment
+      void Instance::setIncrement()
+      {
+      }
+
+      /// callback which should set the number of digits displayed
+      void Instance::setDigits()
       {
       }
 
@@ -1070,6 +1083,12 @@ namespace OFX {
         }
         else if (name == kOfxParamPropEvaluateOnChange) {
           setEvaluateOnChange();
+        }
+        else if (name == kOfxParamPropIncrement) {
+          setIncrement();
+        }
+        else if (name == kOfxParamPropDigits) {
+          setDigits();
         }
 #ifdef OFX_EXTENSIONS_NATRON
         else if (name == kNatronOfxParamPropInViewerContextLabel) {

@@ -512,6 +512,18 @@ def test_param_instance_read_only(plugin_dir):
         assert p.props["OfxParamPropDefaultCoordinateSystem"] == system
 
 
+def test_python_param_increment_digits(plugin_dir):
+    """kOfxParamPropIncrement and kOfxParamPropDigits are "instance (read/write)" (ofxParam.h): a plug-in's write
+    tells the Python parameter (changed()), as HostSupport's setIncrement() and setDigits() tell a C++ host."""
+    obj = Recorder(python=("keysDouble",), param_class=Value)
+    with _tester(plugin_dir, obj) as inst:
+        p = inst.param("keysDouble")
+        p.props.set_as_plugin("OfxParamPropIncrement", (0.25,))
+        p.props.set_as_plugin("OfxParamPropDigits", (5,))
+        assert ("changed", "keysDouble", "OfxParamPropIncrement") in obj.log
+        assert ("changed", "keysDouble", "OfxParamPropDigits") in obj.log
+        assert p.props["OfxParamPropIncrement"] == (0.25,) and p.props["OfxParamPropDigits"] == (5,)
+
 
 def test_python_param_errors(plugin_dir):
     """A Python parameter's get() that raises: get_param() raises CallbackError with the cause; the plug-in's

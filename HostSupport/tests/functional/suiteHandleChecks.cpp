@@ -1140,8 +1140,8 @@ namespace {
     check((what + ": propReset(kOfxPropLabel) again").c_str(), ps->propReset(h, kOfxPropLabel) == kOfxStatOK && labels(name, name, name));
   }
 
-  /// a Double2D instance that logs the host's setRange() and setDisplayRange() calls, and counts
-  /// its setLabel() calls with the labels the last one saw
+  /// a Double2D instance that logs the host's setRange(), setDisplayRange(), setIncrement() and
+  /// setDigits() calls, and counts its setLabel() calls with the labels the last one saw
   class TestDouble2D : public Param::Double2DInstance {
   public:
     std::string calls;
@@ -1154,6 +1154,8 @@ namespace {
     virtual OfxStatus set(OfxTime, double, double) { return kOfxStatOK; }
     virtual void setRange() { calls += "range "; }
     virtual void setDisplayRange() { calls += "display "; }
+    virtual void setIncrement() { calls += "increment "; }
+    virtual void setDigits() { calls += "digits "; }
     virtual void setLabel()
     {
       ++labelCalls;
@@ -1416,6 +1418,19 @@ namespace {
     check("Double2D instance: then the plug-in's propSetDouble(kOfxParamPropMin): the display min follows",
           ps->propSetDouble(ih, kOfxParamPropMin, 0, -8.) == kOfxStatOK && inst.calls == "range display " &&
           inst.getProperties().getDoubleProperty(kOfxParamPropDisplayMin, 0) == -8.);
+
+    // kOfxParamPropIncrement and kOfxParamPropDigits: "plugin parameter descriptor (read/write) and
+    // instance (read/write)" (ofxParam.h), and the host is told
+    inst.calls.clear();
+    double increment = 0.;
+    check("Double2D instance: propSetDouble(kOfxParamPropIncrement): setIncrement()",
+          ps->propSetDouble(ih, kOfxParamPropIncrement, 0, 0.25) == kOfxStatOK && inst.calls == "increment " &&
+          ps->propGetDouble(ih, kOfxParamPropIncrement, 0, &increment) == kOfxStatOK && increment == 0.25);
+    inst.calls.clear();
+    int digits = 0;
+    check("Double2D instance: propSetInt(kOfxParamPropDigits): setDigits()",
+          ps->propSetInt(ih, kOfxParamPropDigits, 0, 5) == kOfxStatOK && inst.calls == "digits " &&
+          ps->propGetInt(ih, kOfxParamPropDigits, 0, &digits) == kOfxStatOK && digits == 5);
 
     // an integer param, whose range is int
     OfxPropertySetHandle ip = setInst.getParams().find("i")->second->getPropHandle();
