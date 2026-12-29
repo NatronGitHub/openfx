@@ -33,6 +33,7 @@ namespace OFX {
         static const EGLint kEGLOpenGLBit = 0x0008;
         static const EGLint kEGLExtensions = 0x3055;
         static const EGLenum kEGLOpenGLAPI = 0x30A2;
+        static const EGLenum kEGLOpenVGAPI = 0x30A1;
         static const EGLenum kEGLPlatformDeviceEXT = 0x313F;
         static const EGLenum kEGLPlatformSurfacelessMESA = 0x31DD;
         static const EGLint kEGLTrackReferencesKHR = 0x3352;
@@ -56,6 +57,7 @@ namespace OFX {
           EGLDisplay (*GetCurrentDisplay)() = nullptr;
           void *(*GetCurrentSurface)(EGLint) = nullptr;
           EGLenum (*QueryAPI)() = nullptr;
+          EGLBoolean (*ReleaseThread)() = nullptr;
           // extensions (EGL_EXT_platform_base, EGL_EXT_device_enumeration, EGL_EXT_device_query)
           EGLDisplay (*GetPlatformDisplayEXT)(EGLenum, void *, const EGLint *) = nullptr;
           EGLBoolean (*QueryDevicesEXT)(EGLint, EGLDeviceEXT *, EGLint *) = nullptr;
@@ -93,6 +95,7 @@ namespace OFX {
             OFXH_EGL(GetCurrentDisplay)
             OFXH_EGL(GetCurrentSurface)
             OFXH_EGL(QueryAPI)
+            OFXH_EGL(ReleaseThread)
 #undef OFXH_EGL
             // the client extensions (EGL_EXT_client_extensions); NULL without it
             const char *ext = QueryString(nullptr, kEGLExtensions);
@@ -172,6 +175,7 @@ namespace OFX {
               if (_display && _tracked) {
                 _egl.Terminate(_display);
               }
+              releaseThread();
             });
           }
 
@@ -274,6 +278,39 @@ namespace OFX {
           }
 
         private:
+          /// eglReleaseThread() (EGL 1.5 section 3.12) on the calling thread, unless an EGL context
+          /// (OpenGL, OpenGL ES or OpenVG) is current there, which it would release too. A non-EGL
+          /// context (GLX) is invisible here and left alone: "only per-thread state is affected"
+          /// (section 3.12), and libglvnd drops only an EGL current context. It frees the thread's EGL
+          /// state before the thread ends, instead of a thread-exit destructor that may overlap
+          /// libglvnd's own destructor at exit, which frees every thread's state. Once per context:
+          /// the thread's next EGL call allocates that state again. The bound API goes back to its
+          /// initial value; a host binds its own before its EGL calls (section 3.7).
+          void releaseThread()
+          {
+            // under the bound API first (before 2013, EGL 1.4 drivers see an OpenGL ES context only
+            // with OpenGL ES bound: EGL 1.5 section 3.7, footnote 17), then OpenGL, then OpenVG
+            if (_egl.GetCurrentContext()) {
+              return;
+            }
+            const EGLenum api = _egl.QueryAPI();
+            bool current = false;
+            for (EGLenum a : { kEGLOpenGLAPI, kEGLOpenVGAPI }) {
+              // (where OpenVG isn't supported, eglBindAPI fails: on libglvnd, with an
+              // EGL_BAD_PARAMETER error that a host's EGL_KHR_debug callback receives)
+              // (the bound API was checked above: skipped here)
+              if (a != api && _egl.BindAPI(a) && _egl.GetCurrentContext()) {
+                current = true;
+                break;
+              }
+            }
+            if (current) {
+              _egl.BindAPI(api);
+            } else {
+              _egl.ReleaseThread();
+            }
+          }
+
           bool createOn(EGLenum platform, void *native, std::string &error)
           {
             const EGLint track[] = { kEGLTrackReferencesKHR, 1, kEGLNone };

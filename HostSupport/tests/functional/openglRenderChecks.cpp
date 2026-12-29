@@ -7,7 +7,8 @@
 /// - without OpenGL: the backend names, the context pool (one key on two threads, a failing
 ///   factory) and CurrentContext (nesting, release(), one context per thread), on fake contexts;
 /// - with an OpenGL context: the renderer list, the context restored by createContext(), a context
-///   made current after the thread that created it ended (WGL: a new window), texture
+///   made current after the thread that created it ended (WGL: a new window), the calling
+///   thread's EGL state released when an EGL context is destroyed and none is current, texture
 ///   upload and readback (all depths, RGBA, RGB and Alpha, padded and negative rowBytes, partial
 ///   rectangles), Alpha and RGB textures sampled as (0, 0, 0, a) and (r, g, b, 1), clear and render
 ///   target (RGB too), clear(floatBits) (a float texture holds the bits of a quiet NaN, its
@@ -980,6 +981,97 @@ namespace {
     GL::CurrentContext again(*context);
     check("... and the context is made current again on a third thread, and renders", again.ok() &&
           currentNativeContext() == context->nativeContext() && renders(*context));
+  }
+
+  /// EGL: destroying a context releases the calling thread's EGL state (eglReleaseThread, EGL 1.5
+  /// section 3.12), unless an EGL context is current there. On a new thread, whose bound rendering
+  /// API is the initial one (EGL_OPENGL_ES_API, or EGL_NONE without OpenGL ES; EGL 1.5 section 3.7):
+  /// - a context destroyed while the thread holds another one, with EGL_OPENGL_API bound (as
+  ///   CurrentContext leaves it), then another with EGL_OPENGL_ES_API bound (where OpenGL ES is
+  ///   supported): the held one stays current, and the bound API stays;
+  /// - once the last context is destroyed: the API is the initial one again ("The current
+  ///   rendering API is reset to its value at thread initialization", eglReleaseThread), the
+  ///   visible part of the released state and the part that proves the release (no context is
+  ///   current with or without it);
+  /// - the thread then makes a new context current, and renders with it (its state is allocated
+  ///   again).
+  /// Linux and BSD, on an EGL backend; skipped if libEGL.so.1 isn't the loaded libEGL.
+  void checkEGLThreadRelease(const GL::Hooks &hooks, const GL::Context &model)
+  {
+#if !defined(__APPLE__) && !defined(_WIN32)
+    if (model.info().backend != GL::Backend::EGLDevice && model.info().backend != GL::Backend::EGLSurfaceless) {
+      std::printf("  (not an EGL context: the EGL thread-release check doesn't apply)\n");
+      return;
+    }
+    typedef unsigned int (*QueryAPIFn)();
+    typedef unsigned int (*BindAPIFn)(unsigned int);
+    void *h = dlopen("libEGL.so.1", RTLD_NOW | RTLD_NOLOAD);
+    const QueryAPIFn queryAPI = h ? reinterpret_cast<QueryAPIFn>(dlsym(h, "eglQueryAPI")) : nullptr;
+    const BindAPIFn bindAPI = h ? reinterpret_cast<BindAPIFn>(dlsym(h, "eglBindAPI")) : nullptr;
+    if (!queryAPI || !bindAPI) {
+      // (the backend's libEGL.so fallback)
+      std::printf("  (libEGL.so.1 isn't the loaded libEGL: the EGL thread-release check doesn't apply)\n");
+      return;
+    }
+    const unsigned int kOpenGLAPI = 0x30A2, kOpenGLESAPI = 0x30A0;
+    const std::vector<GL::Backend> backend = { model.info().backend };
+    const int id = model.info().id;
+    std::thread([&] {
+      const unsigned int initial = queryAPI();
+      std::unique_ptr<GL::Context> kept = GL::createContext(hooks, backend, id);
+      std::unique_ptr<GL::Context> destroyedGL = GL::createContext(hooks, backend, id);
+      std::unique_ptr<GL::Context> destroyedES = GL::createContext(hooks, backend, id);
+      check("EGL thread release: three contexts", kept && destroyedGL && destroyedES);
+      if (!kept || !destroyedGL || !destroyedES) {
+        return;
+      }
+      {
+        GL::CurrentContext current(*kept);
+        // EGL_OPENGL_API bound, as CurrentContext leaves it
+        destroyedGL.reset();
+        check("a context destroyed while the thread holds another, OpenGL bound: that one stays current, "
+                "and OpenGL bound",
+              current.ok() && currentNativeContext() == kept->nativeContext() && queryAPI() == kOpenGLAPI);
+        // (OpenGL ES bound while an OpenGL context is current: EGL 1.5 section 3.7, footnote 17)
+        if (bindAPI(kOpenGLESAPI)) {
+          destroyedES.reset();
+          check("a context destroyed while the thread holds another, OpenGL ES bound: that one stays "
+                  "current, and OpenGL ES bound",
+                current.ok() && currentNativeContext() == kept->nativeContext() && queryAPI() == kOpenGLESAPI);
+          bindAPI(kOpenGLAPI); // (so that the reset to the initial API shows)
+        } else {
+          std::printf("  (no OpenGL ES in this libEGL: the OpenGL ES part of the EGL thread-release check "
+                      "doesn't apply)\n");
+          destroyedES.reset();
+        }
+      }
+      check("EGL_OPENGL_API bound before the last context is destroyed", queryAPI() == kOpenGLAPI);
+      kept.reset();
+      check("the last context destroyed, none current: the thread's EGL state released (the initial "
+              "API again; no context current)",
+            currentNativeContext() == nullptr && initial != kOpenGLAPI && queryAPI() == initial);
+      std::unique_ptr<GL::Context> after = GL::createContext(hooks, backend, id);
+      bool rendered = false;
+      if (after) {
+        typedef void (OFXH_GLAPIENTRY *ClearFn)(unsigned int);
+        typedef unsigned int (OFXH_GLAPIENTRY *GetErrorFn)();
+        GL::CurrentContext current(*after);
+        const auto clear = reinterpret_cast<ClearFn>(after->getProcAddress("glClear"));
+        const auto getError = reinterpret_cast<GetErrorFn>(after->getProcAddress("glGetError"));
+        if (current.ok() && clear && getError && currentNativeContext() == after->nativeContext()) {
+          const OfxRectI one = { 0, 0, 1, 1 };
+          GL::Texture texture(*after, one, GL::PixelDepth::Byte, GL::Components::RGBA);
+          texture.bindAsRenderTarget();
+          clear(0x4000 /* GL_COLOR_BUFFER_BIT */);
+          rendered = getError() == 0;
+        }
+      }
+      check("after the release: a new context, current on the thread, renders", rendered);
+    }).join();
+#else
+    (void)hooks;
+    (void)model;
+#endif
   }
 
   /// an image rectangle with its own memory; rowBytes: the pixel size times the width plus pad
@@ -3404,6 +3496,7 @@ int main()
     }
     checkTexturePool(hooks);
     checkCreatorThreadEnds(hooks);
+    checkEGLThreadRelease(hooks, *c1);
     std::unique_ptr<GL::Context> c2 = GL::createContext(hooks, gBackends, -1, &error);
     check("a second context", c2 != nullptr);
     if (c2) {
