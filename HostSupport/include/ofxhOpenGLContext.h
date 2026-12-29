@@ -269,7 +269,10 @@ namespace OFX {
         friend class Texture;
         /// claimed (held, or reserved by a suspended render) by a thread other than the caller
         bool claimedByAnotherThread() const;
-        /// no thread holds or reserves it, and no instance is attached to it: it can be destroyed
+        /// no thread holds or reserves it (current nowhere): trimUnclaimedTexturePools() may
+        /// make it current, whether instances are attached to it or not
+        bool unclaimed() const;
+        /// unclaimed(), and no instance is attached to it: it can be destroyed
         bool unused() const;
         /// Attachment: an instance was attached (+1) or detached (-1)
         void attachmentChanged(int delta);
@@ -473,19 +476,29 @@ namespace OFX {
         /// Returns true if it deleted some now.
         bool trimTexturePools();
         /// Deletes now the idle textures of each context of the pool that no render is lent
-        /// (acquire()), no thread holds or reserves, and no instance is attached to, one context
-        /// at a time: it lends the context to itself, so that no other thread can acquire or
-        /// claim it meanwhile, makes it current on the calling thread, deletes its textures,
-        /// makes the context that was current before current again (also on an exception), and
-        /// gives the context back with the key it had. A context being trimmed counts as lent: an
-        /// acquire() meanwhile may wait for it briefly or create another context, and a
-        /// tryAcquire() may get none; the pool's other contexts stay available. It asks the pool's
-        /// other contexts to delete theirs when they are next current, as trimTexturePools()
-        /// does. For a host's trims outside the renders (clearing its caches, memory pressure,
-        /// after it turns OpenGL off or drops a GPU), which run on threads that hold no context:
-        /// trimTexturePools() alone would leave up to Hooks::bufferPoolBytes per context until
-        /// each one is next current. Called on a thread that holds or reserves a context (a
-        /// render), it is trimTexturePools(): a thread holds at most one context.
+        /// (acquire()) and no thread holds or reserves, one context at a time, also when
+        /// instances are attached to it (Attachment: in a host such as Natron, an instance stays
+        /// attached to its last context until it is deleted): it lends the context to itself, so
+        /// that no other thread can acquire or claim it meanwhile, makes it current on the
+        /// calling thread, deletes its textures, makes the context that was current before
+        /// current again (also on an exception), and gives the context back with the key it had.
+        /// The idle textures are the pool's, given back by the host's Texture objects, unbound
+        /// from the texture units and attached to no framebuffer bound then (see Texture): no
+        /// object the plug-in created is deleted and no binding is changed, and the instances stay
+        /// attached. A reference the plug-in still keeps to such a texture (an image unit, a
+        /// framebuffer of its own that wasn't bound) was already invalid: "all operations on
+        /// textureHandle will be invalid" after clipFreeTexture (ofxGPURender.h). A context being
+        /// trimmed counts as lent: an acquire() meanwhile may wait for it briefly or create
+        /// another context, and a tryAcquire() may get none; a thread that
+        /// makes it current outside a lease (Attachment::detach() sending Detached) waits until
+        /// the trim releases it; the pool's other contexts stay available. It asks the pool's
+        /// other contexts (lent, held or reserved) to delete theirs when they are next current,
+        /// as trimTexturePools() does. For a host's trims outside the renders (clearing its
+        /// caches, memory pressure, after it turns OpenGL off or drops a GPU), which run on
+        /// threads that hold no context: trimTexturePools() alone would leave up to
+        /// Hooks::bufferPoolBytes per context until each one is next current. Called on a thread
+        /// that holds or reserves a context (a render), it is trimTexturePools(): a thread holds
+        /// at most one context.
         /// The context it saves and restores is the one of the pool's own API (CGL, EGL, GLX or
         /// WGL; on Linux, EGL or GLX) that was current on the thread, or none. On Linux, a thread
         /// where a context of another API is current (a GLX context of the GUI toolkit while the
@@ -542,9 +555,7 @@ namespace OFX {
       /// some resources" if it deleted or destroyed one now, else "kOfxStatReplyDefault - nothing
       /// the host could do.." (ofxGPURender.h). It doesn't call
       /// ContextPool::trimUnclaimedTexturePools(): the plug-in calls flushResources inside a render
-      /// action, on a thread that holds its context, where it would only be trimTexturePools();
-      /// and the contexts it reaches (not lent, held nor attached) are those that releaseIdle()
-      /// destroys here, with their textures.
+      /// action, on a thread that holds its context, where it would only be trimTexturePools().
       OfxStatus flushResources(ContextPool &pool);
 
     } // OpenGL

@@ -141,6 +141,12 @@ namespace OFX {
         return _attachments;
       }
 
+      bool Context::unclaimed() const
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _depth == 0 && _suspended == 0;
+      }
+
       bool Context::unused() const
       {
         std::lock_guard<std::mutex> lock(_mutex);
@@ -701,10 +707,13 @@ namespace OFX {
           return trimTexturePools(); // (a thread holds at most one context)
         }
         // One context at a time, so that the renders can acquire the others meanwhile: one that
-        // is lent to no render, held by no thread and attached to no instance is lent to this
-        // call, under a key of its own that acquire() and tryAcquire() pass over, and given back
-        // after its trim; the others are asked to delete their textures when they are next
-        // current. Each context is visited once.
+        // is lent to no render and that no thread holds or reserves, attached to instances or
+        // not, is lent to this call, under a key of its own that acquire() and tryAcquire() pass
+        // over, and given back after its trim; the others are asked to delete their textures
+        // when they are next current. An instance attached to it stays attached: the idle
+        // textures are the pool's, and no GL object of the plug-in is touched. A thread that
+        // claims it meanwhile (a Detached, outside a lease) waits for the trim's claim to end.
+        // Each context is visited once.
         static const char kTrimKey = 0;
         std::vector<const Context *> visited;
         bool deleted = false;
@@ -718,7 +727,7 @@ namespace OFX {
                   std::find(visited.begin(), visited.end(), s.context.get()) != visited.end()) {
                 continue; // (being created, or visited)
               }
-              if (s.holds == 0 && s.context->unused()) {
+              if (s.holds == 0 && s.context->unclaimed()) {
                 slot = slot ? slot : &s; // (the others at the next turns)
               } else {
                 visited.push_back(s.context.get()); // (may throw: nothing lent yet)
@@ -734,7 +743,8 @@ namespace OFX {
             slot->holds = 1;
           }
           // current on this thread without the pool's lock (driver calls); the slot stays put
-          // while it is lent (releaseIdle() erases only the slots lent to none)
+          // while it is lent (releaseIdle() erases only the slots lent to none, and keeps the
+          // contexts instances are attached to)
           deleted = trimLent(*slot, key) || deleted;
         }
         return deleted;
