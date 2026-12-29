@@ -38,6 +38,7 @@
 #include "ofxhPropertySuite.h"
 #include "ofxhParam.h"
 #include "ofxhImageEffect.h"
+#include "ofxhMemory.h"
 #include "hostDemoHostDescriptor.h"
 
 // the interact and draw suites, and an effect instance of a plug-in found in OFX_PLUGIN_PATH
@@ -1928,6 +1929,81 @@ namespace {
 #endif
   }
 
+  /// a NaN time or region: the image fetches (clipGetImage and its variants) fail before they
+  /// reach the host (which converts the region to ints), and set the handle to NULL, as on the
+  /// other failures
+  void checkClipNaNArguments(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    if (!ies) {
+      return;
+    }
+    ImageEffect::ClipDescriptor desc(kOfxImageEffectSimpleSourceClipName);
+    RoDClip clip(desc);
+    const OfxImageClipHandle ch = clip.getHandle();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+#endif
+    const OfxRectD region = { 0., 0., 1., 1. }, nanRegion = { 0., 0., nan, 1. };
+    void *bad = &clip; // not NULL: the functions must set it to NULL
+    OfxPropertySetHandle img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(NaN time) = kOfxStatFailed, NULL, not fetched",
+          ies->clipGetImage(ch, nan, &region, &img) == kOfxStatFailed && img == NULL && clip.fetches == 0);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(NaN region) = kOfxStatFailed, NULL, not fetched",
+          ies->clipGetImage(ch, 0., &nanRegion, &img) == kOfxStatFailed && img == NULL && clip.fetches == 0);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImage(no image) = kOfxStatFailed, NULL, fetched",
+          ies->clipGetImage(ch, 0., &region, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#ifdef OFX_EXTENSIONS_NUKE
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetImagePlane(NaN region) = kOfxStatFailed, NULL, not fetched",
+          planes && planes->clipGetImagePlane(ch, 0., 0, kFnOfxImagePlaneColour, &nanRegion, &img) == kOfxStatFailed &&
+          img == NULL && clip.fetches == 1);
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    const OfxVegasStereoscopicImageSuiteV1 *stereo =
+      (const OfxVegasStereoscopicImageSuiteV1 *)host.fetchSuite(kOfxVegasStereoscopicImageEffectSuite, 1);
+    OfxRectD r = region, nr = nanRegion;
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetStereoscopicImage(NaN time) = kOfxStatFailed, NULL, not fetched",
+          stereo && stereo->clipGetStereoscopicImage(ch, nan, 0, &r, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+    img = (OfxPropertySetHandle)bad;
+    check("clipGetStereoscopicImage(NaN region) = kOfxStatFailed, NULL, not fetched",
+          stereo && stereo->clipGetStereoscopicImage(ch, 0., 0, &nr, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    const OfxImageEffectOpenGLRenderSuiteV1 *gl = (const OfxImageEffectOpenGLRenderSuiteV1 *)host.fetchSuite(kOfxOpenGLRenderSuite, 1);
+    img = (OfxPropertySetHandle)bad;
+    check("clipLoadTexture(NaN region) = kOfxStatFailed, NULL, not fetched",
+          gl && gl->clipLoadTexture(ch, 0., NULL, &nanRegion, &img) == kOfxStatFailed && img == NULL && clip.fetches == 1);
+#endif
+  }
+
+  /// image memory whose lock gives no memory (getPtr() is NULL), e.g. a host that can't page it
+  /// back in; locks() is its lock count
+  class NoMemory : public Memory::Instance {
+  public:
+    void *getPtr() override { return NULL; }
+    int locks() const { return _locked; }
+  };
+
+  /// imageMemoryLock: "kOfxStatErrMemory, if there was not enough memory to satisfy the call,
+  /// *returnedPtr is set to NULL" (ofxImageEffect.h); the lock that failed isn't counted, so the
+  /// plug-in's next unlock balances a lock that succeeded
+  void checkImageMemoryLockFailure(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    if (!ies) {
+      return;
+    }
+    NoMemory mem;
+    void *ptr = &mem;
+    check("imageMemoryLock(no memory) = kOfxStatErrMemory, NULL, not counted",
+          ies->imageMemoryLock(mem.getHandle(), &ptr) == kOfxStatErrMemory && ptr == NULL && mem.locks() == 0);
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -3029,6 +3105,8 @@ int main()
   // std::bad_alloc in the image, image memory and texture functions (no plug-in needed: test clips)
   Regression::badAlloc(host);
   checkClipRegionOfDefinition(host);
+  checkClipNaNArguments(host);
+  checkImageMemoryLockFailure(host);
 
   checkMemorySuite(host);
   checkBufferPool();

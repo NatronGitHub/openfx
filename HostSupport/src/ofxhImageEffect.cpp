@@ -4363,14 +4363,19 @@ namespace OFX {
         }
       }
       
+      /// does the optional region of an image fetch have a NaN coordinate? (the host converts it
+      /// to pixels, ints)
+      static bool hasNaN(const OfxRectD *region)
+      {
+        return region && (OFX::IsNaN(region->x1) || OFX::IsNaN(region->y1) ||
+                          OFX::IsNaN(region->x2) || OFX::IsNaN(region->y2));
+      }
+
       static OfxStatus clipGetImage(OfxImageClipHandle h1, 
                                     OfxTime time, 
                                     const OfxRectD *h2,
                                     OfxPropertySetHandle *h3)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
         try {
         if (!h3) {
           return kOfxStatErrBadHandle;
@@ -4381,6 +4386,13 @@ namespace OFX {
         if (!clipInstance) {
           *h3 = NULL;
           return kOfxStatErrBadHandle;
+        }
+
+        // no image at a NaN time or over a NaN region: "kOfxStatFailed - the image could not be
+        // fetched" (ofxImageEffect.h), and the handle NULL, as on the other failures
+        if (OFX::IsNaN(time) || hasNaN(h2)) {
+          *h3 = NULL;
+          return kOfxStatFailed;
         }
 
         Image* image = clipInstance->getImage(time,h2);
@@ -4414,9 +4426,6 @@ namespace OFX {
                                                 OfxRectD *h2,
                                                 OfxPropertySetHandle *h3)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
         try {
         if (!h3) {
           return kOfxStatErrBadHandle;
@@ -4427,6 +4436,12 @@ namespace OFX {
           *h3 = NULL;
 
           return kOfxStatErrBadHandle;
+        }
+        // (see clipGetImage)
+        if (OFX::IsNaN(time) || hasNaN(h2)) {
+          *h3 = NULL;
+
+          return kOfxStatFailed;
         }
 
         Image* image = clipInstance->getStereoscopicImage(time,view,h2);
@@ -4659,10 +4674,23 @@ namespace OFX {
         Memory::Instance *memoryInstance = fromHandle<Memory::Instance>(memoryHandle);
 
         if(memoryInstance) {
-          memoryInstance->lock();          
-          *returnedPtr = memoryInstance->getPtr();
+          memoryInstance->lock();
+          void *ptr = NULL;
+          try {
+            ptr = memoryInstance->getPtr();
+          } catch (...) {
+            memoryInstance->unlock();
+            throw;
+          }
+          if (!ptr) {
+            // a lock that failed isn't counted: the next imageMemoryUnlock() unlocks a lock that
+            // succeeded ("kOfxStatErrMemory, if there was not enough memory to satisfy the call,
+            // *returnedPtr is set to NULL", ofxImageEffect.h)
+            memoryInstance->unlock();
+          }
+          *returnedPtr = ptr;
 
-          return (*returnedPtr) ? kOfxStatOK : kOfxStatErrMemory;
+          return ptr ? kOfxStatOK : kOfxStatErrMemory;
         }
 
         *returnedPtr = NULL;
@@ -4737,7 +4765,8 @@ namespace OFX {
 
             return kOfxStatErrBadHandle;
           }
-          if ( OFX::IsNaN(time) ) {
+          // (see clipGetImage)
+          if (OFX::IsNaN(time) || hasNaN(region)) {
             *imageHandle = NULL;
 
             return kOfxStatFailed;
@@ -4883,7 +4912,8 @@ namespace OFX {
         }
 
         if(clipInstance){
-          if ( OFX::IsNaN(time) ) {
+          // (see clipGetImage)
+          if (OFX::IsNaN(time) || hasNaN(h2)) {
             *h3 = NULL;
 
             return kOfxStatFailed;

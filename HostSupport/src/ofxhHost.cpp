@@ -32,8 +32,10 @@ namespace OFX {
       // magic number, so that memoryFree() returns kOfxStatErrBadHandle for a pointer memoryAlloc
       // didn't return ("allocatedData was not a valid pointer returned by OfxMemorySuiteV1::memoryAlloc",
       // ofxMemory.h) instead of passing it to free(). memoryFree(NULL) is kOfxStatErrBadHandle too.
-      // A non-block pointer is still read (as the property sets' magic); a double free is not
-      // detected. A plug-in that frees this memory with free() passes a pointer that malloc() didn't
+      // A non-block pointer is still read (as the property sets' magic). memoryFree() clears the
+      // magic number before free(), so that a double free is kOfxStatErrBadHandle unless the
+      // block was given out again (reading it is undefined behaviour, as for any non-block
+      // pointer). A plug-in that frees this memory with free() passes a pointer that malloc() didn't
       // return (already undefined behaviour). The header keeps malloc()'s alignment up to 64 bytes:
       // "Allocated memory will be aligned for any use." (ofxMemory.h)
       static const size_t kMemoryHeaderSize = alignof(std::max_align_t) > 64 ? alignof(std::max_align_t) : 64;
@@ -75,6 +77,9 @@ namespace OFX {
         if (magic != kMemoryMagic) {
           return kOfxStatErrBadHandle;
         }
+        // (a volatile store: a plain store just before free() may be optimised away; the block
+        // is malloc()'s, aligned for an unsigned int)
+        *static_cast<volatile unsigned int *>(static_cast<void *>(block)) = 0;
         free(block);
         return kOfxStatOK;
       }
