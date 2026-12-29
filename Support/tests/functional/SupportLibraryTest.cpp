@@ -25,6 +25,9 @@
   - the double param descriptors' default coordinate system: no write while Plain or non-spatial;
     setDoubleType() to a spatial type writes the plug-in's setDefaultCoordinateSystem() choice,
     made before or after, or canonical, over a host's reset (Nuke: normalised);
+  - setInterpType() on the integer, double and colour param descriptors of every dimension writes
+    kOfxParamInterpType, and returns false, without an exception, on a host that rejects it
+    (without the property, or refusing the value);
   - ImageEffectDescriptor::setSequentialRender(): the three values of
     kOfxImageEffectInstancePropSequentialRender, read back by getSequentialRender(), and the bool
     overload, another value as eSequentialRenderYes; a host without the property gives
@@ -539,6 +542,106 @@ namespace {
       d.setDoubleType(OFX::eDoubleTypeXYAbsolute); // the host resets to canonical
       CHECK(coords() == normalised);
     }
+    OFX::Private::gPropSuite = saved;
+  }
+
+  // A fake host for kOfxParamInterpType: it takes the property on every numeric param descriptor
+  // (gInterpStatus kOfxStatOK), or rejects it with gInterpStatus: kOfxStatErrUnknown (an OFX 1.4
+  // host, or one that has it only on 1D params and is asked on a 2D one), kOfxStatErrUnsupported,
+  // or kOfxStatErrValue (a host that refuses the value); the last value taken is in gInterp
+  OfxStatus gInterpStatus = kOfxStatOK;
+  std::string gInterp;
+  OfxStatus interpSetString(OfxPropertySetHandle, const char* name, int, const char* v)
+  {
+    if (std::string(name) != kOfxParamInterpType) {
+      return kOfxStatErrUnknown;
+    }
+    if (gInterpStatus == kOfxStatOK) {
+      gInterp = v;
+    }
+    return gInterpStatus;
+  }
+  OfxStatus interpSetDouble(OfxPropertySetHandle, const char*, int, double) { return kOfxStatOK; }
+
+  // the constructors are protected
+  struct TestIntDescriptor : public OFX::IntParamDescriptor {
+    explicit TestIntDescriptor(OfxPropertySetHandle h) : OFX::IntParamDescriptor("p", h) {}
+  };
+  struct TestInt2DDescriptor : public OFX::Int2DParamDescriptor {
+    explicit TestInt2DDescriptor(OfxPropertySetHandle h) : OFX::Int2DParamDescriptor("p", h) {}
+  };
+  struct TestInt3DDescriptor : public OFX::Int3DParamDescriptor {
+    explicit TestInt3DDescriptor(OfxPropertySetHandle h) : OFX::Int3DParamDescriptor("p", h) {}
+  };
+  struct TestDoubleDescriptor : public OFX::DoubleParamDescriptor {
+    explicit TestDoubleDescriptor(OfxPropertySetHandle h) : OFX::DoubleParamDescriptor("p", h) {}
+  };
+  struct TestDouble3DDescriptor : public OFX::Double3DParamDescriptor {
+    explicit TestDouble3DDescriptor(OfxPropertySetHandle h) : OFX::Double3DParamDescriptor("p", h) {}
+  };
+  struct TestRGBDescriptor : public OFX::RGBParamDescriptor {
+    explicit TestRGBDescriptor(OfxPropertySetHandle h) : OFX::RGBParamDescriptor("p", h) {}
+  };
+  struct TestRGBADescriptor : public OFX::RGBAParamDescriptor {
+    explicit TestRGBADescriptor(OfxPropertySetHandle h) : OFX::RGBAParamDescriptor("p", h) {}
+  };
+
+  // setInterpType() on every integer, double and colour param descriptor, of any dimension: it
+  // writes kOfxParamInterpType's value and returns true; on a host that rejects it (without the
+  // property, or refusing the value) it returns false, without an exception, so the describe goes on
+  template <class Descriptor>
+  void checkSetInterpType(OfxPropertySetHandle h, const char* what)
+  {
+    Descriptor d(h);
+    const struct { OFX::InterpTypeEnum e; const char* s; } values[] = {
+      { OFX::eInterpTypeConstantStep, kOfxParamInterpTypeConstantStep },
+      { OFX::eInterpTypeSmooth, kOfxParamInterpTypeSmooth },
+      { OFX::eInterpTypeLinear, kOfxParamInterpTypeLinear },
+    };
+    gInterpStatus = kOfxStatOK;
+    for (const auto& v : values) {
+      gInterp.clear();
+      report(d.setInterpType(v.e) && gInterp == v.s, __FILE__, __LINE__, std::string(what) + ": setInterpType(" + v.s + ")");
+    }
+    for (OfxStatus st : {kOfxStatErrUnknown, kOfxStatErrUnsupported, kOfxStatErrValue}) {
+      gInterpStatus = st;
+      gInterp.clear();
+      bool caught = false;
+      bool ok = true;
+      try {
+        ok = d.setInterpType(OFX::eInterpTypeConstantStep);
+      } catch (...) {
+        caught = true;
+      }
+      report(!caught && !ok && gInterp.empty(), __FILE__, __LINE__,
+             std::string(what) + ": setInterpType() on a host that rejects it with " + OFX::mapStatusToString(st));
+    }
+    gInterpStatus = kOfxStatOK;
+  }
+
+  void testInterpType()
+  {
+    OfxPropertySuiteV1 suite = OfxPropertySuiteV1();
+    suite.propSetInt = propSetInt; // the ones of testPropertyDefaults()
+    suite.propGetInt = propGetInt;
+    suite.propGetDouble = propGetDouble;
+    suite.propSetDouble = interpSetDouble;
+    suite.propSetString = interpSetString;
+    suite.propGetString = recGetString;
+    suite.propGetDimension = recGetDimension;
+    OfxPropertySuiteV1* saved = OFX::Private::gPropSuite;
+    OFX::Private::gPropSuite = &suite;
+    gStrings.clear();
+    int dummy = 0;
+    OfxPropertySetHandle h = reinterpret_cast<OfxPropertySetHandle>(&dummy);
+    checkSetInterpType<TestIntDescriptor>(h, "Integer");
+    checkSetInterpType<TestInt2DDescriptor>(h, "Integer2D");
+    checkSetInterpType<TestInt3DDescriptor>(h, "Integer3D");
+    checkSetInterpType<TestDoubleDescriptor>(h, "Double");
+    checkSetInterpType<TestDouble2DDescriptor>(h, "Double2D");
+    checkSetInterpType<TestDouble3DDescriptor>(h, "Double3D");
+    checkSetInterpType<TestRGBDescriptor>(h, "RGB");
+    checkSetInterpType<TestRGBADescriptor>(h, "RGBA");
     OFX::Private::gPropSuite = saved;
   }
 
@@ -2670,6 +2773,7 @@ int main()
   testPropertyDefaults();
   testUseHostNativeOverlayHandle();
   testDefaultCoordinateSystem();
+  testInterpType();
   testSequentialRender();
   testThreadSuiteWithoutFunctions();
   testMutexWithoutMutexFunctions();

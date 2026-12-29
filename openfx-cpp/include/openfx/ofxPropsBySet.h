@@ -374,7 +374,6 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false } } },
 // ParamsDouble1D
 { "ParamsDouble1D", {
-   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropShowTimeMarker", prop_defs[PropId::OfxParamPropShowTimeMarker], false, true, false },
    { "OfxParamPropDoubleType", prop_defs[PropId::OfxParamPropDoubleType], false, true, false },
    { "OfxParamPropDefaultCoordinateSystem", prop_defs[PropId::OfxParamPropDefaultCoordinateSystem], false, true, false },
@@ -407,6 +406,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },
@@ -447,6 +447,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },
@@ -471,7 +472,6 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxPropIcon", prop_defs[PropId::OfxPropIcon], false, true, false } } },
 // ParamsInt1D
 { "ParamsInt1D", {
-   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxPropType", prop_defs[PropId::OfxPropType], false, true, false },
    { "OfxPropName", prop_defs[PropId::OfxPropName], false, true, false },
    { "OfxPropLabel", prop_defs[PropId::OfxPropLabel], false, true, false },
@@ -501,6 +501,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },
@@ -537,6 +538,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },
@@ -663,6 +665,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },
@@ -699,6 +702,7 @@ static inline const std::map<const char *, std::vector<Prop>> prop_sets {
    { "OfxParamPropPluginMayWrite", prop_defs[PropId::OfxParamPropPluginMayWrite], false, true, false },
    { "OfxParamPropCacheInvalidation", prop_defs[PropId::OfxParamPropCacheInvalidation], false, true, false },
    { "OfxParamPropCanUndo", prop_defs[PropId::OfxParamPropCanUndo], false, true, false },
+   { "OfxParamInterpType", prop_defs[PropId::OfxParamInterpType], false, true, false },
    { "OfxParamPropMin", prop_defs[PropId::OfxParamPropMin], false, true, false },
    { "OfxParamPropMax", prop_defs[PropId::OfxParamPropMax], false, true, false },
    { "OfxParamPropDisplayMin", prop_defs[PropId::OfxParamPropDisplayMin], false, true, false },

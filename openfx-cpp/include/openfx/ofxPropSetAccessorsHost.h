@@ -3154,10 +3154,6 @@ class ParamsDouble1D : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
 
-    const char* paramInterpType(bool error_if_missing = true) const {
-        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
-    }
-
     bool showTimeMarker(bool error_if_missing = true) const {
         return props_.get<PropId::OfxParamPropShowTimeMarker>(0, error_if_missing);
     }
@@ -3290,6 +3286,10 @@ public:
 
     bool canUndo(bool error_if_missing = true) const {
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
+    }
+
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
     }
 
     // Multi-type property (supports: int, double)
@@ -3485,6 +3485,10 @@ public:
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
     }
 
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
+    }
+
     // Multi-type property (supports: int, double)
     template<typename T>
     T min(int index = 0, bool error_if_missing = true) const {
@@ -3602,10 +3606,6 @@ public:
 class ParamsInt1D : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
-
-    const char* paramInterpType(bool error_if_missing = true) const {
-        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
-    }
 
     const char* type(bool error_if_missing = true) const {
         return props_.get<PropId::OfxPropType>(0, error_if_missing);
@@ -3727,6 +3727,10 @@ public:
 
     bool canUndo(bool error_if_missing = true) const {
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
+    }
+
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
     }
 
     // Multi-type property (supports: int, double)
@@ -3904,6 +3908,10 @@ public:
 
     bool canUndo(bool error_if_missing = true) const {
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
+    }
+
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
     }
 
     // Multi-type property (supports: int, double)
@@ -4377,6 +4385,10 @@ public:
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
     }
 
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
+    }
+
     // Multi-type property (supports: int, double)
     template<typename T>
     T min(int index = 0, bool error_if_missing = true) const {
@@ -4552,6 +4564,10 @@ public:
 
     bool canUndo(bool error_if_missing = true) const {
         return props_.get<PropId::OfxParamPropCanUndo>(0, error_if_missing);
+    }
+
+    const char* paramInterpType(bool error_if_missing = true) const {
+        return props_.get<PropId::OfxParamInterpType>(0, error_if_missing);
     }
 
     // Multi-type property (supports: int, double)

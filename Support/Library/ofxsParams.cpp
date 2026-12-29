@@ -549,10 +549,17 @@ namespace OFX {
     setSpecDefaultRange<int>(_paramProps, 1);
   }
 
+  /// set kOfxParamInterpType (not in OFX 1.5.1) on a numeric param descriptor: false, and no error,
+  /// on a host that lacks it (an OFX 1.4 host, or one that has it only on 1D params)
+  static bool setInterpTypeProp(PropertySet &paramProps, InterpTypeEnum v)
+  {
+    return OFX::Private::propSetStringIfSupported(paramProps, kOfxParamInterpType, mapInterpTypeEnumToStr(v));
+  }
+
   /** @brief set the default interpolation (kOfxParamInterpType, not in OFX 1.5.1) */
   bool IntParamDescriptor::setInterpType(InterpTypeEnum v)
   {
-    return OFX::Private::propSetStringIfSupported(_paramProps, kOfxParamInterpType, mapInterpTypeEnumToStr(v));
+    return setInterpTypeProp(_paramProps, v);
   }
 
   /** @brief set the default value, default is 0 */
@@ -591,6 +598,12 @@ namespace OFX {
     : ValueParamDescriptor(name, type, props)
   {
     setSpecDefaultRange<int>(_paramProps, 2);
+  }
+
+  /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1) */
+  bool Int2DParamDescriptor::setInterpType(InterpTypeEnum v)
+  {
+    return setInterpTypeProp(_paramProps, v);
   }
 
   /** @brief set the default value, default is 0 */
@@ -652,6 +665,12 @@ namespace OFX {
     : ValueParamDescriptor(name, eInt3DParam, props)
   {
     setSpecDefaultRange<int>(_paramProps, 3);
+  }
+
+  /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1) */
+  bool Int3DParamDescriptor::setInterpType(InterpTypeEnum v)
+  {
+    return setInterpTypeProp(_paramProps, v);
   }
 
   /** @brief set the default value, default is 0 */
@@ -840,6 +859,12 @@ namespace OFX {
     OFX::Private::propSetIntOr(_paramProps, kOfxParamPropDigits, v, 2);
   }
 
+  /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1) */
+  bool BaseDoubleParamDescriptor::setInterpType(InterpTypeEnum v)
+  {
+    return setInterpTypeProp(_paramProps, v);
+  }
+
   ////////////////////////////////////////////////////////////////////////////////
   // double param descriptor
 
@@ -848,12 +873,6 @@ namespace OFX {
     : BaseDoubleParamDescriptor(name, eDoubleParam, props)
   {
     setSpecDefaultRange<double>(_paramProps, 1);
-  }
-
-  /** @brief set the default interpolation (kOfxParamInterpType, not in OFX 1.5.1) */
-  bool DoubleParamDescriptor::setInterpType(InterpTypeEnum v)
-  {
-    return OFX::Private::propSetStringIfSupported(_paramProps, kOfxParamInterpType, mapInterpTypeEnumToStr(v));
   }
 
   /** @brief set the default value, default is 0 */
@@ -1028,6 +1047,12 @@ namespace OFX {
     return OFX::Private::propSetStringIfSupported(_paramProps, kOfxParamPropColourManagement, mapColourManagementEnumToStr(v));
   }
 
+  /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1) */
+  bool RGBParamDescriptor::setInterpType(InterpTypeEnum v)
+  {
+    return setInterpTypeProp(_paramProps, v);
+  }
+
   /** @brief set the default value */
   void  RGBParamDescriptor::setDefault(double r, double g, double b)
   {
@@ -1100,6 +1125,12 @@ namespace OFX {
   bool RGBAParamDescriptor::setColourManagement(ColourManagementEnum v)
   {
     return OFX::Private::propSetStringIfSupported(_paramProps, kOfxParamPropColourManagement, mapColourManagementEnumToStr(v));
+  }
+
+  /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1) */
+  bool RGBAParamDescriptor::setInterpType(InterpTypeEnum v)
+  {
+    return setInterpTypeProp(_paramProps, v);
   }
 
   /** @brief set the default value */

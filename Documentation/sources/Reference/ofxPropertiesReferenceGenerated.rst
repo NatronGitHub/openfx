@@ -1796,7 +1796,7 @@ Enumeration Properties
 - **C #define**: :c:macro:`kOfxParamInterpType`
 - **Type**: enum
 - **Dimension**: 1
-- **Used in Property Sets**: :ref:`ParamsDouble1D <propset_ParamsDouble1D>` (plugin), :ref:`ParamsInt1D <propset_ParamsInt1D>` (plugin)
+- **Used in Property Sets**: :ref:`ParamsDouble1D <propset_ParamsDouble1D>` (plugin), :ref:`ParamsDouble2D3D <propset_ParamsDouble2D3D>` (plugin), :ref:`ParamsInt1D <propset_ParamsInt1D>` (plugin), :ref:`ParamsInt2D3D <propset_ParamsInt2D3D>` (plugin), :ref:`ParamsRGB <propset_ParamsRGB>` (plugin), :ref:`ParamsRGBA <propset_ParamsRGBA>` (plugin)
 - **Valid Values**:
   - ``OfxParamInterpTypeConstantStep``
   - ``OfxParamInterpTypeLinear``
