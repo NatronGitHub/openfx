@@ -693,15 +693,18 @@ namespace OFX {
         _linkedHook->link(kOfxParamPropMin, kOfxParamPropDisplayMin);
         _linkedHook->link(kOfxParamPropMax, kOfxParamPropDisplayMax);
 
-        /// default interpolation of 1D integer and double params (kOfxParamInterpType: not in OFX
-        /// 1.5 or 1.5.1; upstream main c91cce7b, for the next release)
-        /// ("Default - kOfxParamInterpTypeLinear")
-        if (dim == 1 && (isDoubleParam(type) || isIntParam(type))) {
-          static const Property::PropSpec all1DInterp[] = {
+        /// default interpolation of integer, double and colour params of any dimension, the view
+        /// params (isIntParam()) included (kOfxParamInterpType: not in OFX 1.5 or 1.5.1; upstream
+        /// main c91cce7b, for the next release) ("Default - kOfxParamInterpTypeLinear"); not on
+        /// parametric params, whose curves have their own interpolation. A plug-in may never set
+        /// it: Property::isSetByPlugin() is then false (on the descriptor and its instances), and
+        /// a host may use its own default interpolation instead of Linear
+        if (type != kOfxParamTypeParametric) {
+          static const Property::PropSpec interp[] = {
             { kOfxParamInterpType, Property::eString, 1, false, kOfxParamInterpTypeLinear },
             Property::propSpecEnd
           };
-          _properties.addProperties(all1DInterp);
+          _properties.addProperties(interp);
         }
 
         /// if any double or a colour

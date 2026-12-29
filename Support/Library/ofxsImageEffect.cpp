@@ -4358,14 +4358,23 @@ namespace OFX {
     const std::string& propName = extractValueForName(clipPARPropNames_, clip.name());
     doneSomething_ = true;
     // outArgs holds the host's PAR: writing the same one changes nothing and logs nothing (e.g. a
-    // reader's 1 where the default is 1). A host lets a plug-in set clip PARs if both support
-    // multiple clip PARs (if the host doesn't, "the plugin may not remap them",
-    // ofxClipPreferences.rst), and some hosts (HostSupport) let a generator set its output PAR. A
-    // different PAR is still written when the host reports 0, since some accept it. The raw suite
-    // is used, so that a refused or unknown property logs one warning, not an error.
+    // reader's 1 where the default is 1). A plug-in may set clip PARs only if the host supports
+    // multiple clip PARs: "If the host sets this to 0, then all effect's input and output clips
+    // will always have the same pixel aspect ratio, and the plugin may not remap them"
+    // (ofxClipPreferences.rst; HostSupport hosts, hostDemo included, refuse that write), so a
+    // different PAR is not written then, and logs one warning. If the host reports 1, the write
+    // is made: the host accepts it if the plug-in supports multiple clip PARs too, and some hosts
+    // (HostSupport) also let a generator set its output PAR. The raw suite is used, so that a
+    // refused or unknown property logs one warning, not an error.
     OfxPropertySetHandle h = outArgs_.propSetHandle();
     double current = 0.;
     if (OFX::Private::gPropSuite->propGetDouble(h, propName.c_str(), 0, &current) == kOfxStatOK && current == PAR) {
+      return;
+    }
+    if (!gHostDescription.supportsMultipleClipPARs) {
+      OFX::Log::warning(true, "setPixelAspectRatio(%s, %g): not set: the host does not support multiple clip PARs "
+                        "(kOfxImageEffectPropSupportsMultipleClipPARs is 0), so the plug-in may not remap them",
+                        clip.name().c_str(), PAR);
       return;
     }
     const OfxStatus stat = OFX::Private::gPropSuite->propSetDouble(h, propName.c_str(), 0, PAR);

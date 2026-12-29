@@ -2864,11 +2864,6 @@ class ParamsDouble1D : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
 
-    ParamsDouble1D& setParamInterpType(const char* value, bool error_if_missing = true) {
-        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
-        return *this;
-    }
-
     ParamsDouble1D& setShowTimeMarker(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamPropShowTimeMarker>(value, 0, error_if_missing);
         return *this;
@@ -3060,6 +3055,11 @@ public:
 
     ParamsDouble1D& setCanUndo(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamPropCanUndo>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    ParamsDouble1D& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -3381,6 +3381,11 @@ public:
         return *this;
     }
 
+    ParamsDouble2D3D& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
+        return *this;
+    }
+
     // Multi-type property (supports: int, double)
     template<typename T>
     ParamsDouble2D3D& setMin(T value, int index = 0, bool error_if_missing = true) {
@@ -3568,11 +3573,6 @@ class ParamsInt1D : public PropertySetAccessor {
 public:
     using PropertySetAccessor::PropertySetAccessor;
 
-    ParamsInt1D& setParamInterpType(const char* value, bool error_if_missing = true) {
-        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
-        return *this;
-    }
-
     ParamsInt1D& setType(const char* value, bool error_if_missing = true) {
         props_.set<PropId::OfxPropType>(value, 0, error_if_missing);
         return *this;
@@ -3749,6 +3749,11 @@ public:
 
     ParamsInt1D& setCanUndo(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamPropCanUndo>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    ParamsInt1D& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -4047,6 +4052,11 @@ public:
 
     ParamsInt2D3D& setCanUndo(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamPropCanUndo>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    ParamsInt2D3D& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
         return *this;
     }
 
@@ -4788,6 +4798,11 @@ public:
         return *this;
     }
 
+    ParamsRGB& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
+        return *this;
+    }
+
     // Multi-type property (supports: int, double)
     template<typename T>
     ParamsRGB& setMin(T value, int index = 0, bool error_if_missing = true) {
@@ -5068,6 +5083,11 @@ public:
 
     ParamsRGBA& setCanUndo(bool value, bool error_if_missing = true) {
         props_.set<PropId::OfxParamPropCanUndo>(value, 0, error_if_missing);
+        return *this;
+    }
+
+    ParamsRGBA& setParamInterpType(const char* value, bool error_if_missing = true) {
+        props_.set<PropId::OfxParamInterpType>(value, 0, error_if_missing);
         return *this;
     }
 

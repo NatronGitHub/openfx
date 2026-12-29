@@ -126,7 +126,7 @@ namespace OFX {
         eColourManagementSRGB     /**< kOfxParamColourManagementSRGB: sRGB values in [0..1], for UI/overlay colours */
     };
 
-    /** @brief default interpolation of a 1D int or double param (kOfxParamInterpType, not in OFX 1.5.1) */
+    /** @brief default interpolation of an int, double or colour param of any dimension (kOfxParamInterpType, not in OFX 1.5.1) */
     enum InterpTypeEnum {
         eInterpTypeConstantStep, /**< kOfxParamInterpTypeConstantStep */
         eInterpTypeLinear,       /**< kOfxParamInterpTypeLinear (default) */
@@ -504,6 +504,10 @@ namespace OFX {
         friend class ParamSetDescriptor;
 
     public :
+        /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1),
+         defaults to eInterpTypeLinear. Returns false if the host doesn't support it (or only on 1D params). */
+        bool setInterpType(InterpTypeEnum v);
+
         /** @brief set the dimension labels */
         void setDimensionLabels(const std::string &x,
                                 const std::string &y);
@@ -586,6 +590,10 @@ namespace OFX {
         friend class ParamSetDescriptor;
 
     public :
+        /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1),
+         defaults to eInterpTypeLinear. Returns false if the host doesn't support it (or only on 1D params). */
+        bool setInterpType(InterpTypeEnum v);
+
         /** @brief set the dimension labels */
         void setDimensionLabels(const std::string &x,
                                 const std::string &y,
@@ -615,6 +623,10 @@ namespace OFX {
 
         friend class ParamSetDescriptor;
     public :
+        /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1),
+         defaults to eInterpTypeLinear. Returns false if the host doesn't support it (or only on 1D params). */
+        bool setInterpType(InterpTypeEnum v);
+
         /** @brief set the type of the double param, defaults to eDoubleTypePlain.
 
             For the spatial types (X, XAbsolute, Y, YAbsolute, XY, XYAbsolute), also tries to set
@@ -653,10 +665,6 @@ namespace OFX {
         friend class ParamSetDescriptor;
 
     public :
-        /** @brief set the default interpolation (kOfxParamInterpType, not in OFX 1.5.1), defaults to eInterpTypeLinear.
-         Returns false if the host doesn't support it. */
-        bool setInterpType(InterpTypeEnum v);
-
         /** @brief if the double type is Absolute time, show a time marker on the time line if possible */
         void setShowTimeMarker(bool v);
 
@@ -774,6 +782,10 @@ namespace OFX {
         // so it can make one
         friend class ParamSetDescriptor;
     public :
+        /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1),
+         defaults to eInterpTypeLinear. Returns false if the host doesn't support it (or only on 1D params). */
+        bool setInterpType(InterpTypeEnum v);
+
         /** @brief declare how the values of this colour param are encoded (kOfxParamPropColourManagement, not in OFX 1.5.1).
          Must be called at describe time. Returns false if the host doesn't support it: the plugin then
          MUST use eColourManagementNone (legacy, unmanaged) values. */
@@ -813,6 +825,10 @@ namespace OFX {
         // so it can make one
         friend class ParamSetDescriptor;
     public :
+        /** @brief set the default interpolation of every dimension (kOfxParamInterpType, not in OFX 1.5.1),
+         defaults to eInterpTypeLinear. Returns false if the host doesn't support it (or only on 1D params). */
+        bool setInterpType(InterpTypeEnum v);
+
         /** @brief declare how the values of this colour param are encoded (kOfxParamPropColourManagement, not in OFX 1.5.1).
          Must be called at describe time. Returns false if the host doesn't support it: the plugin then
          MUST use eColourManagementNone (legacy, unmanaged) values. */

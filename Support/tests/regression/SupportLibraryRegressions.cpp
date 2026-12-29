@@ -167,7 +167,9 @@ namespace {
 
   /// #355 (5e0963ce): ClipPreferencesSetter::setPixelAspectRatio(): the host's PAR isn't written
   /// again (openfx-io GenericReader in a host without multiple clip PARs), and a refused or
-  /// unknown PAR is a warning, not an exception; other failures throw
+  /// unknown PAR is a warning, not an exception; other failures throw. Also (7ddbf4f8 wrote it):
+  /// a host without multiple clip PARs gets no write of another PAR, "the plugin may not remap
+  /// them" (ofxClipPreferences.rst, Specifying Pixel Aspect Ratios)
   void testSetPixelAspectRatio()
   {
     RegressionSection section;
@@ -186,10 +188,33 @@ namespace {
     pars[kOfxImageEffectOutputClipName] = "OfxImageClipPropPAR_Output";
     OFX::ClipPreferencesSetter setter(OFX::PropertySet(h), none, none, pars);
 
+    const bool savedMultiplePARs = OFX::gHostDescription.supportsMultipleClipPARs;
     // the host's PAR (openfx-io GenericReader's 1 in a host without multiple clip PARs): no write
+    OFX::gHostDescription.supportsMultipleClipPARs = false;
     gParSets = 0;
     setter.setPixelAspectRatio(clip, 1.);
     CHECK(gParSets == 0 && setter.didSomething());
+
+    // another PAR, in a host without multiple clip PARs: no write, whatever the host would
+    // answer, and no exception
+    for (OfxStatus st : {kOfxStatOK, kOfxStatErrValue, kOfxStatErrBadHandle}) {
+      gParSetStatus = st;
+      gParSets = 0;
+      bool caught = false;
+      try {
+        setter.setPixelAspectRatio(clip, 2.);
+      } catch (...) {
+        caught = true;
+      }
+      CHECK(gParSets == 0 && !caught);
+    }
+
+    // in a host with multiple clip PARs: the host's PAR isn't written either
+    OFX::gHostDescription.supportsMultipleClipPARs = true;
+    gParSetStatus = kOfxStatOK;
+    gParSets = 0;
+    setter.setPixelAspectRatio(clip, 1.);
+    CHECK(gParSets == 0);
 
     // another PAR: written; refused (read-only) or unknown to the host, a warning, not an exception
     for (OfxStatus st : {kOfxStatOK, kOfxStatErrValue, kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
@@ -215,6 +240,7 @@ namespace {
     CHECK(caught);
 
     gParSetStatus = kOfxStatOK;
+    OFX::gHostDescription.supportsMultipleClipPARs = savedMultiplePARs;
     OFX::Private::gPropSuite = saved;
   }
 

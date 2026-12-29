@@ -2302,6 +2302,88 @@ namespace {
     OfxStatus set(OfxTime, int, int, int) override { return kOfxStatOK; }
   };
 
+  /// kOfxParamInterpType (next OFX release) on the integer, double and colour params of every
+  /// dimension: "Default - ::kOfxParamInterpTypeLinear", "plugin parameter descriptor (read/write)
+  /// and instance (read only)". A plug-in may never set it: the value is then the table's Linear,
+  /// and Property::isSetByPlugin() is false, so that a host can use its own default interpolation;
+  /// a plug-in's value, Linear included, is isSetByPlugin(), and an instance keeps both. Not on
+  /// the other params (Boolean, Choice, String; the parametric params' curves have their own).
+  void checkParamInterpType(const OfxParameterSuiteV1 *ps, const OfxPropertySuiteV1 *propSuite, TestSetDescriptor &setDesc,
+                            TestSetInstance &setInst)
+  {
+    OfxParamSetHandle descSet = setDesc.getParamSetHandle();
+    const char *const types[] = { kOfxParamTypeInteger, kOfxParamTypeInteger2D, kOfxParamTypeInteger3D,
+                                  kOfxParamTypeDouble, kOfxParamTypeDouble2D, kOfxParamTypeDouble3D,
+                                  kOfxParamTypeRGB, kOfxParamTypeRGBA };
+    const char *const values[] = { kOfxParamInterpTypeConstantStep, kOfxParamInterpTypeSmooth, kOfxParamInterpTypeLinear };
+    auto setByPlugin = [](const Param::Base &p) {
+      const Property::String *prop = p.getProperties().fetchStringProperty(kOfxParamInterpType);
+      return prop && prop->isSetByPlugin();
+    };
+    for (const char *type : types) {
+      const std::string name = std::string("interp") + type;
+      const std::string what = std::string("paramDefine(") + type + ")";
+      OfxPropertySetHandle cp = NULL;
+      check(what + " = kOfxStatOK", ps->paramDefine(descSet, type, name.c_str(), &cp) == kOfxStatOK && cp != NULL);
+      if (!cp) {
+        continue;
+      }
+      Param::Descriptor *d = setDesc.getParams().find(name)->second;
+      const char *value = NULL;
+      int n = -1;
+      check(what + ": kOfxParamInterpType of dimension 1, Linear, not set by the plug-in",
+            propSuite->propGetDimension(cp, kOfxParamInterpType, &n) == kOfxStatOK && n == 1 &&
+            propSuite->propGetString(cp, kOfxParamInterpType, 0, &value) == kOfxStatOK && value &&
+            std::string(value) == kOfxParamInterpTypeLinear && !setByPlugin(*d));
+      for (const char *v : values) {
+        value = NULL;
+        check(what + ": propSetString(kOfxParamInterpType, " + v + ") = kOfxStatOK, reads back, set by the plug-in",
+              propSuite->propSetString(cp, kOfxParamInterpType, 0, v) == kOfxStatOK &&
+              propSuite->propGetString(cp, kOfxParamInterpType, 0, &value) == kOfxStatOK && value &&
+              std::string(value) == v && setByPlugin(*d));
+      }
+      check(what + ": propReset(kOfxParamInterpType): Linear, not set by the plug-in",
+            propSuite->propReset(cp, kOfxParamInterpType) == kOfxStatOK &&
+            propSuite->propGetString(cp, kOfxParamInterpType, 0, &value) == kOfxStatOK && value &&
+            std::string(value) == kOfxParamInterpTypeLinear && !setByPlugin(*d));
+    }
+    // the instances: the descriptor's value, and whether the plug-in set it; read only
+    Param::Descriptor *d2 = setDesc.getParams().find(std::string("interp") + kOfxParamTypeDouble2D)->second;
+    Param::Descriptor *i3 = setDesc.getParams().find(std::string("interp") + kOfxParamTypeInteger3D)->second;
+    Param::Descriptor *rgba = setDesc.getParams().find(std::string("interp") + kOfxParamTypeRGBA)->second;
+    propSuite->propSetString(d2->getPropHandle(), kOfxParamInterpType, 0, kOfxParamInterpTypeLinear);
+    propSuite->propSetString(i3->getPropHandle(), kOfxParamInterpType, 0, kOfxParamInterpTypeConstantStep);
+    {
+      TestDouble2D d2Inst(*d2, &setInst);
+      TestInteger3D i3Inst(*i3, &setInst);
+      TestRGBA rgbaInst(*rgba, &setInst);
+      const struct { Param::Instance *inst; const char *what; const char *value; bool byPlugin; } insts[] = {
+        { &d2Inst, "Double2D instance", kOfxParamInterpTypeLinear, true },
+        { &i3Inst, "Integer3D instance", kOfxParamInterpTypeConstantStep, true },
+        { &rgbaInst, "RGBA instance (never set)", kOfxParamInterpTypeLinear, false },
+      };
+      for (const auto &c : insts) {
+        const char *value = NULL;
+        check(std::string(c.what) + ": kOfxParamInterpType = " + c.value + ", from the descriptor, set by the plug-in: " +
+              (c.byPlugin ? "yes" : "no"),
+              propSuite->propGetString(c.inst->getPropHandle(), kOfxParamInterpType, 0, &value) == kOfxStatOK && value &&
+              std::string(value) == c.value && setByPlugin(*c.inst) == c.byPlugin);
+        check(std::string(c.what) + ": propSetString(kOfxParamInterpType) = kOfxStatErrValue (instance read only)",
+              propSuite->propSetString(c.inst->getPropHandle(), kOfxParamInterpType, 0, kOfxParamInterpTypeSmooth) == kOfxStatErrValue);
+      }
+    }
+    // the other params don't have it
+    const char *const others[] = { kOfxParamTypeBoolean, kOfxParamTypeChoice, kOfxParamTypeString };
+    for (const char *type : others) {
+      const std::string name = std::string("noInterp") + type;
+      OfxPropertySetHandle cp = NULL;
+      int n = -1;
+      check(std::string("paramDefine(") + type + "): no kOfxParamInterpType (kOfxStatErrUnknown)",
+            ps->paramDefine(descSet, type, name.c_str(), &cp) == kOfxStatOK && cp != NULL &&
+            propSuite->propGetDimension(cp, kOfxParamInterpType, &n) == kOfxStatErrUnknown);
+    }
+  }
+
   /// the statuses of the key functions, paramCopy, paramGetDerivative and paramGetIntegral on the
   /// params that have no keys, no value or no derivative:
   /// - a group or a page handle is a valid handle, of a param without keys: kOfxStatErrBadHandle is
@@ -2445,10 +2527,9 @@ namespace {
       if (dim == 2) {
         check(what + ": kOfxParamPropDimensionLabel of dimension 2",
               propSuite->propGetDimension(cp, kOfxParamPropDimensionLabel, &n) == kOfxStatOK && n == 2);
-      } else {
-        check(what + ": kOfxParamInterpType (1D integer params)",
-              propSuite->propGetDimension(cp, kOfxParamInterpType, &n) == kOfxStatOK && n == 1);
       }
+      check(what + ": kOfxParamInterpType (integer params of any dimension)",
+            propSuite->propGetDimension(cp, kOfxParamInterpType, &n) == kOfxStatOK && n == 1);
       for (int i = 0; i < dim; ++i) {
         check(what + ": propSetInt(kOfxParamPropDefault) = kOfxStatOK", propSuite->propSetInt(cp, kOfxParamPropDefault, i, i + 1) == kOfxStatOK);
       }
@@ -2953,6 +3034,9 @@ namespace {
       return;
     }
     Param::Descriptor &d = *setDesc.getParams().find("curves")->second;
+    // kOfxParamInterpType is on the integer, double and colour params, not on a parametric one,
+    // whose curves have their own interpolation
+    check("parametric: no kOfxParamInterpType", d.getProperties().fetchProperty(kOfxParamInterpType) == NULL);
     d.getProperties().setIntProperty(kOfxParamPropParametricDimension, 2);
     Regression::parametricHandleMagic(pp, props);
     const OfxParamHandle h = d.getHandle();
@@ -3109,6 +3193,7 @@ int main()
   if (propSuite) {
     checkParamInstanceReadOnly(ps, propSuite, setDesc, setInst, instParam, descParam);
     checkParamColourManagement(host, ps, propSuite, setDesc, setInst, intDesc->getPropHandle());
+    checkParamInterpType(ps, propSuite, setDesc, setInst);
 #ifdef OFX_EXTENSIONS_NUKE
     checkNukeViewParams(host, ps, propSuite, setDesc, setInst);
 #endif

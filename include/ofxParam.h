@@ -1146,7 +1146,6 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
 /** @propset ParamsInt1D
     write: plugin
     props:
-      - OfxParamInterpType
       - ParamsCommon_REF
       - ParamsAllButGroupPage_REF
       - ParamsValue_REF
@@ -1219,7 +1218,6 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
 /** @propset ParamsDouble1D
     write: plugin
     props:
-      - OfxParamInterpType
       - OfxParamPropShowTimeMarker
       - OfxParamPropDoubleType
       - OfxParamPropDefaultCoordinateSystem
@@ -1246,6 +1244,7 @@ This property indicates how far between the two ::kOfxParamPropCustomValue keys 
 
 
 /** @propsetdef ParamsNumeric
+    - OfxParamInterpType
     - OfxParamPropMin
     - OfxParamPropMax
     - OfxParamPropDisplayMin
@@ -1867,11 +1866,11 @@ values are in the sRGB colourspace, constrained to [0..1], intended for
 display-referred user-interface colours such as Draw Suite overlays. */
 #define kOfxParamColourManagementSRGB "OfxParamColourManagementSRGB"
 
-/** @brief Sets the default interpolation type of a Integer or Double parameter.
+/** @brief Sets the default interpolation type of an Integer or Double parameter, of any dimension.
 
    - Type - C string X 1
-   - Default - ::kOfxParamInterpTypeLinear
-   - Property Set - 1D integer and double plugin parameter descriptor (read/write) and instance (read only)
+   - Default - ::kOfxParamInterpTypeLinear. If the plug-in does not set this property, it still reads ::kOfxParamInterpTypeLinear, but the host may use its own default interpolation instead (for example a user preference). A plug-in that needs a given interpolation sets it explicitly.
+   - Property Set - integer and double plugin parameter descriptor of any dimension (::kOfxParamTypeInteger, ::kOfxParamTypeInteger2D, ::kOfxParamTypeInteger3D, ::kOfxParamTypeDouble, ::kOfxParamTypeDouble2D, ::kOfxParamTypeDouble3D and, in this fork, the colour parameters ::kOfxParamTypeRGB and ::kOfxParamTypeRGBA) (read/write) and instance (read only)
    - Valid Values - This must be one of
       - ::kOfxParamInterpTypeConstantStep - constant/hold/step interpolation,
       - ::kOfxParamInterpTypeLinear - linear interpolation,
@@ -1879,6 +1878,13 @@ display-referred user-interface colours such as Draw Suite overlays. */
 
 This allows a plugin to indicate how a number-type parameter should be interpolated by default. This is useful if a parameter
 is used to encode a keyed set of interesting frame numbers to be used as markers or retime points without the host animating them.
+On a multi-dimensional parameter, the interpolation type applies to every dimension.
+
+Fork note (NatronGitHub/openfx): upstream main (c91cce7b) lists only 1D integer and double parameters. This fork
+extends the property to the 2D and 3D integer and double parameters (proposed upstream) and to the RGB and RGBA
+colour parameters. A host may support it only on 1D parameters (one that follows upstream main, or HostSupport before
+this extension), or not at all (OFX 1.5.1 and older hosts): it then fails the set, with ::kOfxStatErrUnknown or
+another error. The plug-in must ignore that failure, and the parameter then gets the host's own interpolation.
 
     @propdef
     type: enum

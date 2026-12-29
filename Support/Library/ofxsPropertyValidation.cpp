@@ -907,6 +907,13 @@ namespace OFX {
       PropertyDescription(kOfxParamPropColourManagement,     OFX::eString, 1, eDescDefault, kOfxParamColourManagementNone, eDescHostOptional, eDescFinished),
     };
 
+    /** @brief properties of every integer, double and colour param, of any dimension */
+    static PropertyDescription gNumericParamProps[ ] =
+    {
+      // kOfxParamInterpType: "Default - ::kOfxParamInterpTypeLinear"
+      PropertyDescription(kOfxParamInterpType,               OFX::eString, 1, eDescDefault, kOfxParamInterpTypeLinear, eDescHostOptional, eDescFinished),
+    };
+
     /** @brief properties for a boolean param */
     static PropertyDescription gBooleanParamProps[ ] =
     {
@@ -941,8 +948,6 @@ namespace OFX {
       PropertyDescription(kOfxParamPropDisplayMin,           OFX::eInt, 1, eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMax,           OFX::eInt, 1, eDescFinished),
       PropertyDescription(kOfxParamPropAnimates,             OFX::eInt, 1, eDescDefault, 1, eDescFinished),
-      // "Default - ::kOfxParamInterpTypeLinear"
-      PropertyDescription(kOfxParamInterpType,               OFX::eString, 1, eDescDefault, kOfxParamInterpTypeLinear, eDescHostOptional, eDescFinished),
     };
 
     /** @brief properties for a 2D integer param */
@@ -988,8 +993,6 @@ namespace OFX {
       PropertyDescription(kOfxParamPropDisplayMin,           OFX::eDouble, 1, eDescFinished),
       PropertyDescription(kOfxParamPropDisplayMax,           OFX::eDouble, 1, eDescFinished),
       PropertyDescription(kOfxParamPropShowTimeMarker,       OFX::eInt,    1, eDescDefault, 0, eDescFinished),
-      // "Default - ::kOfxParamInterpTypeLinear"
-      PropertyDescription(kOfxParamInterpType,               OFX::eString, 1, eDescDefault, kOfxParamInterpTypeLinear, eDescHostOptional, eDescFinished),
     };
 
     /** @brief properties for a 2D double  param */
@@ -1043,6 +1046,7 @@ namespace OFX {
       mPropDescriptionArg(gInteractOverideParamProps),
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gInt1DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
 
@@ -1052,6 +1056,7 @@ namespace OFX {
       mPropDescriptionArg(gInteractOverideParamProps),
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gInt2DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for 3D ints */
@@ -1060,6 +1065,7 @@ namespace OFX {
       mPropDescriptionArg(gInteractOverideParamProps),
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gInt3DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for 1D doubles */
@@ -1069,6 +1075,7 @@ namespace OFX {
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gDoubleParamProps),
       mPropDescriptionArg(gDouble1DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
 
@@ -1079,6 +1086,7 @@ namespace OFX {
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gDoubleParamProps),
       mPropDescriptionArg(gDouble2DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for 3D doubles */
@@ -1088,6 +1096,7 @@ namespace OFX {
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gDoubleParamProps),
       mPropDescriptionArg(gDouble3DParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for RGB colour params */
@@ -1096,6 +1105,7 @@ namespace OFX {
       mPropDescriptionArg(gInteractOverideParamProps),
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gRGBColourParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for RGBA colour params */
@@ -1104,6 +1114,7 @@ namespace OFX {
       mPropDescriptionArg(gInteractOverideParamProps),
       mPropDescriptionArg(gValueHolderParamProps),
       mPropDescriptionArg(gRGBAColourParamProps),
+      mPropDescriptionArg(gNumericParamProps),
       NULLPTR);
 
     /** @brief Property set for string params */
