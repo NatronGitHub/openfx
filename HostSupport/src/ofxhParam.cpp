@@ -1989,11 +1989,11 @@ namespace OFX {
       //
 
       OfxStatus Integer2DInstance::derive(OfxTime /*time*/, int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can have their derivatives found" (ofxParam.h)
       }
 
       OfxStatus Integer2DInstance::integrate(OfxTime /*time1*/, OfxTime /*time2*/, int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can be integrated" (ofxParam.h)
       }
 
       OfxStatus Integer2DInstance::getV(va_list arg)
@@ -2196,11 +2196,11 @@ namespace OFX {
       // Integer3DInstance
       //
       OfxStatus Integer3DInstance::derive(OfxTime /*time*/, int&,int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can have their derivatives found" (ofxParam.h)
       }
 
       OfxStatus Integer3DInstance::integrate(OfxTime /*time1*/, OfxTime /*time2*/, int&,int&,int&) {
-        return kOfxStatErrMissingHostFeature; 
+        return kOfxStatErrUnsupported; // as IntegerInstance: "Only double and colour params can be integrated" (ofxParam.h)
       }
 
       OfxStatus Integer3DInstance::getV(va_list arg)
@@ -3182,6 +3182,18 @@ namespace OFX {
         return stat;
       }
 
+      /// the key functions of a parameter instance: its own (KeyframeParam), or those of a
+      /// parameter without keys for the instances that have none (groups, pages, and a host's
+      /// classes that don't derive from KeyframeParam). A group or page handle is a valid handle:
+      /// kOfxStatErrBadHandle is only "if the parameter handle was invalid" (ofxParam.h,
+      /// paramGetNumKeys to paramDeleteAllKeys)
+      static KeyframeParam *keyframeParamOf(Instance *instance)
+      {
+        static KeyframeParam noKeys; // (stateless: shared by every thread)
+        KeyframeParam *keys = dynamic_cast<KeyframeParam*>(instance);
+        return keys ? keys : &noKeys;
+      }
+
       static OfxStatus paramGetNumKeysImpl(OfxParamHandle  paramHandle,
                                        unsigned int  *numberOfKeys)
       {
@@ -3197,13 +3209,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#       ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#       endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!numberOfKeys) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3251,13 +3257,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#       ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#       endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!time) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3306,13 +3306,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         // a NULL return pointer is rejected as a bad handle, as in the timeline suite
         if (!index) {
 #         ifdef OFX_DEBUG_PARAMETERS
@@ -3359,13 +3353,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         OfxStatus stat = paramInstance->deleteKey(time);
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(stat) << std::endl;
@@ -3401,13 +3389,7 @@ namespace OFX {
           return kOfxStatErrBadHandle;
         }
 
-        KeyframeParam *paramInstance = dynamic_cast<KeyframeParam*>(pInstance);
-        if(!paramInstance) {
-#         ifdef OFX_DEBUG_PARAMETERS
-          std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
-#         endif
-          return kOfxStatErrBadHandle;
-        }
+        KeyframeParam *paramInstance = keyframeParamOf(pInstance);
         OfxStatus stat = paramInstance->deleteAllKeys();
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(stat) << std::endl;
@@ -3444,6 +3426,18 @@ namespace OFX {
           std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #         endif
           return kOfxStatErrBadHandle;
+        }
+
+        // the params without a value or animation (group, page, push button): nothing to copy, and
+        // paramCopy's statuses are kOfxStatOK and kOfxStatErrBadHandle only (ofxParam.h), whereas
+        // the default copyFrom() is kOfxStatErrMissingHostFeature
+        const std::string &type = paramInstanceTo->getType();
+        if (type == paramInstanceFrom->getType() &&
+            (type == kOfxParamTypeGroup || type == kOfxParamTypePage || type == kOfxParamTypePushButton)) {
+#         ifdef OFX_DEBUG_PARAMETERS
+          std::cout << ' ' << StatStr(kOfxStatOK) << std::endl;
+#         endif
+          return kOfxStatOK;
         }
 
         OfxStatus stat = paramInstanceTo->copyFrom(*paramInstanceFrom,dstOffset,frameRange);

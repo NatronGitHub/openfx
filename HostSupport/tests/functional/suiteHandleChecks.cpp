@@ -2023,6 +2023,85 @@ namespace {
     }
   }
 
+  /// Integer2D and Integer3D instances with a constant value, (1, 2) and (1, 2, 3)
+  class TestInteger2D : public Param::Integer2DInstance {
+  public:
+    TestInteger2D(Param::Descriptor &d, Param::SetInstance *s) : Param::Integer2DInstance(d, s) {}
+    OfxStatus get(int &x, int &y) override { x = 1; y = 2; return kOfxStatOK; }
+    OfxStatus get(OfxTime, int &x, int &y) override { return get(x, y); }
+    OfxStatus set(int, int) override { return kOfxStatOK; }
+    OfxStatus set(OfxTime, int, int) override { return kOfxStatOK; }
+  };
+  class TestInteger3D : public Param::Integer3DInstance {
+  public:
+    TestInteger3D(Param::Descriptor &d, Param::SetInstance *s) : Param::Integer3DInstance(d, s) {}
+    OfxStatus get(int &x, int &y, int &z) override { x = 1; y = 2; z = 3; return kOfxStatOK; }
+    OfxStatus get(OfxTime, int &x, int &y, int &z) override { return get(x, y, z); }
+    OfxStatus set(int, int, int) override { return kOfxStatOK; }
+    OfxStatus set(OfxTime, int, int, int) override { return kOfxStatOK; }
+  };
+
+  /// the statuses of the key functions, paramCopy, paramGetDerivative and paramGetIntegral on the
+  /// params that have no keys, no value or no derivative:
+  /// - a group or a page handle is a valid handle, of a param without keys: kOfxStatErrBadHandle is
+  ///   only "if the parameter handle was invalid" (ofxParam.h, paramGetNumKeys to paramDeleteAllKeys);
+  ///   their statuses are those of KeyframeParam's defaults;
+  /// - paramCopy of a group, page or push button to one of its type copies nothing: kOfxStatOK
+  ///   (its statuses are kOfxStatOK and kOfxStatErrBadHandle);
+  /// - "Only double and colour params can have their derivatives found", "can be integrated"
+  ///   (ofxParam.h): the integer params of any dimension return kOfxStatErrUnsupported, as the
+  ///   other params without a derivative do (Instance::deriveV(), integrateV())
+  void checkKeylessParams(const OfxParameterSuiteV1 *ps, TestSetDescriptor &setDesc, TestSetInstance &setInst)
+  {
+    const char *const types[] = { kOfxParamTypeGroup, kOfxParamTypePage, kOfxParamTypePushButton };
+    const char *const names[] = { "keylessGroup", "keylessPage", "keylessButton" };
+    for (int t = 0; t < 3; ++t) {
+      Param::Descriptor *d = setDesc.paramDefine(types[t], names[t]);
+      check(std::string("paramDefine(") + types[t] + ")", d != NULL);
+      if (!d) {
+        continue;
+      }
+      std::unique_ptr<Param::Instance> a, b;
+      if (t == 0) {
+        a.reset(new Param::GroupInstance(*d, &setInst));
+        b.reset(new Param::GroupInstance(*d, &setInst));
+      } else if (t == 1) {
+        a.reset(new Param::PageInstance(*d, &setInst));
+        b.reset(new Param::PageInstance(*d, &setInst));
+      } else {
+        a.reset(new Param::PushbuttonInstance(*d, &setInst));
+        b.reset(new Param::PushbuttonInstance(*d, &setInst));
+      }
+      const OfxParamHandle h = a->getHandle();
+      const std::string what = std::string(types[t]) + " instance: ";
+      unsigned int n = 99;
+      OfxTime time = -1.;
+      int index = 99;
+      check(what + "paramGetNumKeys = kOfxStatOK, 0", ps->paramGetNumKeys(h, &n) == kOfxStatOK && n == 0);
+      check(what + "paramGetKeyTime = kOfxStatErrBadIndex", ps->paramGetKeyTime(h, 0, &time) == kOfxStatErrBadIndex);
+      check(what + "paramGetKeyIndex = kOfxStatFailed, -1", ps->paramGetKeyIndex(h, 0., 0, &index) == kOfxStatFailed && index == -1);
+      check(what + "paramDeleteKey = kOfxStatErrBadIndex", ps->paramDeleteKey(h, 0.) == kOfxStatErrBadIndex);
+      check(what + "paramDeleteAllKeys = kOfxStatOK", ps->paramDeleteAllKeys(h) == kOfxStatOK);
+      check(what + "paramGetNumKeys(NULL output) = kOfxStatErrBadHandle", ps->paramGetNumKeys(h, NULL) == kOfxStatErrBadHandle);
+      check(what + "paramCopy(same type) = kOfxStatOK", ps->paramCopy(h, b->getHandle(), 0., NULL) == kOfxStatOK);
+    }
+
+    Param::Descriptor *i2 = setDesc.paramDefine(kOfxParamTypeInteger2D, "deriveInt2D");
+    Param::Descriptor *i3 = setDesc.paramDefine(kOfxParamTypeInteger3D, "deriveInt3D");
+    check("paramDefine(integer2D), (integer3D)", i2 != NULL && i3 != NULL);
+    if (i2 && i3) {
+      TestInteger2D int2D(*i2, &setInst);
+      TestInteger3D int3D(*i3, &setInst);
+      int x = 0, y = 0, z = 0;
+      check("integer2D: paramGetDerivative, paramGetIntegral = kOfxStatErrUnsupported",
+            ps->paramGetDerivative(int2D.getHandle(), 0., &x, &y) == kOfxStatErrUnsupported &&
+            ps->paramGetIntegral(int2D.getHandle(), 0., 1., &x, &y) == kOfxStatErrUnsupported);
+      check("integer3D: paramGetDerivative, paramGetIntegral = kOfxStatErrUnsupported",
+            ps->paramGetDerivative(int3D.getHandle(), 0., &x, &y, &z) == kOfxStatErrUnsupported &&
+            ps->paramGetIntegral(int3D.getHandle(), 0., 1., &x, &y, &z) == kOfxStatErrUnsupported);
+    }
+  }
+
 #ifdef OFX_EXTENSIONS_NUKE
   /// a host that implements the view params of the Nuke extension
   class NukeViewParamsHost : public TestHost {
@@ -2776,6 +2855,8 @@ int main()
     Regression::propGetDimension(propSuite, intDesc->getPropHandle());
     Regression::paramInstanceType(ps, propSuite, descParam, instParam);
   }
+
+  checkKeylessParams(ps, setDesc, setInst);
 
   Regression::bytesDefault(propSuite, setDesc, setInst);
 

@@ -472,8 +472,10 @@ def test_python_param_changed(plugin_dir):
 
 
 def test_python_param_defaults(plugin_dir):
-    """The defaults of ofxh.Param: no keys; derive and integrate give HostSupport's status. (#197)"""
-    obj = Recorder(python=("keysDouble", "keysInt"), param_class=Value)
+    """The defaults of ofxh.Param: no keys; derive and integrate give HostSupport's status, kOfxStatErrUnsupported for
+    the integers of any dimension ("Only double and colour params can have their derivatives found", ofxParam.h;
+    viewPair is an Integer2D without the view params). (#197)"""
+    obj = Recorder(python=("keysDouble", "keysInt", "viewPair"), param_class=Value)
     with _tester(plugin_dir, obj) as inst:
         p = inst.param("keysDouble")
         assert p.num_keys() == 0 and p.key_index(0., 0) == -1 and p.delete_all_keys() is None
@@ -486,6 +488,13 @@ def test_python_param_defaults(plugin_dir):
         assert inst.param_keys("keysDouble") == []
         with pytest.raises(NotImplementedError):
             ofxh.Param.get(p, 0.)
+        if not ofxh.build_config["OFX_EXTENSIONS_NUKE"]:
+            return  # (the Tester defines viewPair with OFX_EXTENSIONS_NUKE only)
+        assert inst.param("viewPair").type == "integer2d"
+        for f in (lambda q: q.derive(0.), lambda q: q.integrate(0., 1.)):
+            with pytest.raises(ofxh.OfxError) as e:
+                f(inst.param("viewPair"))
+            assert e.value.status == ofxh.Stat.ErrUnsupported
 
 
 def test_param_instance_read_only(plugin_dir):
