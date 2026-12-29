@@ -205,6 +205,13 @@ namespace OFX {
         /// software: the hardware ones, then the software ones, each in list order (EGLDevice's
         /// default device). Public for the tests only.
         std::vector<int> defaultRendererOrder(const std::vector<bool> &software);
+        /// whether EGLDevice skips an EGL device, from its extension string (may be null) and the
+        /// value of LIBGL_ALWAYS_SOFTWARE (null when unset): a hardware DRM device
+        /// (EGL_EXT_device_drm) of another EGL library than NVIDIA's (no EGL_NV_device_cuda),
+        /// while LIBGL_ALWAYS_SOFTWARE is true as Mesa reads it ("1", or y, yes, t, true in any
+        /// case): Mesa's eglInitialize crashes on such a device before Mesa 26.0.2. Public for the
+        /// tests only.
+        bool eglDeviceSkipped(const char *extensions, const char *alwaysSoftware);
       }
 
       /// An offscreen OpenGL context. Use it through CurrentContext, on one thread at a time;

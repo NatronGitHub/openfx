@@ -11,6 +11,7 @@
 
 #if !defined(__APPLE__) && !defined(_WIN32)
 
+#include <cstdlib>
 #include <dlfcn.h>
 
 namespace OFX {
@@ -139,6 +140,20 @@ namespace OFX {
             const char *ext = QueryDeviceStringEXT ? QueryDeviceStringEXT(device, kEGLExtensions) : nullptr;
             return hasExtension(ext, "EGL_MESA_device_software");
           }
+
+          /// device is skipped (eglDeviceSkipped()): checked before its display is initialized.
+          /// Under LIBGL_ALWAYS_SOFTWARE, Mesa before 26.0.2 initializes a hardware device's display
+          /// as a software screen with the image loader, which has no software loader, and
+          /// dereferences that null loader in drisw_init_screen() (src/egl/drivers/dri2/
+          /// platform_device.c, device_probe_device(); src/gallium/frontends/dri/drisw.c). Since
+          /// 26.0.2 (Mesa commit c9b29866), Mesa sets a hardware device up on its software path
+          /// under the variable instead of crashing: no renderer is lost, the software device
+          /// (EGL_MESA_device_software) is the one Mesa means to use.
+          bool skipped(EGLDeviceEXT device) const
+          {
+            const char *ext = QueryDeviceStringEXT ? QueryDeviceStringEXT(device, kEGLExtensions) : nullptr;
+            return eglDeviceSkipped(ext, std::getenv("LIBGL_ALWAYS_SOFTWARE"));
+          }
         };
 
         class EGLBackendContext : public Context {
@@ -181,6 +196,11 @@ namespace OFX {
               }
               native = devices[device];
               platform = kEGLPlatformDeviceEXT;
+              if (_egl.skipped(native)) {
+                error = "Mesa can't use EGL device " + std::to_string(device) +
+                        ", a hardware device, while LIBGL_ALWAYS_SOFTWARE is true: skipped";
+                return false;
+              }
               software = _egl.softwareDevice(native);
             }
             bool ok = false;

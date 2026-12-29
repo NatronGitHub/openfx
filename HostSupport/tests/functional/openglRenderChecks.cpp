@@ -29,8 +29,8 @@
 ///   ContextPool::trimUnclaimedTexturePools() on the contexts instances are attached to (also on
 ///   fake contexts);
 /// - the renderer selection: a context on each renderer of listRenderers(), by its id;
-///   defaultBackends()' order and EGLDevice's default device (checked without OpenGL too), and
-///   Hooks::acceptSoftware false (no context on a software renderer).
+///   defaultBackends()' order, EGLDevice's default device and the EGL devices it skips (checked
+///   without OpenGL too), and Hooks::acceptSoftware false (no context on a software renderer).
 /// Without an OpenGL context or the plug-in, those checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// OFXH_OPENGL_BACKENDS: the backends to try, by name, comma-separated (default: defaultBackends()),
 /// e.g. "glx" under an X server.
@@ -273,6 +273,43 @@ namespace {
       }
       check("defaultRendererOrder(\"" + flags + "\") = {" + order + "}",
             GL::Detail::defaultRendererOrder(c.software) == c.expected);
+    }
+  }
+
+  /// Detail::eglDeviceSkipped(), the EGL devices that EGLDevice skips before their display is
+  /// initialized: another library's hardware DRM device while LIBGL_ALWAYS_SOFTWARE is true as
+  /// Mesa reads it (Mesa's eglInitialize crashes on them); checked everywhere, as
+  /// defaultRendererOrder()
+  void checkEglDeviceSkipped()
+  {
+    static const char *const kMesaDRM = "EGL_EXT_device_drm EGL_EXT_device_drm_render_node "
+                                        "EGL_EXT_device_query_name EGL_EXT_device_persistent_id";
+    static const char *const kNVIDIA = "EGL_NV_device_cuda EGL_EXT_device_drm EGL_EXT_device_drm_render_node";
+    static const char *const kSoftware = "EGL_MESA_device_software EGL_EXT_device_drm_render_node";
+    static const struct { const char *extensions; const char *alwaysSoftware; bool skipped; } kCases[] = {
+      { kMesaDRM, "1", true },        // Mesa's hardware device under LIBGL_ALWAYS_SOFTWARE: skipped
+      { kMesaDRM, "true", true },
+      { kMesaDRM, "TRUE", true },
+      { kMesaDRM, "yes", true },
+      { kMesaDRM, "y", true },
+      { kMesaDRM, "t", true },
+      { kMesaDRM, nullptr, false },   // unset
+      { kMesaDRM, "", false },
+      { kMesaDRM, "0", false },
+      { kMesaDRM, "false", false },
+      { kMesaDRM, "no", false },
+      { kMesaDRM, "2", false },       // not a boolean for Mesa: its default, false
+      { kNVIDIA, "1", false },        // NVIDIA's device ignores the variable
+      { kNVIDIA, nullptr, false },
+      { kSoftware, "1", false },      // llvmpipe
+      { kSoftware, nullptr, false },
+      { nullptr, "1", false }         // no extension string
+    };
+    for (const auto &c : kCases) {
+      check(std::string("eglDeviceSkipped(\"") + (c.extensions ? c.extensions : "(null)") + "\", " +
+              (c.alwaysSoftware ? "\"" + std::string(c.alwaysSoftware) + "\"" : "unset") + ") = " +
+              (c.skipped ? "true" : "false"),
+            GL::Detail::eglDeviceSkipped(c.extensions, c.alwaysSoftware) == c.skipped);
     }
   }
 
@@ -3308,6 +3345,7 @@ int main()
   checkBackendNames();
   checkDefaultBackends();
   checkDefaultRendererOrder();
+  checkEglDeviceSkipped();
   checkGLXWithoutDisplay();
   if (!parseBackends()) {
     return 1;
