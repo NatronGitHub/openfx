@@ -215,7 +215,11 @@ namespace OFX {
       }
 
       /// An offscreen OpenGL context. Use it through CurrentContext, on one thread at a time;
-      /// destroy it when it isn't current.
+      /// destroy it when it isn't current. On EGL, destroying it also releases the calling thread's
+      /// EGL state (eglReleaseThread) unless an EGL context is current there: the thread's error and
+      /// bound rendering API are reset, and EGL's per-thread state is freed until the thread's next
+      /// EGL call. A non-EGL (GLX) context current on the thread is left alone. The other threads
+      /// that used it keep their EGL state until they end.
       class Context {
       public:
         virtual ~Context();
