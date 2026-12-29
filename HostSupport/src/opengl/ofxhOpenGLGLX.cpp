@@ -128,15 +128,10 @@ namespace OFX {
               return false;
             }
             // the thread's current context (the host's, or one it holds), restored after
-            void *previousDisplay = nullptr;
-            GLXContext previous = nullptr;
-            GLXDrawable draw = 0, read = 0;
+            std::function<void()> restore;
             bool current = false;
             driverCall([&] {
-              previous = _glx.GetCurrentContext();
-              previousDisplay = _glx.GetCurrentDisplay();
-              draw = _glx.GetCurrentDrawable();
-              read = _glx.GetCurrentReadDrawable();
+              restore = saveCurrentImpl();
               X11ErrorTrap trap(*_glx.x11, _display.get());
               current = makeCurrentImpl() && !trap.failed();
             });
@@ -162,14 +157,7 @@ namespace OFX {
               error = "glXMakeContextCurrent failed";
               ok = false;
             }
-            driverCall([&] {
-              X11ErrorTrap trap(*_glx.x11, _display.get());
-              if (previous && previousDisplay) {
-                _glx.MakeContextCurrent(previousDisplay, draw, read, previous);
-              } else {
-                doneCurrentImpl();
-              }
-            });
+            driverCall(restore);
             return ok;
           }
 
@@ -181,6 +169,21 @@ namespace OFX {
             return _glx.MakeContextCurrent(_display.get(), _pbuffer, _pbuffer, _context) != 0;
           }
           void doneCurrentImpl() override { _glx.MakeContextCurrent(_display.get(), kGLXNone, kGLXNone, nullptr); }
+          std::function<void()> saveCurrentImpl() override
+          {
+            const GLXContext previous = _glx.GetCurrentContext();
+            void *const previousDisplay = _glx.GetCurrentDisplay();
+            const GLXDrawable draw = _glx.GetCurrentDrawable();
+            const GLXDrawable read = _glx.GetCurrentReadDrawable();
+            return [this, previous, previousDisplay, draw, read] {
+              X11ErrorTrap trap(*_glx.x11, _display.get());
+              if (previous && previousDisplay) {
+                _glx.MakeContextCurrent(previousDisplay, draw, read, previous);
+              } else {
+                doneCurrentImpl();
+              }
+            };
+          }
 
           ProcAddress backendProcAddress(const char *name) const override
           {

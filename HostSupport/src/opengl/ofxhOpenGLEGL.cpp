@@ -189,17 +189,10 @@ namespace OFX {
               return false;
             }
             // the thread's current context (the host's, or one it holds), restored after
-            EGLDisplay previousDisplay = nullptr;
-            EGLContext previous = nullptr;
-            void *draw = nullptr, *read = nullptr;
-            EGLenum api = kEGLOpenGLAPI;
+            std::function<void()> restore;
             bool current = false;
             driverCall([&] {
-              api = _egl.QueryAPI();
-              previous = _egl.GetCurrentContext();
-              previousDisplay = _egl.GetCurrentDisplay();
-              draw = _egl.GetCurrentSurface(kEGLDraw);
-              read = _egl.GetCurrentSurface(kEGLRead);
+              restore = saveCurrentImpl();
               current = makeCurrentImpl();
             });
             if (current) {
@@ -208,15 +201,7 @@ namespace OFX {
               error = "eglMakeCurrent failed";
               ok = false;
             }
-            driverCall([&] {
-              if (previous) {
-                _egl.BindAPI(api);
-                _egl.MakeCurrent(previousDisplay, draw, read, previous);
-              } else {
-                doneCurrentImpl();
-                _egl.BindAPI(api);
-              }
-            });
+            driverCall(restore);
             return ok;
           }
 
@@ -229,6 +214,24 @@ namespace OFX {
             return _egl.BindAPI(kEGLOpenGLAPI) && _egl.MakeCurrent(_display, nullptr, nullptr, _context) != 0;
           }
           void doneCurrentImpl() override { _egl.MakeCurrent(_display, nullptr, nullptr, nullptr); }
+          std::function<void()> saveCurrentImpl() override
+          {
+            // (and the thread's client API, which makeCurrentImpl() sets)
+            const EGLenum api = _egl.QueryAPI();
+            const EGLContext previous = _egl.GetCurrentContext();
+            const EGLDisplay previousDisplay = _egl.GetCurrentDisplay();
+            void *const draw = _egl.GetCurrentSurface(kEGLDraw);
+            void *const read = _egl.GetCurrentSurface(kEGLRead);
+            return [this, api, previous, previousDisplay, draw, read] {
+              if (previous) {
+                _egl.BindAPI(api);
+                _egl.MakeCurrent(previousDisplay, draw, read, previous);
+              } else {
+                doneCurrentImpl();
+                _egl.BindAPI(api);
+              }
+            };
+          }
 
           ProcAddress backendProcAddress(const char *name) const override
           {

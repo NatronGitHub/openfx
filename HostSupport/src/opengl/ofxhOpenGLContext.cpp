@@ -273,6 +273,16 @@ namespace OFX {
         _ok = _held;
       }
 
+      CurrentContext::CurrentContext(Context &context, NoWait)
+        : _context(context)
+      {
+        // (a thread that holds or reserves a context makes no other one current here)
+        if (!tHeld && !tReserved) {
+          _held = claim(1, /*wait=*/false);
+        }
+        _ok = _held;
+      }
+
       bool CurrentContext::reservedHere() const
       {
         std::lock_guard<std::mutex> lock(_context._mutex);
@@ -683,6 +693,111 @@ namespace OFX {
         }
         // (the held one without the lock: driver calls; this thread holds it, so it stays)
         return holdsOne && held->trimTexturePool();
+      }
+
+      bool ContextPool::trimUnclaimedTexturePools()
+      {
+        if (heldContext() || reservedContext()) {
+          return trimTexturePools(); // (a thread holds at most one context)
+        }
+        // One context at a time, so that the renders can acquire the others meanwhile: one that
+        // is lent to no render, held by no thread and attached to no instance is lent to this
+        // call, under a key of its own that acquire() and tryAcquire() pass over, and given back
+        // after its trim; the others are asked to delete their textures when they are next
+        // current. Each context is visited once.
+        static const char kTrimKey = 0;
+        std::vector<const Context *> visited;
+        bool deleted = false;
+        for (;;) {
+          Slot *slot = nullptr;
+          Key key = nullptr; // the key it had (the last render's), given back after
+          {
+            std::lock_guard<std::mutex> lock(_mutex);
+            for (Slot &s : _slots) {
+              if (!s.context ||
+                  std::find(visited.begin(), visited.end(), s.context.get()) != visited.end()) {
+                continue; // (being created, or visited)
+              }
+              if (s.holds == 0 && s.context->unused()) {
+                slot = slot ? slot : &s; // (the others at the next turns)
+              } else {
+                visited.push_back(s.context.get()); // (may throw: nothing lent yet)
+                s.context->trimTexturePool(); // (not current here: when it is next current)
+              }
+            }
+            if (!slot) {
+              break;
+            }
+            visited.push_back(slot->context.get()); // (before it is lent: may throw)
+            key = slot->key;
+            slot->key = &kTrimKey;
+            slot->holds = 1;
+          }
+          // current on this thread without the pool's lock (driver calls); the slot stays put
+          // while it is lent (releaseIdle() erases only the slots lent to none)
+          deleted = trimLent(*slot, key) || deleted;
+        }
+        return deleted;
+      }
+
+      bool ContextPool::trimLent(Slot &slot, Key key)
+      {
+        Context &context = *slot.context;
+        // gives the slot back, also on an exception
+        struct GiveBack {
+          ContextPool &pool;
+          Slot &slot;
+          Key key;
+          ~GiveBack()
+          {
+            std::lock_guard<std::mutex> lock(pool._mutex);
+            slot.key = key;
+            slot.holds = 0;
+            pool._changed.notify_all();
+          }
+        } giveBack{ *this, slot, key };
+        std::function<void()> restore;
+        try {
+          context.driverCall([&] { restore = context.saveCurrentImpl(); });
+        } catch (...) {
+          // (a throwing Hooks::driverCall: nothing to restore, and the context isn't made current:
+          // the host's context would be lost)
+          context.trimTexturePool();
+          return false;
+        }
+        // makes the saved context current again, also on an exception (never throws)
+        struct Restore {
+          Context &context;
+          std::function<void()> &restore;
+          ~Restore()
+          {
+            try {
+              if (restore) {
+                context.driverCall(restore);
+              }
+            } catch (...) {
+              try {
+                if (context.hooks().log) {
+                  context.hooks().log(LogLevel::Warning,
+                                      "OpenGL: ContextPool::trimUnclaimedTexturePools(): the context that "
+                                      "was current on the thread before couldn't be made current again");
+                }
+              } catch (...) {
+              }
+            }
+          }
+        } restoreAtEnd{ context, restore };
+        // (the claim deletes them itself if a trimTexturePool() asked: asked again if it fails)
+        context._texturePool->trimAsked = false;
+        CurrentContext current(context, CurrentContext::NoWait());
+        if (!current.ok()) {
+          context.trimTexturePool(); // (when it is next current)
+          return false;
+        }
+        // (current, restoreAtEnd and giveBack are destroyed in reverse order: the context is
+        // released from the thread, the saved context is current again, then the context is
+        // given back to the pool)
+        return context.trimNow();
       }
 
       OfxStatus flushResources(ContextPool &pool)

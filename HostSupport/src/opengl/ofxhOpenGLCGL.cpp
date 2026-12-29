@@ -74,10 +74,10 @@ namespace OFX {
               return false;
             }
             // the thread's current context (the host's, or one it holds), restored after
-            CGLContextObj previous = nullptr;
+            std::function<void()> restore;
             bool current = false;
             driverCall([&] {
-              previous = CGLGetCurrentContext();
+              restore = saveCurrentImpl();
               current = makeCurrentImpl();
             });
             bool ok = false;
@@ -94,7 +94,7 @@ namespace OFX {
             } else {
               error = "CGLSetCurrentContext failed";
             }
-            driverCall([&] { CGLSetCurrentContext(previous); });
+            driverCall(restore);
             return ok;
           }
 
@@ -132,6 +132,11 @@ namespace OFX {
         protected:
           bool makeCurrentImpl() override { return CGLSetCurrentContext(_context) == kCGLNoError; }
           void doneCurrentImpl() override { CGLSetCurrentContext(nullptr); }
+          std::function<void()> saveCurrentImpl() override
+          {
+            CGLContextObj previous = CGLGetCurrentContext();
+            return [previous] { CGLSetCurrentContext(previous); };
+          }
 
           ProcAddress backendProcAddress(const char *name) const override
           {

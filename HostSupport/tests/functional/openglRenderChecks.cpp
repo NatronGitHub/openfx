@@ -105,8 +105,11 @@ namespace {
   class FakeContext : public GL::Context {
   public:
     std::atomic<int> made{ 0 }, done{ 0 }; ///< makeCurrentImpl() and doneCurrentImpl() calls
+    std::atomic<int> saved{ 0 }, restored{ 0 }; ///< saveCurrentImpl() calls, and their restorers'
+    std::atomic<bool> throwOnSave{ false };     ///< saveCurrentImpl() throws
     std::atomic<bool> fail{ false };       ///< makeCurrentImpl() fails on failThread
     std::thread::id failThread;
+    std::function<void()> onMakeCurrent; ///< called by makeCurrentImpl() (set it while no thread uses it)
     FakeContext() : GL::Context(GL::Hooks()) {}
     void *nativeContext() const override { return nullptr; }
   protected:
@@ -116,11 +119,104 @@ namespace {
         return false;
       }
       ++made;
+      if (onMakeCurrent) {
+        onMakeCurrent();
+      }
       return true;
     }
     void doneCurrentImpl() override { ++done; }
+    std::function<void()> saveCurrentImpl() override
+    {
+      if (throwOnSave) {
+        throw std::runtime_error("saveCurrentImpl");
+      }
+      ++saved;
+      return [this] { ++restored; };
+    }
     GL::ProcAddress backendProcAddress(const char *) const override { return nullptr; }
   };
+
+  /// ContextPool::trimUnclaimedTexturePools(), on fake contexts: from a thread that holds no
+  /// context, each context lent to no render is made current on it and the saved context restored
+  /// after (also when the save throws: then the context isn't made current); a context lent to a
+  /// render is not made current; a context being trimmed can't be acquired by another thread, the
+  /// others can (one at a time); each context is given back with its key; on a thread that holds
+  /// a context, no other one is made current
+  void checkTrimUnclaimed()
+  {
+    GL::ContextPool pool([] { return std::unique_ptr<GL::Context>(new FakeContext); }, 2);
+    int a = 0, b = 0, x = 0;
+    FakeContext *fa = static_cast<FakeContext *>(pool.acquire(&a));
+    FakeContext *fb = static_cast<FakeContext *>(pool.acquire(&b));
+    if (!fa || !fb) {
+      check("trimUnclaimedTexturePools(): two fake contexts", false);
+      return;
+    }
+    // another thread's tryAcquire() while the context is current on the trimming thread; a
+    // context it gets is released at once
+    const auto tryAcquireElsewhere = [&] {
+      GL::Context *got = std::async(std::launch::async, [&] { return pool.tryAcquire(&x); }).get();
+      if (got) {
+        pool.release(&x);
+      }
+      return got;
+    };
+    pool.release(&a);
+    const int madeA = fa->made, madeB = fb->made;
+    GL::Context *gotDuringTrim = fa;
+    fa->onMakeCurrent = [&] { gotDuringTrim = tryAcquireElsewhere(); };
+    bool trimmed = true;
+    std::thread([&] { trimmed = pool.trimUnclaimedTexturePools(); }).join();
+    fa->onMakeCurrent = nullptr;
+    check("trimUnclaimedTexturePools() from a thread without a context: the idle context made current once, the "
+          "saved context restored; the one lent to b untouched; nothing to delete: false",
+          !trimmed && fa->made == madeA + 1 && fa->saved == 1 && fa->restored == 1 && fb->made == madeB &&
+            fb->saved == 0 && GL::heldContext() == nullptr);
+    check("... while the idle context is current on the trimming thread, another thread's tryAcquire() can't get "
+          "it (the other one is lent to b, the maximum is 2)", gotDuringTrim == nullptr);
+    check("... and the idle context is back in the pool: acquire(a) gets it", pool.acquire(&a) == fa);
+    pool.release(&a);
+    pool.release(&b);
+
+    // both idle: each one given back with its key (b's first, which the first idle slot would
+    // not be)
+    std::thread([&] { pool.trimUnclaimedTexturePools(); }).join();
+    GL::Context *afterB = pool.acquire(&b);
+    GL::Context *afterA = pool.acquire(&a);
+    check("trimUnclaimedTexturePools(): each context given back with its key: acquire(b) gets b's, acquire(a) "
+          "a's", afterB == fb && afterA == fa);
+    pool.release(&a);
+    pool.release(&b);
+
+    // both idle: one at a time, so the other one can be acquired while the first is trimmed
+    GL::Context *gotDuringA = nullptr, *gotDuringB = nullptr;
+    fa->onMakeCurrent = [&] { gotDuringA = tryAcquireElsewhere(); };
+    fb->onMakeCurrent = [&] { gotDuringB = tryAcquireElsewhere(); };
+    std::thread([&] { pool.trimUnclaimedTexturePools(); }).join();
+    fa->onMakeCurrent = nullptr;
+    fb->onMakeCurrent = nullptr;
+    check("trimUnclaimedTexturePools(): one context at a time: while one is trimmed, another thread's tryAcquire() "
+          "gets the other one", gotDuringA == fb && gotDuringB == fa);
+
+    fa->throwOnSave = true;
+    fb->throwOnSave = true;
+    const int madeA2 = fa->made;
+    std::thread([&] { pool.trimUnclaimedTexturePools(); }).join();
+    check("trimUnclaimedTexturePools(): a saveCurrentImpl() that throws: the context isn't made current, and the "
+          "pool's contexts can still be acquired",
+          fa->made == madeA2 && pool.acquire(&a) == fa && pool.acquire(&b) == fb);
+    fa->throwOnSave = false;
+    fb->throwOnSave = false;
+    pool.release(&b);
+    {
+      GL::CurrentContext current(*fa);
+      const int madeB2 = fb->made, savedB2 = fb->saved;
+      check("trimUnclaimedTexturePools() on a thread that holds a context: no other context made current",
+            current.ok() && !pool.trimUnclaimedTexturePools() && fb->made == madeB2 && fb->saved == savedB2 &&
+              GL::heldContext() == fa);
+    }
+    pool.release(&a);
+  }
 
   /// backendName() and backendFromName() (#362): every backend's name reads back, an unknown name
   /// is refused
@@ -1294,6 +1390,68 @@ namespace {
       }
     } catch (const std::exception &e) {
       check(std::string("texture pool, two contexts: ") + e.what(), false);
+    }
+
+    // ContextPool::trimUnclaimedTexturePools() from a thread that holds no context: the idle
+    // textures of the contexts lent to no render deleted now, on that thread, and its current
+    // context current again after (none; on macOS also a context of the host's); a context lent
+    // to a render keeps its textures until it is next current
+    try {
+      GL::ContextPool pool([hooks] { return GL::createContext(hooks, gBackends); }, 2);
+      int k1 = 0, k2 = 0;
+      GL::Context *c[2] = { nullptr, nullptr };
+      unsigned int names[2] = { 0, 0 };
+      {
+        GL::ContextPool::Lease l1(pool, &k1), l2(pool, &k2);
+        c[0] = l1.context();
+        c[1] = l2.context();
+        for (int i = 0; i < 2 && c[0] && c[1] && c[0] != c[1]; ++i) {
+          GL::CurrentContext current(*c[i]);
+          GL::Texture t(*c[i], bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+          names[i] = t.index();
+        }
+      }
+      if (!c[0] || !c[1] || c[0] == c[1] || !names[0] || !names[1]) {
+        check("trimUnclaimedTexturePools(): two contexts of a pool with an idle texture each", false);
+      } else {
+        GL::ContextPool::Lease lent(pool, &k2); // (c[1], the one k2 held last: lent to a render)
+        bool trimmed = false;
+        void *before = nullptr, *after = nullptr, *hostNative = nullptr;
+        std::unique_ptr<GL::Context> host;
+#if defined(__APPLE__)
+        host = GL::createContext(hooks, gBackends);
+        hostNative = host ? host->nativeContext() : nullptr;
+#endif
+        std::thread([&] {
+#if defined(__APPLE__)
+          CGLSetCurrentContext(static_cast<CGLContextObj>(hostNative));
+#endif
+          before = currentNativeContext();
+          trimmed = pool.trimUnclaimedTexturePools();
+          after = currentNativeContext();
+#if defined(__APPLE__)
+          CGLSetCurrentContext(nullptr);
+#endif
+        }).join();
+        check("trimUnclaimedTexturePools() from a thread without a context of the pool: true, the idle textures of the "
+              "context lent to no render deleted",
+              lent.context() == c[1] && trimmed && c[0]->texturePoolStats().idle == 0);
+        check("... and the thread's current context current again after (" +
+                std::string(hostNative ? "the host's" : "none") + ")",
+              before == hostNative && after == hostNative);
+        check("... and the context lent to a render keeps its texture", c[1]->texturePoolStats().idle == 1);
+        {
+          GL::CurrentContext current(*c[0]);
+          check("... the deleted texture is gone from its context", current.ok() && !isTexture(names[0]));
+        }
+        {
+          GL::CurrentContext current(*c[1]);
+          check("... the lent one's deleted when it is next current",
+                current.ok() && c[1]->texturePoolStats().idle == 0 && !isTexture(names[1]));
+        }
+      }
+    } catch (const std::exception &e) {
+      check(std::string("texture pool, trimUnclaimedTexturePools(): ") + e.what(), false);
     }
 
     // a Hooks::driverCall that throws after the call: trimTexturePool() and ~Texture don't throw
@@ -2901,6 +3059,7 @@ int main()
     return 1;
   }
   checkPool();
+  checkTrimUnclaimed();
   checkCurrentContext();
   checkLostHold();
   checkSuspend();

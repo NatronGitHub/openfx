@@ -318,11 +318,9 @@ namespace OFX {
               return false;
             }
             // the thread's current context (the host's, or one it holds), restored after
-            HDC previousDC = nullptr;
-            HGLRC previous = nullptr;
+            std::function<void()> restore;
             driverCall([&] {
-              previousDC = wglGetCurrentDC();
-              previous = wglGetCurrentContext();
+              restore = saveCurrentImpl();
               ok = createGLContext(dc, error);
               if (ok && rendererId >= 0) {
                 ok = moveToGPU(dc, rendererId, error);
@@ -345,15 +343,7 @@ namespace OFX {
                 backendInfo().videoMemoryBytes = std::int64_t(1024) * 1024 * mb;
               }
             }
-            driverCall([&] {
-              // ("If an associated context is current and wglMakeCurrent is called with a valid
-              // context", it is detached: WGL_AMD_gpu_association)
-              if (previous) {
-                wglMakeCurrent(previousDC, previous);
-              } else {
-                doneCurrentImpl();
-              }
-            });
+            driverCall(restore);
             return ok;
           }
 
@@ -390,6 +380,21 @@ namespace OFX {
             } else {
               wglMakeCurrent(nullptr, nullptr);
             }
+          }
+
+          std::function<void()> saveCurrentImpl() override
+          {
+            const HDC previousDC = wglGetCurrentDC();
+            const HGLRC previous = wglGetCurrentContext();
+            return [this, previousDC, previous] {
+              // ("If an associated context is current and wglMakeCurrent is called with a valid
+              // context", it is detached: WGL_AMD_gpu_association)
+              if (previous) {
+                wglMakeCurrent(previousDC, previous);
+              } else {
+                doneCurrentImpl();
+              }
+            };
           }
 
           ProcAddress backendProcAddress(const char *name) const override
