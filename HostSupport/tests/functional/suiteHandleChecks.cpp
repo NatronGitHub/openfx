@@ -34,6 +34,7 @@
 #include "ofxProgress.h"
 #include "ofxTimeLine.h"
 #include "ofxMemory.h"
+#include "ofxMessage.h"
 
 #include "ofxhPropertySuite.h"
 #include "ofxhParam.h"
@@ -2004,6 +2005,40 @@ namespace {
           ies->imageMemoryLock(mem.getHandle(), &ptr) == kOfxStatErrMemory && ptr == NULL && mem.locks() == 0);
   }
 
+  /// the message suite (ofxMessage.h): a NULL message type or format can't be posted ("kOfxStatFailed -
+  /// if the message could not be posted for some reason"), and neither can a message when there is no
+  /// host; setPersistentMessage on a handle that isn't an effect instance is "kOfxStatErrBadHandle - the
+  /// handle was rubbish". None of them reaches the host's vmessage() (hostDemo's would dereference the
+  /// type) or prints the format. instance: an effect instance (NULL: its checks are skipped)
+  void checkMessageSuite(MyHost::Host &host, ImageEffect::Instance *instance)
+  {
+    const OfxMessageSuiteV2 *ms = (const OfxMessageSuiteV2 *)host.fetchSuite(kOfxMessageSuite, 2);
+    check("message suite V2", ms != NULL);
+    if (!ms) {
+      return;
+    }
+    std::vector<unsigned char> notAnEffect(2 * sizeof(ImageEffect::Instance), 0);
+    void *h = &notAnEffect[0];
+    check("message(NULL type) = kOfxStatFailed", ms->message(NULL, NULL, NULL, "x") == kOfxStatFailed);
+    check("message(NULL format) = kOfxStatFailed", ms->message(NULL, kOfxMessageLog, NULL, NULL) == kOfxStatFailed);
+    check("setPersistentMessage(not an effect, NULL format) = kOfxStatErrBadHandle",
+          ms->setPersistentMessage(h, kOfxMessageError, NULL, NULL) == kOfxStatErrBadHandle);
+    check("setPersistentMessage(NULL, NULL format) = kOfxStatErrBadHandle",
+          ms->setPersistentMessage(NULL, kOfxMessageError, NULL, NULL) == kOfxStatErrBadHandle);
+    ImageEffect::Host *saved = ImageEffect::gImageEffectHost;
+    ImageEffect::gImageEffectHost = NULL;
+    check("message(NULL handle, no host) = kOfxStatFailed", ms->message(NULL, kOfxMessageLog, NULL, "%s", "x") == kOfxStatFailed);
+    ImageEffect::gImageEffectHost = saved;
+    if (instance) {
+      void *ih = instance->getHandle();
+      check("message(instance, NULL type), (NULL format) = kOfxStatFailed",
+            ms->message(ih, NULL, NULL, "x") == kOfxStatFailed && ms->message(ih, kOfxMessageLog, NULL, NULL) == kOfxStatFailed);
+      check("setPersistentMessage(instance, NULL type), (NULL format) = kOfxStatFailed",
+            ms->setPersistentMessage(ih, NULL, NULL, "x") == kOfxStatFailed &&
+            ms->setPersistentMessage(ih, kOfxMessageError, NULL, NULL) == kOfxStatFailed);
+    }
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -2017,6 +2052,7 @@ namespace {
         std::printf("suiteHandleChecks: OFX_PLUGIN_PATH is not set: the effect instance checks are skipped\n");
       }
       checkProgressAndTimeline(host, (void *)descriptor, nullptr);
+      checkMessageSuite(host, nullptr);
       Regression::abort(host, descriptor, nullptr);
       return;
     }
@@ -2069,10 +2105,12 @@ namespace {
                     plugin->getIdentifier());
       }
       checkProgressAndTimeline(host, (void *)descriptor, myInstance);
+      checkMessageSuite(host, instance);
       // before deleting the instance, while it is whole (ofxhImageEffect.h)
       instance->destroyInstanceAction();
     } else {
       checkProgressAndTimeline(host, (void *)descriptor, nullptr);
+      checkMessageSuite(host, nullptr);
       Regression::abort(host, descriptor, nullptr);
     }
     delete instance;

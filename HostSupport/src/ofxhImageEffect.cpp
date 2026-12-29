@@ -5036,23 +5036,33 @@ namespace OFX {
         return dynamic_cast<ImageEffect::Instance*>(effectBase);
       }
 
-      /// message suite function for an image effect
+      /// message suite function for an image effect. A NULL type or format, or no host to post
+      /// the message on, is "kOfxStatFailed - if the message could not be posted for some reason"
+      /// (ofxMessage.h): the host's vmessage() is not called with them
       static OfxStatus message(void *handle, const char *type, const char *id, const char *format, ...)
       {
         try {
+          if (!type || !format) {
+            return kOfxStatFailed;
+          }
           bool isValidEffect;
           ImageEffect::Instance *effectInstance = messageHandleToInstance(handle, isValidEffect);
+          if (!effectInstance && !gImageEffectHost) {
+            return kOfxStatFailed;
+          }
           OfxStatus stat;
           va_list args;
           va_start(args,format);
-          if (effectInstance) {
-            stat = effectInstance->vmessage(type,id,format,args);
-          } else if (gImageEffectHost) {
-            // NULL handle or descriptor handle: post the message on the host
-            stat = gImageEffectHost->vmessage(type,id,format,args);
-          } else {
-            vprintf(format,args);
-            stat = kOfxStatOK;
+          try {
+            if (effectInstance) {
+              stat = effectInstance->vmessage(type,id,format,args);
+            } else {
+              // NULL handle or descriptor handle: post the message on the host
+              stat = gImageEffectHost->vmessage(type,id,format,args);
+            }
+          } catch (...) {
+            va_end(args);
+            throw;
           }
           va_end(args);
           return stat;
@@ -5061,20 +5071,28 @@ namespace OFX {
         }
       }
 
+      /// the handle must be an effect instance handle, "may NOT be null": else "kOfxStatErrBadHandle -
+      /// the handle was rubbish", and nothing is printed; a NULL type or format is "kOfxStatFailed - if
+      /// the message could not be posted for some reason" (ofxMessage.h)
       static OfxStatus setPersistentMessage(void *handle, const char *type, const char *id, const char *format, ...)
       {
         try {
           bool isValidEffect;
           ImageEffect::Instance *effectInstance = messageHandleToInstance(handle, isValidEffect);
+          if (!effectInstance) {
+            return kOfxStatErrBadHandle;
+          }
+          if (!type || !format) {
+            return kOfxStatFailed;
+          }
           OfxStatus stat;
           va_list args;
           va_start(args,format);
-          if (effectInstance) {
+          try {
             stat = effectInstance->setPersistentMessage(type,id,format,args);
-          } else {
-            // the handle must be an effect instance handle, "may NOT be null"
-            vprintf(format,args);
-            stat = kOfxStatErrBadHandle;
+          } catch (...) {
+            va_end(args);
+            throw;
           }
           va_end(args);
           return stat;
