@@ -314,8 +314,9 @@ public :
   /* two tests of the Support library in hosts that lack a feature: neither may fail the action */
   virtual void getClipPreferences(OFX::ClipPreferencesSetter &clipPreferences)
   {
-    // the output PAR is the source's: a host without multiple clip PARs
-    // (kOfxImageEffectPropSupportsMultipleClipPARs 0, e.g. VEGAS and hostDemo) refuses it
+    // the output PAR is the source's: in a host without multiple clip PARs
+    // (kOfxImageEffectPropSupportsMultipleClipPARs 0, e.g. VEGAS and hostDemo), the Support library
+    // doesn't write it ("the plugin may not remap them", ofxClipPreferences.rst)
     clipPreferences.setPixelAspectRatio(*dstClip_, srcClip_->getPixelAspectRatio());
     // a test hook: requests that a host ignores on the mandated clips in the paint context ("a
     // plugin cannot change any of the pixel preferences of any of the clips",

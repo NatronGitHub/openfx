@@ -1995,7 +1995,8 @@ namespace OFX {
 
     /** @brief, force the host to set a clip's mapped Pixel Aspect Ratio to be \em PAR
 
-    Only callable if the OFX::ImageEffectHostDescription::supportsMultipleClipPARs is true.
+    Only effective if the OFX::ImageEffectHostDescription::supportsMultipleClipPARs is true: on a host
+    without multiple clip PARs, a PAR different from the host's is not written (and a warning is logged).
 
     Default is up to the host, generally based on the input clips. 
 

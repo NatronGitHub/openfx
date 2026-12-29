@@ -90,7 +90,8 @@
 
   The regression tests: a null action passed to the interact entry point; AutoMutexT's and
   EditBlock's destructors don't throw; define*Param() of an existing name with another type
-  throws; setPixelAspectRatio() doesn't write the host's PAR again; ParamDescriptor's interact
+  throws; setPixelAspectRatio() doesn't write the host's PAR again, nor another PAR in a host
+  without multiple clip PARs; ParamDescriptor's interact
   size setters write the param descriptor (#436); defineBytesParam() doesn't call paramDefine on
   Natron 2.5, which would crash (#479); on macOS, this binary has no
   thread-local variables (#385).
