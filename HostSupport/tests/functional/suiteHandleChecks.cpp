@@ -169,6 +169,9 @@ namespace {
 #endif
   std::set<std::string> gDrawArgs; ///< the offered arguments (kOfferedArgs) in the draw action's inArgs
   int gDrawKeyModifiers = -1; ///< kOfxInteractPropKeyModifiers in the draw action's inArgs, -1 if absent
+  /// the plug-in writes (through the property suite) of the draw action's inArgs that were refused
+  /// (kOfxStatErrValue), and those that weren't
+  std::string gDrawArgWritesRefused, gDrawArgWritesAccepted;
 
   /// the interact's entry point: in kOfxInteractActionDraw, use the DrawSuite with the draw
   /// context, with the descriptor's handle and with NULL
@@ -187,6 +190,25 @@ namespace {
     gDrawScreenPixelRatio = gDrawArgs.count(kOfxInteractPropScreenPixelRatio) ?
       reinterpret_cast<Property::Set *>(inArgs)->getDoubleProperty(kOfxInteractPropScreenPixelRatio) : 0.;
 #endif
+    // the interact actions' inArgs are "read only" (ofxInteract.h: kOfxInteractPropPixelScale,
+    // kOfxInteractPropBackgroundColour, kOfxInteractPropPenPosition, kOfxInteractPropPenViewportPosition,
+    // kOfxInteractPropPenPressure; ofxDrawSuite.h: kOfxInteractPropDrawContext), as the render actions' are
+    {
+      const OfxPropertySuiteV1 *props = (const OfxPropertySuiteV1 *)Property::GetSuite(1);
+      gDrawArgWritesRefused.clear();
+      gDrawArgWritesAccepted.clear();
+      const auto record = [](const char *name, OfxStatus st) {
+        (st == kOfxStatErrValue ? gDrawArgWritesRefused : gDrawArgWritesAccepted) += std::string(name) + " ";
+      };
+      record(kOfxInteractPropPixelScale, props->propSetDouble(inArgs, kOfxInteractPropPixelScale, 0, 2.));
+      record(kOfxInteractPropBackgroundColour, props->propSetDouble(inArgs, kOfxInteractPropBackgroundColour, 0, 1.));
+      record(kOfxInteractPropPenPosition, props->propSetDouble(inArgs, kOfxInteractPropPenPosition, 0, 1.));
+      record(kOfxInteractPropPenViewportPosition, props->propSetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, 1));
+      record(kOfxInteractPropPenPressure, props->propSetDouble(inArgs, kOfxInteractPropPenPressure, 0, 1.));
+      record(kOfxInteractPropDrawContext, props->propSetPointer(inArgs, kOfxInteractPropDrawContext, 0, NULL));
+      record(kOfxPropTime, props->propSetDouble(inArgs, kOfxPropTime, 0, 1.));
+      record(kOfxImageEffectPropRenderScale, props->propSetDouble(inArgs, kOfxImageEffectPropRenderScale, 0, 2.));
+    }
     // the base Instance doesn't implement the DrawSuite: "kOfxStatErrMissingHostFeature" means
     // that the call reached the instance
     gDrawInstanceStatus = gDrawSuite->setLineWidth((OfxDrawContextHandle)context, 1.f);
@@ -248,6 +270,8 @@ namespace {
                                                  );
     check("drawAction = kOfxStatOK", drawStatus == kOfxStatOK && gDraws == 1);
     check("kOfxInteractPropDrawContext is the interact handle", gDrawContextIsHandle);
+    check("the draw action's inArgs are read-only for the plug-in (kOfxStatErrValue): " + gDrawArgWritesAccepted + "accepted",
+          gDrawArgWritesAccepted.empty() && !gDrawArgWritesRefused.empty());
     check("DrawSuite(draw context, in the draw action) reaches the instance", gDrawInstanceStatus == kOfxStatErrMissingHostFeature);
     check("DrawSuite(descriptor, in the draw action) = kOfxStatFailed", gDrawDescriptorStatus == kOfxStatFailed);
     check("DrawSuite(NULL, in the draw action) = kOfxStatFailed", gDrawNullStatus == kOfxStatFailed);
