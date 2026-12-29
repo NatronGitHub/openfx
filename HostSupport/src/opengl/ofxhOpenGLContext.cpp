@@ -8,6 +8,7 @@
 #include "ofxhOpenGLFunctions.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -69,6 +70,23 @@ namespace OFX {
           }
         }
         return order;
+      }
+
+      bool Detail::eglDeviceSkipped(const char *extensions, const char *alwaysSoftware)
+      {
+        // LIBGL_ALWAYS_SOFTWARE as Mesa (25.2) reads it: debug_get_bool_option(), which is true for
+        // "1", "y", "yes", "t" and "true" (letters in any case), and false for anything else
+        bool software = false;
+        if (alwaysSoftware) {
+          std::string value(alwaysSoftware);
+          std::transform(value.begin(), value.end(), value.begin(),
+                         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+          software = value == "1" || value == "y" || value == "yes" || value == "t" || value == "true";
+        }
+        // (NVIDIA's EGL library ignores the variable; EGL_NV_device_cuda is the only extension
+        // that marks its devices, which list EGL_EXT_device_drm like Mesa's)
+        return software && hasExtension(extensions, "EGL_EXT_device_drm") &&
+               !hasExtension(extensions, "EGL_NV_device_cuda");
       }
 
       ////////////////////////////////////////////////////////////////////////////////
