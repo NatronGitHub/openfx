@@ -488,6 +488,31 @@ def test_python_param_defaults(plugin_dir):
             ofxh.Param.get(p, 0.)
 
 
+def test_param_instance_read_only(plugin_dir):
+    """A plug-in's writes of kOfxPropName, kOfxPropIcon and kOfxParamPropDefaultCoordinateSystem on a parameter
+    instance are refused with kOfxStatErrValue (ValueError), and the values are unchanged: they are "read/write in
+    the descriptor, read only on an instance" (ofxPropertiesByObject.rst, OFX 1.5.1), as on the C++ parameters
+    (suiteHandleChecks)."""
+    refused = rf"status {int(ofxh.Stat.ErrValue)}$"
+    obj = Recorder(python=("keysDouble", "keysInt"), param_class=Value)
+    with _tester(plugin_dir, obj) as inst:
+        for param in (inst.param("keysDouble"), inst.param("keysInt")):
+            icon = param.props["OfxPropIcon"]
+            with pytest.raises(ValueError, match=refused):
+                param.props.set_as_plugin("OfxPropName", ("renamed",))
+            with pytest.raises(ValueError, match=refused):
+                param.props.set_as_plugin("OfxPropIcon", ("icon.svg", "icon.png"))
+            assert param.props["OfxPropName"] == (param.name,) and param.props["OfxPropIcon"] == icon
+        p = inst.param("keysDouble")
+        system = p.props["OfxParamPropDefaultCoordinateSystem"]
+        other = ("OfxParamCoordinatesCanonical" if system == ("OfxParamCoordinatesNormalised",)
+                 else "OfxParamCoordinatesNormalised")
+        with pytest.raises(ValueError, match=refused):
+            p.props.set_as_plugin("OfxParamPropDefaultCoordinateSystem", (other,))
+        assert p.props["OfxParamPropDefaultCoordinateSystem"] == system
+
+
+
 def test_python_param_errors(plugin_dir):
     """A Python parameter's get() that raises: get_param() raises CallbackError with the cause; the plug-in's
     paramGetValue gets kOfxStatFailed (Support throws), and its instanceChanged action raises CallbackError with the

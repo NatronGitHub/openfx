@@ -861,13 +861,18 @@ namespace OFX {
 
       /// The parameter properties that OFX 1.5.1 ofxParam.h and ofxParametricParam.h document as
       /// "plugin parameter descriptor (read/write) and instance (read only)", or "plugin parameter
-      /// instance (read only)", plus kOfxParamInterpType, kOfxParamParametricInterpolationCustomInterpCallbackV1
+      /// instance (read only)"; kOfxPropName, kOfxPropIcon and kOfxParamPropDefaultCoordinateSystem,
+      /// which ofxPropertiesByObject.rst (OFX 1.5.1) lists as "read/write in the descriptor, read only
+      /// on an instance" (kOfxPropName: "read only" on every object, ofxCore.h); plus kOfxParamInterpType, kOfxParamParametricInterpolationCustomInterpCallbackV1
       /// and kOfxParamPropColourManagement ("A plug-in MUST NOT change it on a parameter instance"). An
       /// instance copies them from its descriptor; a plug-in write on the instance is handled by
       /// Property::PluginReadOnlyPolicyEnum. kOfxParamPropGroupOpen is also "instance (read only)", but
       /// stays writable: the Natron toolbar and dialog extensions (ofxNatron.h, extensions 4 and 9) let
       /// plug-ins open or close a group instance (GroupInstance::setOpen()).
       static const char* const gInstanceReadOnlyProps[] = {
+        kOfxPropName,
+        kOfxPropIcon,
+        kOfxParamPropDefaultCoordinateSystem,
         kOfxParamPropInteractV1,
         kOfxParamPropInteractSize,
         kOfxParamPropInteractSizeAspect,

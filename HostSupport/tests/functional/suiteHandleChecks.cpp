@@ -1879,6 +1879,14 @@ namespace {
       check("propSetInt(instance, kOfxParamPropPersistant) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropPersistant, 0, 0) == kOfxStatErrValue);
       check("propSetString(instance, kOfxParamPropParent) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxParamPropParent, 0, "g") == kOfxStatErrValue);
       check("propSetInt(instance, kOfxParamPropIsAnimating) = kOfxStatErrValue", propSuite->propSetInt(ip, kOfxParamPropIsAnimating, 0, 1) == kOfxStatErrValue);
+      // ofxPropertiesByObject.rst (OFX 1.5.1): kOfxPropName and kOfxPropIcon are "read/write in the
+      // descriptor, read only on an instance"
+      const char *name = NULL;
+      check("propSetString(instance, kOfxPropName) = kOfxStatErrValue, unchanged",
+            propSuite->propSetString(ip, kOfxPropName, 0, "renamed") == kOfxStatErrValue &&
+            propSuite->propGetString(ip, kOfxPropName, 0, &name) == kOfxStatOK && name && std::string(name) == "i");
+      check("propSetString(descriptor, kOfxPropIcon) = kOfxStatOK", propSuite->propSetString(dp, kOfxPropIcon, 0, "i.svg") == kOfxStatOK);
+      check("propSetString(instance, kOfxPropIcon) = kOfxStatErrValue", propSuite->propSetString(ip, kOfxPropIcon, 1, "i.png") == kOfxStatErrValue);
       // under ePluginReadOnlyWarn (Natron's policy), the write is accepted (with a warning)
       const Property::PluginReadOnlyPolicyEnum policy = Property::getPluginReadOnlyPolicy();
       Property::setPluginReadOnlyPolicy(Property::ePluginReadOnlyWarn);
@@ -1894,6 +1902,25 @@ namespace {
       Param::Instance *inst = setInst.getParams().find("i")->second;
       inst->getProperties().setIntProperty(kOfxParamPropIsAnimating, 1);
       check("host setIntProperty(instance, kOfxParamPropIsAnimating)", inst->getProperties().getIntProperty(kOfxParamPropIsAnimating) == 1);
+    }
+    // kOfxParamPropDefaultCoordinateSystem, on the non-normalised spatial double params: "read/write in the
+    // descriptor, read only on an instance" (ofxPropertiesByObject.rst, OFX 1.5.1)
+    OfxParamHandle spatialDesc = NULL;
+    OfxPropertySetHandle sp = NULL;
+    check("paramDefine(double2D spatial) = kOfxStatOK",
+          ps->paramDefine(setDesc.getParamSetHandle(), kOfxParamTypeDouble2D, "spatial", &sp) == kOfxStatOK && sp != NULL &&
+          ps->paramGetHandle(setDesc.getParamSetHandle(), "spatial", &spatialDesc, NULL) == kOfxStatOK);
+    if (sp) {
+      check("propSetString(descriptor, kOfxParamPropDoubleType, XY), (kOfxParamPropDefaultCoordinateSystem, normalised) = kOfxStatOK",
+            propSuite->propSetString(sp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXY) == kOfxStatOK &&
+            propSuite->propSetString(sp, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised) == kOfxStatOK);
+      TestDouble2D spatial(*setDesc.getParams().find("spatial")->second, &setInst);
+      const char *system = NULL;
+      check("propSetString(instance, kOfxParamPropDefaultCoordinateSystem) = kOfxStatErrValue, unchanged",
+            propSuite->propSetString(spatial.getPropHandle(), kOfxParamPropDefaultCoordinateSystem, 0,
+                                     kOfxParamCoordinatesCanonical) == kOfxStatErrValue &&
+            propSuite->propGetString(spatial.getPropHandle(), kOfxParamPropDefaultCoordinateSystem, 0, &system) == kOfxStatOK &&
+            system && std::string(system) == kOfxParamCoordinatesNormalised);
     }
     // kOfxParamPropGroupOpen on a group instance: writable, and the host is told
     Param::Descriptor *groupDesc = setDesc.paramDefine(kOfxParamTypeGroup, "group");
