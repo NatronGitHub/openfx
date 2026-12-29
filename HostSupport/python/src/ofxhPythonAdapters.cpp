@@ -1162,9 +1162,38 @@ OHIE::Image *PyClipInstance::fetchFromPython(OfxTime time, int view, const OfxRe
   });
 }
 
+/// what the Python region_of_definition() returned, and kOfxStatOK; or the status of the
+/// ofxh.OfxError(status) it raised (not an error), or kOfxStatFailed for any other exception (an
+/// error: the action raises CallbackError), and the empty rectangle
+static OfxStatus callRoD(const nb::object &py, OfxTime time, int view, OfxRectD &r)
+{
+  r = emptyRectD();
+  OfxStatus st = callPython(StatusFallback{kOfxStatFailed}, [&] {
+    r = toRectD(py.attr("region_of_definition")(time, view));
+    return kOfxStatOK;
+  });
+  if (st != kOfxStatOK) {
+    r = emptyRectD();
+  }
+  return st;
+}
+
 OfxRectD PyClipInstance::rod(OfxTime time, int view) const
 {
-  return callPython(emptyRectD(), [&] { return toRectD(_py.attr("region_of_definition")(time, view)); });
+  OfxRectD r;
+  callRoD(_py, time, view, r);
+  return r;
+}
+
+OfxStatus PyClipInstance::rodStatus(OfxTime time, int view, OfxRectD &r) const
+{
+  const OfxStatus st = callRoD(_py, time, view, r);
+  if (st != kOfxStatOK || !OHIE::ClipInstance::isValidRegionOfDefinition(r)) {
+    r = emptyRectD();
+    // kOfxStatErrMemory is passed on, as HostSupport passes on a C++ host's
+    return st == kOfxStatErrMemory ? st : kOfxStatFailed;
+  }
+  return kOfxStatOK;
 }
 
 OfxRectD PyClipInstance::defaultRoD(OfxTime time, [[maybe_unused]] int view) const
@@ -1398,6 +1427,11 @@ OfxRectD PyClipInstance::getRegionOfDefinition(OfxTime time, int view) const
 {
   return pluginRoD(time, view < 0 ? _view : view);
 }
+
+OfxStatus PyClipInstance::getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &rod) const
+{
+  return pluginRoDStatus(time, view < 0 ? _view : view, rod);
+}
 #endif
 
 #ifdef OFX_EXTENSIONS_VEGAS
@@ -1420,6 +1454,11 @@ void PyClipInstance::setView(int view)
 
 OfxRectD PyClipInstance::getRegionOfDefinition(OfxTime time) const { return pluginRoD(time, _view); }
 
+OfxStatus PyClipInstance::getRegionOfDefinitionStatus(OfxTime time, OfxRectD &rod) const
+{
+  return pluginRoDStatus(time, _view, rod);
+}
+
 OfxRectD PyClipInstance::pluginRoD(OfxTime time, int view) const
 {
   OfxRectD frame;
@@ -1427,6 +1466,16 @@ OfxRectD PyClipInstance::pluginRoD(OfxTime time, int view) const
     return frame;
   }
   return rod(time, view);
+}
+
+OfxStatus PyClipInstance::pluginRoDStatus(OfxTime time, int view, OfxRectD &r) const
+{
+  OfxRectD frame;
+  if (!isOutput() && getConnected() && _effect->getSingleResolutionFrame(frame)) {
+    r = frame;
+    return kOfxStatOK;
+  }
+  return rodStatus(time, view, r);
 }
 
 void PyClipInstance::notify(const std::string &name, bool isSingle, int indexOrN) OFX_EXCEPTION_SPEC

@@ -4516,40 +4516,52 @@ namespace OFX {
         }
       }
       
-      static OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle clip,
-                                                 OfxTime time,
-                                                 OfxRectD *bounds)
+      /// clipGetRegionOfDefinition, with or without a view: getRoD(clipInstance, rod) calls the
+      /// matching ClipInstance::getRegionOfDefinitionStatus(). On every failure, bounds is the
+      /// empty rectangle; the RoD at a NaN time, a RoD that the host can't determine or that
+      /// isn't valid, and an exception from the host are "kOfxStatFailed - the region could not
+      /// be determined" (ofxImageEffect.h)
+      template <class GetRoD>
+      static OfxStatus clipRegionOfDefinition(OfxImageClipHandle clip, OfxTime time, OfxRectD *bounds,
+                                              GetRoD getRoD)
       {
-        if ( OFX::IsNaN(time) ) {
-          return kOfxStatFailed;
-        }
-        try {
         if (!bounds) {
           return kOfxStatErrBadHandle;
         }
+        bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
+        try {
+          ClipInstance *clipInstance = clipHandleToInstance(clip); // (doesn't throw)
 
-        ClipInstance *clipInstance = clipHandleToInstance(clip);
+          if (!clipInstance) {
+            return kOfxStatErrBadHandle;
+          }
+          if (OFX::IsNaN(time)) {
+            return kOfxStatFailed;
+          }
+          OfxRectD rod;
+          const OfxStatus stat = getRoD(*clipInstance, rod);
+          if (stat != kOfxStatOK) {
+            return stat == kOfxStatErrMemory ? stat : kOfxStatFailed;
+          }
+          *bounds = rod;
 
-        if (!clipInstance) {
-          bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
-
-          return kOfxStatErrBadHandle;
-        }
-
-        *bounds = clipInstance->getRegionOfDefinition(time);
-        if (bounds->x2 < bounds->x1 || bounds->y2 < bounds->y1) {
-          // the RoD is invalid (empty is OK)
-
-          return kOfxStatFailed;
-        }
-
-        return kOfxStatOK;
+          return kOfxStatOK;
         } catch (const std::bad_alloc&) {
           // kOfxStatErrMemory (see clipGetImage)
           return kOfxStatErrMemory;
         } catch (...) {
-          return kOfxStatErrBadHandle;
+          // the handle is valid: the host couldn't determine the region
+          return kOfxStatFailed;
         }
+      }
+
+      static OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle clip,
+                                                 OfxTime time,
+                                                 OfxRectD *bounds)
+      {
+        return clipRegionOfDefinition(clip, time, bounds, [time](const ClipInstance &c, OfxRectD &rod) {
+          return c.getRegionOfDefinitionStatus(time, rod);
+        });
       }
 
       // OfxImageEffectSuiteV1::abort: should processing be aborted? "@returns - 0 if the effect
@@ -4770,37 +4782,9 @@ namespace OFX {
                                                  int                view,
                                                  OfxRectD           *bounds)
       {
-        try {
-          if (!bounds) {
-            return kOfxStatErrBadHandle;
-          }
-
-          ClipInstance *clipInstance = clipHandleToInstance(clip);
-
-          if (!clipInstance) {
-            bounds->x1 = bounds->y1 = bounds->x2 = bounds->y2 = 0.;
-
-            return kOfxStatErrBadHandle;
-          }
-
-          if ( OFX::IsNaN(time) ) {
-            return kOfxStatFailed;
-          }
-          *bounds = clipInstance->getRegionOfDefinition(time, view);
-          if (bounds->x2 < bounds->x1 || bounds->y2 < bounds->y1) {
-            // the RoD is invalid (empty is OK)
-
-            return kOfxStatFailed;
-          }
-
-          return kOfxStatOK;
-        } catch (const std::bad_alloc&) {
-          // kOfxStatErrMemory (see clipGetImage)
-          return kOfxStatErrMemory;
-        } catch (...) {
-          return kOfxStatErrBadHandle;
-        }
-
+        return clipRegionOfDefinition(clip, time, bounds, [time, view](const ClipInstance &c, OfxRectD &rod) {
+          return c.getRegionOfDefinitionStatus(time, view, rod);
+        });
       }
 
       /// get the textual representation of the view

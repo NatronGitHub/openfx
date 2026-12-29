@@ -290,6 +290,21 @@ and return images (``getImage()``). HostSupport answers the plug-in's
 property reads on a clip by calling these functions, so the values are
 always current.
 
+The plug-in's ``clipGetRegionOfDefinition`` gets the region from
+``getRegionOfDefinitionStatus()``, which also returns a status. The
+spec gives that function "kOfxStatFailed - the region could not be
+determined" (``ofxImageEffect.h``). The default calls
+``getRegionOfDefinition()`` and fails only for a rectangle that isn't
+valid (x2 < x1, y2 < y1 or a NaN coordinate): the empty rectangle is
+the valid RoD of a disconnected clip, so ``getRegionOfDefinition()``
+alone can't report a failure. A host that knows when the region can't
+be determined, for example because the RoD action of the effect
+upstream failed, overrides ``getRegionOfDefinitionStatus()`` and
+returns ``kOfxStatFailed``. The plug-in then gets that status and the
+empty rectangle. With the Nuke extensions there are two overloads, with
+and without a view. Override both, as for ``getRegionOfDefinition()``:
+overriding only one hides the other (clang's ``-Woverloaded-virtual``).
+
 ``getImage()`` returns an ``OFX::Host::ImageEffect::Image``, usually of
 a derived class that owns the pixels. Its constructor from the clip
 instance takes the render scale, the pixel data pointer, the bounds,

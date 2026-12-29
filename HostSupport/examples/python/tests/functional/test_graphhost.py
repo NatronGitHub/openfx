@@ -4,9 +4,11 @@ name patterns, push buttons, identities, and the JSON report (#123, #211). (The 
 #126 and later, the bounds, tiles, huge images, non-finite frames and sequence renders, are in
 regression/test_graphhost_regressions.py; rects.to_pixels in regression/test_rects_nonfinite.py.)"""
 
+import functools
 import json
 import math
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -522,3 +524,20 @@ def test_one_host(sample_plugins):
     ofxh.init(ofxh.Host(), [], use_env_path=False)
     with pytest.raises(RuntimeError, match="one host per process"):
         graphhost.run(Graph.of(Node(INVERT)), sample_plugins)
+
+
+def test_input_rod_fails_with_upstream():
+    """An input's region_of_definition(), what the plug-in's clipGetRegionOfDefinition gets: the RoD of the node
+    upstream, or ofxh.OfxError(Stat.Failed) when that node's RoD action failed ("kOfxStatFailed - the region could
+    not be determined", ofxImageEffect.h), not an empty RoD."""
+    for st, expected in ((ofxh.Stat.OK, (0., 0., 4., 4.)), (ofxh.Stat.Failed, None)):
+        run = SimpleNamespace(region_of_definition=lambda child, t, rs, view, st=st: (st, (0., 0., 4., 4.)))
+        inst = SimpleNamespace(render_scale=(1., 1.))
+        clip = SimpleNamespace(is_output=False, instance=inst, child=object(), run=run)
+        clip._rod = functools.partial(graphhost.Clip._rod, clip)
+        if expected is None:
+            with pytest.raises(ofxh.OfxError) as e:
+                graphhost.Clip.region_of_definition(clip, 0., 0)
+            assert e.value.status == ofxh.Stat.Failed
+        else:
+            assert graphhost.Clip.region_of_definition(clip, 0., 0) == expected

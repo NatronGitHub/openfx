@@ -390,10 +390,16 @@ class Clip(ofxh.ClipInstance):
         """The input at a time, as hostDemo's input spec: the file of that frame for a sequence."""
         return self.files.spec(time) if self.files is not None else self.spec
 
-    def _rod(self, time, view, rs):
+    def _rod(self, time, view, rs, strict=False):
+        """The input's RoD. When the RoD action of the node upstream fails: (0, 0, 0, 0), or with strict,
+        ofxh.OfxError(Stat.Failed), "the region could not be determined" (ofxImageEffect.h)."""
         if self.child is not None:
             st, rod = self.run.region_of_definition(self.child, time, rs, view)
-            return tuple(rod) if status.succeeded(st) else (0., 0., 0., 0.)
+            if status.succeeded(st):
+                return tuple(rod)
+            if strict:
+                raise ofxh.OfxError(ofxh.Stat.Failed)
+            return (0., 0., 0., 0.)
         s = self._spec_at(time)
         if s.type == "none":
             return (0., 0., 0., 0.)
@@ -412,7 +418,8 @@ class Clip(ofxh.ClipInstance):
             if rod is not None and rod[0] == time and rod[1] == view:
                 return rod[2]
             return super().region_of_definition(time, view)
-        return self._rod(time, view, tuple(self.instance.render_scale))
+        # the plug-in's clipGetRegionOfDefinition fails when the RoD upstream does
+        return self._rod(time, view, tuple(self.instance.render_scale), strict=True)
 
     def image(self, time, view, region=None, rs=None):
         """The input's image at a time, as the plug-in fetches it.

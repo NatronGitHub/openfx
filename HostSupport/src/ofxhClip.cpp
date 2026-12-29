@@ -664,6 +664,36 @@ namespace OFX {
         return st;
       }
 
+      bool ClipInstance::isValidRegionOfDefinition(const OfxRectD &rod)
+      {
+        // (false for a NaN coordinate: every comparison with NaN is false)
+        return rod.x1 <= rod.x2 && rod.y1 <= rod.y2;
+      }
+
+      /// the empty rectangle and kOfxStatFailed for a RoD that isn't valid
+      static OfxStatus checkedRegionOfDefinition(OfxRectD &rod)
+      {
+        if (!ClipInstance::isValidRegionOfDefinition(rod)) {
+          rod.x1 = rod.y1 = rod.x2 = rod.y2 = 0.;
+          return kOfxStatFailed;
+        }
+        return kOfxStatOK;
+      }
+
+      OfxStatus ClipInstance::getRegionOfDefinitionStatus(OfxTime time, OfxRectD &rod) const
+      {
+        rod = getRegionOfDefinition(time);
+        return checkedRegionOfDefinition(rod);
+      }
+
+#     ifdef OFX_EXTENSIONS_NUKE
+      OfxStatus ClipInstance::getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &rod) const
+      {
+        rod = getRegionOfDefinition(time, view);
+        return checkedRegionOfDefinition(rod);
+      }
+#     endif
+
       /// given the colour component, find the nearest set of supported colour components
       const std::string &ClipInstance::findSupportedComp(const std::string &s) const
       { 

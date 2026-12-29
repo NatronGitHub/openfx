@@ -23,6 +23,7 @@
 #include <list>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <atomic>
@@ -1805,6 +1806,128 @@ namespace {
     }
   }
 
+  /// a clip instance whose RoD is rod, and whose getRegionOfDefinitionStatus() returns
+  /// rodStatus unless it is kOfxStatOK (a host that knows the RoD upstream failed, as Natron), or
+  /// throws if rodThrows; it counts the image fetches that reach it
+  class RoDClip : public ImageEffect::ClipInstance {
+    std::string _s;
+  public:
+    OfxRectD rod = { 0., 0., 10., 10. };
+    OfxStatus rodStatus = kOfxStatOK;
+    bool rodThrows = false;
+    int fetches = 0;
+    RoDClip(ImageEffect::ClipDescriptor &d) : ImageEffect::ClipInstance(NULL, d), _s(kOfxBitDepthFloat) {}
+    const std::string &getUnmappedBitDepth() const override { return _s; }
+    const std::string &getUnmappedComponents() const override { return _s; }
+    const std::string &getPremult() const override { return _s; }
+#ifdef OFX_EXTENSIONS_NATRON
+    OfxRectI getFormat() const override { OfxRectI r = { 0, 0, 1, 1 }; return r; }
+#endif
+    double getAspectRatio() const override { return 1.; }
+    double getFrameRate() const override { return 25.; }
+    void getFrameRange(double &s, double &e) const override { s = 0.; e = 1.; }
+    const std::string &getFieldOrder() const override { return _s; }
+    bool getConnected() const override { return true; }
+    double getUnmappedFrameRate() const override { return 25.; }
+    void getUnmappedFrameRange(double &s, double &e) const override { s = 0.; e = 1.; }
+    bool getContinuousSamples() const override { return false; }
+    ImageEffect::Image *getImage(OfxTime, const OfxRectD *) override { ++fetches; return NULL; }
+#ifdef OFX_EXTENSIONS_NUKE
+    ImageEffect::Image *getImagePlane(OfxTime, int, const std::string &, const OfxRectD *) override { ++fetches; return NULL; }
+    OfxRectD getRegionOfDefinition(OfxTime, int) const override { return rod; }
+    OfxStatus getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &r) const override
+    {
+      if (rodThrows) {
+        throw std::runtime_error("no RoD");
+      }
+      if (rodStatus != kOfxStatOK) {
+        r = rod;
+        return rodStatus;
+      }
+      return ImageEffect::ClipInstance::getRegionOfDefinitionStatus(time, view, r);
+    }
+#endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    ImageEffect::Texture *loadTexture(OfxTime, const char *, const OfxRectD *) override { ++fetches; return NULL; }
+#endif
+#ifdef OFX_EXTENSIONS_VEGAS
+    ImageEffect::Image *getStereoscopicImage(OfxTime, int, const OfxRectD *) override { ++fetches; return NULL; }
+#endif
+#if defined(OFX_EXTENSIONS_VEGAS) || defined(OFX_EXTENSIONS_NUKE)
+    void setView(int) override {}
+#endif
+    OfxRectD getRegionOfDefinition(OfxTime) const override { return rod; }
+    OfxStatus getRegionOfDefinitionStatus(OfxTime time, OfxRectD &r) const override
+    {
+      if (rodThrows) {
+        throw std::runtime_error("no RoD");
+      }
+      if (rodStatus != kOfxStatOK) {
+        r = rod;
+        return rodStatus;
+      }
+      return ImageEffect::ClipInstance::getRegionOfDefinitionStatus(time, r);
+    }
+  };
+
+  /// clipGetRegionOfDefinition: "kOfxStatFailed - the region could not be determined"
+  /// (ofxImageEffect.h): when the host says so (ClipInstance::getRegionOfDefinitionStatus()) or
+  /// throws, at a NaN time, and for an invalid rectangle (x2 < x1, or a NaN coordinate) from the
+  /// default; the host's kOfxStatErrMemory is passed on; an empty rectangle is a valid RoD. On a
+  /// failure, the bounds are the empty rectangle
+  void checkClipRegionOfDefinition(MyHost::Host &host)
+  {
+    const OfxImageEffectSuiteV1 *ies = (const OfxImageEffectSuiteV1 *)host.fetchSuite(kOfxImageEffectSuite, 1);
+    check("image effect suite", ies != NULL);
+    if (!ies) {
+      return;
+    }
+    ImageEffect::ClipDescriptor desc(kOfxImageEffectSimpleSourceClipName);
+    RoDClip clip(desc);
+    const OfxImageClipHandle ch = clip.getHandle();
+    const auto isEmpty = [](const OfxRectD &r) { return r.x1 == 0. && r.y1 == 0. && r.x2 == 0. && r.y2 == 0.; };
+#ifdef OFX_EXTENSIONS_NUKE
+    const FnOfxImageEffectPlaneSuiteV2 *planes = (const FnOfxImageEffectPlaneSuiteV2 *)host.fetchSuite(kFnOfxImageEffectPlaneSuite, 2);
+    check("image plane suite V2", planes != NULL);
+#endif
+    const auto rodIs = [&](const std::string &what, OfxStatus expected, bool empty) {
+      OfxRectD b = { 1., 2., 3., 4. };
+      check("clipGetRegionOfDefinition, " + what,
+            ies->clipGetRegionOfDefinition(ch, 0., &b) == expected && (empty ? isEmpty(b) : b.x2 == clip.rod.x2));
+#ifdef OFX_EXTENSIONS_NUKE
+      OfxRectD v = { 1., 2., 3., 4. };
+      check("clipGetRegionOfDefinition V2 (view), " + what,
+            planes && planes->clipGetRegionOfDefinition(ch, 0., 0, &v) == expected && (empty ? isEmpty(v) : v.x2 == clip.rod.x2));
+#endif
+    };
+    rodIs("a RoD = kOfxStatOK", kOfxStatOK, false);
+    clip.rod.x1 = clip.rod.y1 = clip.rod.x2 = clip.rod.y2 = 0.;
+    rodIs("the empty RoD (a valid one) = kOfxStatOK", kOfxStatOK, true);
+    clip.rod.x2 = -1.;
+    rodIs("x2 < x1 = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rod.x2 = std::numeric_limits<double>::quiet_NaN();
+    rodIs("a NaN coordinate = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rod.x2 = 10.;
+    clip.rodStatus = kOfxStatFailed;
+    rodIs("the host's kOfxStatFailed (the RoD upstream failed) = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rodStatus = kOfxStatErrMemory;
+    rodIs("the host's kOfxStatErrMemory = kOfxStatErrMemory, empty", kOfxStatErrMemory, true);
+    clip.rodStatus = kOfxStatOK;
+    clip.rodThrows = true;
+    rodIs("the host throws = kOfxStatFailed, empty", kOfxStatFailed, true);
+    clip.rodThrows = false;
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    OfxRectD b = { 1., 2., 3., 4. };
+    check("clipGetRegionOfDefinition(NaN time) = kOfxStatFailed, empty",
+          ies->clipGetRegionOfDefinition(ch, nan, &b) == kOfxStatFailed && isEmpty(b));
+#ifdef OFX_EXTENSIONS_NUKE
+    b.x1 = 1.;
+    check("clipGetRegionOfDefinition V2 (view)(NaN time) = kOfxStatFailed, empty",
+          planes && planes->clipGetRegionOfDefinition(ch, nan, 0, &b) == kOfxStatFailed && isEmpty(b));
+#endif
+  }
+
   /// the checks on an effect instance of Support/Plugins/Invert, found in OFX_PLUGIN_PATH (the
   /// functional ones, and the regression checks that need it); descriptor: an effect descriptor,
   /// for the handle checks of the same suites
@@ -2905,6 +3028,7 @@ int main()
 #endif
   // std::bad_alloc in the image, image memory and texture functions (no plug-in needed: test clips)
   Regression::badAlloc(host);
+  checkClipRegionOfDefinition(host);
 
   checkMemorySuite(host);
   checkBufferPool();

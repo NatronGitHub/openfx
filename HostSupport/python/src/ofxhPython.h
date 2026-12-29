@@ -501,8 +501,17 @@ public:
   /// (RenderSession::getImage(), which gives the output for the output clip); else image. Takes
   /// image's reference.
   OHIE::Image *forGPU(OHIE::Image *image);
-  /// the clip's RoD in canonical coordinates, from the Python region_of_definition()
+  /// the clip's RoD in canonical coordinates, from the Python region_of_definition(); empty if it
+  /// raised
   OfxRectD rod(OfxTime time, int view) const;
+  /// the clip's RoD in canonical coordinates, from the Python region_of_definition(), and its
+  /// status: kOfxStatFailed if region_of_definition() raised (ofxh.OfxError(status), e.g. when the
+  /// RoD upstream failed, is not an error) or returned an invalid rectangle, and then r is empty;
+  /// kOfxStatErrMemory if it raised OfxError(Stat.ErrMemory)
+  OfxStatus rodStatus(OfxTime time, int view, OfxRectD &r) const;
+  /// the RoD that the plug-in gets (getRegionOfDefinitionStatus()): rodStatus(), or for a
+  /// connected input the effect's single-resolution frame, if it has one
+  OfxStatus pluginRoDStatus(OfxTime time, int view, OfxRectD &r) const;
   /// the RoD that the plug-in gets (getRegionOfDefinition()): rod(), or for a connected input the
   /// effect's single-resolution frame, if it has one
   OfxRectD pluginRoD(OfxTime time, int view) const;
@@ -534,6 +543,7 @@ public:
   OHIE::Image *getImagePlane(OfxTime time, int view, const std::string &plane,
                              const OfxRectD *optionalBounds) override;
   OfxRectD getRegionOfDefinition(OfxTime time, int view) const override;
+  OfxStatus getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &rod) const override;
   /// ClipInstance.components_present (kFnOfxImageEffectPropComponentsPresent)
   const std::vector<std::string> &getComponentsPresent() const OFX_EXCEPTION_SPEC override;
 #endif
@@ -548,6 +558,9 @@ public:
   void setView(int view) override;
 #endif
   OfxRectD getRegionOfDefinition(OfxTime time) const override;
+  /// clipGetRegionOfDefinition: kOfxStatFailed if region_of_definition() raised or returned an
+  /// invalid rectangle (pluginRoDStatus())
+  OfxStatus getRegionOfDefinitionStatus(OfxTime time, OfxRectD &rod) const override;
   /// the plug-in's (and the host's) writes of the clip's labels, secretness and hint, which have
   /// ClipInstance's notify hook (Natron extension): changed(property name) of the Python clip,
   /// after HostSupport's setLabel(), setSecret() or setHint(), as the parameters' notify()
