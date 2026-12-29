@@ -25,7 +25,9 @@
 ///   chooseRenderMode(); kOfxStatGLOutOfMemory and clipLoadTexture's kOfxStatErrMemory (the CPU
 ///   retry; also for an input larger than GL_MAX_TEXTURE_SIZE), clipLoadTexture with each explicit format and a region (and the formats it refuses),
 ///   kOfxImageEffectPropOpenGLRenderSupported switched in kOfxActionInstanceChanged, and
-///   flushResources (ContextPool::releaseIdle(), the suite's C boundary);
+///   flushResources (ContextPool::releaseIdle(), the suite's C boundary), and
+///   ContextPool::trimUnclaimedTexturePools() on the contexts instances are attached to (also on
+///   fake contexts);
 /// - the renderer selection: a context on each renderer of listRenderers(), by its id;
 ///   defaultBackends()' order and EGLDevice's default device (checked without OpenGL too), and
 ///   Hooks::acceptSoftware false (no context on a software renderer).
@@ -2718,6 +2720,257 @@ namespace {
     host.throwOnFlush = false;
   }
 
+  /// a thread's flag, set by another thread, waited for at most deadline: true if it was set
+  bool waitFor(const std::atomic<bool> &flag, std::chrono::milliseconds deadline = std::chrono::milliseconds(2000))
+  {
+    const auto end = std::chrono::steady_clock::now() + deadline;
+    while (!flag && std::chrono::steady_clock::now() < end) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return flag;
+  }
+
+  typedef void (OFXH_GLAPIENTRY *GenNamesFn)(int, unsigned int *);
+  typedef void (OFXH_GLAPIENTRY *DeleteNamesFn)(int, const unsigned int *);
+
+  /// ContextPool::trimUnclaimedTexturePools() on the contexts instances are attached to (a host
+  /// such as Natron keeps an instance attached to its last context until it deletes it): one that
+  /// no render is lent and no thread holds or reserves is made current on the trimming thread and
+  /// its idle textures deleted, the thread's previous context current again, the instance still
+  /// attached (no Detached), the plug-in's bindings left as they were; one that a render is lent,
+  /// or that another thread holds or reserves, is only asked to delete them when it is next
+  /// current; while one is trimmed, an acquire() of it and a detach() of its instance wait until
+  /// the trim gives it back, and releaseIdle() keeps it. On fake contexts (which contexts the
+  /// trim makes current, what waits for it) and on a pool of real ones (the textures, the
+  /// bindings, the previous context).
+  void checkTrimAttached(GLTestInstance &instance)
+  {
+    {
+      GL::ContextPool pool([] { return std::unique_ptr<GL::Context>(new FakeContext); }, 1);
+      GL::Attachment attachment(instance); // (destroyed before the pool)
+      int a = 0, b = 0;
+      FakeContext *fa = nullptr;
+      {
+        GL::ContextPool::Lease lease(pool, &a);
+        fa = static_cast<FakeContext *>(lease.context());
+        if (fa) {
+          GL::CurrentContext current(*fa);
+          GL::RenderSession session(attachment, current); // (no GL call: Attached only)
+        }
+      }
+      if (!fa || fa->attachments() != 1 || attachment.context() != fa) {
+        check("trimUnclaimedTexturePools(), attached: an instance attached to a fake context of a pool", false);
+        return;
+      }
+      const std::size_t actions = instance.actions.size();
+      int made = fa->made, saved = fa->saved, restored = fa->restored;
+      bool trimmed = true;
+      std::thread([&] { trimmed = pool.trimUnclaimedTexturePools(); }).join();
+      check("trimUnclaimedTexturePools(), attached fake context lent to no render, held by no thread: made current "
+            "once on the trimming thread, the saved context restored, the instance still attached, no Detached",
+            !trimmed && fa->made == made + 1 && fa->saved == saved + 1 && fa->restored == restored + 1 &&
+              fa->attachments() == 1 && attachment.context() == fa && instance.actions.size() == actions);
+
+      {
+        GL::ContextPool::Lease lease(pool, &b); // (the idle one: lent to a render)
+        made = fa->made;
+        std::thread([&] { pool.trimUnclaimedTexturePools(); }).join();
+        check("... lent to a render: not made current", lease.context() == fa && fa->made == made);
+      }
+      for (const bool reserve : { false, true }) {
+        // another thread holds it (current there), or reserves it (a suspended render)
+        std::atomic<bool> holding{ false }, stop{ false }, done{ false };
+        std::thread holder([&] {
+          GL::CurrentContext there(*fa);
+          if (reserve) {
+            there.suspend();
+          }
+          holding = true;
+          waitFor(stop, std::chrono::milliseconds(10000));
+          if (reserve) {
+            there.resume();
+          }
+        });
+        waitFor(holding);
+        made = fa->made;
+        std::thread trimmer([&] {
+          pool.trimUnclaimedTexturePools();
+          done = true;
+        });
+        const bool returned = waitFor(done);
+        const int madeDuring = fa->made;
+        stop = true;
+        holder.join();
+        trimmer.join();
+        check(std::string("... ") + (reserve ? "reserved by a suspended render" : "current") +
+                " on another thread: the trim doesn't wait for it, and doesn't make it current",
+              holding && returned && madeDuring == made && fa->made == made + (reserve ? 1 : 0));
+      }
+
+      // while it is trimmed: a detach() of the instance (Detached, with the context current) and
+      // an acquire() (the pool's only context) wait until the trim gives it back; releaseIdle()
+      // keeps it
+      std::atomic<bool> armed{ true }, trimming{ false }, detached{ false }, acquired{ false };
+      bool detachedDuring = true, acquiredDuring = true;
+      int releasedDuring = -1, sizeDuring = 0;
+      int doneAtTrim = -1, doneAtDetach = -1; // (fa->done: the trim released the context in between)
+      GL::Context *got = nullptr;
+      std::thread detacher, acquirer;
+      fa->onMakeCurrent = [&] {
+        if (!armed.exchange(false)) {
+          if (doneAtDetach < 0) {
+            doneAtDetach = fa->done; // (the detacher's own make-current, for Detached)
+          }
+          return;
+        }
+        trimming = true;
+        doneAtTrim = fa->done;
+        detacher = std::thread([&] {
+          attachment.detach();
+          detached = true;
+        });
+        acquirer = std::thread([&] {
+          GL::ContextPool::Lease lease(pool, &b);
+          got = lease.context();
+          acquired = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        releasedDuring = pool.releaseIdle();
+        sizeDuring = pool.size();
+        detachedDuring = detached;
+        acquiredDuring = acquired;
+      };
+      std::thread([&] { pool.trimUnclaimedTexturePools(); }).join();
+      const bool wasTrimmed = trimming;
+      if (detacher.joinable()) {
+        detacher.join();
+      }
+      if (acquirer.joinable()) {
+        acquirer.join();
+      }
+      fa->onMakeCurrent = nullptr;
+      check("... while it is trimmed: a detach() of its instance and an acquire() of it wait, releaseIdle() keeps it",
+            wasTrimmed && !detachedDuring && !acquiredDuring && releasedDuring == 0 && sizeDuring == 1);
+      check("... after the trim: Detached sent once, with the context current on the detaching thread only after the "
+            "trim released it; the instance detached, the acquire() gets the context",
+            detached && acquired && got == fa && doneAtTrim >= 0 && doneAtDetach > doneAtTrim && fa->attachments() == 0 && attachment.context() == nullptr &&
+              instance.actions.size() == actions + 1 && instance.actions.back().compare(0, 9, "detached:") == 0);
+    }
+
+    // a pool of a real context
+    GL::Hooks hooks;
+    GL::ContextPool pool([hooks] { return GL::createContext(hooks, gBackends); }, 1);
+    GL::Attachment attachment(instance); // (destroyed before the pool)
+    int k = 0;
+    GL::Context *c = nullptr;
+    const OfxRectI bounds = { 0, 0, 32, 24 };
+    const unsigned int kTex2D = 0x0DE1, kTextureBinding2D = 0x8069, kFramebuffer = 0x8D40,
+                       kFramebufferBinding = 0x8CA6;
+    IsTextureFn isTexture = nullptr;
+    BindTextureFn bindTexture = nullptr;
+    GetIntegervFn getIntegerv = nullptr;
+    GenNamesFn genTextures = nullptr, genFramebuffers = nullptr;
+    BindFramebufferFn bindFramebuffer = nullptr;
+    DeleteNamesFn deleteTextures = nullptr, deleteFramebuffers = nullptr;
+    unsigned int idle = 0, own = 0, fbo = 0;
+    bool attached = false;
+    try {
+      {
+        GL::ContextPool::Lease lease(pool, &k);
+        c = lease.context();
+        if (c) {
+          GL::CurrentContext current(*c);
+          // (with the context current: WGL)
+          auto f = [&](const char *name) { return c->getProcAddress(name); };
+          isTexture = reinterpret_cast<IsTextureFn>(f("glIsTexture"));
+          bindTexture = reinterpret_cast<BindTextureFn>(f("glBindTexture"));
+          getIntegerv = reinterpret_cast<GetIntegervFn>(f("glGetIntegerv"));
+          genTextures = reinterpret_cast<GenNamesFn>(f("glGenTextures"));
+          genFramebuffers = reinterpret_cast<GenNamesFn>(f("glGenFramebuffers"));
+          bindFramebuffer = reinterpret_cast<BindFramebufferFn>(f("glBindFramebuffer"));
+          deleteTextures = reinterpret_cast<DeleteNamesFn>(f("glDeleteTextures"));
+          deleteFramebuffers = reinterpret_cast<DeleteNamesFn>(f("glDeleteFramebuffers"));
+          if (current.ok() && isTexture && bindTexture && getIntegerv && genTextures && genFramebuffers &&
+              bindFramebuffer && deleteTextures && deleteFramebuffers) {
+            {
+              GL::RenderSession session(attachment, current);
+              attached = session.ok();
+            }
+            {
+              GL::Texture t(*c, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+              idle = t.index(); // (given back: idle)
+            }
+            // what a plug-in may leave on its context between actions: a texture and a
+            // framebuffer of its own, bound
+            genTextures(1, &own);
+            bindTexture(kTex2D, own);
+            genFramebuffers(1, &fbo);
+            bindFramebuffer(kFramebuffer, fbo);
+          }
+        }
+      }
+      if (!c || !attached || !own || !fbo || c->attachments() != 1 || c->texturePoolStats().idle != 1) {
+        check("trimUnclaimedTexturePools(), attached: an instance attached to a pool context with an idle texture",
+              false);
+        return;
+      }
+      bool trimmed = false;
+      void *before = nullptr, *after = nullptr, *hostNative = nullptr;
+      std::unique_ptr<GL::Context> host;
+#if defined(__APPLE__)
+      host = GL::createContext(hooks, gBackends);
+      hostNative = host ? host->nativeContext() : nullptr;
+#endif
+      std::thread([&] {
+#if defined(__APPLE__)
+        CGLSetCurrentContext(static_cast<CGLContextObj>(hostNative));
+#endif
+        before = currentNativeContext();
+        trimmed = pool.trimUnclaimedTexturePools();
+        after = currentNativeContext();
+#if defined(__APPLE__)
+        CGLSetCurrentContext(nullptr);
+#endif
+      }).join();
+      check("trimUnclaimedTexturePools(), a context an instance is attached to, lent to no render: true, its idle "
+            "texture deleted, the instance still attached",
+            trimmed && c->texturePoolStats().idle == 0 && c->attachments() == 1 && attachment.context() == c);
+      check("... and the thread's current context current again after (" +
+              std::string(hostNative ? "the host's" : "none") + ")",
+            before == hostNative && after == hostNative);
+      {
+        GL::CurrentContext current(*c);
+        int texture = 0, framebuffer = 0;
+        getIntegerv(kTextureBinding2D, &texture);
+        getIntegerv(kFramebufferBinding, &framebuffer);
+        check("... the texture is gone from the context, and the plug-in's texture and framebuffer still bound",
+              current.ok() && !isTexture(idle) && isTexture(own) && texture == static_cast<int>(own) &&
+                framebuffer == static_cast<int>(fbo));
+      }
+      {
+        GL::ContextPool::Lease lease(pool, &k); // (lent to a render, current nowhere)
+        {
+          GL::CurrentContext current(*c);
+          GL::Texture t(*c, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+        }
+        std::thread([&] { trimmed = pool.trimUnclaimedTexturePools(); }).join();
+        check("... lent to a render: false, its idle texture kept", lease.context() == c && !trimmed &&
+              c->texturePoolStats().idle == 1);
+      }
+      {
+        GL::CurrentContext current(*c);
+        check("... and deleted when it is next current", current.ok() && c->texturePoolStats().idle == 0);
+        bindFramebuffer(kFramebuffer, 0);
+        bindTexture(kTex2D, 0);
+        deleteFramebuffers(1, &fbo);
+        deleteTextures(1, &own);
+      }
+      attachment.detach();
+    } catch (const std::exception &e) {
+      check(std::string("trimUnclaimedTexturePools(), attached: ") + e.what(), false);
+    }
+  }
+
   /// the OpenGL statuses a plug-in may return: kOfxStatGLOutOfMemory from the render, and
   /// clipLoadTexture's kOfxStatErrMemory; an explicit clipLoadTexture format and a region; and the
   /// plug-in's switch of kOfxImageEffectPropOpenGLRenderSupported in kOfxActionInstanceChanged
@@ -3024,6 +3277,7 @@ namespace {
     checkMarkedRendersWait(plugin);
     checkPoolLowered();
     checkFlushResources(host, *instance);
+    checkTrimAttached(*instance);
     {
       // a host's float clear value (Hooks::floatOutputClearBits): the output texture starts with it
       GL::Hooks nanHooks;

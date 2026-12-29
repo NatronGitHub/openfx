@@ -670,18 +670,33 @@ context, where ``trimTexturePools()`` would only ask each context to
 delete its textures when it is next made current: a context that is
 never current again keeps up to ``Hooks::bufferPoolBytes`` of textures
 until it is destroyed. ``ContextPool::trimUnclaimedTexturePools()``
-deletes them now. It takes each context that is lent to no render, held
-by no thread and attached to no instance, one at a time, so that no
-other thread can acquire or claim it meanwhile, makes it current on the
+deletes them now. It takes each context that is lent to no render and
+that no thread holds or reserves, one at a time, so that no other
+thread can acquire or claim it meanwhile, makes it current on the
 calling thread, deletes its idle textures, makes the thread's previous
 context current again (also on an exception), and gives the context
-back to the pool. While a context is being trimmed it counts as lent: a
-render that acquires a context meanwhile may wait for it briefly or get
-another one, a ``tryAcquire()`` may get none, and the pool's other
-contexts stay available. It asks the
-other contexts to delete theirs when they are next current, as
-``trimTexturePools()`` does, and on a thread that holds a context it is
-``trimTexturePools()``.
+back to the pool. This includes the contexts that instances are
+attached to: a host such as Natron keeps an instance attached to its
+last context until the instance is deleted, and the idle textures
+belong to the pool, not to the instance. The instance stays attached,
+with no :c:macro:`kOfxActionOpenGLContextDetached`. No object that the
+plug-in created is deleted and no binding is changed: the textures
+deleted are the ones that the host's ``Texture`` objects gave back,
+unbound from the texture units and attached to no framebuffer bound at
+that time. A reference that the plug-in still keeps to such a texture
+(on an image unit, or in a framebuffer of its own that wasn't bound) was
+already invalid: after ``clipFreeTexture``, "all operations on
+textureHandle will be invalid". The OFX specification only requires the
+host to make the context current during the render, sequence and
+context actions, and "a plug-in should not expect the OpenGL context to
+be current for other OFX calls". While a context is being
+trimmed it counts as lent: a render that acquires a context meanwhile
+may wait for it briefly or get another one, a ``tryAcquire()`` may get
+none, a ``detach()`` that sends Detached on it waits until the trim has
+released it, and the pool's other contexts stay available. It asks the
+other contexts (lent, held or reserved) to delete theirs when they are
+next current, as ``trimTexturePools()`` does, and on a thread that
+holds a context it is ``trimTexturePools()``.
 
 The previous context that the trim saves and restores is the one of the
 pool's own API (EGL or GLX on Linux), or none. On Linux, call it from a
@@ -693,9 +708,8 @@ trim only asks it to delete its textures later, and without libglvnd
 the toolkit's context may be replaced and not made current again.
 
 ``OpenGL::flushResources()`` doesn't call the trim: the plug-in calls
-``flushResources`` on a thread that holds its context, and the contexts
-that the trim would reach are the idle ones, which
-``flushResources()`` destroys with their textures.
+``flushResources`` on a thread that holds its context, where the trim
+would only be ``trimTexturePools()``.
 
 The host still decides when to render with OpenGL: it sets
 :c:macro:`kOfxImageEffectPropOpenGLRenderSupported` to ``"true"`` on its
