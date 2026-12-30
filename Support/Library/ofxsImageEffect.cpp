@@ -1566,10 +1566,12 @@ namespace OFX {
     int n = _effectProps.propGetDimension(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, false);
     _effectProps.propSetString(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, paramName, n, false);
     _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutSymbol, symbolKey, n, false);
-    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, (int)(modifiers & eShortcutModifierCtrl), n, false);
-    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, (int)(modifiers & eShortcutModifierShift), n, false);
-    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, (int)(modifiers & eShortcutModifierAlt), n, false);
-    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, (int)(modifiers & eShortcutModifierMeta), n, false);
+    // each modifier property is 0 or 1, and all have the dimension of the shortcut list (ofxNatron.h)
+    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, (modifiers & eShortcutModifierCtrl) != 0, n, false);
+    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, (modifiers & eShortcutModifierShift) != 0, n, false);
+    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, (modifiers & eShortcutModifierAlt) != 0, n, false);
+    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, (modifiers & eShortcutModifierMeta) != 0, n, false);
+    _effectProps.propSetInt(kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, (modifiers & eShortcutModifierKeypad) != 0, n, false);
   }
 #endif
 

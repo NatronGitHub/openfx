@@ -924,12 +924,12 @@ property is set to 1.
  assigned, but the user could modify it via the host appropriate interface.
 
  Each parameter name should be accompanied by the following properties of the same dimension:
- - kNatronOfxParamPropInViewerContextShortcutSymbol
- - kNatronOfxParamPropInViewerContextShortcutHasControlModifier
- - kNatronOfxParamPropInViewerContextShortcutHasShiftModifier
- - kNatronOfxParamPropInViewerContextShortcutHasAltModifier
- - kNatronOfxParamPropInViewerContextShortcutHasMetaModifier
- - kNatronOfxParamPropInViewerContextShortcutHasKeypadModifier
+ - kNatronOfxImageEffectPropInViewerContextShortcutSymbol
+ - kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier
+ - kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier
+ - kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier
+ - kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier
+ - kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier
 
  - Type - string x N
  - Property Set - image effect descriptor (read/write) and instance (read/write)
@@ -974,7 +974,7 @@ property is set to 1.
 #define kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier "NatronOfxImageEffectPropInViewerContextShortcutHasControlModifier"
 
 
-/** @brief Property indicating whether the shit modifier (kOfxKey_Shift_L or kOfxKey_Shift_R) must be held for a parameter shortcut to trigger.
+/** @brief Property indicating whether the shift modifier (kOfxKey_Shift_L or kOfxKey_Shift_R) must be held for a parameter shortcut to trigger.
  The shortcut is associated to kNatronOfxImageEffectPropInViewerContextDefaultShortcuts and should thus have the same dimension.
 
  - Type - int x N
@@ -990,7 +990,7 @@ property is set to 1.
 #define kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier "NatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier"
 
 
-/** @brief Property indicating whether the control modifier (kOfxKey_Alt_L orkOfxKey_Alt_R) must be held for a parameter shortcut to trigger.
+/** @brief Property indicating whether the alt modifier (kOfxKey_Alt_L or kOfxKey_Alt_R) must be held for a parameter shortcut to trigger.
  The shortcut is associated to kNatronOfxImageEffectPropInViewerContextDefaultShortcuts and should thus have the same dimension.
 
  - Type - int x N
@@ -1006,7 +1006,7 @@ property is set to 1.
 #define kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier "NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier"
 
 
-/** @brief Property indicating whether the control modifier (kOfxKey_Meta_L or kOfxKey_Meta_R) must be held for a parameter shortcut to trigger.
+/** @brief Property indicating whether the meta modifier (kOfxKey_Meta_L or kOfxKey_Meta_R) must be held for a parameter shortcut to trigger.
  The shortcut is associated to kNatronOfxImageEffectPropInViewerContextDefaultShortcuts and should thus have the same dimension.
 
  - Type - int x N
