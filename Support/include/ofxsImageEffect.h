@@ -291,6 +291,7 @@ namespace OFX {
     eShortcutModifierCtrl = 0x2,
     eShortcutModifierAlt = 0x4,
     eShortcutModifierMeta = 0x8,
+    eShortcutModifierKeypad = 0x10, ///< the key is on the keypad (kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier)
   };
 
   /** @brief Enumerates the values of kNatronOfxImageEffectPropTransformEdges (ofxNatron.h): the
@@ -979,7 +980,11 @@ namespace OFX {
       /** @brief Add a parameter that will be visible in a toolbar in the viewport of the host application. */
       void addInViewportParam(const std::string& paramName);
 
-      /** @brief Add a shortcut for the given parameter and set its default value. The host could then display this shortcut in an editor. */
+      /** @brief Add a shortcut for the given parameter and set its default value. The host could then display this shortcut in an editor.
+
+          Appends one entry to kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, to its symbol and to each of its five
+          modifier properties (0 or 1), so that they all keep the same dimension, as the host requires. Combine modifiers
+          with a cast, e.g. static_cast<ShortcutModifierEnum>(eShortcutModifierCtrl | eShortcutModifierShift). */
       void setDefaultParamInViewportShortcut(const std::string& paramName, int symbolKey, ShortcutModifierEnum modifiers);
 #endif
 

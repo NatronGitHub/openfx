@@ -17,6 +17,7 @@
 #include "../SupportLibraryTest.h"
 #include "ofxsInteract.h"
 #include "ofxsMultiThread.h"
+#include "ofxKeySyms.h"
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -625,6 +626,100 @@ namespace {
     OFX::Private::gParamSuite = saved;
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  // a host whose effect descriptor properties are maps, by name and index
+  std::map<std::pair<std::string, int>, int> gShortcutInts;
+  std::map<std::pair<std::string, int>, std::string> gShortcutStrings;
+  int dimensionOf(const std::string& name)
+  {
+    int n = 0;
+    for (const auto& e : gShortcutInts) {
+      n += e.first.first == name;
+    }
+    for (const auto& e : gShortcutStrings) {
+      n += e.first.first == name;
+    }
+    return n;
+  }
+  OfxStatus shortcutSetInt(OfxPropertySetHandle, const char* name, int i, int v)
+  {
+    gShortcutInts[std::make_pair(std::string(name), i)] = v;
+    return kOfxStatOK;
+  }
+  OfxStatus shortcutSetString(OfxPropertySetHandle, const char* name, int i, const char* v)
+  {
+    gShortcutStrings[std::make_pair(std::string(name), i)] = v;
+    return kOfxStatOK;
+  }
+  OfxStatus shortcutGetDimension(OfxPropertySetHandle, const char* name, int* n)
+  {
+    *n = dimensionOf(name);
+    return kOfxStatOK;
+  }
+  int gShortcutEffect = 0;
+  OfxStatus shortcutGetPropertySet(OfxImageEffectHandle, OfxPropertySetHandle* h)
+  {
+    *h = reinterpret_cast<OfxPropertySetHandle>(&gShortcutEffect);
+    return kOfxStatOK;
+  }
+  OfxStatus shortcutGetParamSet(OfxImageEffectHandle, OfxParamSetHandle* h)
+  {
+    *h = NULL;
+    return kOfxStatOK;
+  }
+
+  /// #647: ImageEffectDescriptor::setDefaultParamInViewportShortcut() writes the keypad modifier, so that all
+  /// six properties of a shortcut have the dimension of kNatronOfxImageEffectPropInViewerContextDefaultShortcuts
+  /// (ofxNatron.h; Natron and HostSupport ignore every shortcut otherwise), and writes each modifier
+  /// as 0 or 1 (it wrote the enum's bit, 2 for Ctrl)
+  void testDefaultParamInViewportShortcut()
+  {
+    RegressionSection section;
+    gShortcutInts.clear();
+    gShortcutStrings.clear();
+    OfxPropertySuiteV1 propSuite = OfxPropertySuiteV1();
+    propSuite.propSetInt = shortcutSetInt;
+    propSuite.propSetString = shortcutSetString;
+    propSuite.propGetDimension = shortcutGetDimension;
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = shortcutGetPropertySet;
+    effectSuite.getParamSet = shortcutGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    {
+      int dummy = 0;
+      OFX::ImageEffectDescriptor desc(reinterpret_cast<OfxImageEffectHandle>(&dummy));
+      desc.setDefaultParamInViewportShortcut("a", kOfxKey_A, static_cast<OFX::ShortcutModifierEnum>(OFX::eShortcutModifierCtrl | OFX::eShortcutModifierKeypad));
+      desc.setDefaultParamInViewportShortcut("b", kOfxKey_B, static_cast<OFX::ShortcutModifierEnum>(OFX::eShortcutModifierShift | OFX::eShortcutModifierAlt | OFX::eShortcutModifierMeta));
+      desc.setDefaultParamInViewportShortcut("c", kOfxKey_C, OFX::eShortcutModifierNone);
+      const char* const names[] = {
+        kNatronOfxImageEffectPropInViewerContextDefaultShortcuts,
+        kNatronOfxImageEffectPropInViewerContextShortcutSymbol,
+        kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier,
+        kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier,
+        kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier,
+        kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier,
+        kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier,
+      };
+      for (const char* name : names) {
+        CHECK(dimensionOf(name) == 3);
+      }
+      const int expected[3][5] = { { 1, 0, 0, 0, 1 }, { 0, 1, 1, 1, 0 }, { 0, 0, 0, 0, 0 } };
+      for (int i = 0; i < 3; ++i) {
+        CHECK(gShortcutStrings[std::make_pair(std::string(names[0]), i)] == std::string(1, (char)('a' + i)));
+        CHECK(gShortcutInts[std::make_pair(std::string(names[1]), i)] == kOfxKey_A + i);
+        for (int m = 0; m < 5; ++m) {
+          CHECK(gShortcutInts[std::make_pair(std::string(names[2 + m]), i)] == expected[i][m]);
+        }
+      }
+    }
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+#endif
+
 } // namespace
 
 void SupportLibraryTest::runRegressions()
@@ -639,6 +734,9 @@ void SupportLibraryTest::runRegressions()
   testParamDescriptorInteractSize();
   testParamInteractDescriptorDeprecatedSize();
   testDefineBytesParamOnNatron25();
+#ifdef OFX_EXTENSIONS_NATRON
+  testDefaultParamInViewportShortcut();
+#endif
 #ifdef __APPLE__
   testNoThreadLocalVariables();
 #endif
