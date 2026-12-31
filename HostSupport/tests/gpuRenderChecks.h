@@ -37,6 +37,9 @@
 #ifdef OFX_EXTENSIONS_NUKE
 #include "nuke/fnOfxExtensions.h"
 #endif
+#ifdef OFX_EXTENSIONS_NATRON
+#include "ofxNatron.h"
+#endif
 
 namespace GPUChecks {
 
@@ -203,6 +206,37 @@ namespace GPUChecks {
     return rows == 0 ? "packed" : rows == 1 ? "padded by 12 bytes" : rows > 0 ? "padded by 48 bytes" : "negative rowBytes";
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  /// an image's kFnOfxPropMatrix2D and kNatronOfxImageEffectPropTransformEdges, as a host that
+  /// attaches a transform to an input image adds them (HostSupport's images have neither)
+  inline void attachTransform(Property::Set &image, const double (&matrix)[9], int edges)
+  {
+    static const Property::PropSpec specs[] = {
+      { kFnOfxPropMatrix2D, Property::eDouble, 9, true, "0" },
+      { kNatronOfxImageEffectPropTransformEdges, Property::eInt, 1, true, "0" },
+      Property::propSpecEnd
+    };
+    image.addProperties(specs);
+    image.setDoublePropertyN(kFnOfxPropMatrix2D, matrix, 9);
+    image.setIntProperty(kNatronOfxImageEffectPropTransformEdges, edges);
+  }
+  /// image has that transform
+  inline bool hasTransform(const Property::Set &image, const double (&matrix)[9], int edges)
+  {
+    if (!image.fetchProperty(kFnOfxPropMatrix2D) || !image.fetchProperty(kNatronOfxImageEffectPropTransformEdges)) {
+      return false;
+    }
+    double m[9];
+    image.getDoublePropertyN(kFnOfxPropMatrix2D, m, 9);
+    return std::equal(m, m + 9, matrix) && image.getIntProperty(kNatronOfxImageEffectPropTransformEdges) == edges;
+  }
+  /// image has neither property: "no transform", which a plug-in tells from an identity
+  inline bool hasNoTransform(const Property::Set &image)
+  {
+    return !image.fetchProperty(kFnOfxPropMatrix2D) && !image.fetchProperty(kNatronOfxImageEffectPropTransformEdges);
+  }
+#endif
+
   /// what checkCopies() needs of a GPU component. Fixture: a session of the component (and what
   /// it needs, e.g. its queue), as its member session, made by make().
   template <class Fixture>
@@ -281,7 +315,7 @@ namespace GPUChecks {
   /// empty image isn't copied (no device allocation of size 0). transferTimes(): 0 in a new
   /// session, setOutput()'s and getImage()'s time goes to upload only and readOutput()'s to
   /// readback only, and over all the copies both are > 0 (one copy may take less than the clock's
-  /// tick).
+  /// tick). An input's attached transform is on its device copy (hasTransform()).
   template <class Fixture>
   void checkCopies(const CopyChecks<Fixture> &c, ImageEffect::ClipInstance &clip, ImageEffect::ClipInstance &source)
   {
@@ -380,6 +414,27 @@ namespace GPUChecks {
         in->releaseReference();
       }
     }
+#ifdef OFX_EXTENSIONS_NATRON
+    {
+      // the transform a host attached to an input is on its device copy, and only then
+      const double matrix[9] = { 1.5, 0.25, -3., 0.5, 2., 7., 0.001, 0.002, 1. };
+      const OfxRectI small = { 0, 0, 4, 4 };
+      TestImage plain(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, small, 0);
+      TestImage moved(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, small, 0);
+      attachTransform(moved, matrix, 2);
+      std::unique_ptr<Fixture> f = c.make();
+      ImageEffect::Image *without = f->session.getImage(source, &plain);
+      ImageEffect::Image *with = f->session.getImage(source, &moved);
+      check(c.prefix + "an input's attached transform (kFnOfxPropMatrix2D, kNatronOfxImageEffectPropTransformEdges) is on "
+              "its device copy; an input without one gives a copy without the properties" + c.suffix,
+            without && with && hasNoTransform(*without) && hasTransform(*with, matrix, 2));
+      for (ImageEffect::Image *i : { without, with }) {
+        if (i) {
+          i->releaseReference();
+        }
+      }
+    }
+#endif
     {
       // an empty image: no device allocation of size 0
       TestImage image(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 0, 4 }, 0);

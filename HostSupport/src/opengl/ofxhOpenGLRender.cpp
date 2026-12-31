@@ -423,6 +423,7 @@ namespace OFX {
           setStringProperty(kOfxImageEffectPropComponents, componentsToOfx(texture.components()));
           setStringProperty(kOfxImageEffectPropPreMultiplication, image.getStringProperty(kOfxImageEffectPropPreMultiplication));
           setDoubleProperty(kOfxImagePropPixelAspectRatio, image.getDoubleProperty(kOfxImagePropPixelAspectRatio));
+          GPU::copyAttachedTransform(image, *this);
           _session._handles.insert(this);
         }
 
