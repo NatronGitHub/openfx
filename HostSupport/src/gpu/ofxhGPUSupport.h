@@ -12,12 +12,19 @@
 //   "needed" that only OpenGL has;
 // - driverCall(): a call into a driver through the host's Hooks::driverCall;
 // - intersect(): the intersection of two pixel rectangles;
+// - copyAttachedTransform(): the transform attached to a host image, for its device copy;
 // - fillPattern(): the output's clear pattern (Hooks::floatOutputClearBits);
 // - ScopedTimer: the time of a copy, for the sessions' transfer times (ImageEffect::GPUTransferTimes).
 
 #include "ofxCore.h"
 #include "ofxGPURender.h" // kOfxImageEffectPropOpenGLRenderSupported
 #include "ofxhImageEffect.h"
+#ifdef OFX_EXTENSIONS_NATRON
+#include "ofxNatron.h"
+#endif
+#ifdef OFX_EXTENSIONS_NUKE
+#include "nuke/fnOfxExtensions.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -81,6 +88,38 @@ namespace OFX {
           return std::string("the host's ") + prop + " isn't \"true\"";
         }
         return std::string();
+      }
+
+      /// Gives to, the device copy (or texture) of the host image from, the transform that the host
+      /// attached to from: its kFnOfxPropMatrix2D (nuke/fnOfxExtensions.h) and
+      /// kNatronOfxImageEffectPropTransformEdges (ofxNatron.h), each only if from has it, since
+      /// HostSupport's images don't have them (ofxhClip.cpp). A plug-in then applies the same
+      /// transform on the GPU as on the CPU.
+      inline void copyAttachedTransform([[maybe_unused]] const Property::Set &from, [[maybe_unused]] Property::Set &to)
+      {
+#ifdef OFX_EXTENSIONS_NUKE
+        if (from.fetchProperty(kFnOfxPropMatrix2D)) {
+          static const Property::PropSpec spec[] = {
+            { kFnOfxPropMatrix2D, Property::eDouble, 9, true, "0" },
+            Property::propSpecEnd
+          };
+          double matrix[9] = {};
+          from.getDoublePropertyN(kFnOfxPropMatrix2D, matrix, 9);
+          to.addProperties(spec);
+          to.setDoublePropertyN(kFnOfxPropMatrix2D, matrix, 9);
+        }
+#endif
+#ifdef OFX_EXTENSIONS_NATRON
+        if (from.fetchProperty(kNatronOfxImageEffectPropTransformEdges)) {
+          static const Property::PropSpec spec[] = {
+            { kNatronOfxImageEffectPropTransformEdges, Property::eInt, 1, true, "0" },
+            Property::propSpecEnd
+          };
+          to.addProperties(spec);
+          to.setIntProperty(kNatronOfxImageEffectPropTransformEdges,
+                            from.getIntProperty(kNatronOfxImageEffectPropTransformEdges));
+        }
+#endif
       }
 
       /// the output and the connected inputs of effect have one of components (e.g.

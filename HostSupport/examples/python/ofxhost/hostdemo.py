@@ -148,8 +148,7 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
                      (none), 1 (black outside) or 2 (extend edges). A real host folds transforms
                      and their edge handling; hostDemo folds nothing. With 2, render full frames:
                      the plug-ins' regions of interest may not include the edge strip, so a
-                     render of a --window can differ from a host that folds transforms. The
-                     images of a GPU render don't get the two properties
+                     render of a --window can differ from a host that folds transforms
   --strchoice        a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the
                      host restores a saved Choice param as a StrChoice param and animates
                      StrChoice params (kNatronOfxParamHostPropRestoresChoiceAsStrChoice and

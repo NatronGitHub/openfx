@@ -25,6 +25,7 @@
 ///   Attached of an unmarked switch), the texture lifetime of clipFreeTexture, the cleanup of textures the plug-in didn't free, and
 ///   chooseRenderMode(); kOfxStatGLOutOfMemory and clipLoadTexture's kOfxStatErrMemory (the CPU
 ///   retry; also for an input larger than GL_MAX_TEXTURE_SIZE), clipLoadTexture with each explicit format and a region (and the formats it refuses),
+///   the transform attached to an input image on its texture,
 ///   kOfxImageEffectPropOpenGLRenderSupported switched in kOfxActionInstanceChanged, and
 ///   flushResources (ContextPool::releaseIdle(), the suite's C boundary), and
 ///   ContextPool::trimUnclaimedTexturePools() on the contexts instances are attached to (also on
@@ -3364,6 +3365,35 @@ namespace {
               "the output's",
               instance->inputTextures.size() == 1 && t != 0 && isTexture(t) && kept == 2);
       }
+
+#ifdef OFX_EXTENSIONS_NATRON
+      {
+        // the transform hostDemo attaches to an input image (--transform-edges=2: an identity, if
+        // its clip accepts one) is on the texture; without it, the texture has no such property
+        const double identity[9] = { 1., 0., 0., 0., 1., 0., 0., 0., 1. };
+        bool without = false, with = false;
+        glRender(*instance, attachment, c2, window, "checker:5", false,
+                 [&](GL::RenderSession &session, MyHost::MyClipInstance &source) {
+                   ImageEffect::Texture *t = session.loadTexture(source, 0., nullptr, nullptr);
+                   without = t && GPUChecks::hasNoTransform(*t);
+                   if (t) {
+                     t->releaseReference(); // (clipFreeTexture)
+                   }
+                   const int can = source.getProps().getIntProperty(kFnOfxImageEffectCanTransform);
+                   source.getProps().setIntProperty(kFnOfxImageEffectCanTransform, 1);
+                   instance->setTransformEdges(2);
+                   t = session.loadTexture(source, 0., nullptr, nullptr);
+                   with = t && GPUChecks::hasTransform(*t, identity, 2);
+                   if (t) {
+                     t->releaseReference();
+                   }
+                   instance->setTransformEdges(-1);
+                   source.getProps().setIntProperty(kFnOfxImageEffectCanTransform, can);
+                 });
+        check("an input image's attached transform is on its texture; an input without one gives a texture without the "
+              "properties", without && with);
+      }
+#endif
 
       {
         // Detached needs c2 current, and this thread holds c1: not sent, still attached

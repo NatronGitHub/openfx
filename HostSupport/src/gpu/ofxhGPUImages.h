@@ -436,8 +436,8 @@ namespace OFX {
       /// An image of a GPU RenderSession (the API's Handle derives from it): data (the device
       /// memory, a pointer or an object of the API) and rowBytes, with image's clip, render scale,
       /// bounds, RoD, field and identifier, and the properties a GPU copy keeps from it: its depth,
-      /// components, premultiplication and pixel aspect ratio (the Image constructor sets the
-      /// others). Registered with images (SessionImages::add()) while it lives.
+      /// components, premultiplication, pixel aspect ratio and attached transform (the Image
+      /// constructor sets the others). Registered with images (SessionImages::add()) while it lives.
       class SessionImage : public ImageEffect::Image {
       public:
         SessionImage(SessionImages &images, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, void *data,
@@ -454,6 +454,7 @@ namespace OFX {
           setStringProperty(kOfxImageEffectPropComponents, image.getStringProperty(kOfxImageEffectPropComponents));
           setStringProperty(kOfxImageEffectPropPreMultiplication, image.getStringProperty(kOfxImageEffectPropPreMultiplication));
           setDoubleProperty(kOfxImagePropPixelAspectRatio, image.getDoubleProperty(kOfxImagePropPixelAspectRatio));
+          copyAttachedTransform(image, *this);
           _images.add(this);
         }
         ~SessionImage() override { _images.remove(this); }
