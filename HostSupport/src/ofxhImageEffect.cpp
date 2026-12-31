@@ -48,6 +48,7 @@
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
 #include <sstream>
+#include <string_view>
 #include "ofxhUtilities.h"
 #include "gpu/ofxhGPUSupport.h" // GPU::pluginSupports(), GPU::hostSupports()
 #include "ofxParametricParam.h" // kOfxParamHostPropSupportsParametricAnimation, declared by every host
@@ -941,7 +942,7 @@ namespace OFX {
       namespace {
         /// an action argument that the host must offer (hostOffersActionArg()): what it needs
         struct OfferedArg {
-          const char *prop;
+          std::string_view prop;
           const char *suite;     ///< the host's fetchSuite() gives this suite, at suiteVersion
           int suiteVersion;
           const char *hostProp;  ///< or (no suite) the host descriptor has this property, whatever its value
@@ -996,6 +997,17 @@ namespace OFX {
           }
           return gImageEffectHost->getProperties().fetchProperty(arg.hostProp) != nullptr;
         }
+
+        /// the offered action argument prop, or NULL if prop isn't one of them
+        const OfferedArg *findOfferedArg(std::string_view prop)
+        {
+          for (const OfferedArg &arg : kOfferedActionArgs) {
+            if (arg.prop == prop) {
+              return &arg;
+            }
+          }
+          return nullptr;
+        }
       }
 
       bool hostOffersActionArg(const char *prop)
@@ -1003,12 +1015,8 @@ namespace OFX {
         if (!gImageEffectHost || !prop) {
           return true;
         }
-        for (const OfferedArg &arg : kOfferedActionArgs) {
-          if (std::strcmp(prop, arg.prop) == 0) {
-            return hostOffers(arg);
-          }
-        }
-        return true;
+        const OfferedArg *arg = findOfferedArg(prop);
+        return !arg || hostOffers(*arg);
       }
 
       void removeUnofferedActionArgs(Property::Set &args)
@@ -1016,9 +1024,14 @@ namespace OFX {
         if (!gImageEffectHost) {
           return;
         }
-        for (const OfferedArg &arg : kOfferedActionArgs) {
-          if (args.fetchProperty(arg.prop) && !hostOffers(arg)) {
-            args.removeProperty(arg.prop);
+        // (called at every action: scanning the table for each arg allocates nothing, and is
+        // faster than looking up the whole table in args)
+        const Property::PropertyMap &props = args.getProperties();
+        for (auto it = props.begin(); it != props.end();) {
+          const std::string &name = (it++)->first; // (removing it leaves the next iterator valid)
+          const OfferedArg *arg = findOfferedArg(name);
+          if (arg && !hostOffers(*arg)) {
+            args.removeProperty(name);
           }
         }
       }
