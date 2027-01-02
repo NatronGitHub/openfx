@@ -418,9 +418,9 @@ namespace GPUChecks {
     {
       // the transform a host attached to an input is on its device copy, and only then
       const double matrix[9] = { 1.5, 0.25, -3., 0.5, 2., 7., 0.001, 0.002, 1. };
-      const OfxRectI small = { 0, 0, 4, 4 };
-      TestImage plain(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, small, 0);
-      TestImage moved(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, small, 0);
+      const OfxRectI corner = { 0, 0, 4, 4 };
+      TestImage plain(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, corner, 0);
+      TestImage moved(source, kOfxBitDepthFloat, kOfxImageComponentRGBA, corner, 0);
       attachTransform(moved, matrix, 2);
       std::unique_ptr<Fixture> f = c.make();
       ImageEffect::Image *without = f->session.getImage(source, &plain);
