@@ -387,6 +387,41 @@ namespace OFX {
         --_queues;
       }
 
+      void Device::checkUsable()
+      {
+        if (!_usable) {
+          return;
+        }
+        trimBufferPool();  // (the failure may be a shortage of device memory)
+        // (static: a write that failed may still read it)
+        static const unsigned char bytes[16] = {};
+        const char *what = "clCreateCommandQueue";
+        cl_int err = kCLSuccess;
+        driverCall([&] {
+          cl_command_queue q = _cl->CreateCommandQueue(static_cast<cl_context>(_context), static_cast<cl_device_id>(_device), 0, &err);
+          if (!q) {
+            return;
+          }
+          what = "clCreateBuffer";
+          cl_mem mem = _cl->CreateBuffer(static_cast<cl_context>(_context), kCLMemReadWrite, sizeof bytes, nullptr, &err);
+          if (mem) {
+            what = "clEnqueueWriteBuffer";
+            err = _cl->EnqueueWriteBuffer(q, mem, kCLFalse, 0, sizeof bytes, bytes, 0, nullptr, nullptr);
+            if (err == kCLSuccess) {
+              what = "clFinish";
+              err = _cl->Finish(q);
+            }
+            _cl->ReleaseMemObject(mem);
+          }
+          _cl->ReleaseCommandQueue(q);
+        });
+        const bool shortage = err == kCLMemObjectAllocationFailure || err == kCLOutOfHostMemory;
+        if (err != kCLSuccess && !shortage && _usable.exchange(false)) {
+          log(LogLevel::Error, "OpenCL: a small write on a new queue fails too (" + std::string(what) + ": " +
+                               errorName(err) + "): the device is unusable from now on");
+        }
+      }
+
       ////////////////////////////////////////////////////////////////////////////////
       // Queue
 
@@ -421,6 +456,7 @@ namespace OFX {
         _device.driverCall([&] { err = _device.cl().Finish(static_cast<cl_command_queue>(_queue)); });
         if (err != kCLSuccess) {
           _device.log(LogLevel::Error, "OpenCL: clFinish: " + errorName(err));
+          _device.checkUsable();
         }
         return err == kCLSuccess;
       }

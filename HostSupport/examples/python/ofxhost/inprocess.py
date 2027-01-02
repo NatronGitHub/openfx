@@ -1794,8 +1794,8 @@ def _render_sequence(run: _Run, inst, report: dict) -> None:
     def sequence(name: str, action, begin: bool):
         # with the API of --gpu if the instance renders with it, else (or if the session refused it, or the
         # instance couldn't be attached) without. End: with Begin's, unless the instance no longer renders
-        # with it (a sticky CUDA error during a frame): ofxh refuses End with it (ValueError), where hostDemo's
-        # session refuses it, and End runs without it
+        # with it (a sticky CUDA error, or OpenCL broken by a faulty kernel, during a frame): ofxh refuses
+        # End with it (ValueError), where hostDemo's session refuses it, and End runs without it
         nonlocal seq_gpu
         now = gpu_option(inst, job.gpu)
         seq_gpu = now if begin or now == seq_gpu else {}

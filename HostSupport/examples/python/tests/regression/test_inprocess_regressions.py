@@ -225,9 +225,9 @@ def test_gpu_end_sequence_after_the_api_failed(monkeypatch, api, mode, option):
     end_sequence_render_action(cuda=True) with ValueError. The in-process host sent End with CUDA because
     Begin had it, and the ValueError came out as a traceback with no report; hostDemo's session refuses End,
     which then runs on the CPU. End now goes with Begin's API only if the instance still renders with it (week
-    review #395). Only CUDA can change during a sequence (an OpenGL attachment that fails at Begin gives
-    "not_sent", and End already ran on the CPU; the OpenCL and Metal modes don't change): the other three cases
-    guard the code that is the same for every API. The fake CUDA driver of cudaRenderChecks can't be given to
+    review #395). Only CUDA and OpenCL (its Device::usable()) can change during a sequence (an OpenGL attachment
+    that fails at Begin gives "not_sent", and End already ran on the CPU; the Metal mode doesn't change): the other
+    two cases guard the code that is the same for every API. The fake CUDA driver of cudaRenderChecks can't be given to
     ofxh: the instance here is a stand-in, and the frames only make the API unusable."""
     inst = _StickyGPUInstance(api, mode)
 

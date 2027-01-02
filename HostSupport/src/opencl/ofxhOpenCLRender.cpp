@@ -81,7 +81,9 @@ namespace OFX {
         const bool buffers = mode == RenderMode::Buffers;
         const char *prop = buffers ? kOfxImageEffectPropOpenCLRenderSupported : kOfxImageEffectPropOpenCLSupported;
         const bool plugin = buffers ? pluginBuffers(effect) : pluginImages(effect);
-        const std::string why = !queue.native() ? std::string("no command queue") : GPU::sessionRefusal(effect, prop, plugin);
+        const std::string why = !queue.device().usable() ? std::string("the device is unusable after a failed command")
+                                : !queue.native() ? std::string("no command queue")
+                                                  : GPU::sessionRefusal(effect, prop, plugin);
         if (!why.empty()) {
           queue.device().log(LogLevel::Error, std::string("OpenCL: no OpenCL ") + (buffers ? "Buffers" : "Images") +
                              " render (kOfxImageEffectPropOpenCLEnabled 0): " + why);
