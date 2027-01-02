@@ -345,8 +345,7 @@ namespace OFX {
         enum class Ending {
           Keep,     ///< the wait for the session's work worked: back to the pool
           /// it failed (the device may be broken): released (OpenCL keeps an object in use alive)
-          Release,
-          Leak      ///< nothing waited, and releasing one in use isn't safe (Metal): neither
+          Release
         };
         explicit SessionResources(BufferPool &pool) : _pool(pool) {}
         /// (the session calls end() itself: this releases what it didn't)
@@ -424,9 +423,6 @@ namespace OFX {
           {
             std::lock_guard<std::mutex> lock(_mutex);
             taken.swap(_taken);
-          }
-          if (ending == Ending::Leak) {
-            return;
           }
           for (const auto &t : taken) {
             try {

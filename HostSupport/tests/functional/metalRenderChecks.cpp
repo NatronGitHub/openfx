@@ -18,6 +18,9 @@
 ///   size, within Hooks::bufferPoolBytes, released by trimBufferPool()); Hooks::floatOutputClearBits:
 ///   the outputs of devices whose float outputs start as a NaN (0x7fc00000, 0x7fc0cdcd), in
 ///   buffers and textures of every depth, and a render that leaves pixels unwritten.
+/// And the images kept on the device between two renders, as buffers and as textures (checkChains()):
+/// chains of GPUGain and of the checks' own kernels on one Queue, without a wait between them, in
+/// order across command buffers, the memory used again, images of another Queue, and the errors.
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
 /// output pixels on the CPU by cudaRenderChecks (in CI on Linux and Windows). All these checks are
@@ -26,6 +29,7 @@
 /// Exits with 1 if a check fails.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +39,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ofxCore.h"
@@ -77,6 +82,16 @@ bool commandBufferCompleted(void *commandBuffer);
 void releaseCommandBuffer(void *commandBuffer);
 void copyBufferContents(void *from, void *to, size_t bytes);
 std::string commitTextureBlit(void *queue, void *from, void *to);
+std::string commitNode(void *queue, void *from, void *to, bool textures, unsigned width, unsigned height, float value,
+                       unsigned spin, void **commandBuffer);
+void *enqueueCommandBuffer(void *queue);
+void commitCommandBuffer(void *commandBuffer);
+void recordMetal();
+int watchCommandBuffers(const char *label);
+int waitsFor(void *queue);
+int committed(const char *label);
+void failCommandBuffers(const char *label);
+void failAllocations(int count, bool stagingOnly = false);
 void *makeWeakBuffer(void *buffer);
 void *makeAutoreleasedObject();
 bool weakBufferAlive(void *weak);
@@ -114,6 +129,7 @@ namespace {
   public:
     MTL::RenderSession *session = nullptr;
     std::vector<GPUArgs> args;
+    ImageEffect::GPUImagePtr keptInput;  ///< the source, in a session, instead of hostDemo's
 
     MetalTestInstance(ImageEffect::ImageEffectPlugin *plugin, ImageEffect::Descriptor &desc, const std::string &context)
       : MyHost::MyEffectInstance(plugin, desc, context) {}
@@ -143,8 +159,24 @@ namespace {
   MetalTestClip::MetalTestClip(MetalTestInstance *effect, ImageEffect::ClipDescriptor *desc)
     : MyHost::MyClipInstance(effect, desc), _metalEffect(effect) {}
 
+  /// an image of clip, float RGBA, whose pixels are in kept only, without host memory
+  struct KeptInput : TestImage {
+    KeptInput(ImageEffect::ClipInstance &clip, const ImageEffect::GPUImagePtr &kept, const OfxRectI &bounds)
+      : TestImage(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0)
+    {
+      setPointerProperty(kOfxImagePropData, nullptr);
+      setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+    }
+  };
+
   ImageEffect::Image *MetalTestClip::getImage(OfxTime time, const OfxRectD *optionalBounds)
   {
+    if (_metalEffect->session && _metalEffect->keptInput && !isOutput()) {
+      ImageEffect::Image *image = new KeptInput(*this, _metalEffect->keptInput, _metalEffect->keptInput->bounds());
+      ImageEffect::Image *given = _metalEffect->session->getImage(*this, image);
+      image->releaseReference();
+      return given;
+    }
     ImageEffect::Image *image = MyHost::MyClipInstance::getImage(time, optionalBounds);
     if (!_metalEffect->session) {
       return image;
@@ -631,6 +663,792 @@ namespace {
     return v;
   }
 
+  ////////////////////////////////////////////////////////////////////////////////
+  // images kept on the device between renders (ofxhGPUImage.h)
+
+  typedef ImageEffect::GPUWaitResult Wait;
+
+  /// A chain of nodes on float RGBA images of bounds, made of sessions of instance and of the
+  /// checks' own kernels, each committed in its own command buffer
+  struct ChainChecks {
+    MetalTestInstance &instance;
+    MTL::Device &device;
+    const MTL::RenderMode mode;
+    const bool textures;
+    const std::string suffix;
+    ImageEffect::ClipInstance &source, &output;
+    const OfxRectI bounds = { -2, 3, 6, 7 };
+    unsigned slow = 0;    ///< the iterations of a slow node: about 50 ms
+    CommandBuffer node;   ///< the last node's command buffer
+
+    ChainChecks(MetalTestInstance &i, MTL::Device &d, MTL::RenderMode m, unsigned s)
+      : instance(i), device(d), mode(m), textures(m == MTL::RenderMode::Textures)
+      , suffix(textures ? " (textures)" : " (buffers)")
+      , source(*i.getClip(kOfxImageEffectSimpleSourceClipName)), output(*i.getClip(kOfxImageEffectOutputClipName)), slow(s)
+    {
+    }
+    ChainChecks(MetalTestInstance &i, MTL::Device &d, MTL::RenderMode m) : ChainChecks(i, d, m, 0)
+    {
+      MTL::Queue queue(device);
+      fill(queue, 1);
+      bool ok = queue.wait() == Wait::Done;  // (the pipelines: not timed)
+      auto time = std::chrono::steady_clock::duration::zero();
+      for (slow = 10000; ok && slow < 1u << 30; slow *= 2) {
+        const auto start = std::chrono::steady_clock::now();
+        ok = fill(queue, 1, slow) && queue.wait() == Wait::Done;
+        time = std::chrono::steady_clock::now() - start;
+        if (time > std::chrono::milliseconds(50)) {
+          break;
+        }
+      }
+      check("a slow kernel: " + std::to_string(slow) + " iterations, " +
+              std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()) + " ms" + suffix, ok);
+    }
+
+    static void *memory(ImageEffect::Image &image) { return image.getPointerProperty(kOfxImagePropData); }
+
+    /// commits on queue: to = value, or from + value
+    bool run(MTL::Queue &queue, ImageEffect::Image &to, float value, ImageEffect::Image *from = nullptr, unsigned spin = 0)
+    {
+      if (node.cb) {
+        releaseCommandBuffer(node.cb);
+      }
+      const OfxRectI b = to.getBounds();
+      return commitNode(queue.native(), from ? memory(*from) : nullptr, memory(to), textures,
+                        static_cast<unsigned>(b.x2 - b.x1), static_cast<unsigned>(b.y2 - b.y1), value, spin, &node.cb).empty();
+    }
+
+    /// a node that fills its output with value, and keeps it
+    ImageEffect::GPUImagePtr fill(MTL::Queue &queue, float value, unsigned spin = 0)
+    {
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      MTL::RenderSession session(instance, queue, mode);
+      ImageEffect::Image *out = session.setOutput(output, image, bounds);
+      return out && run(queue, *out, value, nullptr, spin) && session.canKeepOutput() ? session.keepOutput() : nullptr;
+    }
+
+    /// what session gives for the source clip, kept in kept only
+    ImageEffect::Image *given(MTL::RenderSession &session, const ImageEffect::GPUImagePtr &kept) const
+    {
+      return given(session, kept, bounds);
+    }
+    ImageEffect::Image *given(MTL::RenderSession &session, const ImageEffect::GPUImagePtr &kept, const OfxRectI &b) const
+    {
+      ImageEffect::Image *image = new KeptInput(source, kept, b);
+      ImageEffect::Image *in = session.getImage(source, image);
+      image->releaseReference();
+      return in;
+    }
+    static void release(std::initializer_list<ImageEffect::Image *> images)
+    {
+      for (ImageEffect::Image *i : images) {
+        if (i) {
+          i->releaseReference();
+        }
+      }
+    }
+
+    /// a node that adds 1 to from, and keeps its output
+    ImageEffect::GPUImagePtr addOne(MTL::Queue &queue, const ImageEffect::GPUImagePtr &from, unsigned spin = 0)
+    {
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      MTL::RenderSession session(instance, queue, mode);
+      ImageEffect::Image *out = session.setOutput(output, image, bounds);
+      ImageEffect::Image *in = given(session, from);
+      const bool ok = out && in && run(queue, *out, 1, in, spin);
+      release({ in });
+      return ok ? session.keepOutput() : nullptr;
+    }
+
+    /// a session on queue that copies a part of from: the label of its command buffer is copyLabel()
+    bool copyPart(MTL::Queue &queue, const ImageEffect::GPUImagePtr &from)
+    {
+      OfxRectI part = bounds;
+      part.x1 += 1;
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, part, 0);
+      MTL::RenderSession session(instance, queue, mode);
+      ImageEffect::Image *out = session.setOutput(output, image, part);
+      ImageEffect::Image *in = given(session, from, part);
+      const bool ok = out && in && run(queue, *out, 0, in);
+      release({ in });
+      return ok && session.keepOutput();
+    }
+    const char *copyLabel() const { return textures ? "OFX HostSupport copy" : "OFX HostSupport copyPart"; }
+
+    /// kept's pixels are all value (MTL::readBack())
+    bool all(const ImageEffect::GPUImagePtr &kept, float value)
+    {
+      TestImage to(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      return kept && MTL::readBack(*kept, to, bounds) == Wait::Done && allPixels(to, value);
+    }
+    static bool allPixels(TestImage &image, float value)
+    {
+      const std::vector<char> bytes = image.pixels();
+      std::vector<float> p(bytes.size() / sizeof(float));
+      std::memcpy(p.data(), bytes.data(), bytes.size());
+      return std::all_of(p.begin(), p.end(), [value](float v) { return v == value; });
+    }
+  };
+
+  const char *const kWaitLabel = "OFX HostSupport wait";
+
+  /// Six renders of GPUGain in a row on one Queue, each reading the output of the one before on the
+  /// device, which the host then drops: nothing is uploaded, read back nor waited for between them,
+  /// and the pixels are those of the same chain through host memory (a gain of 0.5 is exact).
+  /// (GPUGain has no texture render)
+  void checkGainChain(ChainChecks &c)
+  {
+    std::vector<float> first, last;
+    ImageEffect::GPUImagePtr kept, firstKept;
+    MTL::Queue queue(c.device);
+    const auto pixelsOf = [](ImageEffect::Image &image) {
+      const OfxRectI b = image.getBounds();
+      const float *p = static_cast<const float *>(image.getPointerProperty(kOfxImagePropData));
+      return std::vector<float>(p, p + static_cast<size_t>(b.x2 - b.x1) * static_cast<size_t>(b.y2 - b.y1) * 4);
+    };
+    const auto node = [&](bool keep, ImageEffect::GPUTransferCounts &counts) {
+      c.instance.keptInput = kept;
+      const RenderResult r = GPUChecks::renderGPUGain(c.instance, "ramp", false,
+                                                      [&](MyHost::MyClipInstance &output, ImageEffect::Image &outputImage,
+                                                          const OfxRectI &window, const std::function<OfxStatus()> &actions,
+                                                          RenderResult &result) {
+        MTL::RenderSession session(c.instance, queue, c.mode);
+        session.setOutput(output, outputImage, window);
+        c.instance.session = &session;
+        result.status = actions();
+        c.instance.session = nullptr;
+        if (keep) {
+          kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
+        } else {
+          kept.reset();
+          result.readBack = session.readOutput();
+          last = pixelsOf(outputImage);
+        }
+        result.failed = session.failed();
+        counts = session.transferCounts();
+      });
+      c.instance.keptInput = nullptr;
+      return r.status == kOfxStatOK && !r.failed && (keep ? kept != nullptr : r.readBack);
+    };
+    c.device.trimBufferPool();
+    const int made = c.device.bufferPoolStats().allocations, waits = waitsFor(queue.native());
+    ImageEffect::GPUTransferCounts a, b, d;
+    bool ok = node(true, a);
+    firstKept = kept;
+    for (int i = 0; ok && i < 4; ++i) {
+      ok = node(true, b);
+    }
+    const bool waited = waitsFor(queue.native()) != waits;
+    ok = ok && node(false, d);
+    check("a chain of six renders of GPUGain: kept, then read back" + c.suffix, ok);
+    if (!ok) {
+      return;
+    }
+    check("... no wait before the last one's readOutput()" + c.suffix, !waited && waitsFor(queue.native()) > waits);
+    check("... transferCounts()" + c.suffix, a.uploads == 1 && a.kept == 1 && a.readbacks == 0 && a.reused == 0 && a.waits == 0 &&
+          b.uploads == 0 && b.kept == 1 && b.readbacks == 0 && b.reused == 1 && b.copies == 0 && b.waits == 0 &&
+          d.uploads == 0 && d.kept == 0 && d.readbacks == 1 && d.reused == 1 && d.copies == 0 && d.waits == 0);
+    const int images = c.device.bufferPoolStats().allocations - made;
+    check("... memory for four images at most: " + std::to_string(images) + c.suffix, images <= 4);
+    const RenderResult back = GPUChecks::renderGPUGain(c.instance, "ramp", false,
+                                                       [&](MyHost::MyClipInstance &, ImageEffect::Image &outputImage, const OfxRectI &window,
+                                                           const std::function<OfxStatus()> &, RenderResult &result) {
+      result.status = kOfxStatOK;
+      result.readBack = MTL::readBack(*firstKept, outputImage, window) == Wait::Done;
+      first = pixelsOf(outputImage);
+    });
+    check("... readBack() gives the first render's expected pixels" + c.suffix, back.readBack && back.maxError <= 1e-6f);
+    bool same = !first.empty() && first.size() == last.size();
+    for (size_t i = 0; same && i < first.size(); ++i) {
+      same = last[i] == first[i] * (i % 4 == 3 ? 1.f : 0.03125f);
+    }
+    check("... the last render's pixels are the first one's times 0.5 five times" + c.suffix, same);
+  }
+
+  /// which outputs can be kept, and what a session gives of a kept image
+  void checkKeptOutputs(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    MTL::Queue queue(c.device);
+    {
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      MTL::RenderSession session(c.instance, queue, c.mode);
+      check("canKeepOutput(): not without an output" + suffix, !session.canKeepOutput());
+      OfxRectI part = c.bounds;
+      part.x2 -= 1;
+      session.setOutput(c.output, image, part);
+      check("... nor with a render window smaller than the image" + suffix, !session.canKeepOutput());
+      session.setOutput(c.output, image, c.bounds);
+      const bool can = session.canKeepOutput();
+      const ImageEffect::GPUImagePtr kept = session.keepOutput();
+      check("... once per setOutput()" + suffix, can && kept && !session.canKeepOutput() && !session.failed());
+      session.setOutput(c.output, image, c.bounds);
+      check("... again after the next one" + suffix, session.canKeepOutput());
+      check("the kept image's properties" + suffix, kept &&
+            kept->api() == (c.textures ? ImageEffect::GPUImage::API::MetalTexture : ImageEffect::GPUImage::API::MetalBuffer) &&
+            kept->device() == &c.device && kept->available() && kept->depth() == kOfxBitDepthFloat &&
+            kept->components() == kOfxImageComponentRGBA && kept->rowBytes() == (c.textures ? 0 : 8 * 16) &&
+            kept->bytes() == 8 * 16 * 4 + (c.textures ? 0 : 4) && kept->bounds().x1 == c.bounds.x1 &&
+            kept->bounds().y1 == c.bounds.y1 && kept->bounds().x2 == c.bounds.x2 && kept->bounds().y2 == c.bounds.y2);
+      session.keepOutput();
+      check("keepOutput() twice: failed(), and failure() says why" + suffix,
+            !session.keepOutput() && session.failed() && session.failure().find("can't be kept") != std::string::npos &&
+            !session.outOfMemory() && !session.refused());
+    }
+    {
+      // an output without host memory: kept, not read back
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      image.setPointerProperty(kOfxImagePropData, nullptr);
+      MTL::RenderSession session(c.instance, queue, c.mode);
+      check("an output without host memory can be kept" + suffix,
+            session.setOutput(c.output, image, c.bounds) && session.canKeepOutput() && session.keepOutput());
+      check("... and isn't read back" + suffix, !session.readOutput() && session.failed());
+    }
+    {
+      MTL::RenderSession session(c.instance, queue, c.mode);
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 9, 9 }, 0);  // (no idle memory of that size)
+      failAllocations(2);  // (the pool tries again after it releases its idle memory)
+      const bool none = !session.getImage(c.source, &image);
+      failAllocations(0);
+      check("no memory for an input: outOfMemory(), with the reason (" + session.failure() + ")" + suffix,
+            none && session.outOfMemory() && !session.refused() && !session.failure().empty());
+    }
+    if (c.textures) {
+      // the staging buffer of an upload, and of readOutput()
+      for (const bool reads : { false, true }) {
+        c.device.trimBufferPool();
+        TestImage in(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        MTL::RenderSession session(c.instance, queue, c.mode);
+        const bool made = session.setOutput(c.output, out, c.bounds) != nullptr;
+        failAllocations(2, /*stagingOnly=*/true);
+        const bool none = reads ? !session.readOutput() : !session.getImage(c.source, &in);
+        failAllocations(0);
+        check(std::string("no memory for the staging buffer of ") + (reads ? "readOutput()" : "an upload") + ": outOfMemory() (" +
+                session.failure() + ")" + suffix,
+              made && none && session.outOfMemory());
+      }
+    }
+
+    const ImageEffect::GPUImagePtr kept = c.addOne(queue, c.fill(queue, 2));
+    if (!kept) {
+      check("an image to read" + suffix, false);
+      return;
+    }
+    {
+      MTL::RenderSession session(c.instance, queue, c.mode);
+      ImageEffect::Image *one = c.given(session, kept), *two = c.given(session, kept);
+      check("a kept image given twice in one session: the same Metal object" + suffix, one && two &&
+            c.memory(*one) == c.memory(*two) && one->getIntProperty(kOfxImagePropRowBytes) == (c.textures ? 0 : 8 * 16) &&
+            session.transferCounts().reused == 2 && session.transferCounts().copies == 0);
+      c.release({ one, two });
+      OfxRectI larger = c.bounds;
+      larger.x2 += 1;
+      check("a kept image that lacks some of the pixels, without host memory: the session fails" + suffix,
+            !c.given(session, kept, larger) && session.failed() && !session.refused());
+    }
+    // another Device, or the other kind of memory: its host pixels are uploaded, if it has any
+    const std::unique_ptr<MTL::Device> other = MTL::createDevice(c.device.hooks(), c.device.info().index);
+    for (const bool otherKind : { false, true }) {
+      if (!other) {
+        check("the device again" + suffix, false);
+        continue;
+      }
+      MTL::Queue q(otherKind ? c.device : *other);
+      const MTL::RenderMode mode = !otherKind ? c.mode : c.textures ? MTL::RenderMode::Buffers : MTL::RenderMode::Textures;
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);  // (outlives the session)
+      MTL::RenderSession session(c.instance, q, mode);
+      image.setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+      ImageEffect::Image *in = session.getImage(c.source, &image);
+      const std::string what = otherKind ? "an image kept in the other kind of memory" : "an image kept on another device";
+      check(what + ": its host pixels are uploaded" + suffix,
+            in && session.transferCounts().uploads == 1 && session.transferCounts().reused == 0);
+      c.release({ in });
+      check("... and without any, the session fails" + suffix, !c.given(session, kept) && session.failed());
+    }
+
+    // readBack(): a part, also to top-down rows; the other pixels stay
+    for (const int rows : { 0, 1, -1 }) {
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, rows);
+      const std::vector<char> before = to.pixels();
+      const OfxRectI part = { c.bounds.x1 + 1, c.bounds.y1 + 2, c.bounds.x1 + 3, c.bounds.y1 + 3 };
+      bool right = MTL::readBack(*kept, to, part) == Wait::Done;
+      for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) {
+          const float *p = reinterpret_cast<const float *>(to.row(y)) + x * 4;
+          right = right && (y == 2 && x >= 1 && x < 3 ? p[0] == 3 && p[3] == 3
+                                                     : std::memcmp(p, &before[static_cast<size_t>(y * to.packed + x * 16)], 16) == 0);
+        }
+      }
+      check(std::string("readBack() of a part, ") + GPUChecks::rowsWord(rows) + suffix, right);
+    }
+    std::string error;
+    TestImage bytes(c.output, kOfxBitDepthByte, kOfxImageComponentRGBA, c.bounds, 0);
+    check("readBack() to another depth: Failed, with the reason" + suffix,
+          MTL::readBack(*kept, bytes, c.bounds, &error) == Wait::Failed && !error.empty());
+  }
+
+  /// A part of a kept image: a copy made on the device, of the right pixels, at any byte offset (RGB
+  /// and Alpha bytes and shorts: the copies of a Metal blit are multiples of 4 bytes), from the same
+  /// queue and from another
+  void checkParts(ChainChecks &c)
+  {
+    const OfxRectI bounds = { -3, 5, 14, 12 }, part = { -2, 6, 13, 11 };
+    MTL::Queue queue(c.device), other(c.device);
+    for (const char *depth : { kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat }) {
+      for (const char *components : { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha }) {
+        if (c.textures && std::strcmp(components, kOfxImageComponentRGB) == 0) {
+          continue;
+        }
+        // (not more idle images than the pool keeps: when it releases one right after a render, Metal may
+        // free it on its own thread, without an autorelease pool, which the CI run of these checks refuses)
+        c.device.trimBufferPool();
+        TestImage whole(c.source, depth, components, bounds, 0);
+        const int pixel = whole.packed / (bounds.x2 - bounds.x1);
+        for (size_t k = 0; k < whole.storage.size(); ++k) {
+          whole.storage[k] = static_cast<char>((k * 7 + k / 131) & 0x3F);  // (finite, also as half and float)
+        }
+        ImageEffect::GPUImagePtr kept;
+        {
+          TestImage image(c.output, depth, components, bounds, 0);
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          ImageEffect::Image *o = session.setOutput(c.output, image, bounds), *i = session.getImage(c.source, &whole);
+          const bool ok = o && i && (c.textures ? commitTextureBlit(queue.native(), c.memory(*i), c.memory(*o)).empty() : true);
+          if (ok && !c.textures) {
+            copyBufferContents(c.memory(*i), c.memory(*o), static_cast<size_t>(whole.packed) * 7);
+          }
+          kept = ok ? session.keepOutput() : nullptr;
+          c.release({ i });
+        }
+        for (const bool elsewhere : { false, true }) {
+          MTL::Queue &q = elsewhere ? other : queue;
+          TestImage cropped(c.output, depth, components, part, 0);
+          MTL::RenderSession session(c.instance, q, c.mode);
+          ImageEffect::Image *o = session.setOutput(c.output, cropped, part);
+          ImageEffect::Image *image = new TestImage(c.source, depth, components, part, 0);
+          image->setPointerProperty(kOfxImagePropData, nullptr);
+          image->setGPUImage(kept, ImageEffect::GPUImageUse::Shared);
+          ImageEffect::Image *crop = kept ? session.getImage(c.source, image) : nullptr;
+          image->releaseReference();
+          bool right = o && crop;
+          if (right && c.textures) {
+            right = commitTextureBlit(q.native(), c.memory(*crop), c.memory(*o)).empty();
+          } else if (right) {
+            // (the copy is a GPU command of this queue: waited for before the CPU reads it)
+            TestImage nestedOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+            MTL::RenderSession nested(c.instance, q, c.mode);
+            right = nested.setOutput(c.output, nestedOut, c.bounds) && nested.readOutput();
+            copyBufferContents(c.memory(*crop), c.memory(*o), static_cast<size_t>(cropped.packed) * 5);
+          }
+          c.release({ crop });
+          right = right && session.readOutput();
+          for (int y = 0; right && y < 5; ++y) {
+            right = std::memcmp(cropped.row(y), whole.row(y + 1) + pixel, static_cast<size_t>(cropped.packed)) == 0;
+          }
+          const ImageEffect::GPUTransferCounts counts = session.transferCounts();
+          check(std::string("a part of a kept image, ") + depth + " " + components + (elsewhere ? ", of another queue" : "") +
+                  ": its pixels, copied on the device" + c.suffix,
+                right && counts.reused == 1 && counts.copies == 1 && counts.uploads == 0 && (elsewhere || counts.waits == 0));
+        }
+      }
+    }
+  }
+
+  /// The nodes of a queue run in order, though each has its own command buffer and nobody waits; a
+  /// dropped image's memory is used again on the queue at once, after the work that reads it
+  void checkChainMemory(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    c.device.trimBufferPool();
+    {
+      MTL::Queue queue(c.device);
+      const int made = c.device.bufferPoolStats().allocations, waits = waitsFor(queue.native());
+      ImageEffect::GPUImagePtr last = c.fill(queue, 1, c.slow);
+      for (int node = 1; last && node < 6; ++node) {
+        last = c.addOne(queue, last, node == 3 ? c.slow : 0);  // (the image before is dropped while its work is pending)
+      }
+      const bool pending = !c.node.completed();
+      const int images = c.device.bufferPoolStats().allocations - made;
+      check("six nodes in a row, the first and the fourth slow: no wait, and they are pending" + suffix,
+            last && waitsFor(queue.native()) == waits && pending);
+      check("... the dropped images' memory used again: " + std::to_string(images) + " made for 6 images" + suffix, images == 2);
+      check("... the expected pixels" + suffix, c.all(last, 6));
+      {
+        // the memory of an image dropped while a slow node reads it: cleared and written after
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        ImageEffect::GPUImagePtr a = c.fill(queue, 5), reader;
+        void *memory = nullptr;
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds), *i = c.given(session, a);
+          memory = i ? c.memory(*i) : nullptr;
+          if (o && i && c.run(queue, *o, 1, i, c.slow)) {
+            reader = session.keepOutput();
+          }
+          c.release({ i });
+        }
+        a.reset();
+        const int clears = committed(c.textures ? "OFX HostSupport clear" : "OFX HostSupport fill");
+        bool cleared = false, same = false;
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+          same = o && c.memory(*o) == memory && !c.node.completed();
+          cleared = session.readOutput() && ChainChecks::allPixels(out, 0);
+        }
+        check("an output in the memory of an image that a slow node reads: cleared, by a command of the queue" + suffix,
+              same && cleared && committed(c.textures ? "OFX HostSupport clear" : "OFX HostSupport fill") == clears + 1);
+        check("... after that node read it" + suffix, c.all(reader, 6));
+      }
+      {
+        // an upload isn't written by the CPU to memory that pending work uses
+        ImageEffect::GPUImagePtr a = c.fill(queue, 5), reader = c.addOne(queue, a, c.slow);
+        a.reset();
+        TestImage in(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        for (int y = 0; y < 4; ++y) {
+          std::fill_n(reinterpret_cast<float *>(in.row(y)), 32, 20.f);
+        }
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          ImageEffect::Image *i = session.getImage(c.source, &in), *o = session.setOutput(c.output, out, c.bounds);
+          const bool read = o && i && c.run(queue, *o, 1, i) && session.readOutput();
+          c.release({ i });
+          check("an upload while a slow node reads a dropped image: its own pixels" + suffix, read && ChainChecks::allPixels(out, 21));
+        }
+        check("... and that node's" + suffix, c.all(reader, 6));
+      }
+      last.reset();
+      check("wait(): Done" + suffix, queue.wait() == Wait::Done);
+    }
+    {
+      // dropped on another thread; and after its Queue
+      ImageEffect::GPUImagePtr a, b;
+      {
+        MTL::Queue queue(c.device);
+        a = c.fill(queue, 1);
+        b = c.fill(queue, 2);
+        std::thread([&a] { a.reset(); }).join();
+      }
+      check("an image after its Queue's end: available(), its pixels" + suffix, b && b->available() && c.all(b, 2));
+      const int idle = c.device.bufferPoolStats().idle;
+      std::thread([&b] { b.reset(); }).join();
+      check("... dropped on another thread: its memory goes to the device's pool" + suffix, c.device.bufferPoolStats().idle == idle + 1);
+      // (the same when the pool keeps nothing: freed there, on a thread without an autorelease pool)
+      MTL::Hooks none;
+      none.bufferPoolBytes = 0;
+      const std::unique_ptr<MTL::Device> without = MTL::createDevice(none, c.device.info().index);
+      if (!without) {
+        check("the device again, without a pool" + suffix, false);
+        return;
+      }
+      ChainChecks d(c.instance, *without, c.mode, c.slow);
+      {
+        MTL::Queue queue(*without);
+        a = d.fill(queue, 1);
+      }
+      std::thread([&a] { a.reset(); }).join();
+      check("... or is released, without a pool" + suffix, without->bufferPoolStats().idle == 0);
+    }
+    {
+      // two threads that wait at once, and a third that drops images
+      MTL::Queue queue(c.device);
+      bool done = true;
+      for (int i = 0; i < 50; ++i) {
+        ImageEffect::GPUImagePtr a = c.fill(queue, 1), b = c.fill(queue, 2);
+        bool one = false, two = false;
+        std::thread t1([&] { one = queue.wait() == Wait::Done; }), t2([&] { two = queue.wait() == Wait::Done; });
+        std::thread t3([&] { a.reset(); });
+        t1.join();
+        t2.join();
+        t3.join();
+        done = done && one && two && c.node.completed() && c.all(b, 2);
+      }
+      check("wait() on two threads at once: Done for both, and the work is" + suffix, done);
+    }
+    {
+      // the host drops an image, and a nested session renders and waits, between the fetch of the
+      // image and the work on it
+      MTL::Queue queue(c.device);
+      ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+      ImageEffect::GPUImagePtr b;
+      {
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        TestImage nestedOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        MTL::RenderSession session(c.instance, queue, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds), *i = c.given(session, a);
+        a.reset();
+        {
+          MTL::RenderSession nested(c.instance, queue, c.mode);
+          ImageEffect::Image *n = nested.setOutput(c.output, nestedOut, c.bounds);
+          check("a nested session doesn't get the memory of an image that the outer one fetched" + suffix,
+                n && i && c.memory(*n) != c.memory(*i) && c.run(queue, *n, 30));
+          check("... and reads its output back" + suffix, nested.readOutput() && ChainChecks::allPixels(nestedOut, 30));
+        }
+        if (o && i && c.run(queue, *o, 1, i, c.slow)) {
+          b = session.keepOutput();
+        }
+        c.release({ i });
+      }
+      check("... and the outer one's work after it is waited for" + suffix,
+            b && !c.node.completed() && queue.wait() == Wait::Done && c.node.completed() && c.all(b, 2));
+    }
+  }
+
+  /// An image kept on one Queue and read by a render on another
+  void checkOtherQueue(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    MTL::Queue producer(c.device), reader(c.device);
+    void *const native = producer.native();
+    ImageEffect::GPUImagePtr kept = c.fill(producer, 5, c.slow), result;
+    {
+      // the producer's queue has an open session: refused, not waited for
+      const int waits = waitsFor(native);
+      MTL::RenderSession open(c.instance, producer, c.mode);
+      MTL::RenderSession session(c.instance, reader, c.mode);
+      check("an image whose queue has an open session: refused(), nothing waited for" + suffix,
+            kept && !c.given(session, kept) && session.failed() && session.refused() && !session.outOfMemory() &&
+            !session.failure().empty() && waitsFor(native) == waits);
+      std::string error;
+      check("... wait(): Refused" + suffix, producer.wait(&error) == Wait::Refused && !error.empty() && waitsFor(native) == waits);
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      check("... readBack(): Refused" + suffix, MTL::readBack(*kept, to, c.bounds) == Wait::Refused && waitsFor(native) == waits);
+      session.keepOutput();
+      check("... refused() is false after another failure" + suffix, !session.refused() && session.failed());
+    }
+    {
+      kept = c.fill(producer, 5, c.slow);
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      const int waits = waitsFor(reader.native());
+      // (the plug-in may hold a place in its queue before it fetches another input: a wait for the
+      // reader's queue would never end)
+      CommandBuffer held;
+      held.cb = enqueueCommandBuffer(reader.native());
+      {
+        MTL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *i = c.given(session, kept), *again = c.given(session, kept);
+        const bool done = c.node.completed();
+        const ImageEffect::GPUTransferCounts counts = session.transferCounts();
+        check("an image of another queue: that queue is waited for, once, and the image copied" + suffix,
+              i && again && done && counts.waits == 1 && counts.reused == 2 && counts.copies == 2);
+        check("... the reader's queue isn't waited for" + suffix, waitsFor(reader.native()) == waits);
+        commitCommandBuffer(held.cb);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        if (o && i) {
+          c.run(reader, *o, 1, i, c.slow);
+        }
+        c.release({ i, again });
+        result = session.keepOutput();
+      }
+      // the host drops it, and a render on the producer's queue overwrites its memory
+      kept.reset();
+      const ImageEffect::GPUImagePtr next = c.fill(producer, 9);
+      check("... its memory used again on its queue while the reader's work is pending: the reader gets the old pixels" + suffix,
+            producer.wait() == Wait::Done && c.all(result, 6) && c.all(next, 9));
+    }
+    {
+      // two threads that each need the same other queue's work
+      bool right = true;
+      for (int k = 0; k < 50; ++k) {
+        const ImageEffect::GPUImagePtr a = c.fill(producer, 8), b = c.fill(producer, 9);
+        MTL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *i = nullptr, *j = nullptr;
+        std::thread t1([&] { i = c.given(session, a); }), t2([&] { j = c.given(session, b); });
+        t1.join();
+        t2.join();
+        right = right && i && j && !session.failed() && session.transferCounts().waits >= 1;
+        c.release({ i, j });
+      }
+      check("getImage() on two threads at once, for images of the same other queue: both complete" + suffix, right);
+    }
+    {
+      // an image copied for another queue while renders of its own are waited for (they write a byte or
+      // a texel of what they used)
+      const ImageEffect::GPUImagePtr a = c.fill(producer, 8);
+      producer.wait();
+      watchCommandBuffers(c.copyLabel());
+      bool right = true;
+      int copies = 0;
+      std::thread renders([&] {
+        ChainChecks other(c.instance, c.device, c.mode, c.slow);
+        for (int k = 0; k < 30; ++k) {
+          right = other.fill(producer, 9) != nullptr && producer.wait() == Wait::Done && right;
+        }
+      });
+      for (int k = 0; k < 30 || (copies == 0 && k < 10000); ++k) {
+        MTL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *i = c.given(session, a);  // (or refused: a render is open on the other queue)
+        copies += i ? 1 : 0;
+        c.release({ i });
+      }
+      renders.join();
+      const int meanwhile = watchCommandBuffers("");
+      check("an image copied for another queue (" + std::to_string(copies) + " times) while a thread renders on its own: " +
+              "no wait writes to it meanwhile" + suffix, right && copies > 0 && meanwhile == 0 && c.all(a, 8));
+    }
+  }
+
+  /// No error of a kept image's work is lost, whichever wait finds it, and each is told once. how: the
+  /// blit of the wait fails, so that nothing was waited for, or a copy made on the device does
+  void checkChainErrors(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    for (const bool waitFails : { true, false }) {
+      const std::string label = waitFails ? kWaitLabel : c.copyLabel(), how = (waitFails ? ", the wait" : ", a copy") + suffix;
+      /// a session on queue whose wait finds an error
+      const auto failedWork = [&](MTL::Queue &queue, const ImageEffect::GPUImagePtr &a) {
+        bool ok = c.copyPart(queue, a);
+        failCommandBuffers(label.c_str());
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          session.keepOutput();  // (fails: no output. So it waits as it ends)
+        }
+        failCommandBuffers("");
+        return ok;
+      };
+      for (const bool useReadBack : { false, true }) {
+        MTL::Queue queue(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        const bool ok = failedWork(queue, a);
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          check("a node fails, and the next session's own wait finds it: the image isn't given" + how,
+                ok && !c.given(session, a) && session.failure().find(label) != std::string::npos && !session.outOfMemory());
+        }
+        std::string error;
+        TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        const Wait first = useReadBack ? MTL::readBack(*a, to, c.bounds, &error) : queue.wait(&error);
+        check(std::string("... the next ") + (useReadBack ? "readBack()" : "wait()") + ": Failed, with the error" + how,
+              first == Wait::Failed && error.find(label) != std::string::npos);
+        check("... and the one after it: Done" + how, queue.wait(&error) == Wait::Done && error.empty());
+      }
+      {
+        // readOutput() tells it too
+        MTL::Queue queue(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        failedWork(queue, a);
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        {
+          MTL::RenderSession session(c.instance, queue, c.mode);
+          session.setOutput(c.output, out, c.bounds);
+          const bool read = session.readOutput();
+          check("... readOutput() of a later render: false, with the error" + how,
+                !read && session.failure().find(label) != std::string::npos);
+        }
+        check("... then wait(): Done" + how, queue.wait() == Wait::Done);
+      }
+      {
+        // found by a reader on another queue: it fails, the error stays with the producer, for all its images
+        MTL::Queue producer(c.device), reader(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(producer, 1), b = c.fill(producer, 2);
+        c.copyPart(producer, a);
+        {
+          MTL::RenderSession session(c.instance, reader, c.mode);
+          failCommandBuffers(label.c_str());
+          const bool none = !c.given(session, a);
+          failCommandBuffers("");
+          check("an image of another queue whose work failed: the session fails, with the error" + how,
+                none && session.failure().find(label) != std::string::npos && !session.refused());
+        }
+        {
+          MTL::RenderSession session(c.instance, reader, c.mode);
+          check("... as with any other image of that queue" + how, !c.given(session, b) && session.failed());
+        }
+        check("... the reader's queue has no error" + how, reader.wait() == Wait::Done);
+        check("... the producer's wait() tells it, once" + how, producer.wait() == Wait::Failed && producer.wait() == Wait::Done);
+      }
+      for (const bool keep : { false, true }) {
+        // a nested session's wait finds the error of the outer one's work
+        MTL::Queue queue(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        queue.wait();  // (so that no kept image is left whose next wait tells the error)
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        OfxRectI part = c.bounds;
+        part.x2 -= 1;
+        MTL::RenderSession outer(c.instance, queue, c.mode);
+        outer.setOutput(c.output, out, c.bounds);
+        c.release({ c.given(outer, a, part) });
+        failCommandBuffers(label.c_str());
+        {
+          TestImage innerOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+          MTL::RenderSession inner(c.instance, queue, c.mode);
+          inner.setOutput(c.output, innerOut, c.bounds);
+        }
+        failCommandBuffers("");
+        const bool none = keep ? !outer.keepOutput() : !outer.readOutput();
+        check(std::string("an error found by a nested session's end: the outer one's ") + (keep ? "keepOutput()" : "readOutput()") +
+                " fails, with the error" + how,
+              none && outer.failed() && outer.failure().find(label) != std::string::npos);
+      }
+    }
+    {
+      // the copy of an image of another queue fails: only this session
+      MTL::Queue producer(c.device), reader(c.device);
+      const ImageEffect::GPUImagePtr a = c.fill(producer, 1);
+      producer.wait();
+      {
+        MTL::RenderSession session(c.instance, reader, c.mode);
+        failCommandBuffers(c.copyLabel());
+        const bool none = !c.given(session, a);
+        failCommandBuffers("");
+        check("an image of another queue whose copy fails: the session fails" + suffix, none && session.failed() && !session.refused());
+      }
+      check("... and neither queue has an error" + suffix, producer.wait() == Wait::Done && reader.wait() == Wait::Done && c.all(a, 1));
+    }
+    {
+      // a failed wait keeps what the work may still use; the next one that works gives it back
+      MTL::Queue queue(c.device);
+      c.device.trimBufferPool();
+      c.fill(queue, 1, c.slow);
+      failCommandBuffers(kWaitLabel);
+      const Wait failed = queue.wait();
+      failCommandBuffers("");
+      const int idle = c.device.bufferPoolStats().idle;
+      const Wait wait = queue.wait();
+      check("a wait that fails gives no memory to the pool, and the next one does" + suffix,
+            failed == Wait::Failed && idle == 0 && wait == Wait::Done && c.node.completed() && c.device.bufferPoolStats().idle == 1);
+    }
+    {
+      // a Queue's last wait fails
+      ImageEffect::GPUImagePtr a;
+      {
+        MTL::Queue queue(c.device);
+        a = c.fill(queue, 1);
+        failCommandBuffers(kWaitLabel);
+      }
+      failCommandBuffers("");
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      check("a Queue's last wait fails: its image isn't available(), nor read back" + suffix,
+            a && !a->available() && MTL::readBack(*a, to, c.bounds) == Wait::Failed);
+      MTL::Queue other(c.device);
+      {
+        MTL::RenderSession session(c.instance, other, c.mode);
+        check("... nor given to a render" + suffix, !c.given(session, a) && session.failed());
+      }
+      const int idle = c.device.bufferPoolStats().idle;
+      a.reset();
+      check("... and its memory doesn't go to the pool" + suffix, c.device.bufferPoolStats().idle == idle);
+    }
+  }
+
+  /// the images kept on the device between renders, as buffers and as textures
+  void checkChains(MetalTestInstance &instance, MTL::Device &device)
+  {
+    recordMetal();
+    for (MTL::RenderMode mode : { MTL::RenderMode::Buffers, MTL::RenderMode::Textures }) {
+      ChainChecks c(instance, device, mode);
+      if (mode == MTL::RenderMode::Buffers) {
+        checkGainChain(c);
+      }
+      checkKeptOutputs(c);
+      checkParts(c);
+      checkChainMemory(c);
+      checkOtherQueue(c);
+      checkChainErrors(c);
+    }
+  }
+
   /// #379.
   void checkRenders(MyHost::Host &host, MTL::Device &device)
   {
@@ -837,6 +1655,9 @@ namespace {
           return n.failed && n.cpuRetry;
         } },
     });
+    props.setStringProperty(textures, "true");
+    checkChains(*instance, device);
+    props.setStringProperty(textures, "false");
     instance->destroyInstanceAction();
   }
 

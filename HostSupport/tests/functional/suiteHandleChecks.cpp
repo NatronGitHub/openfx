@@ -2734,14 +2734,6 @@ namespace {
         session.take(a, make);
       }
       check("SessionResources: its destruction releases what it didn't end", live.empty() && pool.stats().idle == 0);
-      void *leaked = nullptr;
-      {
-        SessionResources session(pool);
-        leaked = session.take(a, make);
-        session.end(SessionResources::Ending::Leak);
-      }
-      check("SessionResources: end(Leak) neither keeps nor releases", live.size() == 1 && pool.stats().idle == 0);
-      release(leaked);
     }
   }
 

@@ -4,8 +4,9 @@
 // Copyright OpenFX and contributors to the OpenFX project.
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Internal to HostSupport's GPU components (openfx::HostSupportCUDA, openfx::HostSupportOpenCL),
-// not installed: the work on a queue of a device (a CUDA Stream, an OpenCL Queue), which its
+// Internal to HostSupport's GPU components (openfx::HostSupportCUDA, openfx::HostSupportOpenCL,
+// openfx::HostSupportMetal), not installed: the work on a queue of a device (a CUDA Stream, an OpenCL
+// or Metal Queue), which its
 // RenderSessions and the images that they kept on the device share. It lives as long as the last of
 // them, so after the queue if an image does.
 

@@ -218,8 +218,7 @@ namespace OFX {
             *this = Kept();
           }
           /// When the wait failed or couldn't be made (a driver error, a hook that threw): the
-          /// copies may still read the memory, so it is leaked, not released, as a Metal session
-          /// leaks what nothing waited for (ofxhMetalRender.mm, Ending::Leak): "The memory pointed
+          /// copies may still read the memory, so it is leaked, not released: "The memory pointed
           /// to by ptr cannot be reused by the application after the call returns"
           /// (clEnqueueWriteBuffer) until the command completes. Logs a warning with the counts,
           /// whenever anything is leaked.

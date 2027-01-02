@@ -958,6 +958,30 @@ device starts without a wait. What differs:
    uploads, fills and copies (their events), and a plug-in must report the
    failures of its kernels itself.
 
+A chain of Metal effects on one ``Queue`` works as the OpenCL one: an image
+is a buffer or a texture, as its session's mode, a reader that needs a part
+of it gets a copy made on the device, and a plug-in must report the failures
+of its own command buffers. What differs:
+
+-  nothing has to be started: a command buffer runs once it is committed.
+   Metal runs a command after the earlier ones of the queue that write what
+   it reads ("Metal automatically delays write operations until previous read
+   operations finish, and prevents subsequent commands from running until
+   write operations complete", Apple's ``MTLHazardTrackingMode``), and the
+   order of the chain relies on it. Apple doesn't say explicitly that this
+   holds from one command buffer to the next; ``metalRenderChecks`` checks
+   that it does;
+-  a plug-in of the chain must leave the buffers to the GPU: on the CPU
+   (``[buffer contents]``), an input may not be rendered yet;
+-  a node's inputs are rendered before its session. A render nested in it,
+   from its ``clipGetImage``, needs a ``Queue`` of its own, since the plug-in
+   may have reserved a place in the queue (``enqueue``), before which nothing
+   committed later runs (see ``Queue`` in ``ofxhMetalDevice.h``);
+-  Metal can't wait for a queue. A wait commits a small copy that reads and
+   writes every buffer and texture that the chain used, and waits for that;
+-  a reader on another ``Queue`` gets a copy made on the device, which its
+   session waits for, since Apple documents no order between two queues.
+
 After a failure, the host
 may render on the CPU ("If a call using OpenCL rendering fails, the host may
 re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the

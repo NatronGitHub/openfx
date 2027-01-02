@@ -7,10 +7,14 @@
 
 #import <Metal/Metal.h>
 
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
+
+#include "../../src/metal/ofxhMetalQueueWork.h"  // (internal: Detail::gTestHooks)
 
 #if !__has_feature(objc_arc)
 #error "metalRenderChecksKernel.mm needs ARC (-fobjc-arc)"
@@ -38,6 +42,27 @@ static const char *kSource =
   "  float a = 0.0f;\n"
   "  for (uint i = 0; i < spin; ++i) { a += sin(float(i) + v.x); }\n"
   "  out.write(v + (a > 1e30f ? 1.0f : 0.0f), id);\n"
+  "}\n"
+  // (a node of a chain: to = value, or from + value)
+  "kernel void nodeBuffer(device const float *in [[buffer(0)]], device float *out [[buffer(1)]],\n"
+  "                       constant uint &n [[buffer(2)]], constant float &value [[buffer(3)]],\n"
+  "                       constant uint &spin [[buffer(4)]], constant uint &reads [[buffer(5)]],\n"
+  "                       uint id [[thread_position_in_grid]])\n"
+  "{\n"
+  "  if (id >= n) return;\n"
+  "  float a = 0.0f;\n"
+  "  for (uint i = 0; i < spin; ++i) { a += sin(float(i) + value); }\n"
+  "  out[id] = (reads ? in[id] : 0.0f) + value + (a > 1e30f ? 1.0f : 0.0f);\n"
+  "}\n"
+  "kernel void nodeTexture(texture2d<float, access::read> in [[texture(0)]],\n"
+  "                        texture2d<float, access::write> out [[texture(1)]],\n"
+  "                        constant float &value [[buffer(0)]], constant uint &spin [[buffer(1)]],\n"
+  "                        constant uint &reads [[buffer(2)]], uint2 id [[thread_position_in_grid]])\n"
+  "{\n"
+  "  if (id.x >= out.get_width() || id.y >= out.get_height()) return;\n"
+  "  float a = 0.0f;\n"
+  "  for (uint i = 0; i < spin; ++i) { a += sin(float(i) + value); }\n"
+  "  out.write((reads ? in.read(id) : float4(0.0f)) + value + (a > 1e30f ? 1.0f : 0.0f), id);\n"
   "}\n"
   "kernel void textureCoordinates(texture2d<float, access::write> out [[texture(0)]],\n"
   "                               uint2 id [[thread_position_in_grid]])\n"
@@ -148,6 +173,136 @@ std::string commitTextureCoordinates(void *queue, void *output, unsigned width, 
   return commit(queue, @"textureCoordinates", width, height, commandBuffer, ^(id<MTLComputeCommandEncoder> enc) {
     [enc setTexture:(__bridge id<MTLTexture>)output atIndex:0];
   });
+}
+
+/// commits, on queue, a node of a chain of width x height float RGBA images (Metal buffers, packed, or
+/// textures): to = value, or from + value (from not null), after spin iterations per item
+std::string commitNode(void *queue, void *from, void *to, bool textures, unsigned width, unsigned height, float value,
+                       unsigned spin, void **commandBuffer)
+{
+  const unsigned reads = from ? 1 : 0, count = width * height * 4;
+  // (without a source: the output's place, not read)
+  void *in = from ? from : to;
+  if (textures) {
+    return commit(queue, @"nodeTexture", width, height, commandBuffer, ^(id<MTLComputeCommandEncoder> enc) {
+      [enc setTexture:from ? (__bridge id<MTLTexture>)from : nil atIndex:0];
+      [enc setTexture:(__bridge id<MTLTexture>)to atIndex:1];
+      [enc setBytes:&value length:sizeof(value) atIndex:0];
+      [enc setBytes:&spin length:sizeof(spin) atIndex:1];
+      [enc setBytes:&reads length:sizeof(reads) atIndex:2];
+    });
+  }
+  return commit(queue, @"nodeBuffer", count, 1, commandBuffer, ^(id<MTLComputeCommandEncoder> enc) {
+    [enc setBuffer:(__bridge id<MTLBuffer>)in offset:0 atIndex:0];
+    [enc setBuffer:(__bridge id<MTLBuffer>)to offset:0 atIndex:1];
+    [enc setBytes:&count length:sizeof(count) atIndex:2];
+    [enc setBytes:&value length:sizeof(value) atIndex:3];
+    [enc setBytes:&spin length:sizeof(spin) atIndex:4];
+    [enc setBytes:&reads length:sizeof(reads) atIndex:5];
+  });
+}
+
+/// a command buffer of queue that holds its place in it (enqueue) without being committed (+1)
+void *enqueueCommandBuffer(void *queue)
+{
+  @autoreleasepool {
+    id<MTLCommandBuffer> cb = [(__bridge id<MTLCommandQueue>)queue commandBuffer];
+    [cb enqueue];
+    return (__bridge_retained void *)cb;
+  }
+}
+
+void commitCommandBuffer(void *commandBuffer)
+{
+  @autoreleasepool {
+    [(__bridge id<MTLCommandBuffer>)commandBuffer commit];
+  }
+}
+
+// What HostSupport does with Metal, recorded, and the failures that it meets (its Detail::gTestHooks)
+static std::mutex gRecordMutex;
+static std::map<void *, int> gWaits;          // its waits for command buffers of each queue
+static std::map<std::string, int> gCommits;   // the command buffers that it committed, by label
+static std::string gFailedLabel;              // the label of those that fail
+static int gFailedAllocations = 0;            // how many of its next allocations fail
+static bool gOnlyStaging = false;             // (of staging buffers only)
+static std::string gHeldLabel;                // the label of those whose commit to completion is watched
+static int gHeld = 0, gMeanwhile = 0;         // those watched in progress, and the waits' blits committed meanwhile
+
+/// records from now on
+void recordMetal()
+{
+  OFX::Host::Metal::Detail::TestHooks &hooks = OFX::Host::Metal::Detail::gTestHooks;
+  hooks.noMemory = [](bool staging) {
+    std::lock_guard<std::mutex> lock(gRecordMutex);
+    return (staging || !gOnlyStaging) && gFailedAllocations > 0 && gFailedAllocations-- > 0;
+  };
+  hooks.fails = [](const char *label) {
+    std::lock_guard<std::mutex> lock(gRecordMutex);
+    return !gFailedLabel.empty() && gFailedLabel == label;
+  };
+  hooks.committed = [](const char *label) {
+    bool held = false;
+    {
+      std::lock_guard<std::mutex> lock(gRecordMutex);
+      ++gCommits[label];
+      held = gHeldLabel == label;
+      gHeld += held ? 1 : 0;
+      gMeanwhile += gHeld > 0 && std::strcmp(label, "OFX HostSupport wait") == 0 ? 1 : 0;
+    }
+    if (held) {
+      // (time for another thread to come between)
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  };
+  hooks.waiting = [](void *queue) {
+    std::lock_guard<std::mutex> lock(gRecordMutex);
+    ++gWaits[queue];
+  };
+  hooks.completed = [](const char *label) {
+    std::lock_guard<std::mutex> lock(gRecordMutex);
+    gHeld -= gHeldLabel == label ? 1 : 0;
+  };
+}
+
+/// watches the command buffers of label ("": none); returns how many waits' blits were committed between
+/// the commit and the completion of those watched before
+int watchCommandBuffers(const char *label)
+{
+  std::lock_guard<std::mutex> lock(gRecordMutex);
+  const int meanwhile = gMeanwhile;
+  gHeldLabel = label;
+  gHeld = gMeanwhile = 0;
+  return meanwhile;
+}
+
+/// how many times HostSupport waited for a command buffer of queue so far
+int waitsFor(void *queue)
+{
+  std::lock_guard<std::mutex> lock(gRecordMutex);
+  return gWaits[queue];
+}
+
+/// how many command buffers of label HostSupport committed so far
+int committed(const char *label)
+{
+  std::lock_guard<std::mutex> lock(gRecordMutex);
+  return gCommits[label];
+}
+
+/// the command buffers of label don't run, and say at once that they failed, until the next call ("": none)
+void failCommandBuffers(const char *label)
+{
+  std::lock_guard<std::mutex> lock(gRecordMutex);
+  gFailedLabel = label;
+}
+
+/// HostSupport's next count allocations of buffers and textures fail
+void failAllocations(int count, bool stagingOnly)
+{
+  std::lock_guard<std::mutex> lock(gRecordMutex);
+  gOnlyStaging = stagingOnly;
+  gFailedAllocations = count;
 }
 
 /// copies bytes of the contents of from to those of to (shared Metal buffers), on the CPU
