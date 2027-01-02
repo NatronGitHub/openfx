@@ -32,6 +32,7 @@
 */
 
 #include "ofxCore.h"
+#include "ofxhGPUImage.h"
 #include "ofxhUtilities.h"
 
 #include <atomic>
@@ -59,7 +60,9 @@ namespace OFX {
         std::function<void(LogLevel level, const std::string &message)> log;
         /// runs call, a call into the OpenCL driver. Drivers may raise floating-point exceptions:
         /// a host that unmasks them masks them here (default: calls it). It runs with no lock of
-        /// this library held. It should not throw: the destructors (of Device, Queue and the
+        /// this library held, on the thread that makes the call, which for the end of a GPUImage is
+        /// any thread that drops the last reference: a host that releases a lock here (Python's GIL)
+        /// must hold it there. It should not throw: the destructors (of Device, Queue and the
         /// images) catch what it throws, and then leak the OpenCL object.
         std::function<void(const std::function<void()> &call)> driverCall;
         /// the OpenCL API function name (e.g. "clGetPlatformIDs") from the host's own OpenCL
@@ -146,6 +149,7 @@ namespace OFX {
 
       namespace Detail {
         struct CLFunctions;
+        class QueueWork;
         /// what chooseDevice() chose
         struct DeviceChoice {
           std::size_t index;  ///< in the device list; its size if none (then why says why)
@@ -167,7 +171,7 @@ namespace OFX {
       /// A faulty kernel of a plug-in (e.g. a write far outside its buffer) can break OpenCL for the
       /// whole process: every later command fails, on new queues and contexts too (seen with
       /// NVIDIA's driver). OpenCL has no error code of its own for it, and CL_OUT_OF_RESOURCES can
-      /// also be a passing shortage of memory, so after a failed clFinish (Queue::finish()) the
+      /// also be a passing shortage of memory, so after a failed clFinish (Queue::wait()) the
       /// Device frees its pool, writes a few bytes on a new queue and waits for them. If that fails
       /// too, other than by a failed allocation, it is no longer usable() (logged once): its sessions
       /// refuse OpenCL, and a host that passes usable() to chooseRenderMode() renders on the CPU
@@ -237,12 +241,15 @@ namespace OFX {
         /// releases the idle buffers and Images (e.g. when the host is short of device memory);
         /// those of the renders in progress are kept again when they end. Also frees the zero host
         /// buffer of the outputs that can't be cleared on the device, once no queued copy reads it,
-        /// and the idle staging host buffers of the copies. Thread-safe.
+        /// and the idle staging host buffers of the copies. Not the memory that renders which kept
+        /// their output (RenderSession::keepOutput()) left to their Queue: it isn't in the pool, nor
+        /// counted in Hooks::bufferPoolBytes, before that Queue's next wait (Queue::wait()). Thread-safe.
         void trimBufferPool();
 
       private:
         friend class Queue;
         friend class RenderSession;  ///< (the pool)
+        friend class Detail::QueueWork;
         friend std::unique_ptr<Device> createDevice(const Hooks &, int, int, std::string *);
         Device(const Hooks &hooks, std::shared_ptr<const Detail::CLFunctions> cl, const DeviceInfo &info,
                void *device, void *context);
@@ -292,7 +299,16 @@ namespace OFX {
       /// back; if that fails, the queue is released instead, so that no render gets a broken one.
       /// OpenCL can't cancel enqueued commands: after an aborted render, which returns from its
       /// action, the destructor still waits for the kernels the plug-in enqueued.
-      /// Use it on one render at a time.
+      ///
+      /// A host may keep one Queue for a whole frame (the render of a tree of nodes) and give it to
+      /// the RenderSession of each node, one after the other or nested (a node's clipGetImage
+      /// renders its input): the work of the nodes is then in order. Such a frame's renders can keep
+      /// their outputs on the device (RenderSession::keepOutput()), and nothing waits for the queue
+      /// between them: wait() does, and tells the errors of all their work. These images may outlive
+      /// the Queue: their work is then done. If its last wait failed, they aren't available() any
+      /// more. An error that no wait() told the host is logged when the Queue ends.
+      ///
+      /// A Queue is used by one thread at a time, except wait().
       class Queue {
       public:
         explicit Queue(Device &device);
@@ -304,14 +320,24 @@ namespace OFX {
         void *native() const { return _queue; }
         const std::string &error() const { return _error; }
         Device &device() const { return _device; }
-        /// waits for the queue's commands (clFinish); false if that fails (which is logged, and may
-        /// make the device unusable())
-        bool finish();
+        /// Waits for the queue's commands (clFinish), and releases what they used: the host images
+        /// uploaded, the images of other Queues that they read. Failed if the wait fails (which is
+        /// logged, and may make the device unusable()), or if an earlier one did, in a session or in
+        /// the getImage() of another Queue's, since an image was kept on this queue
+        /// (RenderSession::keepOutput()) and nobody told the host: the first error is in *error (if
+        /// not null), and then it is forgotten. The images kept on the queue since the last result
+        /// that the host got may all be wrong: render them again. Failed too without a queue
+        /// (error()). Refused while a RenderSession is open on the queue. Any thread, also two at
+        /// once (one of them gets the error). clFinish says nothing of a kernel of the plug-in that
+        /// failed when it ran, unless the driver does.
+        ImageEffect::GPUWaitResult wait(std::string *error = nullptr);
 
       private:
         Device &_device;
+        friend class RenderSession;
         std::string _error;  ///< (before _queue: the constructor fills it)
         void *_queue;
+        std::shared_ptr<Detail::QueueWork> _work;  ///< (shared with the GPUImages kept on it)
       };
 
     } // OpenCL

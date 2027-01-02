@@ -5,6 +5,7 @@
 
 #include "ofxhOpenCLDevice.h"
 #include "ofxhOpenCLFunctions.h"
+#include "ofxhOpenCLQueueWork.h"
 #include "../gpu/ofxhGPULibrary.h"
 #include "../gpu/ofxhGPUPool.h"
 #include "../gpu/ofxhGPUSupport.h"
@@ -86,6 +87,9 @@ namespace OFX {
           OFXH_CL(EnqueueReadBufferRect)
           OFXH_CL(EnqueueWriteImage)
           OFXH_CL(EnqueueReadImage)
+          OFXH_CL(EnqueueCopyBufferRect)
+          OFXH_CL(EnqueueCopyImage)
+          OFXH_CL(Flush)
           OFXH_CL(Finish)
           OFXH_CL(GetEventInfo)
           OFXH_CL(ReleaseEvent)
@@ -431,7 +435,7 @@ namespace OFX {
       // Queue
 
       Queue::Queue(Device &device)
-        : _device(device), _queue(device.takeQueue(_error))
+        : _device(device), _queue(device.takeQueue(_error)), _work(std::make_shared<Detail::QueueWork>(device, _queue))
       {
       }
 
@@ -441,7 +445,13 @@ namespace OFX {
           return;
         }
         try {
-          if (finish()) {
+          // (an error of this wait, or one that no wait() told the host)
+          const GPU::QueueWork::Result result = _work->wait(false);
+          if (!result.why.empty()) {
+            _device.log(LogLevel::Error, "OpenCL: " + result.why);
+          }
+          _work->end(result.done);
+          if (result.done) {
             _device.giveBack(_queue);
           } else {
             // (e.g. CL_OUT_OF_RESOURCES after a failed kernel): not lent to another render
@@ -449,21 +459,31 @@ namespace OFX {
           }
         } catch (...) {
           // (Hooks::driverCall threw: the queue is leaked; C.36)
+          _work->leak();
         }
       }
 
-      bool Queue::finish()
+      ImageEffect::GPUWaitResult Queue::wait(std::string *error)
       {
+        std::string why;
+        ImageEffect::GPUWaitResult result = ImageEffect::GPUWaitResult::Done;
         if (!_queue) {
-          return false;
+          why = _error;
+          result = ImageEffect::GPUWaitResult::Failed;
+        } else if (_work->inSession()) {
+          why = "a render session is open on the queue";
+          result = ImageEffect::GPUWaitResult::Refused;
+        } else {
+          why = _work->wait(true).why;
+          if (!why.empty()) {
+            _device.log(LogLevel::Error, "OpenCL: " + why);
+            result = ImageEffect::GPUWaitResult::Failed;
+          }
         }
-        cl_int err = kCLSuccess;
-        _device.driverCall([&] { err = _device.cl().Finish(static_cast<cl_command_queue>(_queue)); });
-        if (err != kCLSuccess) {
-          _device.log(LogLevel::Error, "OpenCL: clFinish: " + errorName(err));
-          _device.checkUsable();
+        if (error) {
+          *error = why;
         }
-        return err == kCLSuccess;
+        return result;
       }
 
     } // OpenCL

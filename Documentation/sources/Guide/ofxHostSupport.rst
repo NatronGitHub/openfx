@@ -942,6 +942,22 @@ spec says that a plug-in "MUST NOT assume that the same textures are passed
 in the next render", and it promises nothing about it for the other APIs
 either.
 
+A chain of OpenCL effects can keep its images on the device
+(``ofxhGPUImage.h``), when the host renders them on one ``Queue``, as CUDA
+effects on one ``Stream`` ("CUDA Rendering", below, has the rules for the
+waits, the errors, the images of another queue and the host images of the
+uploads; they are the same). ``keepOutput()`` calls ``clFlush``, so that the
+device starts without a wait. What differs:
+
+-  an image is a buffer or an OpenCL image, as its session's mode, and only
+   a session of the same mode gets it: nothing converts one to the other. A
+   host that renders a chain chooses one mode for it, if the effects allow;
+-  a reader that needs a part of an image gets a copy of that part, made on
+   the device, since a ``cl_mem`` doesn't say where in it an image starts;
+-  ``clFinish`` doesn't say that a command failed. HostSupport checks its own
+   uploads, fills and copies (their events), and a plug-in must report the
+   failures of its kernels itself.
+
 After a failure, the host
 may render on the CPU ("If a call using OpenCL rendering fails, the host may
 re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the

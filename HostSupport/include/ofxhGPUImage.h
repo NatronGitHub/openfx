@@ -8,19 +8,19 @@
 
   An image in GPU memory that outlives the RenderSession that rendered it, so that the next effect
   reads it there, without a copy to the host and back. Part of HostSupport (no GPU library or header is
-  needed). The OpenGL (ofxhOpenGLRender.h) and CUDA (ofxhCUDARender.h) components make and use
-  them; the other GPU components don't yet.
+  needed). The OpenGL (ofxhOpenGLRender.h), CUDA (ofxhCUDARender.h) and OpenCL (ofxhOpenCLRender.h)
+  components make and use them; the Metal one doesn't yet.
 
   A host's chain of two renders, within one API and device (OpenGL: one Context; CUDA: best on
-  one Stream):
+  one Stream; OpenCL: best on one Queue, in one mode, Buffers or Images):
 
     producer: session.setOutput(image, window);  ... render ...
               // (only an output that readOutput() would read: kOfxStatOK, and no inputFailed())
               GPUImagePtr kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
-              // (null: readOutput() if it can't be kept; if keepOutput() failed, inputFailed(), CUDA: failed())
+              // (null: readOutput() if it can't be kept; if keepOutput() failed, inputFailed(), CUDA and OpenCL: failed())
     consumer: input->setGPUImage(kept, GPUImageUse::Last);  // on what ClipInstance::getImage() returns
               ... render: the session gives it to the plug-in, with no upload ...
-    later:    readBack(...)  // for a consumer on the CPU (ofxhOpenGLRender.h, ofxhCUDARender.h)
+    later:    readBack(...)  // for a consumer on the CPU (the component's Render header)
 */
 
 #include "ofxCore.h"
@@ -47,7 +47,8 @@ namespace OFX {
         /// texture is deleted now if its context is current here, else when it is next current
         /// (Context::pendingDeletionBytes()); the context may be destroyed before the image.
         /// CUDA: the next render on the same Stream can use the memory at once; the Stream may be
-        /// destroyed before the image, its Device not. CUDA's Hooks::driverCall runs on this thread
+        /// destroyed before the image, its Device not. OpenCL: the same, with its Queue. The
+        /// component's Hooks::driverCall runs on this thread
         virtual ~GPUImage() = default;
         GPUImage(const GPUImage &) = delete;
         GPUImage &operator=(const GPUImage &) = delete;
@@ -64,7 +65,7 @@ namespace OFX {
         /// It still has its pixels. false after a GPUImageUse::Last reader took the texture
         /// (OpenGL), after its context was destroyed, or while the context can't be made current
         /// (until it can again). CUDA: false when its Device isn't usable(), or after the last wait of
-        /// its Stream failed, as the Stream ended. Render the image again then
+        /// its Stream failed, as the Stream ended; OpenCL: the same, with its Queue. Render the image again then
         virtual bool available() const = 0;
 
       protected:
@@ -91,7 +92,7 @@ namespace OFX {
       /// a clip that the plug-in fetches again: after Last, the image isn't available(), and the
       /// host renders it again or gives the pixels in host memory.
       /// In CUDA both are the same: every reader gets the image's own memory, or a part of it, with
-      /// no copy, and it stays available().
+      /// no copy, and it stays available(). In OpenCL too, but a part is a copy.
       enum class GPUImageUse {
         Shared,  ///< others read it later: the plug-in gets a copy, made on the GPU
         Last     ///< nobody does: the plug-in gets the texture, and available() becomes false
@@ -105,15 +106,15 @@ namespace OFX {
         int reused = 0;     ///< inputs given from a GPUImage, with or without a copy
         int kept = 0;       ///< outputs kept (keepOutput())
         int copies = 0;     ///< of the reused ones, those copied within the device (Shared, a part, another depth)
-        /// CUDA: the waits for earlier work, for an input whose image is on another Stream, or before
-        /// the render of a plug-in without streams
+        /// CUDA, OpenCL: the waits for earlier work, for an input whose image is on another Stream or
+        /// Queue; CUDA: also before the render of a plug-in without streams
         int waits = 0;
       };
 
-      /// What a wait for the work of a CUDA Stream says (Stream::wait(), CUDA::readBack())
+      /// What a wait for the work of a CUDA Stream or an OpenCL Queue says (wait(), readBack())
       enum class GPUWaitResult {
         Done,     ///< all the work is done, without an error
-        Refused,  ///< a RenderSession is open on the Stream: nothing was waited for, and nothing is
+        Refused,  ///< a RenderSession is open on it: nothing was waited for, and nothing is
                   ///< lost; ask again after it
         Failed    ///< the wait failed, or some work since the last one did
       };

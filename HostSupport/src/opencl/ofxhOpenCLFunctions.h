@@ -106,6 +106,12 @@ namespace OFX {
                                                  cl_event *) = nullptr;
           cl_int (OFXH_CLAPI *EnqueueReadImage)(cl_command_queue, cl_mem, cl_bool, const size_t *, const size_t *,
                                                 size_t, size_t, void *, cl_uint, const cl_event *, cl_event *) = nullptr;
+          cl_int (OFXH_CLAPI *EnqueueCopyBufferRect)(cl_command_queue, cl_mem, cl_mem, const size_t *, const size_t *,
+                                                     const size_t *, size_t, size_t, size_t, size_t, cl_uint,
+                                                     const cl_event *, cl_event *) = nullptr;
+          cl_int (OFXH_CLAPI *EnqueueCopyImage)(cl_command_queue, cl_mem, cl_mem, const size_t *, const size_t *,
+                                                const size_t *, cl_uint, const cl_event *, cl_event *) = nullptr;
+          cl_int (OFXH_CLAPI *Flush)(cl_command_queue) = nullptr;
           cl_int (OFXH_CLAPI *Finish)(cl_command_queue) = nullptr;
           cl_int (OFXH_CLAPI *GetEventInfo)(cl_event, cl_uint, size_t, void *, size_t *) = nullptr;
           cl_int (OFXH_CLAPI *ReleaseEvent)(cl_event) = nullptr;

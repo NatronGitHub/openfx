@@ -35,7 +35,8 @@
 
   The buffers and Images come from the Device's pool (Hooks::bufferPoolBytes): an idle one of the
   same size (and, for an Image, format) left by an earlier render, else a new one. The session keeps
-  each one until it ends, then waits for its queue (clFinish) and gives them back: an image that the
+  each one until it ends, then waits for its queue (clFinish) and gives them back (after keepOutput(),
+  without a wait, to the Queue, for its next render): an image that the
   plug-in releases (clipReleaseImage) keeps its device memory until then, so a session's peak device
   memory is that of all the images it fetched, as with CUDA and Metal. An input's bounds are copied
   whole; the output is cleared, all of its bounds, to 0 (clEnqueueFillBuffer, clEnqueueFillImage:
@@ -51,7 +52,8 @@
   images, a reference; the pattern) is kept until readOutput()'s clFinish, the session's one wait,
   after which it checks their events (a failed upload fails the render) and reads the output back
   (clEnqueueReadBufferRect, clEnqueueReadImage, blocking). If that wait fails, or never happens (the
-  session's end waits too), the host memory that a write may still read is leaked, not released. The
+  session's end waits too), the host memory that a write may still read is kept until a later wait
+  for the queue works, and leaked if the Queue's last one fails. The
   copies read or write the host image's rows in place, with its row bytes as the host row pitch
   (padded rows included), except for a host image with negative row bytes (top-down rows), and for
   an OpenCL Image whose host rows don't all start at a multiple of the pixel size (OpenCL requires
@@ -71,12 +73,16 @@
       if (st == kOfxStatOK) session.readOutput();
       if (cpuRetryAllowed(effect, session, st)) ... render again on the CPU (after the session)
     }
+
+  Several renders on one Queue can keep their images on the device between them: keepOutput()
+  instead of readOutput() (ofxhGPUImage.h). Such a session ends without a wait.
 */
 
 #include "ofxhClip.h"
 #include "ofxhImageEffect.h"
 #include "ofxhOpenCLDevice.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -155,7 +161,8 @@ namespace OFX {
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
         /// waits for the queue (clFinish), deletes the images the plug-in didn't release, then gives
         /// the session's buffers and Images back to the device's pool (released instead if the
-        /// wait failed)
+        /// wait failed). After keepOutput(), it doesn't wait: the memory stays with the Queue, whose
+        /// next sessions use it again, until the Queue's next wait
         ~RenderSession();
         RenderSession(const RenderSession &) = delete;
         RenderSession &operator=(const RenderSession &) = delete;
@@ -180,28 +187,56 @@ namespace OFX {
         /// uploads succeeded, and copies the output to the host's output image; false if that
         /// fails (then failed())
         bool readOutput();
+        /// The output can be kept: the render window is all of its image's bounds, nothing failed(),
+        /// and it isn't kept yet. No GPU work
+        bool canKeepOutput() const;
+        /// Instead of readOutput(), at the same point: the output stays on the device, without
+        /// waiting for the queue (clFlush starts its commands). An error of an upload or a copy shows
+        /// at a later wait: Queue::wait(). nullptr only on an error, and then the session failed():
+        /// also one that a session nested in this one found on the queue, which may be this
+        /// render's. Once per setOutput()
+        ImageEffect::GPUImagePtr keepOutput();
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
         /// CPU render; the caller releases its own reference) copied to a buffer or image of the
-        /// pool. The session keeps each CPU image passed to getImage() until the wait in
-        /// readOutput() or the session's end, and releases it there, on the thread that calls
-        /// readOutput() or ends the session, which may differ from the thread that called
-        /// getImage().
-        /// Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr, and
+        /// pool. Each CPU image passed to getImage() is kept until the next wait for the queue
+        /// (readOutput(), the session's end, or after keepOutput() a later one's or Queue::wait()),
+        /// and released there, on the thread that waits, which may differ from the thread that
+        /// called getImage(). Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr, and
         /// if the copy fails (then failed(): an OpenCL error, an empty image, components that
-        /// can't be an OpenCL Image). Thread-safe while the output doesn't change (clipGetImage on
+        /// can't be an OpenCL Image).
+        /// An image that has an available() gpuImage() (ofxhGPUImage.h) of this device and of the
+        /// session's mode (Buffers or Images), and of its depth and components, isn't uploaded: the
+        /// plug-in gets that cl_mem, or for a part of it (image's bounds) a copy made on the device.
+        /// Otherwise its host pixels are copied; without any, the session fails. Nothing converts
+        /// the kept pixels, nor a buffer to an Image: give host pixels for that. If the gpuImage()
+        /// was kept on another Queue, this waits for that one, as with a CUDA Stream
+        /// (ofxhCUDARender.h, RenderSession::getImage()): refused() if it has an open session, and
+        /// an error found stays until the host is told. Thread-safe while the output doesn't change (clipGetImage on
         /// the plug-in's threads during the actions); setOutput() and readOutput() aren't.
         ImageEffect::Image *getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image);
 
         /// an image couldn't be copied to or from OpenCL: drop this output, or render it again
         /// on the CPU (cpuRetryAllowed())
         bool failed() const;
+        /// Why failed() is true (the first reason), for the host's log; empty if it isn't
+        std::string failure() const;
+        /// The first failure is memory that the session couldn't get (or CL_OUT_OF_RESOURCES when it
+        /// asked for some), not the failure of some work: the host may free its GPUImages and wait
+        /// for the queue (after this session), and render once more
+        bool outOfMemory() const;
+        /// The session failed only because getImage() was given an image whose Queue has an open
+        /// session. It says nothing about OpenCL or the device: give the image in host memory, or
+        /// render it again
+        bool refused() const;
         /// the images not released (clipReleaseImage) yet, the output included (a diagnostic)
         int liveImages() const;
         /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): its
         /// uploads (setOutput(), getImage()) and readOutput(). Thread-safe.
         ImageEffect::GPUTransferTimes transferTimes() const;
+        /// what it did with its images so far. Thread-safe.
+        ImageEffect::GPUTransferCounts transferCounts() const;
 
       private:
         class Handle;
@@ -209,26 +244,40 @@ namespace OFX {
         /// a buffer or image of image's bounds (from the device's pool), with rect's pixels copied
         /// to it; output: for setOutput(), cleared instead
         Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
-        /// copies the pixels of rect (within image's bounds) between image and mem, an OpenCL buffer
-        /// or image of image's bounds (a write doesn't block, see the file's doc); a cl_int status
-        int transfer(void *mem, ImageEffect::Image &image, const OfxRectI &rect, bool write);
-
-        /// the events of the non-blocking writes and fills, checked after the session's wait
-        /// (checkEvents())
-        struct Events;
-        /// after a clFinish that succeeded: "" if every write and fill enqueued since the last check
-        /// completed, else the first failure; releases their events
-        std::string checkEvents();
+        /// an input whose pixels are in from, on this device: its cl_mem, or a copy of a part
+        Handle *borrow(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
+                       const ImageEffect::GPUImagePtr &from);
+        /// a buffer or image of image's bounds, whose first command init enqueues (a cl_int status)
+        Handle *make(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
+                     const std::function<int(void *mem)> &init);
+        /// copies the pixels of rect (within image's bounds) to mem, an OpenCL buffer or image of
+        /// image's bounds (it doesn't block, see the file's doc); a cl_int status
+        int upload(void *mem, ImageEffect::Image &image, const OfxRectI &rect);
+        /// copies the pixels of part, inside fromBounds, from a kept image to one of part's bounds,
+        /// on the device; a cl_int status
+        int copyPart(void *from, const OfxRectI &fromBounds, void *to, const OfxRectI &part, int pixelBytes);
 
         Queue &_queue;
+        const std::shared_ptr<Detail::QueueWork> _work;  ///< _queue's
         RenderMode _mode;
         bool _ok;
         ImageEffect::GPURenderScope _scope;
         /// the buffers and Images, from the device's pool
         std::unique_ptr<GPU::SessionResources> _resources;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
-        std::unique_ptr<Events> _events;
+        struct Kept;
+        std::unique_ptr<Kept> _keptImages;  ///< the GPUImages it uses, until it ends
+        const unsigned long long _errorsBefore;  ///< the errors found on the queue before this session
+        bool _kept = false;  ///< the output is kept (keepOutput()), since the last setOutput()
       };
+
+      /// Outside any session: copies the pixels of r (in image's bounds and to's) from image, kept
+      /// by an OpenCL session, to to's host memory, after the work of image's Queue, and waits for
+      /// it, as Queue::wait(), which see for the result: not Done, with the reason in *error if not
+      /// null, and then to's pixels of r are undefined. image stays available(), also to other
+      /// threads. The Queue may have ended before the call, but must not end during it
+      ImageEffect::GPUWaitResult readBack(const ImageEffect::GPUImage &image, ImageEffect::Image &to, const OfxRectI &r,
+                                          std::string *error = nullptr);
 
     } // OpenCL
   } // Host

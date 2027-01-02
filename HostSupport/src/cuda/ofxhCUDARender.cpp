@@ -67,7 +67,7 @@ namespace OFX {
           } else if (!ImageEffect::cudaStreamsSupported(effect) && work.pending()) {
             waited = true;
             const StreamWork::Result result = work.wait(false);
-            if (result.error != kCudaSuccess) {
+            if (!result.done) {
               earlierFailure = "the renders before this one, on its stream: " + result.why;
               return false;
             }
@@ -191,9 +191,8 @@ namespace OFX {
             // (also after an aborted render: CUDA can't cancel the work enqueued. If it fails, what
             // the uploads read stays kept, for the stream's next wait)
             const StreamWork::Result result = _work->wait(false);
-            if (result.error != kCudaSuccess) {
-              _images->log(LogLevel::Error, "waiting for the render's stream (cuStreamSynchronize) before freeing its "
-                           "memory: " + errorName(result.error));
+            if (!result.done) {
+              _images->log(LogLevel::Error, "waiting for the render's stream before freeing its memory: " + result.error);
             }
           }
         } catch (...) {
