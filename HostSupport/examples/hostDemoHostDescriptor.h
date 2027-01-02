@@ -121,6 +121,14 @@ namespace MyHost {
     /// plug-in scan.
     void enableStrChoice();
 
+    /// --gpu-only-in-chain, a test hook for the plug-ins whose GPU render needs a host that applies
+    /// the rule of kNatronOfxImageEffectPropGPUOnlyInChain (ofxNatron.h): it is 1 on the host
+    /// descriptor, so that the effects have it and can set it. hostDemo has no chain to apply the
+    /// rule to: with --gpu=MODE the user chose the GPU API of its one effect, for which a host
+    /// ignores the value, and without it every render is on the CPU. Call it before the plug-in
+    /// cache is read.
+    void enableGPUOnlyInChain();
+
     /// kOfxParamPropChoiceEnum on Choice params (a Natron extension); false with restrictToOFX14()
     /// or restrictToOFX11(), as in an OFX 1.4 or 1.1 host
     virtual bool supportsChoiceParamEnum() const { return _profile == Profile::eDefault; }

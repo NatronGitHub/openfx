@@ -127,6 +127,10 @@ FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with
 # hostDemo's --strchoice: its refusals (without the Natron extension, with --ofx14 or --ofx11)
 STRCHOICE_NEEDS_NATRON = "Error: --strchoice needs a hostDemo built with OFX_EXTENSIONS_NATRON"
 STRCHOICE_CONFLICT = "Error: --strchoice can't be used with --ofx14 or --ofx11 (StrChoice params are OFX 1.5)"
+# hostDemo's --gpu-only-in-chain: the same refusals
+GPU_ONLY_IN_CHAIN_NEEDS_NATRON = "Error: --gpu-only-in-chain needs a hostDemo built with OFX_EXTENSIONS_NATRON"
+GPU_ONLY_IN_CHAIN_CONFLICT = ("Error: --gpu-only-in-chain can't be used with --ofx14 or --ofx11 (the property is an "
+                              "extension)")
 WINDOW_EXPECTED = ("expected x1,y1,x2,y2 with x1<x2 and y1<y2, at most 1000000 pixels wide or high and 2^28 "
                    "pixels in all")
 
@@ -636,7 +640,7 @@ def parse_gpu_flag(arg: str) -> str | None:
 
 # the hostDemo options of render()'s and describe()'s extra_args: those without a value, and those with one
 _EXTRA_FLAGS = ("--ofx14", "--no-normalised-defaults", "--allow-unwritten", "--quiet", "--no-cache", "--no-std-paths",
-                "--gpu-no-software", "--strchoice", "--setable-fielding")
+                "--gpu-no-software", "--strchoice", "--setable-fielding", "--gpu-only-in-chain")
 EXTRA_VALUE_OPTIONS = ("-m", "-s", "--format", "-o", "--report", "--components", "--threads", "--field-order",
                        "--field-to-render")
 
@@ -666,10 +670,10 @@ def field_to_render_error(value: str) -> str | None:
 def check_extra_args(extra_args: Sequence[str]) -> None:
     """Refuse (ValueError) the options of extra_args that ofxhost.render() and describe() don't take, in this process
     and isolated alike: they take --ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice,
-    --setable-fielding, -m MAJOR, -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,...,
-    --threads N, --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE, --gpu-renderer=BACKEND:ID and
-    --gpu-no-software (and the no-ops --quiet, --no-cache, --no-std-paths). Only the names are checked here (the
-    values are checked where they are parsed, as hostDemo checks them)."""
+    --setable-fielding, --gpu-only-in-chain, -m MAJOR, -s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE,
+    --components C,..., --threads N, --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE,
+    --gpu-renderer=BACKEND:ID and --gpu-no-software (and the no-ops --quiet, --no-cache, --no-std-paths). Only the
+    names are checked here (the values are checked where they are parsed, as hostDemo checks them)."""
     args = list(extra_args)
     i = 0
     while i < len(args):
@@ -680,7 +684,7 @@ def check_extra_args(extra_args: Sequence[str]) -> None:
         if not (a in _EXTRA_FLAGS or parse_gpu_flag(a) is not None or a.startswith("--gpu-renderer=")):
             raise ValueError(f"extra_args {a!r}: not supported by ofxhost.render() and describe() (supported: "
                              "--ofx14, --no-normalised-defaults, --allow-unwritten, --strchoice, "
-                             "--setable-fielding, -m MAJOR, "
+                             "--setable-fielding, --gpu-only-in-chain, -m MAJOR, "
                              "-s ASSIGNMENT, --format ppm|pfm, -o PREFIX, --report FILE, --components C,..., "
                              "--threads N, --field-order CLIP=VALUE, --field-to-render VALUE, --gpu=MODE, "
                              "--gpu-renderer=BACKEND:ID, --gpu-no-software)")
