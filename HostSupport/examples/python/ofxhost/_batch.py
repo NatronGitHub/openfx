@@ -225,6 +225,7 @@ def _host_key(flags: set, args: Sequence[str]) -> tuple:
                         parametric="--parametric" in flags,
                         transform_edges=any(a.startswith("--transform-edges=") for a in flags),
                         strchoice="--strchoice" in flags, setable_fielding="--setable-fielding" in flags,
+                        gpu_only_in_chain="--gpu-only-in-chain" in flags,
                         gpu_float_output_clear_bits=gpu_float_output_clear_bits(gpu, "--nonfinite-inputs" in flags)))
 
 

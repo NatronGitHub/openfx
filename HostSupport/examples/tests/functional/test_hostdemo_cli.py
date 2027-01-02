@@ -338,7 +338,7 @@ def test_help(tmp_path, hosts):
                 "--view-params", "--transform-edges=N", "[%x1,y1,x2,y2]", "--strchoice", "[~first,last]",
                 "--unconnected-frame-range=X1,X2", "--nonfinite-inputs", "--par=X", "--threads N",
                 "--field-order Clip=none|lower|upper", "--field-to-render none|both|lower|upper", "--setable-fielding",
-                "-s name[:c]=x0,y0,x1,y1,..."):
+                "--gpu-only-in-chain", "-s name[:c]=x0,y0,x1,y1,..."):
         assert opt in s.stdout and opt in i.stdout
 
 
@@ -470,6 +470,62 @@ def test_strchoice(tmp_path, hosts):
         (s, _), (i, _) = both(tmp_path / "usage" / "_".join(usage).strip("-"), hosts, [*Q, *usage])
         assert s.returncode == i.returncode == 1
         assert errors(s)[:1] == errors(i)[:1] == [STRCHOICE_CONFLICT]
+
+
+GPU_ONLY_IN_CHAIN_CONFLICT = ("Error: --gpu-only-in-chain can't be used with --ofx14 or --ofx11 (the property is an "
+                              "extension)")
+
+
+def _gpu_only_in_chain(path):
+    """The gpuOnlyInChain flag of each context of a describe JSON (None: it has none)."""
+    return {c["flags"].get("gpuOnlyInChain") for c in strict_json(path.read_text())["contexts"].values()}
+
+
+def test_gpu_only_in_chain(tmp_path, hosts, facts):
+    """--gpu-only-in-chain, the test hook of the plug-ins that have a GPU render only in a host that applies the rule of
+    kNatronOfxImageEffectPropGPUOnlyInChain (ofxNatron.h), in both hosts: with it, the effects have the property,
+    which the describe JSON gives as the plug-in set it (Tester: 1; Invert, which doesn't set it: 0); by default they
+    don't, Tester's set fails, and the JSON has no such flag. The rest of the JSON is the same. --ofx14, --ofx11 and a
+    build without the Natron extension refuse the option, with the same errors in both."""
+    if not facts.natron:
+        (s, _), (i, _) = both(tmp_path, hosts, [*Q, "--gpu-only-in-chain", "-p", TESTER, "--query"])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [
+            "Error: --gpu-only-in-chain needs a hostDemo built with OFX_EXTENSIONS_NATRON"]
+        return
+    for plugin, value in ((TESTER, True), (INVERT, False)):
+        described = []
+        for flag, expected in (([], None), (["--gpu-only-in-chain"], value)):
+            (s, sd), (i, idir) = both(tmp_path / f"{plugin}{''.join(flag)}", hosts,
+                                      [*Q, *flag, "-p", plugin, "--describe", "d.json"])
+            assert s.returncode == i.returncode == 0, (s.stderr, i.stderr)
+            for d in (sd, idir):
+                assert _gpu_only_in_chain(d / "d.json") == {expected}, d
+            described.append(strict_json((sd / "d.json").read_text()))
+            same_json(described[-1], strict_json((idir / "d.json").read_text()))
+        for c in described[1]["contexts"].values():
+            del c["flags"]["gpuOnlyInChain"]
+        same_json(*described)
+    for usage in (["--ofx14", "--gpu-only-in-chain"], ["--gpu-only-in-chain", "--ofx11"]):
+        (s, _), (i, _) = both(tmp_path / "usage" / "_".join(usage).strip("-"), hosts, [*Q, *usage])
+        assert s.returncode == i.returncode == 1
+        assert errors(s)[:1] == errors(i)[:1] == [GPU_ONLY_IN_CHAIN_CONFLICT]
+
+
+def test_gpu_only_in_chain_cache_file(tmp_path, hosts, facts):
+    """hostDemo --gpu-only-in-chain has its own plug-in cache file: runs with it, without it and with it again, in the
+    same directory, each describe Tester as its host makes it, and only the option's cache has the property. (The
+    Python host has no cache file.)"""
+    if not facts.natron:
+        pytest.skip("hostDemo was built without OFX_EXTENSIONS_NATRON (test_gpu_only_in_chain tests its refusal)")
+    for flag, expected in ((["--gpu-only-in-chain"], True), ([], None), (["--gpu-only-in-chain"], True)):
+        p = run([str(hosts.hostdemo), "--no-std-paths", "--quiet", *flag, "-p", TESTER, "--describe", "d.json"],
+                tmp_path, hosts.env())
+        assert p.returncode == 0, p.stderr
+        assert _gpu_only_in_chain(tmp_path / "d.json") == {expected}, flag
+    assert {x.name: "NatronOfxImageEffectPropGPUOnlyInChain" in x.read_text()
+            for x in tmp_path.glob("hostDemoPluginCache*.xml")} == {
+                "hostDemoPluginCache.xml": False, "hostDemoPluginCache-gpu-only-in-chain.xml": True}
 
 
 FORMAT_CONFLICT = ("Error: a file input's %x1,y1,x2,y2 format can't be used with --ofx14 or --ofx11 (the clip format "
@@ -1283,6 +1339,37 @@ def test_gpu_instance_support(tmp_path, hosts, facts, api):
     assert s.returncode == 0, s.stderr
     assert _flags(gd, flag) == {(False, True, True)}
     assert output_files(gd) == output_files(cd)
+
+
+@pytest.mark.parametrize("api", [pytest.param("opengl", id="opengl"), *GPU_DEVICE_APIS])
+def test_gpu_only_in_chain_render(tmp_path, hosts, facts, api):
+    """--gpu-only-in-chain with --gpu=opengl, opencl, metal or cuda: Tester with gpuOnlyInChainTest, which has a GPU
+    render only if the host takes kNatronOfxImageEffectPropGPUOnlyInChain, goes to the GPU with the option only, in
+    both hosts, although it is in no chain: the host ignores the value "where its user chose the GPU API for this
+    effect" (ofxNatron.h), here with --gpu. (Tester fails its GPU render, and the host retries on the CPU:
+    test_gpu_instance_support.) With the option and without --gpu, it renders on the CPU. All give the same files."""
+    if api == "opengl":
+        _need_opengl(tmp_path, hosts, facts)
+        flag = "openGL"
+    else:
+        _need_gpu(api, tmp_path, hosts, facts)
+        flag = GPU_APIS[api]["flag"]
+    if not facts.natron:
+        pytest.skip("hostDemo was built without OFX_EXTENSIONS_NATRON (test_gpu_only_in_chain tests its refusal)")
+    args = [*Q, "-p", TESTER, "-i", "Source=ramp", "-s", "gpuRenderTest=1", "-s", "gpuOnlyInChainTest=1", "-d", "float",
+            "--frames", "0", "--format", "pfm", "-o", "out", "--report", "r.json"]
+    files = []
+    for name, options, flags in (("default", [f"--gpu={api}"], (False, False, True)),
+                                 ("option", [f"--gpu={api}", "--gpu-only-in-chain"], (False, True, True)),
+                                 ("cpu", ["--gpu-only-in-chain"], None)):
+        s, _, d, _ = compare(tmp_path / name, hosts, [*args, *options])
+        assert s.returncode == 0, s.stderr
+        if flags:
+            assert _flags(d, flag) == {flags}, name
+        else:
+            assert flag not in _renders(d)[0]
+        files.append(output_files(d))
+    assert files[0] == files[1] == files[2]
 
 
 @pytest.mark.parametrize("api", [pytest.param("opengl", id="opengl"), *GPU_DEVICE_APIS])

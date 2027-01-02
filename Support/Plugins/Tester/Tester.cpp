@@ -299,7 +299,17 @@ public :
   // plug-in sets this property on the instance", ofxGPURender.h).
   void setGPURenderSupport()
   {
-    const bool gpu = fetchBooleanParam("gpuRenderTest")->getValue();
+    bool gpu = fetchBooleanParam("gpuRenderTest")->getValue();
+#ifdef OFX_EXTENSIONS_NATRON
+    // gpuOnlyInChainTest: no GPU render unless the host takes kNatronOfxImageEffectPropGPUOnlyInChain,
+    // "a plug-in may take a successful set as the promise that the rule is applied, and otherwise say
+    // that it has no GPU render" (ofxNatron.h)
+    if (fetchBooleanParam("gpuOnlyInChainTest")->getValue()) {
+      const bool taken = setGPUOnlyInChain(true);
+      gpu = gpu && taken;
+      sendMessage(OFX::Message::eMessageMessage, "", taken ? "GPU only in chain: taken" : "GPU only in chain: refused");
+    }
+#endif
 #ifdef OFX_SUPPORTS_OPENGLRENDER
     setSupportsOpenGLRender(gpu);
 #endif
@@ -586,7 +596,7 @@ public :
 
   void changedParam(const OFX::InstanceChangedArgs &args, const std::string &paramName)
   {
-    if(paramName=="gpuRenderTest")
+    if(paramName=="gpuRenderTest" || paramName=="gpuOnlyInChainTest")
     {
       setGPURenderSupport();
     }
@@ -865,6 +875,11 @@ void GenericTestExamplePluginFactory::describe(OFX::ImageEffectDescriptor &desc)
   desc.setSupportsMetalTextureRender(true);
   desc.setSupportsCudaRender(true);
   desc.setSupportsCudaStream(true);
+#ifdef OFX_EXTENSIONS_NATRON
+  // test_gpu_only_in_chain: taken only by a host that applies the rule of this property (hostDemo
+  // --gpu-only-in-chain), whose describe JSON then has it
+  desc.setGPUOnlyInChain(true);
+#endif
 
   desc.setOverlayInteractDescriptor( new PositionOverlayDescriptor);
 }
@@ -1054,6 +1069,17 @@ void GenericTestExamplePluginFactory::describeInContext(OFX::ImageEffectDescript
                          "fails with kOfxStatGPURenderFailed.");
   gpuRenderTest->setAnimates(false);
   gpuRenderTest->setIsSecret(true);
+
+#ifdef OFX_EXTENSIONS_NATRON
+  // test_gpu_only_in_chain_render: a GPU render only in a host that takes
+  // kNatronOfxImageEffectPropGPUOnlyInChain (setGPURenderSupport())
+  BooleanParamDescriptor* gpuOnlyInChainTest = desc.defineBooleanParam("gpuOnlyInChainTest");
+  gpuOnlyInChainTest->setLabels("GPU Only In Chain Test", "GPU Only In Chain Test", "GPU Only In Chain Test");
+  gpuOnlyInChainTest->setHint("Ask the host for a GPU render only between GPU effects, send whether it took that as a "
+                              "message, and if it didn't, ignore GPU Render Test: no GPU render.");
+  gpuOnlyInChainTest->setAnimates(false);
+  gpuOnlyInChainTest->setIsSecret(true);
+#endif
 
   // test_hostdemo_cli.py: a GPU render that leaves the output unwritten (the host's check of it)
   BooleanParamDescriptor* gpuRenderWritesNothing = desc.defineBooleanParam("gpuRenderWritesNothing");

@@ -205,6 +205,34 @@ def test_setable_fielding_in_extra_args(sample_plugins, isolate):
     assert r.report["clipPreferences"]["outputFielding"] == "OfxFieldUpper"
 
 
+@pytest.mark.parametrize("isolate", [False, True], ids=["in-process", "isolated"])
+def test_gpu_only_in_chain_in_extra_args(sample_plugins, isolate):
+    """hostDemo's --gpu-only-in-chain in extra_args, in this process and isolated: only with it, describe() has Tester's
+    gpuOnlyInChain flag and the host of render() takes the property (the message of Tester's gpuOnlyInChainTest), also
+    after a run with it (the in-process host is made again). It is refused with --ofx14, and without the Natron
+    extension. (The GPU renders: HostSupport/examples/tests/functional/test_hostdemo_cli.py.)"""
+    import ofxh
+
+    def refused(*extra_args):
+        with pytest.raises(ofxhost.RenderError) as e:
+            ofxhost.render(sample_plugins, TESTER, frames=[0], isolate=isolate, extra_args=extra_args)
+        return e.value.stderr
+
+    if not ofxh.build_config.get("OFX_EXTENSIONS_NATRON"):
+        assert "Error: --gpu-only-in-chain needs a hostDemo built with OFX_EXTENSIONS_NATRON" in \
+            refused("--gpu-only-in-chain")
+        return
+    for extra_args, flag, message in (([], None, "refused"), (["--gpu-only-in-chain"], True, "taken"),
+                                      ([], None, "refused")):
+        d = ofxhost.describe(sample_plugins, TESTER, extra_args=extra_args, isolate=isolate)
+        assert d["contexts"]["OfxImageEffectContextFilter"]["flags"].get("gpuOnlyInChain") is flag, extra_args
+        r = ofxhost.render(sample_plugins, TESTER, params={"gpuOnlyInChainTest": True}, frames=[0], isolate=isolate,
+                           extra_args=extra_args)
+        assert f"GPU only in chain: {message}" in [m["text"] for m in r.report["messages"]], extra_args
+    assert "Error: --gpu-only-in-chain can't be used with --ofx14 or --ofx11" in \
+        refused("--ofx14", "--gpu-only-in-chain")
+
+
 def test_output_files_failure(sample_plugins, tmp_path):
     """A failed run still writes the report (hostDemo's --report), on the in-process host (#212)."""
     r = ofxhost.render(sample_plugins, "no.such.plugin", extra_args=["--report", "r.json"], check=False)

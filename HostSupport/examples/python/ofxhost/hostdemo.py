@@ -10,8 +10,9 @@ A drop-in for the hostDemo binary in test scripts.
 It takes hostDemo's options with the same meaning and the same errors (see -h), writes the same
 files, the same --report and --describe JSON, prints the plug-ins' messages as hostDemo does, and
 exits with the same status. As hostDemo, it reads the whole command line before it imports ofxh
-(but at --multiplane, --views and --view-params, which need the Nuke extension, at --transform-edges and
---strchoice, which need the Natron extension, and at --parametric, which needs the example parametric suite),
+(but at --multiplane, --views and --view-params, which need the Nuke extension, at --transform-edges,
+--strchoice and --gpu-only-in-chain, which need the Natron extension, and at --parametric, which needs the example
+parametric suite),
 runs one command line per process, and unloads the plug-ins at the end. README.md lists the few
 differences; the batch mode (ofxhost._batch) runs many command lines in one Python.
 """
@@ -192,6 +193,12 @@ hostDemo's command line, in-process on the HostSupport Python bindings (ofxhost.
   --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in
                      getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0, when
                      HostSupport ignores what they set, with a warning)
+  --gpu-only-in-chain  a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the
+                     host applies the rule of kNatronOfxImageEffectPropGPUOnlyInChain (1 on the
+                     host descriptor), so that the plug-ins can set it, and those that have a GPU
+                     render only in such a host declare it. With --gpu=MODE the effect renders on
+                     the GPU as any other, although it is in no chain: the rule doesn't apply
+                     where the user chose the GPU API
 Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they
 are unloaded after the scan, and loaded again at their first use). OFXHOST_PRELOAD: libraries
 to load first (os.pathsep-separated).
@@ -526,7 +533,7 @@ def _parse(argv: list[str], prog: str) -> dict:
          "list_renderers": False, "list_devices": False, "ofx11": False, "view_params": False, "parametric": False,
          "gpu_accept_software": True, "views": None, "keep_components": "", "transform_edges": None,
          "strchoice": False, "unconnected_frame_range": None, "par": None, "threads": 1, "field_orders": {},
-         "field_to_render": "none", "setable_fielding": False,
+         "field_to_render": "none", "setable_fielding": False, "gpu_only_in_chain": False,
          # (--nonfinite-inputs, wherever it is: the -i files are read when they are parsed)
          "nonfinite_inputs": "--nonfinite-inputs" in argv}
     seen: set = set()
@@ -570,6 +577,9 @@ def _parse(argv: list[str], prog: str) -> dict:
         elif arg == "--strchoice":
             _check_extension(arg, "OFX_EXTENSIONS_NATRON")
             o["strchoice"] = True
+        elif arg == "--gpu-only-in-chain":
+            _check_extension(arg, "OFX_EXTENSIONS_NATRON")
+            o["gpu_only_in_chain"] = True
         elif arg.startswith("--views="):
             _check_extension("--views", "OFX_EXTENSIONS_NUKE")
             o["views"] = specs.parse_views(arg[len("--views="):])
@@ -627,6 +637,8 @@ def _parse(argv: list[str], prog: str) -> dict:
         _fail("Error: --transform-edges can't be used with --ofx14 or --ofx11 (the transform edges are an extension)")
     if o["strchoice"] and (o["ofx14"] or o["ofx11"]):
         _fail(specs.STRCHOICE_CONFLICT)
+    if o["gpu_only_in_chain"] and (o["ofx14"] or o["ofx11"]):
+        _fail(specs.GPU_ONLY_IN_CHAIN_CONFLICT)
     # "%x1,y1,x2,y2" sets kOfxImageClipPropFormat, a Natron extension: an OFX 1.4 or 1.1 host has none
     if any(spec.format is not None for _, spec in o["inputs"]):
         _check_extension("a file input's %x1,y1,x2,y2 format", "OFX_EXTENSIONS_NATRON")
@@ -642,7 +654,7 @@ def _parse(argv: list[str], prog: str) -> dict:
 
 def _check_extension(option: str, macro: str) -> None:
     """Refuses option without the extension of macro (OFX_EXTENSIONS_NUKE: --multiplane, --views and --view-params;
-    OFX_EXTENSIONS_NATRON: --transform-edges, --strchoice, a file input's %x1,y1,x2,y2).
+    OFX_EXTENSIONS_NATRON: --transform-edges, --strchoice, --gpu-only-in-chain, a file input's %x1,y1,x2,y2).
 
     Checked at the option, as hostDemo checks it (this imports ofxh).
     """
@@ -730,7 +742,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
                            transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                           setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
+                           setable_fielding=o["setable_fielding"], gpu_only_in_chain=o["gpu_only_in_chain"],
+                           nonfinite_inputs=o["nonfinite_inputs"])
         except ip.OpenGLRendererError as e:
             _err(f"Error: --gpu-renderer={e}")
             return 1
@@ -744,7 +757,8 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                            keep_components=o["keep_components"], view_params=o["view_params"],
                            parametric=o["parametric"],
                            transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                           setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
+                           setable_fielding=o["setable_fielding"], gpu_only_in_chain=o["gpu_only_in_chain"],
+                           nonfinite_inputs=o["nonfinite_inputs"])
             _dump(ip.ofxh)
         job = ip.Job(o["plugin"], o["context"], o["inputs"], o["assignments"], o["depth"], o["frames"], o["scale"],
                      o["window"], query=o["query"], ofx14=o["ofx14"], ofx11=o["ofx11"],
@@ -756,6 +770,7 @@ def run(argv: list[str], prog: str = "hostdemo", shutdown: bool = True) -> int:
                      views=o["views"], keep_components=o["keep_components"], view_params=o["view_params"],
                      parametric=o["parametric"], transform_edges=o["transform_edges"],
                      strchoice=o["strchoice"], setable_fielding=o["setable_fielding"],
+                     gpu_only_in_chain=o["gpu_only_in_chain"],
                      unconnected_frame_range=o["unconnected_frame_range"], par=o["par"],
                      field_orders=o["field_orders"], field_to_render=o["field_to_render"],
                      nonfinite_inputs=o["nonfinite_inputs"], quiet=o["quiet"], threads=o["threads"])
@@ -781,7 +796,8 @@ def _describe(ip, o: dict, dirs: tuple, profile: str, keep: bool) -> int:
                    gpu_accept_software=o["gpu_accept_software"], keep_components=o["keep_components"],
                    view_params=o["view_params"], parametric=o["parametric"],
                    transform_edges=o["transform_edges"] is not None, strchoice=o["strchoice"],
-                   setable_fielding=o["setable_fielding"], nonfinite_inputs=o["nonfinite_inputs"])
+                   setable_fielding=o["setable_fielding"], gpu_only_in_chain=o["gpu_only_in_chain"],
+                   nonfinite_inputs=o["nonfinite_inputs"])
     if not o["quiet"]:
         _dump(ip.ofxh)
     plugin = ip.ofxh.get_plugin(o["plugin"], o["major"])

@@ -106,7 +106,7 @@ for out in r.outputs.values():
     (then `RenderResult.stdout` and `.stderr` are empty, and hostDemo's messages go to the real stderr);
   - `extra_args`: only `--ofx14`, `--no-normalised-defaults`, `--allow-unwritten`, `--strchoice`, `-m MAJOR` and
     `-s ASSIGNMENT` (as hostDemo's, before those of `params`; e.g. to press a button twice), `--components C,...`,
-    `--field-order CLIP=VALUE`, `--field-to-render VALUE`, `--setable-fielding`,
+    `--field-order CLIP=VALUE`, `--field-to-render VALUE`, `--setable-fielding`, `--gpu-only-in-chain`,
     `--threads N` (the multi-thread suite's thread count during the render, restored after it; without it, a
     render in this process runs at the process's count, `ofxh.num_threads()`, and an isolated one at 1), `--gpu=MODE`,
     `--gpu-renderer=BACKEND:ID`, `--gpu-no-software` (ofxhost's own, see below), `--format ppm|pfm`,
@@ -123,7 +123,8 @@ for out in r.outputs.values():
     relative to the temporary directory. `render()`, `describe()` and `shutdown()` calls from several
     threads run one at a time;
   - ofxh has one host per process. ofxhost keeps its host between the renders with the same
-    plug-in directories, profile (`--ofx14`) and options (`--no-normalised-defaults`, `--strchoice`), so the
+    plug-in directories, profile (`--ofx14`) and options (`--no-normalised-defaults`, `--strchoice`,
+    `--gpu-only-in-chain`), so the
     plug-ins stay loaded (hostDemo loads them in each run); other directories, another profile or
     other options make a new host. It refuses to run
     while another ofxh host is initialized (RuntimeError). `ofxhost.inprocess.shutdown()` releases
@@ -297,6 +298,9 @@ which `python -m ofxhost.hostdemo` shares (`hostDemo -h` lists them). In brief:
 - `--gpu=opengl|opencl|metal|cuda`: renders with that GPU API the plug-ins that can
   ([OpenGL](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#opengl-rendering-gpu-opengl), [OpenCL](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#opencl-rendering-gpu-opencl),
   [Metal](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#metal-rendering-gpu-metal), [CUDA](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#cuda-rendering-gpu-cuda)).
+- `--gpu-only-in-chain`: a host that takes kNatronOfxImageEffectPropGPUOnlyInChain, for the plug-ins that have a GPU
+  render only in such a host; `--gpu=MODE` renders them on the GPU as any other
+  ([GPU Renders Only in a Chain](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#gpu-renders-only-in-a-chain-gpu-only-in-chain)).
 - `--gpu-renderers`, `--gpu-renderer=BACKEND:ID` and `--gpu-devices` list the GPU renderers and devices, and
   choose the OpenGL renderer; `--gpu-no-software` (the Python host's only) refuses the software ones
   ([Choosing and Listing GPU Devices](https://natron-openfx.readthedocs.io/en/latest/Guide/ofxDemoHosts.html#choosing-and-listing-gpu-devices)).
@@ -369,7 +373,9 @@ supportsMultiResolution, temporalClipAccess, supportsMultipleClipDepths,
 supportsMultipleClipPARs, fieldRenderTwiceAlways, singleInstance, hostFrameThreading,
 renderThreadSafety, sequentialRender, clipPreferencesSlaveParams, openGLRenderSupported,
 openCLRenderSupported, openCLSupported, openGLPixelDepths, cudaRenderSupported,
-cudaStreamSupported, metalRenderSupported, metalTextureSupported, cpuRenderSupported. clips: {name, label, hint, optional, isMask, supportedComponents,
+cudaStreamSupported, metalRenderSupported, metalTextureSupported, cpuRenderSupported, and
+only with `--gpu-only-in-chain`, gpuOnlyInChain (the plug-in's kNatronOfxImageEffectPropGPUOnlyInChain, which its
+effects have only in such a host). clips: {name, label, hint, optional, isMask, supportedComponents,
 temporalClipAccess, supportsTiles, fieldExtraction, secret}. params, in definition order:
 {name, type, label, hint, scriptName, secret, enabled, parent, page, dimension, default, min,
 max, displayMin, displayMax, doubleType, choiceOptions, choiceEnums, animates,
@@ -705,8 +711,9 @@ What differs from hostDemo (the complete list; `HostSupport/examples/tests/funct
 
 As hostDemo, it reads the whole command line before it imports `ofxh`: `-h` and the usage errors
 behave the same where `ofxh` isn't built. Only `--multiplane`, `--views` and `--view-params` import it at the
-option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, `--transform-edges` and
-`--strchoice`, when it has no Natron extension, and `--parametric`, when it has no example parametric suite.
+option, to refuse them there, as hostDemo does, when `ofxh` has no Nuke extension, `--transform-edges`,
+`--strchoice` and `--gpu-only-in-chain`, when it has no Natron extension, and `--parametric`, when it has no
+example parametric suite.
 
 **Windows** (MSYS2 UCRT64, a native `python.exe`): run `python -m ofxhost.hostdemo ARGS...` with
 Windows paths in `PYTHONPATH`, separated by `;`:

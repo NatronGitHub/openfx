@@ -198,6 +198,13 @@ namespace MyHost
     // MyStrChoiceInstance that animates keeps keys, by option ID, held until the next key
     _properties.setIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation, 1);
   }
+
+  void Host::enableGPUOnlyInChain()
+  {
+    // "On the host descriptor, 1 means that the host applies this rule. Such a host has the property
+    // on its effect descriptors and instances" (ofxNatron.h)
+    _properties.setIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain, 1);
+  }
 #endif
   
   /// Override this to create a descriptor, this makes the 'root' descriptor
