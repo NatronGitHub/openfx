@@ -39,11 +39,12 @@
   work there (or on the legacy default stream without one; cuMemcpy2DAsync). With the plug-in's
   stream, the uploads and the clear are not waited for: the plug-in's work on the stream comes
   after them, and readOutput()'s copy back, waited for (cuStreamSynchronize), is the session's one
-  wait; the host images of the uploads are kept (a reference) until then, and leaked, not released,
-  if the session's last wait fails (a copy may still read them). Without it, each copy is waited
-  for. Each one reads or writes the host image's rows in place (any positive
-  kOfxImagePropRowBytes, padded rows included), except for a host image with negative row bytes
-  (top-down rows), which goes through a packed copy of its rows.
+  wait; the host images of the uploads are kept (a reference) until then. If that wait fails, a copy
+  may still read them: they stay kept until the Stream's next wait, and are leaked, not released,
+  if its last one fails. Without the plug-in's stream, each copy is waited for. Each one reads or
+  writes the host image's rows in place (any positive kOfxImagePropRowBytes, padded rows included),
+  except for a host image with negative row bytes (top-down rows), which goes through a packed copy
+  of its rows.
 
   A host's render with CUDA, one stream per render:
 
@@ -56,10 +57,14 @@
       if (st == kOfxStatOK) session.readOutput();
       if (cpuRetryAllowed(effect, session, st)) ... render again on the CPU (after the session)
     }
+
+  The output can stay on the device for the next effect instead (ofxhGPUImage.h): keepOutput()
+  instead of readOutput(), if canKeepOutput(), and the next render on the same Stream.
 */
 
 #include "ofxhClip.h"
 #include "ofxhCUDADevice.h"
+#include "ofxhGPUImage.h"
 #include "ofxhImageEffect.h"
 
 #include <cstdint>
@@ -104,7 +109,8 @@ namespace OFX {
       /// The render actions of one CUDA render of effect on stream's device, sent by the thread that
       /// creates the session while it lives (an ImageEffect::GPURenderScope, and a ContextScope),
       /// and its images. An automatic object: destroy it on its thread, before the stream, and
-      /// before the CPU images it copied to or from.
+      /// before the CPU images it copied to or from (after keepOutput(), its inputs' images are used
+      /// until the stream's next wait: it holds a reference to each, and nobody writes their pixels).
       ///
       /// The host finds the session of a render itself: its ClipInstance::getImage() override may
       /// run on the plug-in's threads (the multi-thread suite), where the GPURenderScope of the
@@ -125,11 +131,17 @@ namespace OFX {
         /// (the host descriptor and the plug-in support CUDA streams), it opens stream
         /// (Stream::open()) and passes it, and isn't ok() if that fails. Otherwise (which is logged) the
         /// actions get kOfxImageEffectPropCudaEnabled 0 and no stream, and nothing is copied.
+        /// A plug-in without streams: its work isn't ordered after the stream's, so if some of that
+        /// wasn't waited for (an input kept on it, keepOutput()), the session waits for it first,
+        /// and if it failed, isn't ok() and failed().
         RenderSession(ImageEffect::Instance &effect, Stream &stream);
         /// Waits for the stream (if any), whether readOutput() ran or not, then frees the device
         /// memory (on the stream, if it was allocated there), and deletes the images the plug-in
         /// didn't release. A plug-in releases its images (clipReleaseImage) while its work on the
         /// stream may still use them: the session keeps every allocation until then.
+        /// After keepOutput(), it doesn't wait: the memory goes back to the
+        /// stream (freed after its work, or reused by its next session), and what the uploads read
+        /// stays kept until the stream's next wait (Stream::wait(), readOutput(), readBack()...).
         ~RenderSession();
         RenderSession(const RenderSession &) = delete;
         RenderSession &operator=(const RenderSession &) = delete;
@@ -146,7 +158,8 @@ namespace OFX {
         /// doesn't write comes back cleared, and the host's other pixels stay as they are (another
         /// render may be writing them). image must outlive the session. Another call,
         /// between renders, replaces it (a render of another frame). nullptr if it fails (then
-        /// failed()).
+        /// failed()). image's kOfxImagePropData may be null, for an output to keep (keepOutput()):
+        /// readOutput() then fails.
         ImageEffect::Image *setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                       const OfxRectI &renderWindow);
         /// copies the output's render window to the host's output image, on the stream after the
@@ -154,47 +167,90 @@ namespace OFX {
         /// asynchronous operations to complete before returning from the render action"
         /// (kOfxImageEffectPropCudaStream); without one, "the plug-in SHOULD ensure that any
         /// asynchronous operations it enqueues have completed before returning". It waits for that
-        /// copy, and so for the uploads and the plug-in's work. false if that fails (then failed()).
+        /// copy, and so for the uploads and the plug-in's work, and the work of the renders before on
+        /// the stream. false if any of that fails (then failed()), as Stream::wait().
         bool readOutput();
+        /// The output can be kept: the render window is all of its image's bounds, nothing failed(),
+        /// and it isn't kept yet. No GPU work
+        bool canKeepOutput() const;
+        /// Instead of readOutput(), at the same point: the output stays on the device, without
+        /// waiting for the stream. An error of the work that writes it shows at a later wait:
+        /// Stream::wait(). nullptr only on an error, and then the session failed(): also one that a
+        /// session nested in this one found on the stream, which may be this render's. Once per
+        /// setOutput()
+        ImageEffect::GPUImagePtr keepOutput();
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
         /// CPU render; the caller releases its own reference) copied to new device memory. With the
-        /// plug-in's stream, the session keeps each CPU image passed to getImage() until the wait
-        /// in readOutput() or the session's end, and releases it there, on the thread that calls
-        /// readOutput() or ends the session, which may differ from the thread that called
-        /// getImage(). Each result is a new reference, for clipReleaseImage. nullptr if image is
-        /// nullptr, and if the copy fails (then failed(): a CUDA error, an empty image, an unknown
-        /// depth or components). Thread-safe while the output doesn't change (clipGetImage on the plug-in's
+        /// plug-in's stream, each CPU image passed to getImage() is kept until the next wait for the
+        /// stream (readOutput(), the session's end, or after keepOutput() a later one's or
+        /// Stream::wait()), and released there, on the thread that waits, which may differ from the
+        /// thread that called getImage(). Each result is a new reference, for clipReleaseImage.
+        /// nullptr if image is nullptr, and if the copy fails (then failed(): a CUDA error, an empty
+        /// image, an unknown depth or components).
+        /// An image that has an available() gpuImage() (ofxhGPUImage.h) of this device, and of its
+        /// depth and components, isn't copied: the plug-in gets that memory, or the part of it in
+        /// image's bounds. Otherwise its host pixels are copied; without any, the session fails.
+        /// So for another depth or other components the host gives host pixels: nothing converts
+        /// the kept ones.
+        /// If the gpuImage() was kept on another Stream whose work wasn't waited for, this waits
+        /// for it, and the image isn't released before this session's stream is waited for. That
+        /// Stream must have no open session: then nothing is waited for, and the session fails
+        /// (refused()). The session also fails if a wait found an error of the work on the image's
+        /// Stream that the host wasn't told yet: for every image of that Stream, not only the first
+        /// one read, until Stream::wait(), readOutput() or readBack() tells it.
+        /// Several threads may call this at once, also when each has to wait for the same other
+        /// Stream (each wait is counted). If the driver gives an error of that Stream's work to one
+        /// of them only, the other may get its image all the same: that Stream's wait() still tells
+        /// the error. Thread-safe while the output doesn't change (clipGetImage on the plug-in's
         /// threads during the actions); setOutput() and readOutput() aren't.
         ImageEffect::Image *getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image);
 
         /// an image couldn't be copied to or from CUDA, or the stream failed: drop this output, or
         /// render it again on the CPU (cpuRetryAllowed())
         bool failed() const;
+        /// Why failed() is true (the first reason), for the host's log; empty if it isn't
+        std::string failure() const;
+        /// The first failure is device memory (or host memory for an upload) that the session
+        /// couldn't get, not the failure of some work: the host may free its GPUImages and wait for
+        /// the stream (after this session), and render once more
+        bool outOfMemory() const;
+        /// The session failed only because getImage() was given an image whose Stream has an open
+        /// session. It says nothing about CUDA or the device: give the image in host memory, or
+        /// render it again
+        bool refused() const;
         /// the images not released (clipReleaseImage) yet, the output included (a diagnostic)
         int liveImages() const;
         /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): its
         /// uploads (setOutput(), getImage()) and readOutput(). Thread-safe.
         ImageEffect::GPUTransferTimes transferTimes() const;
+        /// what it did with its images so far. Thread-safe.
+        ImageEffect::GPUTransferCounts transferCounts() const;
 
       private:
         class Handle;
         friend class Handle;
-        /// new device memory of image's bounds, with rect's pixels copied to it; output: for
+        /// new device memory of image's bounds, with its pixels copied to it; output: for
         /// setOutput(), cleared instead
-        Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
-        /// copies the pixels of rect (within image's bounds) between image and memory, device memory
-        /// of image's bounds (an upload to the plug-in's stream isn't waited for, see the file's
-        /// doc); a CUresult
-        int transfer(unsigned long long memory, ImageEffect::Image &image, const OfxRectI &rect, bool toDevice);
+        Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, bool output);
+        /// an input whose pixels are in from, on this device: its memory, no copy
+        Handle *borrow(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
+                       const ImageEffect::GPUImagePtr &from);
+        /// copies the pixels of image to memory, device memory of its bounds (not waited for on the
+        /// plug-in's stream, see the file's doc); a CUresult
+        int upload(unsigned long long memory, ImageEffect::Image &image);
         /// uploads the 32-bit pattern bits, repeated, to memory, device memory of image's bounds
-        /// (the output without cuMemsetD8Async or cuMemsetD32Async), as an upload is (transfer());
+        /// (the output without cuMemsetD8Async or cuMemsetD32Async), as an upload is (upload());
         /// a CUresult
         int uploadFill(unsigned long long memory, const ImageEffect::Image &image, std::uint32_t bits);
 
         Stream &_stream;
+        const std::shared_ptr<Detail::StreamWork> _work;  ///< _stream's
         ContextScope _context;
+        bool _waitedFirst = false;    ///< for the work before it (a plug-in without streams)
+        std::string _earlierFailure;  ///< of that work
+        unsigned long long _errorsBefore = 0;  ///< the errors found on the stream before this session
         bool _ok;
         ImageEffect::GPURenderScope _scope;
         /// the plug-in gets the stream (kOfxImageEffectPropCudaStream): its work there is ordered
@@ -205,9 +261,18 @@ namespace OFX {
         /// so that freeing waits for no other stream; else cuMemAlloc and cuMemFree
         const bool _streamOrdered;
         struct Allocations;
-        std::unique_ptr<Allocations> _allocations;    ///< every allocation of the session, until it ends
+        std::unique_ptr<Allocations> _allocations;    ///< the memory the session uses, until it ends
+        bool _kept = false;  ///< the output is kept (keepOutput()), since the last setOutput()
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
       };
+
+      /// Outside any session: copies the pixels of r (in image's bounds and to's) from image, kept
+      /// by a CUDA session, to to's host memory, after the work of image's Stream, and waits for
+      /// it, as Stream::wait(), which see for the result: not Done, with the reason in *error if not
+      /// null, and then to's pixels of r are undefined. image stays available(), also to other
+      /// threads. The Stream may have ended before the call, but must not end during it
+      ImageEffect::GPUWaitResult readBack(const ImageEffect::GPUImage &image, ImageEffect::Image &to, const OfxRectI &r,
+                                          std::string *error = nullptr);
 
     } // CUDA
   } // Host

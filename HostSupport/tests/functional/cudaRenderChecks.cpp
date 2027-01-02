@@ -31,16 +31,23 @@
 ///   and none when it can't be made (then cuMemAllocAsync); Hooks::floatOutputClearBits: a device
 ///   whose float outputs start as the NaN 0x7fc0cdcd (cuMemsetD32Async, or uploaded without it),
 ///   the other depths 0, and a render that leaves pixels unwritten reads them back with those bits.
+///   And the images kept on the device between two renders (checkChains(), with and without memory
+///   pools): six GPUGain renders in a row without an upload, a readback or a wait between them;
+///   which outputs can be kept; what the work uses kept until the next wait, and the memory used
+///   again on the same stream; an image read on another stream, and refused while that one has an
+///   open session; every error told once by wait(), readOutput() or readBack(), whichever wait
+///   found it; plug-ins without streams.
 ///   Without the plug-in, the render checks are skipped, unless OFXH_REQUIRE=1 (CI).
 /// - A real CUDA device, if there is one: the copies (also with Hooks::floatOutputClearBits), and
 ///   GPUGain's CUDA render if it was built with CUDA (OFX_SUPPORTS_CUDARENDER), compared with the
-///   expected pixels (also with Hooks::floatOutputClearBits). Without a device or that build,
+///   expected pixels (also with Hooks::floatOutputClearBits), and the six renders in a row. Without a device or that build,
 ///   skipped, unless OFXH_REQUIRE_CUDA=1.
 /// GPURenderScope itself (another instance, nested scopes of every API) is checked by
 /// suiteHandleChecks (checkGPURenderScope()). All these checks are functional (#388, part 4 of
 /// #361).
 /// Exits with 1 if a check fails.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -93,6 +100,7 @@ namespace {
     typedef unsigned long long Ptr;  ///< CUdeviceptr
     const int kSuccess = 0, kInvalidValue = 1, kOutOfMemory = 2, kNotInitialized = 3, kNoDevice = 100,
               kInvalidDevice = 101, kInvalidContext = 201, kLaunchOutOfResources = 701;
+    const int kLaunchFailed = 719;  ///< a sticky error
     const int kHost = 1, kDevice = 2;  ///< CUmemorytype
 
     /// CUDA_MEMCPY2D (cuda.h)
@@ -130,6 +138,7 @@ namespace {
       bool failAlloc = false;  ///< cuMemAlloc and cuMemAllocAsync: CUDA_ERROR_OUT_OF_MEMORY
       int failSync = kSuccess;  ///< what cuStreamSynchronize returns (and then the work is dropped)
       bool failAfterWork = false;  ///< failSync only for a stream with work pending (a failed kernel)
+      std::function<void()> onFailedSync;  ///< called once, by the next cuStreamSynchronize that fails, before it returns
       int failFree = kSuccess;     ///< what cuMemFree and cuMemFreeAsync return (the memory is freed anyway)
       bool pools = true;           ///< CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED
       int nullSyncs = 0;        ///< cuStreamSynchronize of the legacy default stream
@@ -310,6 +319,8 @@ namespace {
     int FAKE_CUDAAPI streamSynchronize(void *stream)
     {
       std::vector<std::function<void()>> work;
+      int failed = kSuccess;
+      std::function<void()> onFailed;
       {
         std::lock_guard<std::mutex> lock(g.mutex);
         Stream *s = static_cast<Stream *>(stream);
@@ -330,8 +341,15 @@ namespace {
         const bool busy = !s->pending.empty();
         work.swap(s->pending);
         if (g.failSync != kSuccess && (busy || !g.failAfterWork)) {
-          return g.failSync;  // (the work is dropped, as after a failed launch)
+          failed = g.failSync;  // (the work is dropped, as after a failed launch)
+          onFailed.swap(g.onFailedSync);
         }
+      }
+      if (failed != kSuccess) {
+        if (onFailed) {
+          onFailed();
+        }
+        return failed;
       }
       for (const auto &w : work) {
         w();
@@ -766,6 +784,7 @@ namespace {
     CU::RenderSession *session = nullptr;
     std::vector<GPUArgs> args;
     Actions cudaActions = Actions::Plugin;
+    ImageEffect::GPUImagePtr keptInput;  ///< the source, in a session, instead of hostDemo's
 
     CUDATestInstance(ImageEffect::ImageEffectPlugin *plugin, ImageEffect::Descriptor &desc, const std::string &context)
       : MyHost::MyEffectInstance(plugin, desc, context) {}
@@ -850,8 +869,28 @@ namespace {
   CUDATestClip::CUDATestClip(CUDATestInstance *effect, ImageEffect::ClipDescriptor *desc)
     : MyHost::MyClipInstance(effect, desc), _cuEffect(effect) {}
 
+  /// what a host's getImage() returns for an input whose pixels are in kept only, over bounds: no
+  /// pixels in host memory
+  struct KeptInput : ImageEffect::Image {
+    KeptInput(ImageEffect::ClipInstance &clip, const ImageEffect::GPUImagePtr &kept, const OfxRectI &bounds)
+      : ImageEffect::Image(clip)
+    {
+      setStringProperty(kOfxImageEffectPropPixelDepth, kept->depth());
+      setStringProperty(kOfxImageEffectPropComponents, kept->components());
+      setIntPropertyN(kOfxImagePropBounds, &bounds.x1, 4);
+      setIntPropertyN(kOfxImagePropRegionOfDefinition, &bounds.x1, 4);
+      setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+    }
+  };
+
   ImageEffect::Image *CUDATestClip::getImage(OfxTime time, const OfxRectD *optionalBounds)
   {
+    if (_cuEffect->session && _cuEffect->keptInput && !isOutput()) {
+      ImageEffect::Image *image = new KeptInput(*this, _cuEffect->keptInput, _cuEffect->keptInput->bounds());
+      ImageEffect::Image *given = _cuEffect->session->getImage(*this, image);
+      image->releaseReference();
+      return given;
+    }
     ImageEffect::Image *image = MyHost::MyClipInstance::getImage(time, optionalBounds);
     if (!_cuEffect->session) {
       return image;
@@ -1026,7 +1065,7 @@ namespace {
     const int created = Fake::g.streamsCreated;
     {
       CU::Stream s(device);
-      check("a Stream has no stream until open()", s.native() == nullptr && s.synchronize() && device.streamCount() == 0 &&
+      check("a Stream has no stream until open()", s.native() == nullptr && s.wait() == ImageEffect::GPUWaitResult::Done && device.streamCount() == 0 &&
             Fake::g.streamsCreated == created);
     }
     {
@@ -1038,7 +1077,7 @@ namespace {
     {
       CU::Stream c(device);
       check("a stream after they were given back: an idle one", c.open() && device.streamCount() == 2 &&
-            Fake::g.streamsCreated == created + 2 && c.synchronize());
+            Fake::g.streamsCreated == created + 2 && c.wait() == ImageEffect::GPUWaitResult::Done);
     }
     {
       const int destroyed = Fake::g.streamsDestroyed;
@@ -1318,29 +1357,40 @@ namespace {
           keptWhilePending && ran && gone &&
             ended.find("cuMemcpy2DAsync HtoD@stream, cuStreamSynchronize@stream, released") != std::string::npos);
 
-    // the session's wait fails (an error of the work on the stream, which the fake then drops): the host
-    // image of the pending upload is leaked, not released, since a copy may still read it
-    gone = false;
-    Watched *leaked = nullptr;
-    {
-      CUDASession f(device, instance);
-      if (f.session.ok() && f.stream.native()) {
-        Fake::enqueue(f.stream.native(), [] {});
-        leaked = new Watched(source, gone);
-        ImageEffect::Image *in = f.session.getImage(source, leaked);
-        leaked->releaseReference();
-        if (in) {
-          in->releaseReference();
+    // the session's wait fails (an error of the work on the stream, which the fake then drops): a copy
+    // may still read the host image of the pending upload, so it is kept until a wait that works, the
+    // Stream's last one; if that fails too, it is leaked, not released
+    for (const bool lastFails : { false, true }) {
+      gone = false;
+      bool goneAfterSession = false;
+      Watched *kept = nullptr;
+      {
+        CU::Stream s(device);
+        {
+          CU::RenderSession session(instance, s);
+          if (session.ok() && s.native()) {
+            Fake::enqueue(s.native(), [] {});
+            kept = new Watched(source, gone);
+            ImageEffect::Image *in = session.getImage(source, kept);
+            kept->releaseReference();
+            if (in) {
+              in->releaseReference();
+            }
+            Fake::g.failSync = Fake::kLaunchOutOfResources;
+          }
         }
-        Fake::g.failSync = Fake::kLaunchOutOfResources;
-        Fake::g.failAfterWork = true;
+        goneAfterSession = gone;
+        if (!lastFails) {
+          Fake::g.failSync = Fake::kSuccess;
+        }
       }
-    }
-    Fake::g.failSync = Fake::kSuccess;
-    Fake::g.failAfterWork = false;
-    check("the session's wait fails: the pending upload's host image is leaked, not released", leaked && !gone);
-    if (leaked && !gone) {
-      leaked->releaseReference();  // (the checks' own clean-up of what the session leaked)
+      Fake::g.failSync = Fake::kSuccess;
+      check(std::string("the session's wait fails: the pending upload's host image is kept, then ") +
+            (lastFails ? "leaked, since the Stream's last wait fails too" : "released by the Stream's last wait"),
+            kept && !goneAfterSession && gone == !lastFails);
+      if (kept && !gone) {
+        kept->releaseReference();  // (the checks' own clean-up of what was leaked)
+      }
     }
   }
 
@@ -1749,8 +1799,794 @@ namespace {
             device.nativeContext()) && unordered && Fake::g.memory.empty());
     }
 
-    check("A's work runs when A's stream is synchronized" + suffix, a.synchronize() && aRan);
+    check("A's work runs when A's stream is synchronized" + suffix, a.wait() == ImageEffect::GPUWaitResult::Done && aRan);
     instance.cudaActions = Actions::Plugin;
+  }
+
+  ////////////////////////////////////////////////////////////////////////////////
+  // images kept on the device between two renders (RenderSession::keepOutput())
+
+  typedef ImageEffect::GPUWaitResult Wait;
+
+  /// A chain of nodes on float RGBA images of bounds, made of sessions of instance and of the
+  /// checks' own "kernels", enqueued on the streams
+  struct ChainChecks {
+    CUDATestInstance &instance;
+    CU::Device &device;
+    ImageEffect::ClipInstance &source, &output;
+    const OfxRectI bounds = { -2, 3, 6, 7 };
+    const size_t components = 8 * 4 * 4;
+
+    ChainChecks(CUDATestInstance &i, CU::Device &d)
+      : instance(i), device(d), source(*i.getClip(kOfxImageEffectSimpleSourceClipName))
+      , output(*i.getClip(kOfxImageEffectOutputClipName)) {}
+
+    static float *pixels(ImageEffect::Image &image) { return static_cast<float *>(image.getPointerProperty(kOfxImagePropData)); }
+
+    /// a node that fills its output with value, and keeps it
+    ImageEffect::GPUImagePtr fill(CU::Stream &stream, float value, bool *ran = nullptr)
+    {
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      CU::RenderSession session(instance, stream);
+      ImageEffect::Image *out = session.setOutput(output, image, bounds);
+      if (!out) {
+        return nullptr;
+      }
+      float *o = pixels(*out);
+      const size_t n = components;
+      Fake::enqueue(stream.native(), [=] {
+        std::fill(o, o + n, value);
+        if (ran) {
+          *ran = true;
+        }
+      });
+      return session.canKeepOutput() ? session.keepOutput() : nullptr;
+    }
+
+    /// enqueues on stream: to = from + 1
+    void addOne(CU::Stream &stream, ImageEffect::Image &from, ImageEffect::Image &to) const
+    {
+      const float *i = pixels(from);
+      float *o = pixels(to);
+      const size_t n = components;
+      Fake::enqueue(stream.native(), [=] {
+        for (size_t k = 0; k < n; ++k) {
+          o[k] = i[k] + 1;
+        }
+      });
+    }
+
+    /// what session gives for the source clip, kept in kept only
+    ImageEffect::Image *given(CU::RenderSession &session, const ImageEffect::GPUImagePtr &kept) const
+    {
+      return given(session, kept, bounds);
+    }
+    ImageEffect::Image *given(CU::RenderSession &session, const ImageEffect::GPUImagePtr &kept, const OfxRectI &b) const
+    {
+      ImageEffect::Image *image = new KeptInput(source, kept, b);
+      ImageEffect::Image *in = session.getImage(source, image);
+      image->releaseReference();
+      return in;
+    }
+
+    /// kept's pixels are all value (CU::readBack())
+    bool all(const ImageEffect::GPUImagePtr &kept, float value)
+    {
+      TestImage to(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      return kept && CU::readBack(*kept, to, bounds) == Wait::Done && allPixels(to, value);
+    }
+    bool allPixels(ImageEffect::Image &image, float value) const
+    {
+      const float *p = pixels(image);
+      return std::all_of(p, p + components, [value](float v) { return v == value; });
+    }
+  };
+
+  /// Six renders of GPUGain in a row on one Stream, each reading the output of the one before on the
+  /// device, which the host then drops: nothing is uploaded, read back nor waited for between them,
+  /// and the pixels are those of the same chain through host memory (a gain of 0.5 is exact). On the
+  /// fake driver with the checks' "kernel", and on a real device.
+  void checkGainChain(CUDATestInstance &instance, CU::Device &device, const std::string &suffix, bool fake)
+  {
+    std::vector<float> first, last;
+    ImageEffect::GPUImagePtr kept, firstKept;
+    std::string trace;
+    float firstError = INFINITY;
+    {
+      CU::Stream stream(device);
+      const auto pixelsOf = [](ImageEffect::Image &image) {
+        const OfxRectI b = image.getBounds();
+        const float *p = static_cast<const float *>(image.getPointerProperty(kOfxImagePropData));
+        return std::vector<float>(p, p + static_cast<size_t>(b.x2 - b.x1) * static_cast<size_t>(b.y2 - b.y1) * 4);
+      };
+      const auto node = [&](bool keep, ImageEffect::GPUTransferCounts &counts) {
+        instance.keptInput = kept;
+        const RenderResult r = GPUChecks::renderGPUGain(instance, "ramp", false,
+                                                        [&](MyHost::MyClipInstance &output, ImageEffect::Image &outputImage,
+                                                            const OfxRectI &window, const std::function<OfxStatus()> &actions,
+                                                            RenderResult &result) {
+          CU::RenderSession session(instance, stream);
+          session.setOutput(output, outputImage, window);
+          instance.session = &session;
+          result.status = actions();
+          instance.session = nullptr;
+          if (keep) {
+            kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
+          } else {
+            kept.reset();
+            result.readBack = session.readOutput();
+            last = pixelsOf(outputImage);
+          }
+          result.failed = session.failed();
+          counts = session.transferCounts();
+        });
+        instance.keptInput = nullptr;
+        return r.status == kOfxStatOK && !r.failed && (keep ? kept != nullptr : r.readBack);
+      };
+      Fake::g.transfers.clear();
+      ImageEffect::GPUTransferCounts a, b, c;
+      bool ok = node(true, a);
+      firstKept = kept;
+      for (int i = 0; ok && i < 4; ++i) {
+        ok = node(true, b);
+      }
+      ok = ok && node(false, c);
+      trace = transferTrace(stream.native());
+      check("a chain of six renders: kept, then read back" + suffix, ok);
+      if (!ok) {
+        return;
+      }
+      check("... transferCounts()" + suffix, a.uploads == 1 && a.kept == 1 && a.readbacks == 0 && a.reused == 0 && a.waits == 0 &&
+            b.uploads == 0 && b.kept == 1 && b.readbacks == 0 && b.reused == 1 && b.copies == 0 && b.waits == 0 &&
+            c.uploads == 0 && c.kept == 0 && c.readbacks == 1 && c.reused == 1 && c.copies == 0 && c.waits == 0);
+      const RenderResult back = GPUChecks::renderGPUGain(instance, "ramp", false,
+                                                         [&](MyHost::MyClipInstance &, ImageEffect::Image &outputImage, const OfxRectI &window,
+                                                             const std::function<OfxStatus()> &, RenderResult &result) {
+        result.status = kOfxStatOK;
+        result.readBack = CU::readBack(*firstKept, outputImage, window) == Wait::Done;
+        first = pixelsOf(outputImage);
+      });
+      firstError = back.readBack ? back.maxError : INFINITY;
+    }
+    check("... readBack() gives the first render's expected pixels" + suffix, firstError <= 1e-6f);
+    bool same = !first.empty() && first.size() == last.size();
+    for (size_t i = 0; same && i < first.size(); ++i) {
+      same = last[i] == first[i] * (i % 4 == 3 ? 1.f : 0.03125f);
+    }
+    check("... the last render's pixels are the first one's times 0.5 five times" + suffix, same);
+    firstKept.reset();
+    if (fake) {
+      const std::string clear = ", cuMemsetD8Async@stream";
+      check("... one upload, no wait before the last render's readback (" + trace + ")" + suffix,
+            trace.find("cuMemsetD8Async@stream, cuMemcpy2DAsync HtoD@stream" + clear + clear + clear + clear + clear +
+                       ", cuMemcpy2DAsync DtoH@stream, cuStreamSynchronize@stream") == 0);
+      check("... all the memory freed with the images, after their Stream" + suffix, Fake::g.memory.empty());
+    }
+  }
+
+  /// which outputs can be kept, and what a session gives of a kept image
+  void checkKeptOutputs(ChainChecks &c, const std::string &suffix)
+  {
+    CU::Stream stream(c.device);
+    {
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, stream);
+      check("canKeepOutput(): not without an output", !session.canKeepOutput());
+      OfxRectI part = c.bounds;
+      part.x2 -= 1;
+      session.setOutput(c.output, image, part);
+      check("... nor with a render window smaller than the image" + suffix, !session.canKeepOutput());
+      session.setOutput(c.output, image, c.bounds);
+      const bool can = session.canKeepOutput();
+      const ImageEffect::GPUImagePtr kept = session.keepOutput();
+      check("... once per setOutput()" + suffix, can && kept && !session.canKeepOutput() && !session.failed());
+      session.setOutput(c.output, image, c.bounds);
+      check("... again after the next one" + suffix, session.canKeepOutput());
+      check("the kept image's properties" + suffix,
+            kept->api() == ImageEffect::GPUImage::API::CUDA && kept->device() == &c.device && kept->available() &&
+            kept->depth() == kOfxBitDepthFloat && kept->components() == kOfxImageComponentRGBA &&
+            kept->rowBytes() == 8 * 16 && kept->bytes() == 8 * 16 * 4 && kept->bounds().x1 == c.bounds.x1 &&
+            kept->bounds().y1 == c.bounds.y1 && kept->bounds().x2 == c.bounds.x2 && kept->bounds().y2 == c.bounds.y2);
+      session.keepOutput();
+      check("keepOutput() twice: failed(), and failure() says why" + suffix,
+            !session.keepOutput() && session.failed() && session.failure().find("can't be kept") != std::string::npos &&
+            !session.outOfMemory() && !session.refused());
+    }
+    {
+      // an output without host memory: kept, not read back
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      image.setPointerProperty(kOfxImagePropData, nullptr);
+      CU::RenderSession session(c.instance, stream);
+      check("an output without host memory can be kept" + suffix,
+            session.setOutput(c.output, image, c.bounds) && session.canKeepOutput() && session.keepOutput());
+      check("... and isn't read back" + suffix, !session.readOutput() && session.failed());
+    }
+    {
+      CU::RenderSession session(c.instance, stream);
+      Fake::g.failAlloc = true;
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 9, 9 }, 0);  // (no idle memory of that size)
+      const bool none = !session.getImage(c.source, &image);
+      Fake::g.failAlloc = false;
+      check("no memory for an input: outOfMemory(), with the reason" + suffix,
+            none && session.outOfMemory() && !session.refused() && session.failure().find("OUT_OF_MEMORY") != std::string::npos);
+    }
+
+    const ImageEffect::GPUImagePtr kept = c.fill(stream, 3);
+    if (!kept) {
+      check("an image to read" + suffix, false);
+      return;
+    }
+    {
+      CU::RenderSession session(c.instance, stream);
+      ImageEffect::Image *whole = c.given(session, kept);
+      const OfxRectI part = { c.bounds.x1 + 2, c.bounds.y1 + 1, c.bounds.x2 - 1, c.bounds.y2 };
+      ImageEffect::Image *crop = c.given(session, kept, part);
+      const bool ok = whole && crop;
+      check("a part of a kept image: its own rows, no copy, twice in one session" + suffix,
+            ok && c.pixels(*crop) == c.pixels(*whole) + (1 * 8 + 2) * 4 && crop->getIntProperty(kOfxImagePropRowBytes) == 8 * 16 &&
+            crop->getBounds().x1 == part.x1 && crop->getBounds().y2 == part.y2 && session.transferCounts().reused == 2 &&
+            session.transferCounts().uploads == 0);
+      for (ImageEffect::Image *i : { whole, crop }) {
+        if (i) {
+          i->releaseReference();
+        }
+      }
+      OfxRectI larger = c.bounds;
+      larger.x2 += 1;
+      check("a kept image that lacks some of the pixels, without host memory: the session fails" + suffix,
+            !c.given(session, kept, larger) && session.failed() && !session.refused());
+    }
+    {
+      // on another Device: its host pixels are uploaded, if it has any
+      std::unique_ptr<CU::Device> other = CU::createDevice(Fake::hooks(), 1);
+      CU::Stream s(*other);
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);  // (outlives the session)
+      CU::RenderSession session(c.instance, s);
+      image.setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+      ImageEffect::Image *in = session.getImage(c.source, &image);
+      check("an image kept on another device: its host pixels are uploaded" + suffix,
+            in && session.transferCounts().uploads == 1 && session.transferCounts().reused == 0);
+      if (in) {
+        in->releaseReference();
+      }
+      check("... and without any, the session fails" + suffix, !c.given(session, kept) && session.failed());
+    }
+
+    // readBack(): a part, also to top-down rows; the other pixels stay
+    for (const int rows : { 0, 1, -1 }) {
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, rows);
+      const std::vector<char> before = to.pixels();
+      const OfxRectI part = { c.bounds.x1 + 1, c.bounds.y1 + 2, c.bounds.x1 + 3, c.bounds.y1 + 3 };
+      const bool done = CU::readBack(*kept, to, part) == Wait::Done;
+      bool right = done;
+      for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) {
+          const float *p = reinterpret_cast<const float *>(to.row(y)) + x * 4;
+          right = right && (y == 2 && x >= 1 && x < 3 ? p[0] == 3 && p[3] == 3
+                                                     : std::memcmp(p, &before[static_cast<size_t>(y * to.packed + x * 16)], 16) == 0);
+        }
+      }
+      check(std::string("readBack() of a part, ") + GPUChecks::rowsWord(rows) + suffix, right);
+    }
+    std::string error;
+    TestImage bytes(c.output, kOfxBitDepthByte, kOfxImageComponentRGBA, c.bounds, 0);
+    check("readBack() to another depth: Failed, with the reason" + suffix,
+          CU::readBack(*kept, bytes, c.bounds, &error) == Wait::Failed && !error.empty());
+  }
+
+  /// What the work uses stays until the next wait, and a dropped image's memory can be used again on
+  /// the same stream at once.
+  void checkChainMemory(ChainChecks &c, const std::string &suffix)
+  {
+    const bool ordered = c.device.streamOrderedMemory();
+    {
+      // the host image of an upload, and a long chain
+      struct Watched : TestImage {
+        Watched(ImageEffect::ClipInstance &clip, const OfxRectI &b, bool &gone)
+          : TestImage(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, b, 0), _gone(gone) {}
+        ~Watched() override { _gone = true; }
+        bool &_gone;
+      };
+      CU::Stream stream(c.device);
+      bool gone = false;
+      const int allocs = Fake::g.allocs, freedWhileBusy = Fake::g.freedWhileBusy, syncs = Fake::g.syncs;
+      ImageEffect::GPUImagePtr last;
+      for (int node = 0; node < 6; ++node) {
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CU::RenderSession session(c.instance, stream);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        ImageEffect::Image *i = nullptr;
+        if (node == 0) {
+          Fake::enqueue(stream.native(), [] {});  // (so that the upload is pending)
+          Watched *image = new Watched(c.source, c.bounds, gone);
+          std::fill(c.pixels(*image), c.pixels(*image) + c.components, 1.f);
+          i = session.getImage(c.source, image);
+          image->releaseReference();
+        } else {
+          i = c.given(session, last);
+        }
+        if (!o || !i) {
+          check("a node of a long chain" + suffix, false);
+          return;
+        }
+        c.addOne(stream, *i, *o);
+        i->releaseReference();
+        last = session.keepOutput();  // (the image before is dropped while the work that reads it is pending)
+      }
+      check("six nodes in a row: no wait, the uploaded host image still held, no memory freed under the work" + suffix,
+            Fake::g.syncs == syncs && !gone && Fake::g.freedWhileBusy == freedWhileBusy && Fake::pending() > 0);
+      if (!ordered) {
+        check("... the dropped images' memory used again: " + std::to_string(Fake::g.allocs - allocs) + " allocations for 7 images" + suffix,
+              Fake::g.allocs - allocs == 2);
+      }
+      check("... the expected pixels" + suffix, c.all(last, 7));
+      check("... and the host image released by the wait" + suffix, gone);
+      last.reset();
+      check("wait(): Done" + suffix, stream.wait() == Wait::Done);
+      check("... nothing left on the device" + suffix, Fake::g.memory.empty());
+    }
+    {
+      // dropped on another thread, without a current context; and after its Stream
+      ImageEffect::GPUImagePtr a, b;
+      {
+        CU::Stream stream(c.device);
+        a = c.fill(stream, 1);
+        b = c.fill(stream, 2);
+        std::thread([&a] { a.reset(); }).join();
+      }
+      check("an image after its Stream's end: its pixels" + suffix, Fake::g.memory.size() == 1 && c.all(b, 2));
+      std::thread([&b] { b.reset(); }).join();
+      check("images dropped on another thread, before and after their Stream's end: freed" + suffix, Fake::g.memory.empty());
+    }
+    {
+      // two threads that wait at once, and a third that drops images
+      CU::Stream stream(c.device);
+      bool done = true;
+      for (int i = 0; i < 50; ++i) {
+        ImageEffect::GPUImagePtr a = c.fill(stream, 1), b = c.fill(stream, 2);
+        bool one = false, two = false;
+        std::thread t1([&] { one = stream.wait() == Wait::Done; }), t2([&] { two = stream.wait() == Wait::Done; });
+        std::thread t3([&] { a.reset(); });
+        t1.join();
+        t2.join();
+        t3.join();
+        done = done && one && two && c.all(b, 2);
+      }
+      check("wait() on two threads at once: Done for both" + suffix, done);
+    }
+  }
+
+  /// An image kept on one Stream and read by a render on another
+  void checkOtherStream(ChainChecks &c, const std::string &suffix)
+  {
+    CU::Stream producer(c.device), reader(c.device);
+    bool ran = false;
+    ImageEffect::GPUImagePtr kept = c.fill(producer, 5, &ran);
+    if (!kept) {
+      check("an image on another stream" + suffix, false);
+      return;
+    }
+    const float *memory = nullptr;
+    ImageEffect::GPUImagePtr result;
+    {
+      // the producer's stream has an open session: refused, not waited for
+      CU::RenderSession open(c.instance, producer);
+      CU::RenderSession session(c.instance, reader);
+      const int syncs = Fake::g.syncs;
+      Fake::g.log.clear();
+      check("an image whose stream has an open session: refused(), nothing waited for" + suffix,
+            !c.given(session, kept) && session.failed() && session.refused() && !session.outOfMemory() &&
+            !session.failure().empty() && Fake::g.syncs == syncs && !ran);
+      std::string error;
+      check("... wait(): Refused" + suffix, producer.wait(&error) == Wait::Refused && !error.empty() && !ran);
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      check("... readBack(): Refused" + suffix, CU::readBack(*kept, to, c.bounds) == Wait::Refused && !ran);
+      check("... the device stays usable()" + suffix, c.device.usable());
+      // another failure of the same session: not only refused
+      session.keepOutput();
+      check("... refused() is false after another failure" + suffix, !session.refused() && session.failed());
+    }
+    ran = false;
+    kept = c.fill(producer, 5, &ran);
+    {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, reader);
+      ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+      ImageEffect::Image *i = c.given(session, kept);
+      ImageEffect::Image *again = c.given(session, kept);
+      check("an image of another stream: that stream is waited for, once" + suffix,
+            o && i && again && ran && session.transferCounts().waits == 1 && session.transferCounts().reused == 2);
+      for (ImageEffect::Image *image : { i, again }) {
+        if (image) {
+          image->releaseReference();
+        }
+      }
+    }
+    {
+      // two threads that each need the same other stream's work
+      bool right = true;
+      for (int k = 0; k < 50; ++k) {
+        const ImageEffect::GPUImagePtr a = c.fill(producer, 8), b = c.fill(producer, 9);
+        CU::RenderSession session(c.instance, reader);
+        ImageEffect::Image *i = nullptr, *j = nullptr;
+        std::thread t1([&] { i = c.given(session, a); }), t2([&] { j = c.given(session, b); });
+        t1.join();
+        t2.join();
+        right = right && i && j && c.allPixels(*i, 8) && c.allPixels(*j, 9) && session.transferCounts().waits >= 1;
+        for (ImageEffect::Image *image : { i, j }) {
+          if (image) {
+            image->releaseReference();
+          }
+        }
+      }
+      check("getImage() on two threads at once, for images of the same other stream: both complete" + suffix, right);
+    }
+    {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      kept = c.fill(producer, 5);
+      CU::RenderSession session(c.instance, reader);
+      ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+      ImageEffect::Image *i = c.given(session, kept);
+      if (!o || !i) {
+        check("an image of another stream, again" + suffix, false);
+        return;
+      }
+      memory = c.pixels(*i);
+      c.addOne(reader, *i, *o);
+      i->releaseReference();
+      result = session.keepOutput();
+    }
+    // the host drops it, and a render on the producer's stream overwrites the memory it gets
+    kept.reset();
+    bool reused = false;
+    {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, producer);
+      ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+      reused = o && c.pixels(*o) == memory;
+      session.readOutput();
+    }
+    check("... its memory isn't used again while the reader's work is pending" + suffix, !reused);
+    check("... and the reader gets the old pixels" + suffix, c.all(result, 6));
+    result.reset();
+    reader.wait();
+    producer.wait();
+    check("... all freed once the reader was waited for" + suffix, Fake::g.memory.empty());
+
+    // the same, but a session nested in the reader's waits for the stream between the fetch of the
+    // image and the work that reads it
+    kept = c.fill(producer, 5);
+    {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, reader);
+      ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+      ImageEffect::Image *i = c.given(session, kept);
+      if (!o || !i) {
+        check("an image of another stream, with a nested session" + suffix, false);
+        return;
+      }
+      memory = c.pixels(*i);
+      {
+        TestImage nestedOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CU::RenderSession nested(c.instance, reader);
+        nested.setOutput(c.output, nestedOut, c.bounds);
+        check("a session nested in another one's reads its output back" + suffix, nested.readOutput());
+      }
+      c.addOne(reader, *i, *o);
+      i->releaseReference();
+      result = session.keepOutput();
+    }
+    kept.reset();
+    check("... the image of another stream that the outer one fetched before stays on the device while its work is pending" + suffix,
+          Fake::g.memory.count(static_cast<Fake::Ptr>(reinterpret_cast<uintptr_t>(memory))) == 1 && Fake::pending() > 0);
+    c.fill(producer, 9);
+    producer.wait();
+    check("... and the outer one gets its pixels" + suffix, c.all(result, 6));
+    result.reset();
+
+    // a session of two frames: the first is read back, the second kept, and read elsewhere while the session is open
+    {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, producer);
+      session.setOutput(c.output, out, c.bounds);
+      const bool read = session.readOutput();
+      ran = false;
+      session.setOutput(c.output, out, c.bounds);
+      Fake::enqueue(producer.native(), [&ran] { ran = true; });
+      kept = session.keepOutput();
+      CU::RenderSession other(c.instance, reader);
+      check("an image kept by a session still open, after a wait: refused() on another stream, not given unfinished" + suffix,
+            read && kept && !c.given(other, kept) && other.refused() && !ran);
+    }
+    check("... and given once that session ended" + suffix, c.all(kept, 0) && ran);
+    kept.reset();
+    reader.wait();
+    producer.wait();
+    check("... all freed" + suffix, Fake::g.memory.empty());
+  }
+
+  /// No error of a kept image's work is lost, whichever wait finds it, and each is told once
+  void checkChainErrors(ChainChecks &c, const std::string &suffix)
+  {
+    const std::string launch = "CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES";
+    const auto fails = [](const std::function<void()> &f) {
+      Fake::g.failSync = Fake::kLaunchOutOfResources;
+      Fake::g.failAfterWork = true;
+      f();
+      Fake::g.failSync = Fake::kSuccess;
+      Fake::g.failAfterWork = false;
+    };
+    /// a session on stream that fails for a reason of its own, and so waits as it ends
+    const auto failedSession = [&c](CU::Stream &stream) {
+      CU::RenderSession session(c.instance, stream);
+      session.keepOutput();
+    };
+    for (const bool useReadBack : { false, true }) {
+      CU::Stream stream(c.device);
+      const ImageEffect::GPUImagePtr a = c.fill(stream, 1);
+      fails([&] { failedSession(stream); });
+      {
+        CU::RenderSession session(c.instance, stream);
+        check("a node fails, and the next session's own wait finds it: the image isn't given" + suffix,
+              !c.given(session, a) && session.failure().find(launch) != std::string::npos && !session.outOfMemory());
+      }
+      std::string error;
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      const Wait first = useReadBack ? CU::readBack(*a, to, c.bounds, &error) : stream.wait(&error);
+      check(std::string("... the next ") + (useReadBack ? "readBack()" : "wait()") + ": Failed, with the error" + suffix,
+            first == Wait::Failed && error.find(launch) != std::string::npos);
+      check("... and the one after it: Done" + suffix, stream.wait(&error) == Wait::Done && error.empty());
+    }
+    {
+      // readOutput() tells it too
+      CU::Stream stream(c.device);
+      const ImageEffect::GPUImagePtr a = c.fill(stream, 1);
+      fails([&] { failedSession(stream); });
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      bool read = true;
+      {
+        CU::RenderSession session(c.instance, stream);
+        session.setOutput(c.output, out, c.bounds);
+        read = session.readOutput();
+        check("... readOutput() of a later render: false, with the error" + suffix,
+              !read && session.failure().find(launch) != std::string::npos);
+      }
+      check("... then wait(): Done" + suffix, stream.wait() == Wait::Done);
+    }
+    {
+      // nothing kept: the error is that session's only
+      CU::Stream stream(c.device);
+      fails([&] {
+        CU::RenderSession session(c.instance, stream);
+        Fake::enqueue(stream.native(), [] {});
+      });
+      check("without a kept image, an error of a render doesn't fail the next wait()" + suffix, stream.wait() == Wait::Done);
+      const ImageEffect::GPUImagePtr a = c.fill(stream, 1);
+      check("... nor the next render" + suffix, stream.wait() == Wait::Done);
+      fails([&] {
+        CU::RenderSession session(c.instance, stream);
+        Fake::enqueue(stream.native(), [] {});
+      });
+      check("... nor an image whose work was waited for before" + suffix, c.all(a, 1));
+    }
+    {
+      // found by a reader on another stream: it fails, the error stays with the producer, for all its images
+      CU::Stream producer(c.device), reader(c.device);
+      const ImageEffect::GPUImagePtr a = c.fill(producer, 1), b = c.fill(producer, 2);
+      fails([&] {
+        CU::RenderSession session(c.instance, reader);
+        check("an image of another stream whose work failed: the session fails, with the error" + suffix,
+              !c.given(session, a) && session.failure().find(launch) != std::string::npos && !session.refused());
+      });
+      {
+        CU::RenderSession session(c.instance, reader);
+        check("... as with any other image of that stream" + suffix, !c.given(session, b) && session.failed());
+      }
+      check("... the reader's stream has no error" + suffix, reader.wait() == Wait::Done);
+      check("... the producer's wait() tells it, once" + suffix, producer.wait() == Wait::Failed && producer.wait() == Wait::Done);
+    }
+    for (const bool innerReads : { false, true }) {
+      for (const bool keep : { false, true }) {
+        // a nested session's wait finds the error of the outer one's work
+        CU::Stream stream(c.device);
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CU::RenderSession outer(c.instance, stream);
+        outer.setOutput(c.output, out, c.bounds);
+        Fake::enqueue(stream.native(), [] {});
+        fails([&] {
+          TestImage innerOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+          CU::RenderSession inner(c.instance, stream);
+          inner.setOutput(c.output, innerOut, c.bounds);
+          if (innerReads) {
+            inner.readOutput();
+          }
+        });
+        const bool none = keep ? !outer.keepOutput() : !outer.readOutput();
+        check(std::string("an error found by a nested session's ") + (innerReads ? "readOutput()" : "end") + ": the outer one's " +
+              (keep ? "keepOutput()" : "readOutput()") + " fails, with the error" + suffix,
+              none && outer.failed() && outer.failure().find(launch) != std::string::npos);
+      }
+    }
+    {
+      // on a device of its own: Hooks::driverCall throws in the Stream's last wait; and a sticky error
+      const bool ordered = c.device.streamOrderedMemory();
+      bool throws = false;
+      CU::Hooks hooks = Fake::hooks();
+      hooks.driverCall = [&throws](const std::function<void()> &call) {
+        if (throws) {
+          throws = false;
+          throw std::runtime_error("the host's hook");
+        }
+        call();
+      };
+      Fake::g.pools = ordered;
+      const std::unique_ptr<CU::Device> device = CU::createDevice(hooks, 0);
+      Fake::g.pools = true;
+      if (!device) {
+        check("a device with a hook that throws" + suffix, false);
+        return;
+      }
+      ChainChecks d(c.instance, *device);
+      void *leakedStream = nullptr;
+      ImageEffect::GPUImagePtr a;
+      {
+        CU::Stream stream(*device);
+        a = d.fill(stream, 1);
+        leakedStream = stream.native();
+        throws = true;
+      }
+      CU::Stream other(*device);
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      check("the hook throws in a Stream's last wait: its image isn't available(), nor read back" + suffix,
+            a && !a->available() && CU::readBack(*a, to, c.bounds) == Wait::Failed);
+      {
+        CU::RenderSession session(c.instance, other);
+        check("... nor given to a render" + suffix, !d.given(session, a) && session.failed());
+      }
+      const int frees = Fake::g.frees;
+      a.reset();
+      check(std::string("... its memory is ") + (ordered ? "leaked" : "freed (cuMemFree)") + suffix,
+            Fake::g.frees == frees + (ordered ? 0 : 1) && Fake::g.memory.size() == (ordered ? 1u : 0u));
+      // (the leaks, for the checks that come after)
+      Fake::g.memory.clear();
+      Fake::g.frees += ordered ? 1 : 0;
+      check("... and so is the stream" + suffix, Fake::g.streams.erase(static_cast<Fake::Stream *>(leakedStream)) == 1);
+      delete static_cast<Fake::Stream *>(leakedStream);
+      CU::Stream stream(*device);
+      a = d.fill(stream, 1);
+      Fake::g.failSync = Fake::kLaunchFailed;
+      Fake::g.failAfterWork = true;
+      const Wait wait = stream.wait();
+      Fake::g.failSync = Fake::kSuccess;
+      Fake::g.failAfterWork = false;
+      check("a sticky error: wait() Failed, the image isn't available() nor read back" + suffix,
+            wait == Wait::Failed && a && !a->available() && CU::readBack(*a, to, c.bounds) == Wait::Failed);
+    }
+    {
+      // two waits at once, and the driver gives the error to the reader's only, which records it last
+      CU::Stream producer(c.device), reader(c.device);
+      const ImageEffect::GPUImagePtr a = c.fill(producer, 1);
+      Wait during = Wait::Refused;
+      Fake::g.onFailedSync = [&] { during = producer.wait(); };
+      fails([&] {
+        CU::RenderSession session(c.instance, reader);
+        check("a wait() that ends Done while the reader's finds an error: the reader fails" + suffix,
+              !c.given(session, a) && session.failed() && during == Wait::Done);
+      });
+      check("... and the next wait() tells the error, once" + suffix,
+            producer.wait() == Wait::Failed && producer.wait() == Wait::Done);
+    }
+    {
+      Fake::g.log.clear();
+      ImageEffect::GPUImagePtr a;
+      {
+        CU::Stream stream(c.device);
+        a = c.fill(stream, 1);
+        fails([&] { failedSession(stream); });
+        Fake::g.log.clear();
+      }
+      check("a Stream that ends with an error that nobody was told: logged" + suffix, Fake::logged("CUDA: cuStreamSynchronize: " + launch));
+      CU::Stream other(c.device);
+      CU::RenderSession session(c.instance, other);
+      check("... and its images aren't given" + suffix, !c.given(session, a) && session.failed());
+    }
+    {
+      // the Stream's last wait fails: its stream is destroyed, and the image left is freed without
+      // it (cuMemFree), or leaked if it is stream-ordered, which cuMemFree doesn't synchronize
+      const int destroyed = Fake::g.streamsDestroyed;
+      ImageEffect::GPUImagePtr a;
+      fails([&] {
+        CU::Stream stream(c.device);
+        a = c.fill(stream, 1);
+      });
+      const int frees = Fake::g.frees;
+      Fake::g.log.clear();
+      a.reset();
+      const bool ordered = c.device.streamOrderedMemory();
+      check("an image dropped after its stream was destroyed with its work unfinished: " +
+            std::string(ordered ? "leaked, with a warning" : "freed") + suffix,
+            Fake::g.streamsDestroyed == destroyed + 1 && Fake::g.badCalls == 0 && Fake::g.frees == frees + (ordered ? 0 : 1) &&
+            Fake::g.memory.size() == (ordered ? 1u : 0u) && Fake::logged("CUDA: the last wait for the stream failed") == ordered);
+      // (the leak, for the checks that come after)
+      Fake::g.memory.clear();
+      Fake::g.frees += ordered ? 1 : 0;
+    }
+  }
+
+  /// A plug-in without streams after renders whose work is pending on the Stream
+  void checkChainWithoutStream(ChainChecks &c, const std::string &suffix)
+  {
+    Property::Set &props = c.instance.getProps();
+    const auto withoutStreams = [&props](const std::function<void()> &f) {
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "false");
+      f();
+      props.setStringProperty(kOfxImageEffectPropCudaStreamSupported, "true");
+    };
+    CU::Stream stream(c.device);
+    bool ran = false;
+    ImageEffect::GPUImagePtr a = c.fill(stream, 4, &ran), b;
+    withoutStreams([&] {
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, stream);
+      check("a plug-in without streams: the work before is waited for before its render" + suffix, session.ok() && ran && session.transferCounts().waits == 1);
+      ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+      ImageEffect::Image *i = c.given(session, a);
+      check("... it gets the kept image" + suffix, o && i && *c.pixels(*i) == 4);
+      if (o && i) {
+        std::transform(c.pixels(*i), c.pixels(*i) + c.components, c.pixels(*o), [](float v) { return v + 1; });
+      }
+      if (i) {
+        i->releaseReference();
+      }
+      b = session.keepOutput();
+    });
+    check("... and its output can be kept" + suffix, c.all(b, 5));
+    a.reset();
+    stream.wait();  // (the fake driver drops the pending frees too when a wait fails)
+    a = c.fill(stream, 4);
+    Fake::g.failSync = Fake::kLaunchOutOfResources;
+    Fake::g.failAfterWork = true;
+    withoutStreams([&] {
+      CU::RenderSession session(c.instance, stream);
+      check("the work before a plug-in without streams failed: the session isn't ok(), and failed()" + suffix,
+            !session.ok() && session.failed() && !session.failure().empty() && CU::cpuRetryAllowed(c.instance, session, kOfxStatOK));
+    });
+    Fake::g.failSync = Fake::kSuccess;
+    Fake::g.failAfterWork = false;
+    check("... wait() tells the error" + suffix, stream.wait() == Wait::Failed);
+    {
+      // nested in a session that waited before it kept its output
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CU::RenderSession session(c.instance, stream);
+      session.setOutput(c.output, out, c.bounds);
+      session.readOutput();
+      ran = false;
+      session.setOutput(c.output, out, c.bounds);
+      Fake::enqueue(stream.native(), [&ran] { ran = true; });
+      a = session.keepOutput();
+      withoutStreams([&] {
+        CU::RenderSession nested(c.instance, stream);
+        check("an image kept by a session still open: waited for before the render of a plug-in without streams" + suffix,
+              a && nested.ok() && ran && nested.transferCounts().waits == 1);
+      });
+    }
+  }
+
+  void checkChains(CUDATestInstance &instance, CU::Device &device)
+  {
+    const std::string suffix = device.streamOrderedMemory() ? " (stream-ordered memory)" : " (no memory pools)";
+    instance.cudaActions = Actions::FakeKernel;
+    checkGainChain(instance, device, suffix, true);
+    instance.cudaActions = Actions::Plugin;
+    ChainChecks c(instance, device);
+    checkKeptOutputs(c, suffix);
+    checkChainMemory(c, suffix);
+    checkOtherStream(c, suffix);
+    checkChainErrors(c, suffix);
+    checkChainWithoutStream(c, suffix);
+    check("the chains: all the device memory freed (" + std::to_string(Fake::g.memory.size()) +
+          " left), the driver calls had the context they need (" + std::to_string(Fake::g.badCalls) + " without)" + suffix,
+          Fake::g.memory.empty() && Fake::g.badCalls == 0 && Fake::tCurrent.empty());
   }
 
   /// the renders of GPUGain built with CUDA on a real device (never run in CI)
@@ -1775,6 +2611,7 @@ namespace {
           r.status == kOfxStatOK && r.readBack && !r.failed && r.maxError <= 1e-6f);
     check("GPUGain's CUDA render: kOfxImageEffectPropCudaEnabled 1 and a stream in the inArgs",
           instance.args.size() == 3 && instance.args[1].enabled == 1 && instance.args[1].hasStream && instance.args[1].stream);
+    checkGainChain(instance, device, " (GPUGain, CUDA device)", false);
     r = render(instance, device, true, "none");
     check("GPUGain's CUDA render without a source: kOfxStatGPURenderFailed, the CPU retry allowed",
           r.status == kOfxStatGPURenderFailed && r.cpuRetry);
@@ -1863,7 +2700,9 @@ int main()
       std::unique_ptr<CU::Device> noPools = Fake::deviceWithoutPools();
       if (noPools) {
         checkParallelSessions(*instance, *noPools);
+        checkChains(*instance, *noPools);
       }
+      checkChains(*instance, *fake);
       check("the parallel sessions: the driver calls had the context they need, all the device memory freed",
             Fake::g.badCalls == 0 && Fake::g.memory.empty() && Fake::g.allocs == Fake::g.frees);
       instance->destroyInstanceAction();

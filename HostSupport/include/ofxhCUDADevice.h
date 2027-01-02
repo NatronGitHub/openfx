@@ -29,6 +29,7 @@
     ... render (ofxhCUDARender.h) ...
 */
 
+#include "ofxhGPUImage.h"
 #include "ofxhUtilities.h"
 
 #include <atomic>
@@ -52,8 +53,10 @@ namespace OFX {
         std::function<void(LogLevel level, const std::string &message)> log;
         /// runs call, a call into the CUDA driver. Drivers may raise floating-point exceptions: a
         /// host that unmasks them masks them here (default: calls it). It runs with no lock of this
-        /// library held. It should not throw: the destructors (of Device, Stream and the sessions)
-        /// catch what it throws, and then leak the CUDA object.
+        /// library held. It should not throw: the destructors (of Device, Stream, the sessions and the
+        /// GPUImages) catch what it throws, and then leak the CUDA object. It is called on the thread
+        /// that makes the call, which for the end of a GPUImage is any thread that drops the last
+        /// reference: a host that releases a lock here (Python's GIL) must hold it there.
         std::function<void(const std::function<void()> &call)> driverCall;
         /// the CUDA driver API function name, by its exported name (e.g. "cuInit",
         /// "cuMemAlloc_v2"), from the host's own CUDA library, nullptr if not found (default: from
@@ -105,7 +108,7 @@ namespace OFX {
       /// The CUDA devices. Empty if there is no CUDA (then *error, if not null, says why).
       std::vector<DeviceInfo> listDevices(const Hooks &hooks, std::string *error = nullptr);
 
-      namespace Detail { struct CUFunctions; }
+      namespace Detail { struct CUFunctions; class StreamWork; }
 
       class Stream;
 
@@ -166,6 +169,7 @@ namespace OFX {
       private:
         friend class Stream;
         friend class RenderSession;
+        friend class Detail::StreamWork;
         friend struct DeviceFactory;  ///< (createDevice(), createDeviceWithUUID())
         /// err (a CUresult) is CUDA_SUCCESS; a sticky error makes the device unusable()
         bool checkError(int err) const;
@@ -241,15 +245,22 @@ namespace OFX {
       /// (cuStreamCreate, CU_STREAM_NON_BLOCKING: other work on the legacy default stream doesn't
       /// hold it up). There is no maximum: taking one never waits. On exit, an opened stream is
       /// waited for (cuStreamSynchronize) and given back; if that fails, it is destroyed instead,
-      /// so that no render gets a broken one. CUDA can't cancel enqueued work: after an aborted
-      /// render, which returns from its action, the sessions and the Stream still wait for it.
+      /// so that no render gets a broken one. An error of its work that no wait() told the host is
+      /// logged. CUDA can't cancel enqueued work: after an aborted render, which returns from its
+      /// action, the sessions and the Stream still wait for it.
       ///
       /// A host may keep one Stream for a whole frame (the render of a tree of nodes, in its own
       /// per-render state) and give it to the RenderSession of each node, one after the other or
       /// nested (a node's clipGetImage renders its input): the work of the nodes is then ordered on
-      /// one stream. A Stream is used by one thread at a time (open() and synchronize() aren't
-      /// synchronized): don't hand it to the multi-thread suite's threads; a render that one of them
-      /// starts (an input rendered from a spawned thread) needs a Stream of its own.
+      /// one stream. Such a frame's renders can keep their outputs on the device
+      /// (RenderSession::keepOutput()), and nothing waits for the stream between them: wait() does,
+      /// and tells the errors of all their work. These images may outlive the Stream: their work is
+      /// then done. If its last wait failed, they aren't available() any more, and their stream-ordered
+      /// memory is leaked, since the work may still use it.
+      ///
+      /// A Stream is used by one thread at a time (open() isn't synchronized), except wait(): don't
+      /// hand it to the multi-thread suite's threads; a render that one of them starts (an input
+      /// rendered from a spawned thread) needs a Stream of its own.
       class Stream {
       public:
         explicit Stream(Device &device);
@@ -263,14 +274,23 @@ namespace OFX {
         void *native() const { return _stream; }
         const std::string &error() const { return _errorText; }
         Device &device() const { return _device; }
-        /// waits for the stream's work (cuStreamSynchronize); true without a stream; false if that
-        /// fails (which is logged; a sticky error makes the device unusable())
-        bool synchronize();
+        /// Waits for the work queued on the stream (cuStreamSynchronize), and releases what it used:
+        /// the host images uploaded, the images of other streams that it read. Done without a
+        /// stream. Failed if the wait fails (a sticky error makes the device unusable()), or if an
+        /// earlier one did, in a session or in the getImage() of another Stream's, since an image
+        /// was kept on this stream (RenderSession::keepOutput()) and nobody told the host: no
+        /// error is lost, the first one is in *error (if not null), and then it is forgotten. The
+        /// images kept on the stream since the last result that the host got may all be wrong:
+        /// render them again. Refused while a RenderSession is open on the stream. Any thread, also
+        /// two at once (one of them gets the error).
+        ImageEffect::GPUWaitResult wait(std::string *error = nullptr);
 
       private:
         Device &_device;
+        friend class RenderSession;
         std::string _errorText;
         void *_stream = nullptr;
+        std::shared_ptr<Detail::StreamWork> _work;  ///< (shared with the GPUImages kept on it)
       };
 
     } // CUDA
