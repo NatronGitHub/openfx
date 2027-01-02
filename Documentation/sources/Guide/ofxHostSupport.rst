@@ -659,7 +659,8 @@ the idle textures of the context the calling thread holds, asks the pool's
 other contexts to delete theirs (``ContextPool::trimTexturePools()``:
 they do when they are next made current, since OpenGL deletes a texture
 in the context current on the calling thread, and the plug-in's context
-stays current), destroys the idle contexts no instance is attached to,
+stays current), destroys the idle contexts no instance is attached to and
+no ``GPUImage`` is on (see below),
 and returns :c:macro:`kOfxStatOK` if it deleted or destroyed one,
 :c:macro:`kOfxStatReplyDefault` otherwise. ``Context::trimTexturePool()``
 does the same for one context.
@@ -724,7 +725,8 @@ failed:
   (:c:macro:`kOfxStatGLOutOfMemory`: "the host may choose to free resources
   on the GPU and retry the OpenGL render, rather than immediately falling
   back to CPU rendering"; a host with a ``ContextPool`` may first call
-  ``OpenGL::flushResources(pool)`` and render with OpenGL again);
+  ``OpenGL::flushResources(pool)`` and render with OpenGL again, after it
+  dropped the ``GPUImage``\ s that it can do without);
 - it returned :c:macro:`kOfxStatErrMemory` after ``clipLoadTexture`` did
   ("after which the host can decide to retry the operation with CPU based
   processing"), as ``clipLoadTexture`` does when OpenGL is out of memory or
@@ -807,6 +809,45 @@ context that a fetch has reserved, waits until the fetching render ends,
 then switches the instance. So a fetch must not wait for such a render. A
 host that marks no render and never waits in a fetch for renders on other
 threads behaves as before.
+
+A chain of OpenGL effects can keep its images on the GPU
+(``ofxhGPUImage.h``). When the next effect renders on the same context, the
+host calls ``RenderSession::keepOutput()`` instead of ``readOutput()``,
+in the same case (the render succeeded, and ``inputFailed()`` is false),
+without waiting for OpenGL, and gets a ``GPUImage``, an image that outlives
+the session. To give it to the next effect, its ``ClipInstance::getImage()``
+returns an image on which it called ``setGPUImage()``, with no pixels in
+host memory if it has none, and ``RenderSession::loadTexture()`` uploads
+nothing:
+
+-  ``clipFreeTexture`` deletes the texture of an input ("For input clips,
+   this also deletes the texture from OpenGL"), so only the last reader
+   gets the texture itself (``GPUImageUse::Last``), and the image is then no
+   longer ``available()``. The other readers get a copy made on the GPU
+   (``GPUImageUse::Shared``). A reader that needs a part of the image or
+   another depth gets a copy too, and the image stays;
+-  an output can be kept when the render window is all of its image and its
+   texture has the image's depth: ``canKeepOutput()``. If ``keepOutput()``
+   fails, the render failed, and ``RenderSession::failure()`` says why;
+-  ``readBack()`` copies all or part of the image to host memory, for an
+   effect that renders on the CPU or for the host's own use. An OpenGL
+   render may also read an input on the CPU, with ``clipGetImage``: its
+   ``getImage()`` isn't called by ``loadTexture()``, and needs the pixels in
+   host memory, or ``clipGetImage`` fails;
+-  a texture belongs to its context. The host finds it with
+   ``contextOf()`` and gets it for the next render with
+   ``ContextPool::acquireContext()``. ``ContextPool::acquire()`` prefers the
+   contexts that hold no such image, and ``releaseIdle()`` keeps the ones
+   that do. An input whose image is on another context is uploaded from host
+   memory, and without any, the input fails: read it back first;
+-  an image can be destroyed on any thread, also after its context. If the
+   context isn't current there, the texture is deleted when it next is, or
+   by ``trimUnclaimedTexturePools()``; ``pendingDeletionBytes()`` counts
+   these textures for the host's budget, as ``GPUImage::bytes()`` does the
+   images;
+-  after a failed make-current, the context's images aren't
+   ``available()`` until one works. So the host asks ``available()`` before
+   each use, and renders the image again if it is false.
 
 OpenCL Rendering
 ----------------

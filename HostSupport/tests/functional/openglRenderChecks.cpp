@@ -30,6 +30,11 @@
 ///   flushResources (ContextPool::releaseIdle(), the suite's C boundary), and
 ///   ContextPool::trimUnclaimedTexturePools() on the contexts instances are attached to (also on
 ///   fake contexts);
+/// - the outputs that stay on the GPU for the next render (ofxhGPUImage.h): RenderSession::keepOutput(),
+///   what the next render gets (the texture or a copy, its pixels, no upload), readBack(), what can't
+///   be kept, an image destroyed on any thread, with its context current there or not, lost or
+///   destroyed, and the contexts that the pool lends then (acquireContext(), on fake contexts too);
+///   and two renders of Examples/OpenGL in a chain;
 /// - the renderer selection: a context on each renderer of listRenderers(), by its id;
 ///   defaultBackends()' order, EGLDevice's default device and the EGL devices it skips (checked
 ///   without OpenGL too), and Hooks::acceptSoftware false (no context on a software renderer).
@@ -1761,6 +1766,8 @@ namespace {
     std::string switchOpenGLTo;
     OfxStatus switchStatus = kOfxStatFailed; ///< of that propSetString
     std::atomic<int> inputFetches{ 0 }; ///< the getImage() calls of the input clips
+    /// what an input's getImage() returns during a session, instead of hostDemo's image
+    std::function<ImageEffect::Image *()> inputImage;
 
     GLTestInstance(ImageEffect::ImageEffectPlugin *plugin, ImageEffect::Descriptor &desc, const std::string &context)
       : MyHost::MyEffectInstance(plugin, desc, context) {}
@@ -1969,6 +1976,9 @@ namespace {
         }
       });
     }
+    if (!isOutput() && e.session && e.inputImage) {
+      return e.inputImage();
+    }
     return MyHost::MyClipInstance::getImage(time, optionalBounds);
   }
 
@@ -2088,7 +2098,7 @@ namespace {
       duringSession(session, *source);
     }
     instance.session = nullptr;
-    if (result.status == kOfxStatOK) {
+    if (result.status == kOfxStatOK && session.output()) { // (none: duringSession kept it)
       session.readOutput();
       ImageEffect::Image *input = source->getImage(0., &canonical);
       MyHost::MyImage *in = dynamic_cast<MyHost::MyImage *>(input);
@@ -3255,6 +3265,613 @@ namespace {
     check("an OpenGL render after the switch back (" + describeError(r) + ")", r.status == kOfxStatOK && r.maxError <= 1e-3f);
   }
 
+  ////////////////////////////////////////////////////////////////////////////////
+  // GPU images between renders (ofxhGPUImage.h)
+
+  typedef void (OFXH_GLAPIENTRY *GetTexImageFn)(unsigned int, int, unsigned int, unsigned int, void *);
+  typedef void (OFXH_GLAPIENTRY *ScissorFn)(int, int, int, int);
+  typedef ImageEffect::GPUImageUse Use;
+
+  /// an image of a clip, with its own pixels or (hostMemory false) a null kOfxImagePropData
+  class ClipImage : public ImageEffect::Image {
+  public:
+    TestImage pixels;
+    ClipImage(ImageEffect::ClipInstance &clip, const OfxRectI &bounds, GL::PixelDepth depth, GL::Components comps, bool hostMemory)
+      : ImageEffect::Image(clip, 1., 1., nullptr, bounds, bounds, 0, kOfxImageFieldNone, std::string())
+      , pixels(bounds, depth, comps, 0, false)
+    {
+      setStringProperty(kOfxImageEffectPropPixelDepth, GL::pixelDepthToOfx(depth));
+      setStringProperty(kOfxImageEffectPropComponents, GL::componentsToOfx(comps));
+      if (hostMemory) {
+        setPointerProperty(kOfxImagePropData, pixels.rect.data);
+        setIntProperty(kOfxImagePropRowBytes, pixels.rect.rowBytes);
+      }
+    }
+  };
+
+  /// float pixels with negative values and values above 1
+  void fillWide(const TestImage &image)
+  {
+    for (int y = image.rect.bounds.y1; y < image.rect.bounds.y2; ++y) {
+      for (int x = image.rect.bounds.x1; x < image.rect.bounds.x2; ++x) {
+        for (int c = 0; c < image.nComps(); ++c) {
+          const float v = TestImage::pattern(x, y, c) * 8.f - 2.f;
+          std::memcpy(image.pixel(x, y) + 4 * c, &v, 4);
+        }
+      }
+    }
+  }
+
+  /// the renders of an instance around GPUImages, without its render action: what is checked is the
+  /// RenderSession's
+  struct ChainBench {
+    GLTestInstance &instance;
+    GL::Attachment attachment;
+    MyHost::MyClipInstance &source, &output;
+    explicit ChainBench(GLTestInstance &i)
+      : instance(i), attachment(i)
+      , source(dynamic_cast<MyHost::MyClipInstance &>(*i.getClip(kOfxImageEffectSimpleSourceClipName)))
+      , output(dynamic_cast<MyHost::MyClipInstance &>(*i.getClip(kOfxImageEffectOutputClipName))) {}
+
+    /// "renders" from, and keeps the output; *name: its OpenGL texture
+    ImageEffect::GPUImagePtr keep(GL::CurrentContext &current, const TestImage &from, unsigned int *name = nullptr)
+    {
+      ClipImage *image = new ClipImage(output, from.rect.bounds, from.rect.depth, from.rect.components, false);
+      ImageEffect::GPUImagePtr kept;
+      {
+        GL::RenderSession session(attachment, current);
+        if (session.ok()) {
+          session.setOutput(*image, from.rect.bounds).upload(from.rect);
+          if (name) {
+            *name = session.output()->index();
+          }
+          kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
+          check("keepOutput(): an image, no readback, the session has no output any more" +
+                  (session.failure().empty() ? std::string() : " (" + session.failure() + ")"),
+                kept && !session.output() && !session.inputFailed() && session.transferCounts().kept == 1 &&
+                  session.transferCounts().readbacks == 0);
+        }
+      }
+      image->releaseReference();
+      return kept;
+    }
+
+    /// what the plug-in of the next render gets for an input
+    struct Loaded {
+      bool texture = false;
+      unsigned int name = 0;
+      std::vector<float> rgba;
+      int magFilter = 0, wrapS = 0;
+      bool deleted = false; ///< by clipFreeTexture
+      bool bindingsKept = false; ///< the plug-in's texture and framebuffer still bound after clipLoadTexture
+      bool failed = false, outOfMemory = false, badAlloc = false;
+      std::string failure;
+      ImageEffect::GPUTransferCounts counts;
+      bool from(int uploads, int reused, int copies) const
+      {
+        return texture && !failed && bindingsKept && counts.uploads == uploads && counts.reused == reused && counts.copies == copies;
+      }
+    };
+
+    /// clipLoadTexture, then clipFreeTexture, of an image of these bounds which is in kept
+    /// (host: also, or only if kept is null, in host memory)
+    Loaded load(GL::CurrentContext &current, const ImageEffect::GPUImagePtr &kept, Use use, const OfxRectI &bounds,
+                const TestImage *host = nullptr, const char *format = nullptr,
+                GL::Components comps = GL::Components::RGBA)
+    {
+      Loaded l;
+      GL::Context &context = current.context();
+      GL::RenderSession session(attachment, current);
+      if (!session.ok()) {
+        return l;
+      }
+      instance.inputImage = [&]() -> ImageEffect::Image * {
+        ClipImage *image = new ClipImage(source, bounds, GL::PixelDepth::Float, comps, host != nullptr);
+        if (host) {
+          image->pixels.memory = host->memory; // (the same size: the data pointer stays)
+        }
+        image->setGPUImage(kept, use);
+        return image;
+      };
+      instance.session = &session;
+      // what a plug-in has bound when it loads an input
+      auto gl = [&](const char *name) { return context.getProcAddress(name); };
+      const GetIntegervFn getIntegerv = reinterpret_cast<GetIntegervFn>(gl("glGetIntegerv"));
+      const BindTextureFn bindTexture = reinterpret_cast<BindTextureFn>(gl("glBindTexture"));
+      const BindFramebufferFn bindFramebuffer = reinterpret_cast<BindFramebufferFn>(gl("glBindFramebuffer"));
+      unsigned int own = 0, fbo = 0;
+      reinterpret_cast<GenNamesFn>(gl("glGenTextures"))(1, &own);
+      reinterpret_cast<GenNamesFn>(gl("glGenFramebuffers"))(1, &fbo);
+      bindTexture(0x0DE1, own);
+      bindFramebuffer(0x8D40 /* GL_FRAMEBUFFER */, fbo);
+      const auto checkBindings = [&] {
+        int texture = 0, framebuffer = 0;
+        getIntegerv(0x8069 /* GL_TEXTURE_BINDING_2D */, &texture);
+        getIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &framebuffer);
+        l.bindingsKept = texture == static_cast<int>(own) && framebuffer == static_cast<int>(fbo);
+      };
+      try {
+        ImageEffect::Texture *const t = session.loadTexture(source, 0., format, nullptr);
+        checkBindings();
+        if (t) {
+          const auto &f = gl;
+          l.texture = true;
+          l.name = static_cast<unsigned int>(t->getIntProperty(kOfxImageEffectPropOpenGLTextureIndex));
+          const OfxRectI b = t->getBounds();
+          l.rgba.assign(static_cast<size_t>(b.x2 - b.x1) * (b.y2 - b.y1) * 4, NAN);
+          reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, l.name);
+          reinterpret_cast<GetTexImageFn>(f("glGetTexImage"))(0x0DE1, 0, 0x1908 /* GL_RGBA */, 0x1406 /* GL_FLOAT */, l.rgba.data());
+          const GetTexParameterivFn get = reinterpret_cast<GetTexParameterivFn>(f("glGetTexParameteriv"));
+          get(0x0DE1, 0x2800 /* GL_TEXTURE_MAG_FILTER */, &l.magFilter);
+          get(0x0DE1, 0x2802 /* GL_TEXTURE_WRAP_S */, &l.wrapS);
+          reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, 0);
+          t->releaseReference(); // (clipFreeTexture)
+          l.deleted = !reinterpret_cast<IsTextureFn>(f("glIsTexture"))(l.name);
+        }
+      } catch (const std::bad_alloc &) {
+        l.badAlloc = true;
+      }
+      bindTexture(0x0DE1, 0);
+      bindFramebuffer(0x8D40, 0);
+      reinterpret_cast<DeleteNamesFn>(gl("glDeleteTextures"))(1, &own);
+      reinterpret_cast<DeleteNamesFn>(gl("glDeleteFramebuffers"))(1, &fbo);
+      instance.session = nullptr;
+      instance.inputImage = nullptr;
+      l.failed = session.inputFailed();
+      l.failure = session.failure();
+      l.outOfMemory = session.outOfMemory();
+      l.counts = session.transferCounts();
+      return l;
+    }
+  };
+
+  /// rgba, of bounds, has the pixels of from (float, RGBA); clamped: to [0, 1], within a byte
+  bool samePixels(const std::vector<float> &rgba, const OfxRectI &bounds, const TestImage &from, bool clamped = false)
+  {
+    size_t i = 0;
+    for (int y = bounds.y1; y < bounds.y2; ++y) {
+      for (int x = bounds.x1; x < bounds.x2; ++x) {
+        for (int c = 0; c < 4; ++c, ++i) {
+          const float v = from.get(x, y, c);
+          if (i >= rgba.size() || (clamped ? !(std::fabs(rgba[i] - std::min(1.f, std::max(0.f, v))) <= 0.0021f) : rgba[i] != v)) {
+            return false;
+          }
+        }
+      }
+    }
+    return i == rgba.size();
+  }
+
+  /// ContextPool::acquireContext() and tryAcquireContext(), on fake contexts: they give that
+  /// context or nothing, and wait only on a thread that holds no context
+  void checkAcquireContext()
+  {
+    GL::ContextPool pool([] { return std::unique_ptr<GL::Context>(new FakeContext); }, 2);
+    int a = 0, b = 0, c = 0;
+    GL::Context *const ca = pool.acquire(&a), *const cb = pool.acquire(&b);
+    check("acquireContext() of the context that the key holds: held twice", pool.acquireContext(&a, *ca) == ca);
+    pool.release(&a);
+    check("acquireContext() and tryAcquireContext() for a key that holds another context: nullptr",
+          pool.acquireContext(&a, *cb) == nullptr && pool.tryAcquireContext(&a, *cb) == nullptr);
+    FakeContext stranger;
+    check("... of a context that isn't the pool's: nullptr",
+          pool.acquireContext(&c, stranger) == nullptr && pool.tryAcquireContext(&c, stranger) == nullptr);
+    check("tryAcquireContext() of a context lent to another key: nullptr", pool.tryAcquireContext(&c, *ca) == nullptr);
+    {
+      std::atomic<bool> done(false);
+      GL::Context *got = nullptr;
+      std::thread t([&] { got = pool.acquireContext(&c, *ca); done = true; });
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      const bool waits = !done;
+      pool.release(&b);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      check("acquireContext() of a context lent to another key waits, also when another context is idle", waits && !done);
+      pool.release(&a);
+      t.join();
+      check("... and gets it once it is released", got == ca);
+    }
+    {
+      std::atomic<bool> stop(false);
+      GL::Context *got = ca;
+      std::thread t([&] { got = pool.acquireContext(&a, *ca, [&] { return stop.load(); }); });
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      stop = true;
+      pool.wake();
+      t.join();
+      check("acquireContext(abort): nullptr once abort() is true and wake() is called", got == nullptr);
+    }
+    {
+      // (c holds ca; this thread makes it current)
+      GL::CurrentContext current(*ca);
+      check("acquireContext() on a thread that holds a context: an idle one is given",
+            current.ok() && pool.acquireContext(&b, *cb) == cb);
+      check("... and for one that is lent, nullptr without waiting", pool.acquireContext(&a, *cb) == nullptr);
+      GL::Context *got = ca;
+      std::thread([&] { got = pool.tryAcquireContext(&c, *ca); }).join();
+      check("tryAcquireContext() of the key's context while another thread holds it: nullptr", got == nullptr);
+      pool.release(&b);
+    }
+    pool.release(&c);
+    {
+      GL::ContextPool::Lease lease(pool, &c, *cb);
+      check("Lease(pool, key, context): that context, not the one that the key held last", lease.context() == cb);
+    }
+    check("... given back at the end, as the one that the key held last", pool.acquire(&c) == cb);
+    pool.release(&c);
+  }
+
+  /// RenderSession::keepOutput() and the next render that reads the image, on one context: the
+  /// pixels, without an upload or a readback; GPUImageUse; readBack(); what can't be kept
+  void checkKeptOutputs(GLTestInstance &instance, GL::Context &c1, GL::Context &c2)
+  {
+    const OfxRectI window = { -3, 2, 13, 14 }, part = { 0, 4, 10, 12 };
+    const GL::PixelDepth Float = GL::PixelDepth::Float;
+    const GL::Components RGBA = GL::Components::RGBA;
+    TestImage wide(window, Float, RGBA, 0, false);
+    fillWide(wide);
+    ChainBench bench(instance);
+    ImageEffect::GPUImagePtr elsewhere; // (on c1, read on c2 below)
+    try {
+      GL::CurrentContext current(c1);
+      auto f = [&](const char *name) { return c1.getProcAddress(name); };
+      const IsTextureFn isTexture = reinterpret_cast<IsTextureFn>(f("glIsTexture"));
+      unsigned int name = 0;
+      ImageEffect::GPUImagePtr kept = bench.keep(current, wide, &name);
+      if (!kept) {
+        return;
+      }
+      const OfxRectI b = kept->bounds();
+      check("a kept image: OpenGL, its context, bounds, depth, components and size; the context has 1 live image",
+            kept->available() && kept->api() == ImageEffect::GPUImage::API::OpenGL && kept->device() == &c1 &&
+              GL::contextOf(*kept) == &c1 && b.x1 == window.x1 && b.y1 == window.y1 && b.x2 == window.x2 && b.y2 == window.y2 &&
+              kept->depth() == kOfxBitDepthFloat && kept->components() == kOfxImageComponentRGBA && kept->rowBytes() == 0 &&
+              kept->bytes() == 16u * 12u * 16u && c1.liveImages() == 1);
+
+      {
+        ClipImage all(bench.source, window, Float, RGBA, true), some(bench.source, window, Float, RGBA, true);
+        std::string error = "unset";
+        check("readBack() of the whole image: its pixels, negative and above 1 included",
+              GL::readBack(current, *kept, all, window, &error) && error.empty() && all.pixels.memory == wide.memory);
+        bool ok = GL::readBack(current, *kept, some, part);
+        for (int y = window.y1; y < window.y2; ++y) {
+          for (int x = window.x1; x < window.x2; ++x) {
+            const bool in = x >= part.x1 && x < part.x2 && y >= part.y1 && y < part.y2;
+            const std::vector<unsigned char> untouched(16, 0xCD);
+            ok = ok && std::memcmp(some.pixels.pixel(x, y), in ? wide.pixel(x, y) : untouched.data(), 16) == 0;
+          }
+        }
+        check("readBack() of a part: only those pixels are written; the image is still available", ok && kept->available());
+        ClipImage none(bench.source, window, Float, RGBA, false);
+        check("readBack() without host memory, or of pixels that the image doesn't have: false, with the reason",
+              !GL::readBack(current, *kept, none, window, &error) && !error.empty() &&
+                !GL::readBack(current, *kept, all, { 0, 0, 1, 1 }));
+      }
+
+      ChainBench::Loaded l = bench.load(current, kept, Use::Shared, window);
+      check("an input that others read later: a copy made on the GPU, no upload, the same pixels",
+            l.from(0, 1, 1) && samePixels(l.rgba, window, wide) && l.name != name && l.deleted && kept->available());
+      l = bench.load(current, kept, Use::Last, part);
+      check("the last read, of a part: a copy of that part; the image stays",
+            l.from(0, 1, 1) && samePixels(l.rgba, part, wide) && kept->available());
+      l = bench.load(current, kept, Use::Last, window, nullptr, kOfxBitDepthByte);
+      check("the last read, with another depth (an explicit clipLoadTexture format): a copy; the image stays",
+            l.from(0, 1, 1) && samePixels(l.rgba, window, wide, true) && kept->available());
+      l = bench.load(current, kept, Use::Last, window);
+      check("the last read: the texture itself, which clipFreeTexture deletes; the image isn't available any more",
+            l.from(0, 1, 0) && samePixels(l.rgba, window, wide) && l.name == name && l.deleted && !isTexture(name) &&
+              !kept->available() && !GL::contextOf(*kept) && c1.liveImages() == 0);
+      l = bench.load(current, kept, Use::Shared, window);
+      check("an input whose image is gone, without host memory: no texture and an input failure, never a black input (" +
+              l.failure + ")",
+            !l.texture && l.failed && !l.failure.empty() && !l.outOfMemory);
+      l = bench.load(current, kept, Use::Shared, window, &wide);
+      check("... with host memory: uploaded", l.from(1, 0, 0) && samePixels(l.rgba, window, wide));
+
+      const int maxSize = c1.info().maxTextureSize;
+      const OfxRectI tooWide = { 0, 0, maxSize + 1, 1 };
+      const TestImage wideRow(tooWide, Float, RGBA, 0, false);
+      l = bench.load(current, nullptr, Use::Shared, tooWide, &wideRow);
+      check("an input larger than GL_MAX_TEXTURE_SIZE: a failure, but not outOfMemory()", l.badAlloc && l.failed && !l.outOfMemory && !l.failure.empty());
+
+      // what a plug-in leaves: sampling parameters, a scissor, a rasterizer discard, no draw buffer,
+      // and in the channels that the components lack, anything
+      const ChainBench::Loaded fresh = bench.load(current, nullptr, Use::Shared, window, &wide);
+      for (GL::Components comps : { GL::Components::Alpha, GL::Components::RGB }) {
+        const bool alpha = comps == GL::Components::Alpha;
+        ClipImage *image = new ClipImage(bench.output, window, Float, comps, false);
+        kept.reset();
+        {
+          GL::RenderSession session(bench.attachment, current);
+          GL::Texture &t = session.setOutput(*image, window);
+          reinterpret_cast<ClearColorFn>(f("glClearColor"))(0.25f, 0.5f, 0.75f, 0.125f);
+          reinterpret_cast<ClearFn>(f("glClear"))(0x4000 /* GL_COLOR_BUFFER_BIT */);
+          reinterpret_cast<ScissorFn>(f("glScissor"))(0, 0, 1, 1);
+          reinterpret_cast<EnumFn>(f("glEnable"))(0x0C11 /* GL_SCISSOR_TEST */);
+          reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, t.index());
+          const TexParameteriFn set = reinterpret_cast<TexParameteriFn>(f("glTexParameteri"));
+          set(0x0DE1, 0x2800, fresh.magFilter == 0x2600 ? 0x2601 : 0x2600); // GL_NEAREST, GL_LINEAR
+          set(0x0DE1, 0x2802, fresh.wrapS == 0x2901 ? 0x812F : 0x2901);     // GL_REPEAT, GL_CLAMP_TO_EDGE
+          reinterpret_cast<EnumFn>(f("glDrawBuffer"))(0 /* GL_NONE */);
+          reinterpret_cast<EnumFn>(f("glEnable"))(0x8C89 /* GL_RASTERIZER_DISCARD; an error before OpenGL 3.0 */);
+          kept = session.keepOutput();
+          reinterpret_cast<EnumFn>(f("glDisable"))(0x8C89);
+          reinterpret_cast<EnumFn>(f("glDisable"))(0x0C11);
+          reinterpret_cast<ClearColorFn>(f("glClearColor"))(0.f, 0.f, 0.f, 0.f);
+        }
+        image->releaseReference();
+        l = bench.load(current, kept, Use::Last, window, nullptr, nullptr, comps);
+        const float expected[4] = { alpha ? 0.f : 0.25f, alpha ? 0.f : 0.5f, alpha ? 0.f : 0.75f, alpha ? 0.125f : 1.f };
+        bool ok = l.from(0, 1, 0) && !l.rgba.empty();
+        for (size_t i = 0; i < l.rgba.size(); ++i) {
+          ok = ok && l.rgba[i] == expected[i % 4];
+        }
+        check(std::string("a kept ") + (alpha ? "Alpha" : "RGB") + " output: read as " +
+                (alpha ? "(0, 0, 0, a)" : "(r, g, b, 1)") + " in every pixel, whatever the plug-in left there",
+              ok);
+        check("... with the sampling parameters of a new texture", l.magFilter == fresh.magFilter && l.wrapS == fresh.wrapS);
+      }
+
+      // outputs that can't be kept
+      {
+        ClipImage *image = new ClipImage(bench.output, window, Float, RGBA, true);
+        {
+          GL::RenderSession session(bench.attachment, current);
+          check("canKeepOutput() before setOutput(): false", !session.canKeepOutput());
+          session.setOutput(*image, part);
+          const bool can = session.canKeepOutput();
+          kept = session.keepOutput();
+          check("a render window smaller than the image: canKeepOutput() is false, and keepOutput() fails the session (" +
+                  session.failure() + ")",
+                !can && !kept && session.inputFailed() && !session.failure().empty() && !session.outOfMemory());
+        }
+        image->releaseReference();
+        image = new ClipImage(bench.output, window, GL::PixelDepth::Byte, RGBA, true);
+        {
+          GL::RenderSession session(bench.attachment, current);
+          const bool otherDepth = session.setOutput(*image, window).depth() != GL::PixelDepth::Byte;
+          check("a byte output rendered in a float texture (kOfxOpenGLPropPixelDepth): canKeepOutput() is false",
+                otherDepth && !session.canKeepOutput());
+          session.readOutput();
+          check("... and readOutput() reads it back", session.transferCounts().readbacks == 1 && !session.inputFailed());
+        }
+        image->releaseReference();
+        image = new ClipImage(bench.output, window, Float, RGBA, false);
+        {
+          GL::RenderSession session(bench.attachment, current);
+          GL::Texture &t = session.setOutput(*image, window);
+          bool threw = false;
+          try {
+            session.readOutput();
+          } catch (const std::runtime_error &) {
+            threw = true;
+          }
+          check("readOutput() to an image without host memory: std::runtime_error", threw);
+          reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, t.index());
+          reinterpret_cast<TexImage2DFn>(f("glTexImage2D"))(0x0DE1, 0, 0x8814 /* GL_RGBA32F */, 4, 4, 0, 0x1908, 0x1406, nullptr);
+          reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, 0);
+          kept = session.keepOutput();
+          check("an output texture that the plug-in gave another size: keepOutput() fails the session (" + session.failure() + ")",
+                !kept && session.inputFailed());
+        }
+        image->releaseReference();
+      }
+      elsewhere = bench.keep(current, wide);
+    } catch (const std::exception &e) {
+      check(std::string("kept outputs: ") + e.what(), false);
+      instance.session = nullptr;
+      instance.inputImage = nullptr;
+    }
+    if (elsewhere) {
+      GL::CurrentContext current(c2);
+      ChainBench::Loaded l = bench.load(current, elsewhere, Use::Last, window);
+      check("an image of another context, without host memory: an input failure", !l.texture && l.failed);
+      l = bench.load(current, elsewhere, Use::Last, window, &wide);
+      check("... with host memory: uploaded, and the image stays on its context",
+            l.from(1, 0, 0) && samePixels(l.rgba, window, wide) && GL::contextOf(*elsewhere) == &c1);
+      ClipImage to(bench.source, window, Float, RGBA, true);
+      std::string error;
+      check("readBack() of an image of another context: false, with the reason",
+            !GL::readBack(current, *elsewhere, to, window, &error) && !error.empty());
+    }
+  }
+
+  /// A kept image destroyed on any thread, with its context current there or elsewhere, lost or
+  /// destroyed, and Context::pendingDeletionBytes(); the contexts that ContextPool lends and
+  /// destroys when some have live images
+  void checkKeptImageLifetime(GLTestInstance &instance)
+  {
+    const OfxRectI window = { 0, 0, 16, 8 };
+    const std::size_t size = 16 * 8 * 16;
+    TestImage pixels(window, GL::PixelDepth::Float, GL::Components::RGBA, 0, false);
+    fillWide(pixels);
+    std::atomic<bool> lose(false), noMemory(false), factoryFails(false);
+    std::atomic<int> created(0);
+    GL::Hooks hooks;
+    hooks.driverCall = [&lose, &noMemory](const std::function<void()> &call) {
+      if (noMemory) {
+        throw std::bad_alloc();
+      }
+      if (lose) {
+        throw std::runtime_error("lost");
+      }
+      call();
+    };
+    try {
+      std::unique_ptr<GL::Context> context = GL::createContext(hooks, gBackends);
+      if (!context) {
+        check("a context for the kept images' lifetime", false);
+        return;
+      }
+      ChainBench bench(instance);
+      ImageEffect::GPUImagePtr kept, second;
+      unsigned int name = 0;
+      IsTextureFn isTexture = nullptr;
+      {
+        GL::CurrentContext current(*context);
+        isTexture = reinterpret_cast<IsTextureFn>(context->getProcAddress("glIsTexture"));
+        kept = bench.keep(current, pixels, &name);
+        const bool was = isTexture(name);
+        kept.reset();
+        check("an image destroyed with its context current: its texture deleted at once",
+              was && !isTexture(name) && context->liveImages() == 0 && context->pendingDeletionBytes() == 0);
+        kept = bench.keep(current, pixels, &name);
+        std::thread([&] { kept.reset(); }).join();
+        check("an image destroyed on another thread while its context is current here: the texture stays, pending",
+              isTexture(name) && context->liveImages() == 0 && context->pendingDeletionBytes() == size);
+        lose = true;
+        const bool trimmed = context->trimTexturePool();
+        lose = false;
+        check("... and while Hooks::driverCall throws, it stays pending",
+              !trimmed && isTexture(name) && context->pendingDeletionBytes() == size);
+      }
+      {
+        GL::CurrentContext current(*context);
+        check("... and is deleted when the context is next current", !isTexture(name) && context->pendingDeletionBytes() == 0);
+        kept = bench.keep(current, pixels, &name);
+        second = bench.keep(current, pixels);
+      }
+      lose = true;
+      {
+        GL::CurrentContext current(*context);
+        check("a make-current that fails: the images aren't available",
+              !current.ok() && !kept->available() && !second->available() && !GL::contextOf(*second));
+      }
+      kept.reset();
+      check("... one destroyed then is pending", context->pendingDeletionBytes() == size && context->liveImages() == 1);
+      lose = false;
+      {
+        GL::CurrentContext current(*context);
+        check("a make-current that works again: the pending texture is deleted, and the other image is available again",
+              current.ok() && !isTexture(name) && context->pendingDeletionBytes() == 0 && second->available());
+        const ChainBench::Loaded l = bench.load(current, second, Use::Shared, window);
+        check("... with its pixels", l.from(0, 1, 1) && samePixels(l.rgba, window, pixels));
+
+        ClipImage *image = new ClipImage(bench.output, window, GL::PixelDepth::Float, GL::Components::RGBA, false);
+        {
+          GL::RenderSession session(bench.attachment, current);
+          session.setOutput(*image, window);
+          noMemory = true;
+          const ImageEffect::GPUImagePtr none = session.keepOutput();
+          noMemory = false;
+          check("keepOutput() out of memory: outOfMemory()", !none && session.inputFailed() && session.outOfMemory());
+        }
+        image->releaseReference();
+      }
+      bench.attachment.detach();
+      context.reset();
+      check("an image whose context is destroyed: not available", !second->available() && !GL::contextOf(*second));
+      second.reset(); // (after its context)
+
+      int a = 0, b = 0, c = 0, d = 0;
+      GL::ContextPool pool([&]() -> std::unique_ptr<GL::Context> {
+        ++created;
+        return factoryFails ? nullptr : GL::createContext(hooks, gBackends);
+      }, 2);
+      GL::Context *first = nullptr;
+      {
+        GL::ContextPool::Lease lease(pool, &a);
+        first = lease.context();
+        GL::CurrentContext current(*first);
+        kept = bench.keep(current, pixels);
+      }
+      bench.attachment.detach();
+      check("releaseIdle(): an idle context with a live image stays", pool.releaseIdle() == 0 && pool.size() == 1 && kept->available());
+      factoryFails = true;
+      {
+        GL::ContextPool::Lease lease(pool, &b);
+        check("acquire() with an idle context that has a live image: a new one is tried, and if that fails, the idle one is lent",
+              created == 2 && lease.context() == first);
+        check("... with none idle, the factory is called again", pool.tryAcquire(&c) == nullptr && created == 3);
+      }
+      {
+        GL::ContextPool::Lease lease(pool, &c);
+        check("... with one idle, a factory that failed isn't called again", created == 3 && lease.context() == first);
+      }
+      check("... nor by tryAcquire()", pool.tryAcquire(&d) == first && created == 3);
+      factoryFails = false;
+      {
+        GL::ContextPool::Lease lease(pool, &b);
+        check("... once it works, a second context", created == 4 && lease.context() && lease.context() != first);
+      }
+      pool.release(&d);
+      {
+        GL::ContextPool::Lease other(pool, &c);
+        check("acquire() by a new key: the idle context without live images", other.context() && other.context() != first);
+        GL::ContextPool::Lease last(pool, &a);
+        check("... then the one with live images, at the maximum", last.context() == first && created == 4);
+      }
+      kept.reset();
+      check("an image destroyed while its context is idle: pending in the pool", pool.pendingDeletionBytes() == size);
+      check("... and trimUnclaimedTexturePools() deletes it",
+            pool.trimUnclaimedTexturePools() && pool.pendingDeletionBytes() == 0 && first->liveImages() == 0);
+      check("... then releaseIdle() destroys the contexts", pool.releaseIdle() == 2 && pool.size() == 0);
+    } catch (const std::exception &e) {
+      check(std::string("kept images' lifetime: ") + e.what(), false);
+      instance.session = nullptr;
+      instance.inputImage = nullptr;
+    }
+  }
+
+  /// Two renders of the plug-in in a chain: the second reads the first's output on the GPU
+  void checkRenderChain(GLTestInstance &instance, GL::Context &context)
+  {
+    const OfxRectI window = { 0, 0, 64, 48 };
+    // (an output is kept in its image's depth, hostDemo's choice: the plug-in accepts any)
+    Property::String *depths = instance.getProps().fetchStringProperty(kOfxOpenGLPropPixelDepth, true);
+    if (!depths) {
+      check("the plug-in's kOfxOpenGLPropPixelDepth, for a chain", false);
+      return;
+    }
+    depths->reset();
+    int n = 0;
+    for (const char *depth : { kOfxBitDepthFloat, kOfxBitDepthShort, kOfxBitDepthByte }) {
+      depths->setValue(depth, n++);
+    }
+    GL::Attachment attachment(instance);
+    ImageEffect::GPUImagePtr kept;
+    ImageEffect::GPUTransferCounts first, second;
+    RenderResult r = glRender(instance, attachment, context, window, "checker:5", false,
+                              [&](GL::RenderSession &session, MyHost::MyClipInstance &) {
+      kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
+      first = session.transferCounts();
+    });
+    check("a chain: the plug-in's output stays on the GPU" + (kept ? " (" + kept->depth() + ")" : std::string()),
+          r.status == kOfxStatOK && kept && first.uploads == 1 && first.kept == 1);
+    if (!kept) {
+      return;
+    }
+    Use use = Use::Shared;
+    instance.inputImage = [&]() -> ImageEffect::Image * {
+      ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
+      ClipImage *image = new ClipImage(source, window, GL::PixelDepth::Float, GL::Components::RGBA, false);
+      image->setStringProperty(kOfxImageEffectPropPixelDepth, kept->depth());
+      image->setGPUImage(kept, use);
+      return image;
+    };
+    r = glRender(instance, attachment, context, window, "checker:5", false,
+                 [&](GL::RenderSession &session, MyHost::MyClipInstance &) { second = session.transferCounts(); });
+    check("... the next render reads a copy, and draws the same as from host memory (" + describeError(r) + ")",
+          r.status == kOfxStatOK && r.maxError <= 1e-3f && r.inputRange > 0.5f && second.uploads == 0 && second.reused == 1 &&
+            second.copies == 1 && kept->available());
+    use = Use::Last;
+    r = glRender(instance, attachment, context, window, "checker:5", false,
+                 [&](GL::RenderSession &session, MyHost::MyClipInstance &source) {
+      second = session.transferCounts();
+      // the plug-in's other fetches of that clip: the image was given for the last read
+      check("... a second clipLoadTexture after the last read: no texture and an input failure",
+            !session.loadTexture(source, 0., nullptr, nullptr) && session.inputFailed());
+      const OfxImageEffectSuiteV1 *suite =
+        static_cast<const OfxImageEffectSuiteV1 *>(ImageEffect::gImageEffectHost->fetchSuite(kOfxImageEffectSuite, 1));
+      OfxPropertySetHandle h = reinterpret_cast<OfxPropertySetHandle>(&source); // (must be set to NULL)
+      check("... clipGetImage of an image without host memory: kOfxStatFailed, not a null pointer to read",
+            suite->clipGetImage(source.getHandle(), 0., nullptr, &h) == kOfxStatFailed && h == nullptr);
+    });
+    instance.inputImage = nullptr;
+    check("... the last one reads it with no upload and no copy, and draws the same as from host memory (" + describeError(r) + ")",
+          r.status == kOfxStatOK && r.maxError <= 1e-3f && r.inputRange > 0.5f && second.uploads == 0 && second.reused == 1 &&
+            second.copies == 0 && !kept->available() && r.inputTexturesDeleted);
+  }
+
   /// #362, #368, #369, #387; #378, which fixed #373 in Examples/OpenGL (its rectangle stays in
   /// the render window): the host was right, so the output comparison stays functional.
   void checkRenders(GLTestHost &host, GL::Context &c1, GL::Context &c2)
@@ -3437,6 +4054,8 @@ namespace {
     checkPoolLowered();
     checkFlushResources(host, *instance);
     checkTrimAttached(*instance);
+    checkKeptOutputs(*instance, c1, c2);
+    checkKeptImageLifetime(*instance);
     {
       // a host's float clear value (Hooks::floatOutputClearBits): the output texture starts with it
       GL::Hooks nanHooks;
@@ -3456,6 +4075,7 @@ namespace {
         output->setPixelDepth(depth);
       }
     }
+    checkRenderChain(*instance, c1);
     instance->destroyInstanceAction();
     delete instance;
   }
@@ -3473,6 +4093,7 @@ int main()
     return 1;
   }
   checkPool();
+  checkAcquireContext();
   checkTrimUnclaimed();
   checkCurrentContext();
   checkLostHold();

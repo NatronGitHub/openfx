@@ -1303,6 +1303,15 @@ namespace {
     return nullptr;
   }
 
+  BufferCopyFn gRealSmallWrite = nullptr;
+  int32_t gWriteBufferError = 0;  ///< the error of every clEnqueueWriteBuffer, if not 0
+  int32_t CHECKS_CLAPI failingWriteBuffer(void *queue, void *mem, uint32_t blocking, size_t offset, size_t size,
+                                          const void *data, uint32_t waits, const void *waitList, void *event)
+  {
+    return gWriteBufferError ? gWriteBufferError
+                             : gRealSmallWrite(queue, mem, blocking, offset, size, data, waits, waitList, event);
+  }
+
   void *openCLSymbol(const char *name)
   {
 #if defined(_WIN32)
@@ -1336,6 +1345,10 @@ namespace {
         gRealCreateBuffer = reinterpret_cast<CreateBufferFn>(openCLSymbol(name));
         return gRealCreateBuffer ? reinterpret_cast<void *>(&failingCreateBuffer) : nullptr;
       }
+      if (std::strcmp(name, "clEnqueueWriteBuffer") == 0) {
+        gRealSmallWrite = reinterpret_cast<BufferCopyFn>(openCLSymbol(name));
+        return gRealSmallWrite ? reinterpret_cast<void *>(&failingWriteBuffer) : nullptr;
+      }
       return openCLSymbol(name);
     };
     int unusable = 0;  // (the log's messages)
@@ -1360,15 +1373,22 @@ namespace {
       check("the next queue: a new one", q.native() && device->queueCount() == 1);
     }
     check("a queue whose clFinish worked: given back", device->queueCount() == 1);
-    {
-      CL::Queue q(*device);
-      gFailFinishes = 2;  // (q.finish(), then ~Queue)
-      gCreateBufferError = -4;  // CL_MEM_OBJECT_ALLOCATION_FAILURE
-      check("a clFinish that fails, then no memory for the small write: the device still usable",
-            !q.finish() && device->usable() && unusable == 0);
+    // CL_MEM_OBJECT_ALLOCATION_FAILURE, CL_OUT_OF_RESOURCES (which clFinish gives for a broken device)
+    for (int32_t shortage : { -4, -5 }) {
+      for (int32_t *error : { &gCreateBufferError, &gWriteBufferError }) {
+        gFailFinishes = 2;  // (q.finish(), then ~Queue)
+        *error = shortage;
+        {
+          CL::Queue q(*device);
+          check("a clFinish that fails, then " + std::to_string(shortage) + " from " +
+                  (error == &gCreateBufferError ? "clCreateBuffer" : "clEnqueueWriteBuffer") +
+                  " in the small write: the device still usable",
+                !q.finish() && device->usable() && unusable == 0);
+        }
+        *error = 0;
+      }
     }
-    gCreateBufferError = 0;
-    check("that queue released", gFailFinishes == 0 && device->queueCount() == 0);
+    check("those queues released", gFailFinishes == 0 && device->queueCount() == 0);
     {
       CL::Queue q(*device);
       gFailFinishes = 2;

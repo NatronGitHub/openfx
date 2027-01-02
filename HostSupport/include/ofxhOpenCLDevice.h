@@ -251,7 +251,7 @@ namespace OFX {
         /// releases a queue that failed
         void discard(void *queue);
         /// after a failed clFinish: the device is no longer usable() if a small write on a new queue
-        /// fails too, except for a failed allocation. Without _mutex held.
+        /// fails too, except for a possible shortage of memory or resources. Without _mutex held.
         void checkUsable();
 
         Hooks _hooks;

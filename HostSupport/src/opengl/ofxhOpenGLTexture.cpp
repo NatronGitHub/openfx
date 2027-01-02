@@ -5,6 +5,7 @@
 
 #include "ofxhOpenGLTexture.h"
 #include "ofxhOpenGLFunctions.h"
+#include "ofxhOpenGLGPUImage.h"
 
 #include "ofxImageEffect.h"
 #include "ofxGPURender.h" // kOfxBitDepthHalf
@@ -225,8 +226,11 @@ namespace OFX {
       /// modes, swizzle, levels, LOD, border colour, comparison mode, anisotropy (an unknown
       /// parameter of an older context is an error, cleared: the plug-in couldn't set it either).
       /// The other bindings and the active texture unit are left as they were. false: delete it
-      /// instead.
-      static bool reusable(const GLFunctions &gl, GLuint name, GLsizei width, GLsizei height, GLint internalFormat)
+      /// instead. toKeep: for Texture::prepareToKeep(), which hands the pixels to one more render
+      /// rather than the texture to any later one: the mipmap levels and the framebuffers don't
+      /// matter.
+      static bool reusable(const GLFunctions &gl, GLuint name, GLsizei width, GLsizei height, GLint internalFormat,
+                           bool toKeep = false)
       {
         clearGLErrors(gl); // (the plug-in's, as driver() does)
         if (!gl.IsTexture(name)) {
@@ -240,7 +244,7 @@ namespace OFX {
         gl.GetTexLevelParameteriv(kGLTexture2D, 0, kGLTextureHeight, &h);
         gl.GetTexLevelParameteriv(kGLTexture2D, 0, kGLTextureInternalFormat, &format);
         gl.GetTexLevelParameteriv(kGLTexture2D, 1, kGLTextureWidth, &level1);
-        bool ok = w == width && h == height && format == internalFormat && level1 == 0;
+        bool ok = w == width && h == height && format == internalFormat && (level1 == 0 || toKeep);
         // the framebuffers bound for drawing and for reading (GL_FRAMEBUFFER is the draw one)
         GLint attachments = 1;
         gl.GetIntegerv(kGLMaxColorAttachments, &attachments);
@@ -250,7 +254,7 @@ namespace OFX {
         const struct { GLint bound; GLenum target; } framebuffers[] = { { draw, kGLFramebuffer },
                                                                         { read != draw ? read : 0, kGLReadFramebuffer } };
         for (const auto &f : framebuffers) {
-          for (GLint i = 0; ok && f.bound && i < attachments; ++i) {
+          for (GLint i = 0; ok && !toKeep && f.bound && i < attachments; ++i) {
             GLint type = 0, object = 0;
             gl.GetFramebufferAttachmentParameteriv(f.target, kGLColorAttachment0 + i, kGLFramebufferAttachmentObjectType, &type);
             if (type == static_cast<GLint>(kGLTexture)) {
@@ -326,16 +330,54 @@ namespace OFX {
 
       void Context::trimIfAsked() const noexcept
       {
+        deleteImages();
         if (_texturePool->trimAsked.exchange(false)) {
           trimNow();
         }
+      }
+
+      bool Context::deleteImages() const noexcept
+      {
+        ContextImages &images = *_images;
+        if (!images.any) {
+          return false;
+        }
+        std::vector<GLuint> names;
+        std::size_t bytes = 0;
+        {
+          std::lock_guard<std::mutex> lock(images.mutex);
+          names.swap(images.deferred);
+          bytes = images.deferredBytes;
+          images.any = false;
+        }
+        bool deleted = false;
+        try {
+          driverCall([&] {
+            _gl->DeleteTextures(static_cast<GLsizei>(names.size()), names.data());
+            deleted = true;
+          });
+        } catch (...) {
+          // (a throwing Hooks::driverCall: before the call, nothing is deleted, below)
+        }
+        std::lock_guard<std::mutex> lock(images.mutex);
+        if (deleted) {
+          images.deferredBytes -= bytes; // (counted until they are deleted)
+          return true;
+        }
+        try {
+          images.deferred.insert(images.deferred.end(), names.begin(), names.end());
+          images.any = true;
+        } catch (const std::bad_alloc &) {
+          // (left to the context, which deletes them when it is destroyed)
+        }
+        return false;
       }
 
       bool Context::trimNow() const noexcept
       {
         Detail::TexturePool &pool = *_texturePool;
         pool.trimAsked = false;
-        bool deleted = false;
+        bool deleted = deleteImages();
         try {
           driverCall([&] {
             // (each name off the list before it is deleted: if the host's hook throws, the names
@@ -417,6 +459,27 @@ namespace OFX {
         });
       }
 
+      Texture::Texture(const Context &context, const OfxRectI &bounds, PixelDepth depth, Components components,
+                       unsigned int index)
+        : _context(context)
+        , _bounds(bounds)
+        , _depth(depth)
+        , _components(components)
+        , _index(index)
+      {
+      }
+
+      unsigned int Texture::release()
+      {
+        if (_framebuffer) {
+          driver(_context, [&](const GLFunctions &gl) { gl.DeleteFramebuffers(1, &_framebuffer); });
+          _framebuffer = 0;
+        }
+        const unsigned int index = _index;
+        _index = 0;
+        return index;
+      }
+
       Texture::~Texture()
       {
         if (!_index && !_framebuffer) {
@@ -486,6 +549,27 @@ namespace OFX {
         });
       }
 
+      namespace {
+        /// the framebuffer binding, as it was again at the end of the scope
+        class SavedFramebuffer {
+        public:
+          explicit SavedFramebuffer(const GLFunctions &gl)
+            : _gl(gl)
+          {
+            _gl.GetIntegerv(kGLFramebufferBinding, &_saved);
+          }
+          ~SavedFramebuffer() { _gl.BindFramebuffer(kGLFramebuffer, static_cast<GLuint>(_saved)); }
+          SavedFramebuffer(const SavedFramebuffer &) = delete;
+          SavedFramebuffer &operator=(const SavedFramebuffer &) = delete;
+          /// name is about to be deleted
+          void forget(GLuint name) { _saved = static_cast<GLuint>(_saved) == name ? 0 : _saved; }
+
+        private:
+          const GLFunctions &_gl;
+          GLint _saved = 0;
+        };
+      }
+
       void Texture::bindFramebuffer() const
       {
         const GLFunctions &gl = _context.gl();
@@ -512,16 +596,43 @@ namespace OFX {
           return;
         }
         driver(_context, [&](const GLFunctions &gl) {
-          GLint saved = 0;
-          gl.GetIntegerv(kGLFramebufferBinding, &saved);
+          SavedFramebuffer saved(gl);
           bindFramebuffer();
           const GLenum type = depthInfo(image.depth).type, format = glFormat(_components);
           transferRows(gl, image, r, kPack, [&](int x, int y, int w, int h, void *p) {
             gl.ReadPixels(x - _bounds.x1, y - _bounds.y1, w, h, format, type, p);
           });
-          gl.BindFramebuffer(kGLFramebuffer, saved);
           checkGL(gl, "glReadPixels");
         });
+      }
+
+      /// sets the channels of the bound framebuffer's texels for which channels is 1 to value,
+      /// whatever glClear honours (a scissor, a colour mask, a rasterizer discard): those and the
+      /// clear colour stay as they were
+      static void clearChannels(const GLFunctions &gl, const GLboolean (&channels)[4], float value)
+      {
+        GLfloat colour[4] = { 0.f, 0.f, 0.f, 0.f };
+        GLboolean mask[4] = { 1, 1, 1, 1 };
+        gl.GetFloatv(kGLColorClearValue, colour);
+        gl.GetBooleanv(kGLColorWritemask, mask);
+        const bool scissor = gl.IsEnabled(kGLScissorTest) != 0;
+        const bool discard = gl.IsEnabled(kGLRasterizerDiscard) != 0;
+        clearGLErrors(gl); // (before OpenGL 3.0, it is an unknown state)
+        if (discard) {
+          gl.Disable(kGLRasterizerDiscard);
+        }
+        gl.Disable(kGLScissorTest);
+        gl.ColorMask(channels[0], channels[1], channels[2], channels[3]);
+        gl.ClearColor(value, value, value, value);
+        gl.Clear(kGLColorBufferBit);
+        gl.ClearColor(colour[0], colour[1], colour[2], colour[3]);
+        gl.ColorMask(mask[0], mask[1], mask[2], mask[3]);
+        if (scissor) {
+          gl.Enable(kGLScissorTest);
+        }
+        if (discard) {
+          gl.Enable(kGLRasterizerDiscard);
+        }
       }
 
       void Texture::clear(std::uint32_t floatBits)
@@ -532,26 +643,59 @@ namespace OFX {
         float value = 0.f;
         std::memcpy(&value, &bits, sizeof value);
         driver(_context, [&](const GLFunctions &gl) {
-          // what glClear honours (a scissor, a colour mask), and the clear colour, as they were
-          GLint saved = 0;
-          GLfloat colour[4] = { 0.f, 0.f, 0.f, 0.f };
-          GLboolean mask[4] = { 1, 1, 1, 1 };
-          gl.GetIntegerv(kGLFramebufferBinding, &saved);
-          gl.GetFloatv(kGLColorClearValue, colour);
-          gl.GetBooleanv(kGLColorWritemask, mask);
-          const bool scissor = gl.IsEnabled(kGLScissorTest) != 0;
+          SavedFramebuffer saved(gl);
           bindFramebuffer();
-          gl.Disable(kGLScissorTest);
-          gl.ColorMask(1, 1, 1, 1);
-          gl.ClearColor(value, value, value, value);
-          gl.Clear(kGLColorBufferBit);
-          gl.ClearColor(colour[0], colour[1], colour[2], colour[3]);
-          gl.ColorMask(mask[0], mask[1], mask[2], mask[3]);
-          if (scissor) {
-            gl.Enable(kGLScissorTest);
-          }
-          gl.BindFramebuffer(kGLFramebuffer, saved);
+          clearChannels(gl, { 1, 1, 1, 1 }, value);
           checkGL(gl, "glClear");
+        });
+      }
+
+      void Texture::prepareToKeep()
+      {
+        driver(_context, [&](const GLFunctions &gl) {
+          // (as readback() does: a texture that can't be read is an error here too)
+          SavedFramebuffer saved(gl);
+          // (a new framebuffer: the plug-in may have changed this one's attachments and draw buffer)
+          if (_framebuffer) {
+            saved.forget(_framebuffer);
+            gl.DeleteFramebuffers(1, &_framebuffer);
+            _framebuffer = 0;
+          }
+          bindFramebuffer();
+          if (_components == Components::RGB) {
+            clearChannels(gl, { 0, 0, 0, 1 }, 1.f);
+          } else if (_components == Components::Alpha) {
+            clearChannels(gl, { 1, 1, 1, 0 }, 0.f);
+          }
+          checkGL(gl, "glClear");
+          const GLint internalFormat = static_cast<GLint>(depthInfo(_depth).internalFormat);
+          if (!reusable(gl, _index, _bounds.x2 - _bounds.x1, _bounds.y2 - _bounds.y1, internalFormat, /*toKeep=*/true)) {
+            throw std::runtime_error("OpenGL: the output texture isn't the one that the plug-in was given any more");
+          }
+          gl.Flush();
+          checkGL(gl, "glFlush");
+        });
+      }
+
+      void Texture::copyFrom(const Texture &from)
+      {
+        if (from._components != _components || &from._context != &_context) {
+          throw std::runtime_error("OpenGL: copy from a texture with other components, or of another context");
+        }
+        const OfxRectI r = GPU::intersect(from._bounds, _bounds);
+        if (r.x1 == r.x2) {
+          return;
+        }
+        driver(_context, [&](const GLFunctions &gl) {
+          const SavedFramebuffer saved(gl);
+          GLint texture = 0;
+          gl.GetIntegerv(kGLTextureBinding2D, &texture);
+          from.bindFramebuffer();
+          gl.BindTexture(kGLTexture2D, _index);
+          gl.CopyTexSubImage2D(kGLTexture2D, 0, r.x1 - _bounds.x1, r.y1 - _bounds.y1, r.x1 - from._bounds.x1,
+                               r.y1 - from._bounds.y1, r.x2 - r.x1, r.y2 - r.y1);
+          gl.BindTexture(kGLTexture2D, static_cast<GLuint>(texture));
+          checkGL(gl, "glCopyTexSubImage2D");
         });
       }
 
@@ -561,6 +705,117 @@ namespace OFX {
           bindFramebuffer();
           checkGL(gl, "glBindFramebuffer");
         });
+      }
+
+      ////////////////////////////////////////////////////////////////////////////////
+      // TextureImage
+
+      Detail::TextureImage::TextureImage(const std::shared_ptr<ContextImages> &images, const Context &context,
+                                         OpenGL::Texture &texture)
+        : GPUImage(API::OpenGL, &context, texture.bounds(), pixelDepthToOfx(texture.depth()),
+                   componentsToOfx(texture.components()), 0,
+                   static_cast<std::size_t>(texture.bounds().x2 - texture.bounds().x1) *
+                     static_cast<std::size_t>(texture.bounds().y2 - texture.bounds().y1) *
+                     static_cast<std::size_t>(bytesPerPixel(texture.depth(), Components::RGBA)))
+        , _images(images)
+        , _depth(texture.depth())
+        , _components(texture.components())
+      {
+        const GLuint name = texture.release();
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        _name = name;
+        ++_images->live;
+      }
+
+      Detail::TextureImage::~TextureImage()
+      {
+        Context *current = nullptr;
+        {
+          std::lock_guard<std::mutex> lock(_images->mutex);
+          if (!_name) {
+            return; // taken
+          }
+          --_images->live;
+          if (!_images->context) {
+            return; // gone with its context
+          }
+          if (!_images->context->isCurrent() || _images->lost) {
+            try {
+              _images->deferred.push_back(_name);
+              _images->deferredBytes += bytes();
+              _images->any = true;
+            } catch (const std::bad_alloc &) {
+              // (left to the context, which deletes it when it is destroyed)
+            }
+            return;
+          }
+          current = _images->context;
+        }
+        // (the context can't be destroyed meanwhile: this thread holds it)
+        try {
+          current->driverCall([&] { current->gl().DeleteTextures(1, &_name); });
+        } catch (...) {
+        }
+      }
+
+      bool Detail::TextureImage::available() const
+      {
+        return context() != nullptr;
+      }
+
+      Context *Detail::TextureImage::context() const
+      {
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        return _name && !_images->lost ? _images->context : nullptr;
+      }
+
+      Detail::GLuint Detail::TextureImage::name() const
+      {
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        return _name;
+      }
+
+      Detail::GLuint Detail::TextureImage::take()
+      {
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        const GLuint name = _name;
+        if (name) {
+          _name = 0;
+          --_images->live;
+        }
+        return name;
+      }
+
+      Detail::BorrowedTexture::BorrowedTexture(const Context &context, const TextureImage &image)
+        : _texture(context, image.bounds(), image.pixelDepth(), image.pixelComponents(), image.name())
+      {
+      }
+
+      Detail::BorrowedTexture::~BorrowedTexture()
+      {
+        try {
+          _texture.release();
+        } catch (...) {
+          _texture.abandon(); // (its framebuffer goes with the context)
+        }
+      }
+
+      int Context::liveImages() const
+      {
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        return _images->live;
+      }
+
+      std::size_t Context::pendingDeletionBytes() const
+      {
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        return _images->deferredBytes;
+      }
+
+      Context *contextOf(const ImageEffect::GPUImage &image)
+      {
+        const auto *texture = dynamic_cast<const Detail::TextureImage *>(&image);
+        return texture ? texture->context() : nullptr;
       }
 
     } // OpenGL

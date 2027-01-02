@@ -396,6 +396,7 @@ namespace OFX {
         // (static: a write that failed may still read it)
         static const unsigned char bytes[16] = {};
         const char *what = "clCreateCommandQueue";
+        bool finished = false;  // (clFinish was called)
         cl_int err = kCLSuccess;
         driverCall([&] {
           cl_command_queue q = _cl->CreateCommandQueue(static_cast<cl_context>(_context), static_cast<cl_device_id>(_device), 0, &err);
@@ -409,13 +410,17 @@ namespace OFX {
             err = _cl->EnqueueWriteBuffer(q, mem, kCLFalse, 0, sizeof bytes, bytes, 0, nullptr, nullptr);
             if (err == kCLSuccess) {
               what = "clFinish";
+              finished = true;
               err = _cl->Finish(q);
             }
             _cl->ReleaseMemObject(mem);
           }
           _cl->ReleaseCommandQueue(q);
         });
-        const bool shortage = err == kCLMemObjectAllocationFailure || err == kCLOutOfHostMemory;
+        // CL_OUT_OF_RESOURCES may be a shortage too, unless it comes from clFinish, where a device that a
+        // kernel broke reports it
+        const bool shortage = err == kCLMemObjectAllocationFailure || err == kCLOutOfHostMemory ||
+          (err == kCLOutOfResources && !finished);
         if (err != kCLSuccess && !shortage && _usable.exchange(false)) {
           log(LogLevel::Error, "OpenCL: a small write on a new queue fails too (" + std::string(what) + ": " +
                                errorName(err) + "): the device is unusable from now on");

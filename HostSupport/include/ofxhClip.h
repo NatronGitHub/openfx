@@ -6,6 +6,7 @@
 #define OFX_CLIP_H
 
 #include "ofxImageEffect.h"
+#include "ofxhGPUImage.h"
 #include "ofxhUtilities.h"
 #include "ofxhPropertySuite.h" // Property::Set
 
@@ -536,6 +537,21 @@ namespace OFX {
               int rowBytes,
               const std::string &field,
               const std::string &uniqueIdentifier);
+
+        /// The pixels are in image, on a GPU, whose bounds contain this image's: a RenderSession of
+        /// its API gives it to the plug-in without an upload (ofxhGPUImage.h). kOfxImagePropData
+        /// may then be null, in an image that a RenderSession fetches (loadTexture()); a plug-in
+        /// that reads an image on the CPU (clipGetImage) needs the pixels in host memory
+        /// (readBack()), and gets kOfxStatFailed without them (logged; the session doesn't see it,
+        /// and the plug-in may render with black). The other properties, the bounds included, stay
+        /// those of the image that the plug-in is to see
+        void setGPUImage(GPUImagePtr image, GPUImageUse use) { _gpuImage = std::move(image); _gpuImageUse = use; }
+        const GPUImagePtr &gpuImage() const { return _gpuImage; }
+        GPUImageUse gpuImageUse() const { return _gpuImageUse; }
+
+      private:
+        GPUImagePtr _gpuImage;
+        GPUImageUse _gpuImageUse = GPUImageUse::Shared;
       };
 
 #   ifdef OFX_SUPPORTS_OPENGLRENDER
