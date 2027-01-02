@@ -5,6 +5,7 @@
 
 #include "ofxhCUDADevice.h"
 #include "ofxhCUDAFunctions.h"
+#include "ofxhCUDAStreamWork.h"
 #include "../gpu/ofxhGPULibrary.h"
 #include "../gpu/ofxhGPUPool.h"
 #include "../gpu/ofxhGPUSupport.h"
@@ -512,17 +513,23 @@ namespace OFX {
       // Stream
 
       Stream::Stream(Device &device)
-        : _device(device)
+        : _device(device), _work(std::make_shared<StreamWork>(device))
       {
       }
 
       Stream::~Stream()
       {
-        if (!_stream) {
-          return;
-        }
         try {
-          if (synchronize()) {
+          // (an error of this wait, or one that no wait() told the host)
+          const StreamWork::Result result = _work->wait(false);
+          if (!result.why.empty()) {
+            _device.log(LogLevel::Error, "CUDA: " + result.why);
+          }
+          _work->end(result.error == kCudaSuccess);
+          if (!_stream) {
+            return;
+          }
+          if (result.error == kCudaSuccess) {
             _device.giveBack(_stream);
           } else {
             // (e.g. CUDA_ERROR_LAUNCH_FAILED): not lent to another render
@@ -530,6 +537,7 @@ namespace OFX {
           }
         } catch (...) {
           // (Hooks::driverCall threw: the stream is leaked; C.36)
+          _work->leak();
         }
       }
 
@@ -538,20 +546,29 @@ namespace OFX {
         if (!_stream) {
           _errorText.clear();
           _stream = _device.takeStream(_errorText);
+          _work->begin(static_cast<CUstream>(_stream));
         }
         return _stream != nullptr;
       }
 
-      bool Stream::synchronize()
+      ImageEffect::GPUWaitResult Stream::wait(std::string *error)
       {
-        if (!_stream) {
-          return true;
+        std::string why;
+        ImageEffect::GPUWaitResult result = ImageEffect::GPUWaitResult::Done;
+        if (_work->inSession()) {
+          why = "a render session is open on the stream";
+          result = ImageEffect::GPUWaitResult::Refused;
+        } else {
+          why = _work->wait(true).why;
+          if (!why.empty()) {
+            _device.log(LogLevel::Error, "CUDA: " + why);
+            result = ImageEffect::GPUWaitResult::Failed;
+          }
         }
-        const CUresult err = _device.withContext([&] { return _device.cu().StreamSynchronize(static_cast<CUstream>(_stream)); });
-        if (err != kCudaSuccess) {
-          _device.log(LogLevel::Error, "CUDA: cuStreamSynchronize: " + errorName(err));
+        if (error) {
+          *error = why;
         }
-        return _device.checkError(err);
+        return result;
       }
 
     } // CUDA

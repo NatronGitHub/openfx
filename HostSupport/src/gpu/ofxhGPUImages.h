@@ -11,10 +11,12 @@
 //   them to and from packed rows (bottom up), and the host side of a device copy (the image's own
 //   rows, or a staging copy of them, in a reused host buffer, when its rows are top down, or when a
 //   copy that needs pixel-aligned rows, an OpenCL Image's, doesn't get them);
+// - PendingCopies: what the device may still use after a call returned, until the next wait;
 // - SessionImages: the images a session gives the plug-in (SessionImage, the base of the API's
 //   Image subclass, registers them), its output, its failure flag and log, and its transfer times.
 
 #include "ofxhClip.h"
+#include "ofxhGPUImage.h"
 #include "ofxhGPUPool.h"
 #include "ofxhGPUSupport.h"
 #include "ofxhImageEffect.h"
@@ -24,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -195,6 +198,107 @@ namespace OFX {
         std::shared_ptr<char> _staging;  ///< (back to the device's staging when the last copy goes)
       };
 
+      /// What the device may still use after the call that enqueued it returned: kept until a wait for
+      /// it. Thread-safe.
+      class PendingCopies {
+      public:
+        /// what was kept before a wait (take()), to release after it
+        struct Kept {
+          std::vector<ImageEffect::Image *> images;
+          std::vector<std::shared_ptr<char>> staging;
+          std::vector<std::shared_ptr<const char>> fills;
+          std::vector<ImageEffect::GPUImagePtr> gpuImages;
+
+          /// after the wait
+          void release()
+          {
+            for (ImageEffect::Image *i : images) {
+              i->releaseReference();
+            }
+            *this = Kept();
+          }
+          /// When the wait failed or couldn't be made (a driver error, a hook that threw): the
+          /// copies may still read the memory, so it is leaked, not released, as a Metal session
+          /// leaks what nothing waited for (ofxhMetalRender.mm, Ending::Leak): "The memory pointed
+          /// to by ptr cannot be reused by the application after the call returns"
+          /// (clEnqueueWriteBuffer) until the command completes. Logs a warning with the counts,
+          /// whenever anything is leaked.
+          void abandon(const std::function<void(LogLevel level, const std::string &message)> &log)
+          {
+            const size_t n = images.size() + staging.size() + fills.size() + gpuImages.size();
+            if (n == 0) {
+              return;
+            }
+            const std::string what = std::to_string(images.size()) + " host image(s), " + std::to_string(staging.size()) +
+              " staging copy(ies), " + std::to_string(fills.size()) + " fill buffer(s), " +
+              std::to_string(gpuImages.size()) + " GPU image(s)";
+            new Kept(std::move(*this));  // (leaked on purpose)
+            *this = Kept();
+            log(LogLevel::Warning, "the wait for the copies failed: the memory that they may still read is leaked, not "
+                "released: " + what);
+          }
+        };
+
+        PendingCopies() = default;
+        ~PendingCopies() { take().release(); }
+        PendingCopies(const PendingCopies &) = delete;
+        PendingCopies &operator=(const PendingCopies &) = delete;
+
+        /// The host memory of an upload that the device may still read after the call that made it
+        /// returns (a non-blocking OpenCL write, a stream-ordered CUDA copy): a reference to image,
+        /// the host's CPU image, which the host releases once getImage() returns, and staging, the
+        /// packed copy of its rows, if any (HostRows::takeStaging()).
+        /// OpenCL: "The memory pointed to by ptr cannot be reused by the application after the call
+        /// returns" when blocking_write is CL_FALSE (clEnqueueWriteBuffer). The image's reference
+        /// count is atomic: any thread may call this.
+        void keep(ImageEffect::Image &image, std::shared_ptr<char> staging)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          image.addReference();  // (first: leaked if push_back throws, since the device may read it)
+          _kept.images.push_back(&image);
+          if (staging) {
+            _kept.staging.push_back(std::move(staging));
+          }
+        }
+        /// the host memory of an output's upload (HostFill::get())
+        void keep(std::shared_ptr<const char> fill)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          _kept.fills.push_back(std::move(fill));
+        }
+        /// an image of another queue that the work reads: its own queue may reuse the memory once
+        /// the last reference goes
+        void keep(ImageEffect::GPUImagePtr image)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          _kept.gpuImages.push_back(std::move(image));
+        }
+        /// before a wait: what was kept so far
+        Kept take()
+        {
+          Kept kept;
+          std::lock_guard<std::mutex> lock(_mutex);
+          std::swap(kept, _kept);
+          return kept;
+        }
+        /// after a wait that failed: kept stays until the next one
+        void putBack(Kept kept)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          _kept.images.insert(_kept.images.end(), kept.images.begin(), kept.images.end());
+          const auto append = [](auto &to, auto &from) {
+            to.insert(to.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end()));
+          };
+          append(_kept.staging, kept.staging);
+          append(_kept.fills, kept.fills);
+          append(_kept.gpuImages, kept.gpuImages);
+        }
+
+      private:
+        std::mutex _mutex;
+        Kept _kept;
+      };
+
       /// The image bookkeeping of a GPU RenderSession: the images it gave out and the plug-in hasn't
       /// released yet (SessionImage registers itself), the output, whether a copy failed, and the
       /// time the copies took. Thread-safe, except setOutput().
@@ -203,11 +307,9 @@ namespace OFX {
         typedef std::function<void(LogLevel level, const std::string &message)> Log;
         /// api: "OpenCL", "Metal" or "CUDA", the prefix of the messages, which go to log
         SessionImages(const char *api, Log log) : _api(api), _log(std::move(log)) {}
-        /// releases the output, and deletes the images the plug-in didn't release; releases what
-        /// keepUntilFence() kept (the session waited for its copies first)
+        /// releases the output, and deletes the images the plug-in didn't release
         ~SessionImages()
         {
-          fenced();
           if (_output) {
             _output->releaseReference();
           }
@@ -255,13 +357,48 @@ namespace OFX {
           std::lock_guard<std::mutex> lock(_mutex);
           return static_cast<int>(_images.size());
         }
-        void fail(const std::string &why)
+        /// What a failure says to the host (RenderSession::outOfMemory(), refused())
+        enum class Failure { Other, OutOfMemory, Refused };
+        void fail(const std::string &why, Failure kind = Failure::Other)
         {
           {
             std::lock_guard<std::mutex> lock(_mutex);
+            const bool first = !_failed;
             _failed = true;
+            _onlyRefused = _onlyRefused && kind == Failure::Refused;
+            if (first) {
+              _firstFailure = kind;
+              _failure = why;  // (last: the copy may throw)
+            }
           }
-          log(LogLevel::Error, why);
+          log(kind == Failure::Refused ? LogLevel::Info : LogLevel::Error, why);
+        }
+        /// RenderSession::failure(), outOfMemory() and refused()
+        std::string failure() const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _failure;
+        }
+        bool outOfMemory() const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _failed && _firstFailure == Failure::OutOfMemory;
+        }
+        bool refused() const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _failed && _onlyRefused;
+        }
+        /// RenderSession::transferCounts(), and one more of what (&GPUTransferCounts::uploads...)
+        ImageEffect::GPUTransferCounts transferCounts() const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          return _counts;
+        }
+        void count(int ImageEffect::GPUTransferCounts::*what)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          ++(_counts.*what);
         }
         /// RenderSession::transferTimes()
         ImageEffect::GPUTransferTimes transferTimes() const
@@ -278,76 +415,20 @@ namespace OFX {
             _times.*phase += seconds;
           });
         }
-        /// The host memory of an upload that the device may still read after the call that made it
-        /// returns (a non-blocking OpenCL write, a stream-ordered CUDA copy): a reference to image,
-        /// the host's CPU image, which the host releases once getImage() returns, and staging, the
-        /// packed copy of its rows, if any (HostRows::takeStaging()); both kept until fenced().
-        /// OpenCL: "The memory pointed to by ptr cannot be reused by the application after the call
-        /// returns" when blocking_write is CL_FALSE (clEnqueueWriteBuffer). The image's reference
-        /// count is atomic: any thread may call this.
+        /// PendingCopies::keep(), until fenced(): the host memory of an upload that isn't waited for
         void keepUntilFence(ImageEffect::Image &image, std::shared_ptr<char> staging)
         {
-          image.addReference();
-          std::lock_guard<std::mutex> lock(_mutex);
-          _pending.push_back(&image);
-          if (staging) {
-            _pendingStaging.push_back(std::move(staging));
-          }
+          _pending.keep(image, std::move(staging));
         }
-        /// the host memory of an output's upload (HostFill::get()) that the device may still read
-        /// after the call returns: kept until fenced(), as keepUntilFence(image, staging)'s
-        void keepUntilFence(std::shared_ptr<const char> fill)
-        {
-          std::lock_guard<std::mutex> lock(_mutex);
-          _pendingFills.push_back(std::move(fill));
-        }
-        /// after a wait for every copy enqueued before it (a stream synchronization, clFinish):
-        /// releases what keepUntilFence() kept for them. The session's destructor calls it after its
-        /// own wait, and ~SessionImages releases what is left.
-        void fenced()
-        {
-          std::vector<ImageEffect::Image *> images;
-          std::vector<std::shared_ptr<char>> staging;
-          std::vector<std::shared_ptr<const char>> fills;
-          {
-            std::lock_guard<std::mutex> lock(_mutex);
-            images.swap(_pending);
-            staging.swap(_pendingStaging);
-            fills.swap(_pendingFills);
-          }
-          for (ImageEffect::Image *i : images) {
-            i->releaseReference();
-          }
-        }
-        /// when the session's wait failed or couldn't be made (a driver error, a hook that threw):
-        /// the copies may still read the host memory that keepUntilFence() kept, so it is leaked,
-        /// not released, as a Metal session leaks what nothing waited for
-        /// (ofxhMetalRender.mm, Ending::Leak): "The memory pointed to by ptr cannot be reused by the
-        /// application after the call returns" (clEnqueueWriteBuffer) until the command completes.
-        /// Logs a warning with the counts, whenever anything is leaked.
+        void keepUntilFence(std::shared_ptr<const char> fill) { _pending.keep(std::move(fill)); }
+        /// after a wait for every copy enqueued before it (clFinish): releases what
+        /// keepUntilFence() kept for them. The session's destructor calls it after its own wait,
+        /// and ~PendingCopies releases what is left.
+        void fenced() { _pending.take().release(); }
+        /// when the session's wait failed or couldn't be made: PendingCopies::Kept::abandon()
         void abandonPending()
         {
-          size_t images = 0, staging = 0, fills = 0;
-          {
-            std::lock_guard<std::mutex> lock(_mutex);
-            images = _pending.size();
-            staging = _pendingStaging.size();
-            fills = _pendingFills.size();
-            _pending.clear();
-            for (std::shared_ptr<char> &v : _pendingStaging) {
-              new std::shared_ptr<char>(std::move(v));  // (leaked on purpose: a copy may still read it)
-            }
-            _pendingStaging.clear();
-            for (std::shared_ptr<const char> &f : _pendingFills) {
-              new std::shared_ptr<const char>(std::move(f));  // (leaked on purpose, as the staging)
-            }
-            _pendingFills.clear();
-          }
-          if (images + staging + fills > 0) {
-            log(LogLevel::Warning, "the wait for the copies failed: the host memory that they may still read is "
-                "leaked, not released: " + std::to_string(images) + " host image(s), " + std::to_string(staging) +
-                " staging copy(ies), " + std::to_string(fills) + " fill buffer(s)");
-          }
+          _pending.take().abandon([this](LogLevel level, const std::string &message) { log(level, message); });
         }
         /// the message to the session's log, prefixed with "<api>: "
         void log(LogLevel level, const std::string &message) const
@@ -360,14 +441,16 @@ namespace OFX {
         /// whether image can be copied to device memory; fails if not. a ends the message of an empty
         /// image, "an empty image can't be <a>": what the image would become ("an OpenCL buffer or
         /// image", "a Metal texture"), or the copy ("copied to CUDA memory")
-        bool copyable(const PixelLayout &l, const char *a)
+        /// needsData: its pixels are copied (not for an output, cleared on the device)
+        bool copyable(const PixelLayout &l, const char *a, bool needsData = true)
         {
           if (l.pixelBytes == 0) {
             fail("an image of depth " + l.depth + " and components " + l.componentsName + " can't be copied");
             return false;
           }
-          if (l.width() <= 0 || l.height() <= 0 || !l.data) {
-            fail(!l.data ? std::string("an image without pixel data") : std::string("an empty image can't be ") + a);
+          const bool noData = needsData && !l.data;
+          if (l.width() <= 0 || l.height() <= 0 || noData) {
+            fail(noData ? std::string("an image without pixel data") : std::string("an empty image can't be ") + a);
             return false;
           }
           return true;
@@ -426,11 +509,13 @@ namespace OFX {
         ImageEffect::Image *_output = nullptr;      ///< (the session's reference)
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
-        std::vector<ImageEffect::Image *> _pending;          ///< keepUntilFence()'s host images
-        std::vector<std::shared_ptr<char>> _pendingStaging;  ///< and their staging copies
-        std::vector<std::shared_ptr<const char>> _pendingFills;  ///< the fills of the outputs' uploads
+        PendingCopies _pending;
         bool _failed = false;
+        std::string _failure;      ///< the first one
+        Failure _firstFailure = Failure::Other;
+        bool _onlyRefused = true;  ///< every failure so far is Failure::Refused
         ImageEffect::GPUTransferTimes _times;
+        ImageEffect::GPUTransferCounts _counts;
       };
 
       /// An image of a GPU RenderSession (the API's Handle derives from it): data (the device

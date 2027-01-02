@@ -1160,6 +1160,37 @@ time, unless the host gives its own loader.
    it: ``stream-ordered memory: yes, in a pool that keeps 512 MiB``,
    ``yes`` (no pool of its own) or ``no``.
 
+A chain of CUDA effects can keep its images on the device
+(``ofxhGPUImage.h``), when the host renders them on one ``Stream``. As in
+OpenGL, it calls ``RenderSession::keepOutput()`` instead of
+``readOutput()``, and the next effect's ``ClipInstance::getImage()`` returns
+an image on which it called ``setGPUImage()``. Nothing waits for the device
+between the two renders:
+
+-  every reader gets the image's own memory, without a copy, also for a part
+   of it (``GPUImageUse`` makes no difference). When the image is destroyed,
+   on any thread, the next render on the stream can use its memory at once,
+   since it runs after the ones before. A reader that needs another depth or
+   other components gets the pixels in host memory, as without the chain
+   (``readBack()`` first): nothing converts them on the device;
+-  the errors of the work show only at a wait: ``Stream::wait()``,
+   ``readOutput()`` or ``readBack()``, which copies an image to host memory.
+   They tell the first error since the host was last told, which may come
+   from any of the renders in between, and the images kept since may all be
+   wrong. If another wait finds the error, such as the end of a session that
+   failed, the stream keeps it until one of them tells it, and the sessions
+   don't give its images meanwhile;
+-  what the work reads, such as the host images of the uploads, stays in
+   memory until the stream's next wait;
+-  an image kept on another stream is given too, after a wait for that
+   stream (``transferCounts()`` counts it). If a session is open there, the
+   session fails instead, and ``refused()`` is true: waiting for a stream
+   that a render action uses isn't safe with every API. ``wait()`` and
+   ``readBack()`` return ``GPUWaitResult::Refused`` in that case;
+-  the work of a plug-in without streams isn't ordered after the stream's,
+   so the session waits for that first;
+-  the images must be destroyed before their ``Device``.
+
 The CPU retry is the OpenCL one (``cpuRetryAllowed()``), also after a stream
 or a copy failed. ``HostSupport/tests/functional/cudaRenderChecks.cpp`` checks the
 library on a fake CUDA driver, on any machine, and on a CUDA device with the
