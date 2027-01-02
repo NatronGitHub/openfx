@@ -8,9 +8,11 @@
 #import <Metal/Metal.h>
 
 #include "ofxhMetalDevice.h"
+#include "ofxhMetalQueueWork.h"
 #include "../gpu/ofxhGPUPool.h"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -39,6 +41,7 @@ namespace OFX {
         mutable std::mutex mutex;
         std::vector<id<MTLCommandQueue>> idle;   ///< idle queues (strong)
         int queues = 0;                          ///< queues created
+        std::map<std::string, id<MTLComputePipelineState>> pipelines;  ///< of HostSupport's kernels (strong)
       };
 
       /// info of device, the index-th of MTLCopyAllDevices()
@@ -248,20 +251,105 @@ namespace OFX {
         _impl->idle.push_back(q);
       }
 
+      void Device::discard(void *queue)
+      {
+        @autoreleasepool {
+          (void)(__bridge_transfer id<MTLCommandQueue>)queue;
+        }
+      }
+
+      /// HostSupport's kernels, for the buffers of a chain (macOS: a blit's offsets and sizes are
+      /// multiples of 4, and it fills with one byte)
+      static NSString *const kKernels = @R"(
+        #include <metal_stdlib>
+        using namespace metal;
+        struct Part { ulong offset, fromRow, toRow; uint pixelBytes, width, height; };
+        kernel void copyPart(device const uchar *from [[buffer(0)]], device uchar *to [[buffer(1)]],
+                             constant Part &p [[buffer(2)]], uint2 at [[thread_position_in_grid]])
+        {
+          if (at.x >= p.width || at.y >= p.height) { return; }
+          const ulong x = ulong(at.x) * p.pixelBytes;
+          from += p.offset + at.y * p.fromRow + x;
+          to += at.y * p.toRow + x;
+          for (uint i = 0; i < p.pixelBytes; ++i) { to[i] = from[i]; }
+        }
+        kernel void fill(device uint *to [[buffer(0)]], constant uint &value [[buffer(1)]],
+                         constant uint &count [[buffer(2)]], uint at [[thread_position_in_grid]])
+        {
+          if (at < count) { to[at] = value; }
+        }
+      )";
+
+      void *Device::pipeline(const char *function, std::string &error)
+      {
+        std::lock_guard<std::mutex> lock(_impl->mutex);
+        __strong id<MTLComputePipelineState> &p = _impl->pipelines[function];
+        if (!p) {
+          @autoreleasepool {
+            NSError *err = nil;
+            id<MTLLibrary> library = [_impl->device newLibraryWithSource:kKernels options:nil error:&err];
+            id<MTLFunction> f = [library newFunctionWithName:@(function)];
+            p = f ? [_impl->device newComputePipelineStateWithFunction:f error:&err] : nil;
+            if (!p) {
+              error = std::string("the kernel ") + function + ": " + (err ? err.localizedDescription.UTF8String : "no pipeline");
+            }
+          }
+        }
+        return (__bridge void *)p;
+      }
+
       ////////////////////////////////////////////////////////////////////////////////
       // Queue
 
       Queue::Queue(Device &device)
-        : _device(device), _queue(device.takeQueue(_error))
+        : _device(device), _queue(device.takeQueue(_error)), _work(std::make_shared<Detail::QueueWork>(device, _queue))
       {
       }
 
       Queue::~Queue()
       {
-        if (_queue) {
-          // (no wait: the RenderSession waited for the plug-in's work on its buffers)
-          _device.giveBack(_queue);
+        if (!_queue) {
+          return;
         }
+        try {
+          // (an error of this wait, or one that no wait() told the host)
+          const GPU::QueueWork::Result result = _work->wait(false);
+          _work->end(result.done);
+          if (result.done) {
+            _device.giveBack(_queue);
+          } else {
+            _device.discard(_queue);
+          }
+          if (!result.why.empty()) {
+            _device.log(LogLevel::Error, "Metal: " + result.why);
+          }
+        } catch (...) {
+          // (out of memory, before the queue ended, or the host's logger threw: what is left is leaked; C.36)
+          _work->leak();
+        }
+      }
+
+      ImageEffect::GPUWaitResult Queue::wait(std::string *error)
+      {
+        std::string why;
+        ImageEffect::GPUWaitResult result = ImageEffect::GPUWaitResult::Done;
+        if (!_queue) {
+          why = _error;
+          result = ImageEffect::GPUWaitResult::Failed;
+        } else if (_work->inSession()) {
+          why = "a render session is open on the queue";
+          result = ImageEffect::GPUWaitResult::Refused;
+        } else {
+          why = _work->wait(true).why;
+          if (!why.empty()) {
+            _device.log(LogLevel::Error, "Metal: " + why);
+            result = ImageEffect::GPUWaitResult::Failed;
+          }
+        }
+        if (error) {
+          *error = why;
+        }
+        return result;
       }
 
     } // Metal

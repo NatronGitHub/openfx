@@ -11,6 +11,7 @@
 #import <Metal/Metal.h>
 
 #include "ofxhMetalRender.h"
+#include "ofxhMetalQueueWork.h"
 #include "../gpu/ofxhGPUImages.h"
 #include "../gpu/ofxhGPUPool.h"
 
@@ -29,6 +30,8 @@
 namespace OFX {
   namespace Host {
     namespace Metal {
+
+      using namespace Detail;
 
       /// the plug-in supports Metal buffers: kOfxImageEffectPropMetalRenderSupported "true" - "the
       /// host or plug-in can support Metal render" (ofxGPURender.h), or a stray "needed": "A host
@@ -122,99 +125,6 @@ namespace OFX {
       /// host may render on the CPU), rather than an error of Metal's validation
       static const int kMaxTextureSize = 16384;
 
-      /// the bytes after the pixels of each buffer of the session, which waitForWork() writes
-      static const NSUInteger kPadding = 4;
-      /// the largest texel (RGBA32Float), the scratch row of waitForWork()'s texture copies
-      static const NSUInteger kTexelBytes = 16;
-      /// the GPU::PoolKey kinds of the device's pools: textures (1; buffers 0), and the shared
-      /// staging buffers of the textures' copies (their own pool), whose bytes are their length
-      static const int kTextureKind = 1, kStagingKind = 2;
-
-      /// Waits for the work committed to queue before this call that reads or writes buffers (of
-      /// the session, each with kPadding bytes after its pixels) or textures: commits a blit that
-      /// reads the first 4 bytes of each buffer and writes its padding, and reads texel (0, 0) of
-      /// each texture and, if writeTextures, writes that value back to it (the session's
-      /// destructor), and copies readback's region of its texture to its staging buffer
-      /// (readOutput()), then waits until it completes. "" or why it failed; *committed (if not
-      /// null): the blit was committed and waited for (else nothing waited, e.g. out of memory: the
-      /// resources may still be in use).
-      ///
-      /// The host doesn't know the plug-in's last command buffer, and the completion of a later
-      /// command buffer isn't documented to imply that of the earlier ones: commit() only says "The
-      /// GPU starts the command buffer after it starts any command buffers that are ahead of it in
-      /// the same command queue". What Apple documents is hazard tracking: "Metal tracks hazards for
-      /// MTLBuffer and MTLTexture instances when you create them with default"
-      /// (MTLHazardTrackingModeTracked), and will "Prevent subsequent commands from running until
-      /// write operations finish" and "Delay write operations until all previous read operations
-      /// finish". So the blit's reads wait for the plug-in's writes to the resources, and its writes
-      /// for the plug-in's reads. Apple states this per command, not explicitly across command
-      /// buffers; and it needs the plug-in's work on this queue ("The plug-in SHOULD ensure that
-      /// its render action enqueues any asynchronous Metal operations onto the supplied queue",
-      /// kOfxImageEffectPropMetalCommandQueue). A command buffer of the plug-in that failed goes
-      /// unseen: only this one's status is known (see ofxhMetalDevice.h).
-      struct Readback {
-        id<MTLTexture> texture;
-        MTLRegion region;
-        id<MTLBuffer> staging;  ///< packed rows of the region
-        NSUInteger rowBytes;
-      };
-      static std::string waitForWork(id<MTLCommandQueue> queue, const std::vector<id<MTLBuffer>> &buffers,
-                                     const std::vector<id<MTLTexture>> &textures, bool writeTextures,
-                                     const Readback *readback = nullptr, bool *committed = nullptr)
-      {
-        std::string why;
-        if (committed) {
-          *committed = false;
-        }
-        @autoreleasepool {
-          // one scratch slot per resource: Apple doesn't document that the blits of an encoder run in order
-          const NSUInteger slots = buffers.size() + textures.size();
-          id<MTLBuffer> scratch = [queue.device newBufferWithLength:kTexelBytes * (slots ? slots : 1)
-                                                            options:MTLResourceStorageModeShared];
-          // (unretained references: the caller keeps the resources, and scratch lives until the wait)
-          id<MTLCommandBuffer> cb = [queue commandBufferWithUnretainedReferences];
-          id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
-          if (!scratch || !blit) {
-            return "no blit command buffer";
-          }
-          cb.label = @"OFX HostSupport wait";
-          NSUInteger slot = 0;
-          for (id<MTLBuffer> b : buffers) {
-            // (macOS: offsets and sizes multiple of 4, as the buffers' lengths are)
-            [blit copyFromBuffer:b sourceOffset:0 toBuffer:scratch destinationOffset:kTexelBytes * slot++ size:4];
-            [blit fillBuffer:b range:NSMakeRange(b.length - kPadding, kPadding) value:0];
-          }
-          const MTLOrigin origin = MTLOriginMake(0, 0, 0);
-          const MTLSize texel = MTLSizeMake(1, 1, 1);
-          for (id<MTLTexture> t : textures) {
-            const NSUInteger offset = kTexelBytes * slot++;
-            [blit copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:texel toBuffer:scratch
-                destinationOffset:offset destinationBytesPerRow:kTexelBytes destinationBytesPerImage:kTexelBytes];
-            if (writeTextures) {
-              // (the value just read: the texture is unchanged)
-              [blit copyFromBuffer:scratch sourceOffset:offset sourceBytesPerRow:kTexelBytes sourceBytesPerImage:kTexelBytes
-                        sourceSize:texel toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
-            }
-          }
-          if (readback) {
-            [blit copyFromTexture:readback->texture sourceSlice:0 sourceLevel:0 sourceOrigin:readback->region.origin
-                       sourceSize:readback->region.size toBuffer:readback->staging destinationOffset:0
-           destinationBytesPerRow:readback->rowBytes
-         destinationBytesPerImage:readback->rowBytes * readback->region.size.height];
-          }
-          [blit endEncoding];
-          [cb commit];
-          [cb waitUntilCompleted];
-          if (committed) {
-            *committed = true;
-          }
-          if (cb.status != MTLCommandBufferStatusCompleted) {
-            why = cb.error ? cb.error.localizedDescription.UTF8String : "the command buffer failed";
-          }
-        }
-        return why;
-      }
-
       /// The window r (within l's bounds) of a texture of l's bounds: texel (i, j) is the pixel
       /// (x1 + i, y1 + j) ("their origin is the bottom left with y increasing upwards"), so the
       /// texture's rows go in the CPU image's order, bottom up, and its region of r is at (r.x1 - x1,
@@ -226,9 +136,9 @@ namespace OFX {
       }
 
       /// a shared buffer for the packed rows of r (within l's bounds), from l's CPU pixels if toGPU;
-      /// nil if it can't be made. From the device's staging pool (taken by pooled, the session's,
-      /// which gives it back when the session ends, after its wait for the blits that use it): an
-      /// idle staging buffer of that length, else a new one. Measured on an M5 Pro, a copy of 3840x576
+      /// nil if it can't be made. From the device's staging pool (taken by pooled, which gives it
+      /// back after the wait for the blits that use it): an idle staging buffer of that length, else
+      /// a new one. Measured on an M5 Pro, a copy of 3840x576
       /// RGBA32Float through a new buffer took 2.9 ms to upload and 5.6 to read back, and 0.7 and
       /// 1.7 ms through a reused one; a shared texture written with replaceRegion and read with
       /// getBytes, which needs no blit, took 2.2 and 7.3 ms.
@@ -240,7 +150,7 @@ namespace OFX {
         key.bytes = rowSize * static_cast<size_t>(r.y2 - r.y1);
         key.kind = kStagingKind;
         id<MTLBuffer> staging = (__bridge id<MTLBuffer>)pooled.take(key, [&]() -> void * {
-          id<MTLBuffer> made = [device newBufferWithLength:key.bytes options:MTLResourceStorageModeShared];
+          id<MTLBuffer> made = allocate([&] { return [device newBufferWithLength:key.bytes options:MTLResourceStorageModeShared]; }, true);
           made.label = @"OFX HostSupport staging";
           return made ? (__bridge_retained void *)made : nullptr;
         });
@@ -253,43 +163,54 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       // RenderSession
 
-      /// every buffer and texture the session made (strong): a plug-in releases its images
-      /// (clipReleaseImage) while its command buffers may still use them, one made with
-      /// commandBufferWithUnretainedReferences doesn't keep them alive, and for textures "The host
-      /// MUST keep them alive until the work the plug-in enqueued on the command queue has completed"
-      struct RenderSession::Resources {
+      /// What the session uses until it ends: every buffer and texture that it gave the plug-in, which
+      /// releases its images (clipReleaseImage) while its command buffers may still use them (one made
+      /// with commandBufferWithUnretainedReferences doesn't keep them alive, and for textures "The
+      /// host MUST keep them alive until the work the plug-in enqueued on the command queue has
+      /// completed"); and the GPUImages: the inputs given from one, and the output kept. Any thread
+      /// may add one
+      struct RenderSession::Used {
         std::mutex mutex;
-        std::vector<id<MTLBuffer>> buffers;
-        std::vector<id<MTLTexture>> textures;
-        /// the command buffers of the uploads and the output's clear, committed and not waited for
-        /// (waitForCopies()): the plug-in's commands on the queue that use their resources run
-        /// after them (hazard tracking, see waitForWork())
-        std::vector<id<MTLCommandBuffer>> copies;
+        std::vector<id<MTLResource>> resources;
+        std::vector<ImageEffect::GPUImagePtr> images;
       };
 
-      /// Waits for the command buffers of resources' copies committed so far: "" or why one failed
-      static std::string waitForCopies(std::mutex &mutex, std::vector<id<MTLCommandBuffer>> &copies)
-      {
-        std::vector<id<MTLCommandBuffer>> pending;
+      /// The output of a session, kept on the device (RenderSession::keepOutput()): a buffer or a
+      /// texture that the work of a Queue writes. The Queue may end before it: the work is then done
+      class KeptImage : public ImageEffect::GPUImage {
+      public:
+        KeptImage(std::shared_ptr<QueueWork> work, const GPU::PixelLayout &l, const GPU::PoolKey &key, id<MTLResource> resource,
+                  bool textures)
+          : ImageEffect::GPUImage(textures ? API::MetalTexture : API::MetalBuffer, &work->device(), l.bounds, l.depth,
+                                  l.componentsName, textures ? 0 : static_cast<int>(l.packedRow()), key.bytes)
+          , _work(std::move(work)), _key(key), _resource(resource)
         {
-          std::lock_guard<std::mutex> lock(mutex);
-          pending.swap(copies);
         }
-        std::string why;
-        @autoreleasepool {
-          for (id<MTLCommandBuffer> cb : pending) {
-            [cb waitUntilCompleted];
-            if (cb.status != MTLCommandBufferStatusCompleted && why.empty()) {
-              why = std::string(cb.label.UTF8String) + ": " +
-                (cb.error ? cb.error.localizedDescription.UTF8String : "the command buffer failed");
+        ~KeptImage() override
+        {
+          // (on any thread: Metal may autorelease as it frees the resource)
+          @autoreleasepool {
+            void *const resource = (__bridge void *)_resource;
+            _resource = nil;  // (the image still owns the pool's reference)
+            try {
+              _work->free(_key, resource);
+            } catch (...) {
+              // (out of host memory: leaked; C.36)
             }
           }
         }
-        return why;
-      }
+        bool available() const override { return !_work->unfinished(); }
+        QueueWork &work() const { return *_work; }
+        id<MTLResource> resource() const { return _resource; }
+
+      private:
+        const std::shared_ptr<QueueWork> _work;
+        const GPU::PoolKey _key;
+        id<MTLResource> _resource;
+      };
 
       /// an image of the session: one of its Metal buffers or textures, which the session keeps
-      /// until it ends (RenderSession::Resources)
+      /// until it ends (RenderSession::Used)
       class RenderSession::Handle : public GPU::SessionImage {
       public:
         Handle(RenderSession &session, ImageEffect::ClipInstance &clip, const ImageEffect::Image &image,
@@ -302,82 +223,69 @@ namespace OFX {
         id<MTLResource> resource() const { return _resource; }
 
       private:
-        id<MTLResource> _resource;  ///< an id<MTLBuffer> or id<MTLTexture> (strong; Resources has it too)
+        id<MTLResource> _resource;  ///< an id<MTLBuffer> or id<MTLTexture> (strong; Used has it too)
       };
 
       RenderSession::RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode)
         : _queue(queue)
+        , _work(queue._work)
         , _mode(mode)
         , _ok(sessionAllowed(effect, queue, mode))
         , _scope(effect, !_ok ? ImageEffect::GPURenderScope::API::CPU
                               : mode == RenderMode::Textures ? ImageEffect::GPURenderScope::API::MetalTextures
                                                              : ImageEffect::GPURenderScope::API::Metal,
                  queue.native())
-        , _resources(new Resources)
+        , _used(new Used)
         , _pooled(std::make_unique<GPU::SessionResources>(*queue.device()._pool))
         , _staging(std::make_unique<GPU::SessionResources>(*queue.device()._stagingPool))
         , _images(new GPU::SessionImages("Metal", [&queue](LogLevel level, const std::string &message) {
             queue.device().log(level, message);
           }))
+        , _errorsBefore(_work->openSession(_ok))
       {
       }
 
       RenderSession::~RenderSession()
       {
-        // the plug-in's work on the resources first, whatever happened (readOutput() may not have
-        // run); then _images deletes the images not released, and the resources go back to the pool
-        // (released if the wait failed), then _resources goes
+        // the plug-in's work on the resources first, unless the output is kept; then _images deletes
+        // the images not released; then the resources go back to the pools, or stay idle for the next
+        // session on the queue (also if the wait failed: until a later one works)
         @autoreleasepool {
-          GPU::SessionResources::Ending ending = GPU::SessionResources::Ending::Keep;
-          std::vector<id<MTLBuffer>> buffers;
-          std::vector<id<MTLTexture>> textures;
-          {
-            std::lock_guard<std::mutex> lock(_resources->mutex);
-            buffers = _resources->buffers;
-            textures = _resources->textures;
+          // (again: a wait since they were given, a nested session's, may have come before some of the
+          // plug-in's work on them)
+          for (id<MTLResource> r : _used->resources) {
+            _work->use(r);
           }
-          // (the copies' own command buffers, which keep what they use: a failure only logged)
-          const std::string copies = waitForCopies(_resources->mutex, _resources->copies);
-          if (!copies.empty()) {
-            try {
-              _images->log(LogLevel::Error, "the copies to the render's buffers or textures: " + copies);
-            } catch (...) {
-              // (the host's logger threw: dropped, in a destructor; C.36)
+          _work->closeSession(_ok);
+          bool done = false;
+          try {
+            if (_ok && !_kept) {
+              const GPU::QueueWork::Result result = _work->wait(false);
+              done = result.done;
+              if (!result.error.empty()) {
+                _images->log(LogLevel::Error, "waiting for the render's command buffers: " + result.error);
+              }
             }
+          } catch (...) {
+            // (out of memory, or the host's logger threw; C.36)
           }
-          if (!buffers.empty() || !textures.empty()) {
-            bool committed = false;
-            const std::string why = waitForWork((__bridge id<MTLCommandQueue>)_queue.native(), buffers, textures,
-                                                /*writeTextures=*/true, nullptr, &committed);
-            if (!committed) {
-              // nothing waited: the plug-in's work may still use them, so they are leaked rather
-              // than released under it
-              new Resources{ {}, buffers, textures, {} }; // (never deleted)
+          // the images the plug-in didn't release, and the session's references, in the autorelease
+          // pool: a Metal object's dealloc may autorelease (its device), and the thread may have none
+          _images.reset();
+          for (GPU::SessionResources *resources : { _pooled.get(), _staging.get() }) {
+            if (done) {
+              resources->end(GPU::SessionResources::Ending::Keep);
+              continue;
             }
-            ending = !committed ? GPU::SessionResources::Ending::Leak
-                                : why.empty() ? GPU::SessionResources::Ending::Keep
-                                              : GPU::SessionResources::Ending::Release;
-            if (!why.empty()) {
+            for (const auto &r : resources->handAll()) {
               try {
-                _images->log(LogLevel::Error, "waiting for the render's command buffers: " + why +
-                             (committed ? std::string()
-                                        : " (its " + std::to_string(buffers.size() + textures.size()) +
-                                          " buffer(s) and texture(s) are leaked)"));
+                _work->free(r.first, r.second);
               } catch (...) {
-                // (the host's logger threw: dropped, in a destructor; C.36)
+                // (out of host memory: leaked; C.36)
               }
             }
           }
-          // then the images the plug-in didn't release, and the session's references, in the pool:
-          // a Metal object's dealloc may autorelease (its device), and the thread may have no pool
-          _images.reset();
-          // back to the pool once no image refers to them any more (and the staging buffers, which
-          // only the waited-for blits used)
-          _pooled->end(ending);
-          _staging->end(ending);
-          std::lock_guard<std::mutex> lock(_resources->mutex);
-          _resources->buffers.clear();
-          _resources->textures.clear();
+          _used.reset();
         }
       }
 
@@ -396,12 +304,24 @@ namespace OFX {
         return _images->transferTimes();
       }
 
-      /// commits cb, a command buffer of the session's copies, without waiting: waitForCopies() does
-      static void commitCopy(id<MTLCommandBuffer> cb, std::mutex &mutex, std::vector<id<MTLCommandBuffer>> &copies)
+      std::string RenderSession::failure() const
       {
-        [cb commit];
-        std::lock_guard<std::mutex> lock(mutex);
-        copies.push_back(cb);
+        return _images->failure();
+      }
+
+      bool RenderSession::outOfMemory() const
+      {
+        return _images->outOfMemory();
+      }
+
+      bool RenderSession::refused() const
+      {
+        return _images->refused();
+      }
+
+      ImageEffect::GPUTransferCounts RenderSession::transferCounts() const
+      {
+        return _images->transferCounts();
       }
 
       RenderSession::Handle *RenderSession::copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
@@ -411,17 +331,124 @@ namespace OFX {
           _images->fail("no Metal render in this session (see its constructor)");
           return nullptr;
         }
+        if (!output && image.gpuImage() && image.gpuImage()->available() && usable(*image.gpuImage(), image)) {
+          return borrow(clip, image, image.gpuImage());
+        }
         // (all of the upload: the device memory, and the copy with its staging, or the output's
         // clear; the blits committed, not waited for)
         auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
         const GPU::PixelLayout l(image);
         const bool textures = _mode == RenderMode::Textures;
-        if (!_images->copyable(l, textures ? "a Metal texture" : "a Metal buffer")) {
+        if (!_images->copyable(l, textures ? "a Metal texture" : "a Metal buffer", /*needsData=*/!output)) {
           return nullptr;
         }
+        // an input: rect's pixels; the output: all of it cleared to 0 (transparent black), or a
+        // float one to Hooks::floatOutputClearBits (bits), not the host's pixels, which the
+        // plug-in overwrites: it renders "the region that should be written to"
+        // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
+        const std::uint32_t bits = output ? GPU::outputClearBits(l, _queue.device().hooks().floatOutputClearBits) : 0;
+        // A buffer that earlier work on the queue may still use isn't given to an upload, which the
+        // CPU writes
+        Handle *handle = make(clip, image, output, /*fromQueue=*/output || textures, [&](void *made, bool inUse, bool &noMemory) {
+          if (textures) {
+            return output ? clearTexture(made, bits) : uploadTexture(made, image, rect, noMemory);
+          }
+          id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)made;
+          char *pixels = static_cast<char *>(buffer.contents);
+          std::string why;
+          if (!output) {
+            // the pixels of rect, in the buffer of the bounds
+            GPU::copyRect(l, GPU::intersect(rect, l.bounds), pixels, l.packedRow(), l.bounds.x1, l.bounds.y1, /*toRows=*/true);
+          } else if (!inUse) {
+            // by the CPU as an input's copy is: shared storage, written before the plug-in's
+            // commands, with no GPU command a CPU write by the plug-in could race
+            GPU::fillPattern(pixels, l.packedRow() * static_cast<size_t>(l.height()), bits);
+          } else {
+            // (the padding too: the pixels may end inside an item)
+            const std::uint32_t count = static_cast<std::uint32_t>(buffer.length / 4);
+            id<MTLCommandBuffer> cb = QueueWork::dispatch(_queue.device(), (__bridge id<MTLCommandQueue>)_queue.native(),
+                                               "fill", count, 1, why, ^(id<MTLComputeCommandEncoder> enc) {
+              [enc setBuffer:buffer offset:0 atIndex:0];
+              [enc setBytes:&bits length:sizeof bits atIndex:1];
+              [enc setBytes:&count length:sizeof count atIndex:2];
+            });
+            if (cb) {
+              _work->commit(cb);
+            }
+          }
+          return why;
+        });
+        if (handle && !output) {
+          _images->count(&ImageEffect::GPUTransferCounts::uploads);
+        }
+        return handle;
+      }
+
+      std::string RenderSession::clearTexture(void *to, std::uint32_t bits)
+      {
+        // Metal has no texture fill: an empty render pass whose load action clears it
+        // ("MTLLoadActionClear: The GPU writes a value to every pixel in the attachment at the
+        // start of the render pass", MTLLoadAction), with no memory of its own. Its clear colour
+        // is a double: a quiet NaN keeps its payload through it, a signalling NaN comes back
+        // quieted (black-box probes on Apple silicon; Hooks::floatOutputClearBits).
+        // The pass is on the queue, committed, not waited for: the plug-in's commands
+        // on the queue that read or write the texture run after it (hazard tracking: see QueueWork)
+        float value = 0.f;
+        std::memcpy(&value, &bits, sizeof value);
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = (__bridge id<MTLTexture>)to;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(value, value, value, value);
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> cb = [(__bridge id<MTLCommandQueue>)_queue.native() commandBuffer];
+        id<MTLRenderCommandEncoder> clear = cb ? [cb renderCommandEncoderWithDescriptor:pass] : nil;
+        if (!clear) {
+          return "clearing it: no render command encoder";
+        }
+        cb.label = @"OFX HostSupport clear";
+        [clear endEncoding];
+        _work->commit(cb);
+        return std::string();
+      }
+
+      std::string RenderSession::uploadTexture(void *to, ImageEffect::Image &image, const OfxRectI &rect, bool &noMemory)
+      {
+        const GPU::PixelLayout l(image);
+        const OfxRectI r = GPU::intersect(rect, l.bounds);
+        if (r.x2 <= r.x1 || r.y2 <= r.y1) {
+          return std::string();
+        }
+        id<MTLBuffer> staging = stagingBuffer((__bridge id<MTLDevice>)_queue.device().nativeDevice(), *_staging, l, r, /*toGPU=*/true);
+        noMemory = !staging;
+        // (the staging buffer stays with the session, then with the queue until its next wait)
+        id<MTLCommandBuffer> cb = staging ? [(__bridge id<MTLCommandQueue>)_queue.native() commandBuffer] : nil;
+        id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
+        if (!blit) {
+          return staging ? "uploading it: no blit command buffer" : "uploading it: no staging buffer";
+        }
+        cb.label = @"OFX HostSupport upload";
+        const MTLRegion region = textureRegion(l, r);
+        const NSUInteger rowBytes = region.size.width * static_cast<NSUInteger>(l.pixelBytes);
+        [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:rowBytes
+             sourceBytesPerImage:rowBytes * region.size.height sourceSize:region.size toTexture:(__bridge id<MTLTexture>)to
+                destinationSlice:0 destinationLevel:0 destinationOrigin:region.origin];
+        [blit endEncoding];
+        _work->commit(cb);
+        return std::string();
+      }
+
+      RenderSession::Handle *RenderSession::make(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, bool output,
+                                                 bool fromQueue, const Init &init)
+      {
+        const GPU::PixelLayout l(image);
+        const bool textures = _mode == RenderMode::Textures;
         const int w = l.width(), h = l.height();
+        const std::string what = std::string(textures ? "a Metal texture" : "a Metal buffer") + " of " + std::to_string(w) + "x" +
+          std::to_string(h) + " " + l.componentsName + " " + l.depth;
         @autoreleasepool {
           id<MTLDevice> device = (__bridge id<MTLDevice>)_queue.device().nativeDevice();
+          GPU::PoolKey key;
+          std::function<id<MTLResource>()> create;
           if (textures) {
             const MTLPixelFormat format = textureFormat(l);
             if (format == MTLPixelFormatInvalid) {
@@ -440,130 +467,219 @@ namespace OFX {
                                                                                         mipmapped:NO];
             // "Source textures MUST be readable from shaders; the output texture MUST be writable
             // from shaders" (and readable: a plug-in may read what it wrote); the output is also a
-            // render target, for its clear (below)
+            // render target, for its clear (clearTexture())
             desc.usage = output ? (MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)
                                 : MTLTextureUsageShaderRead;
             // GPU-only: the pixels go through shared staging buffers (reused, stagingBuffer()) and
             // blits, on every Mac
             desc.storageMode = MTLStorageModePrivate;
-            GPU::PoolKey key;
             key.bytes = l.packedRow() * static_cast<size_t>(h);
             key.kind = kTextureKind;
             key.width = w;
             key.height = h;
             key.format = static_cast<unsigned long long>(format);
             key.usage = static_cast<unsigned long long>(desc.usage);
-            id<MTLTexture> texture = (__bridge id<MTLTexture>)_pooled->take(key, [&]() -> void * {
-              id<MTLTexture> made = [device newTextureWithDescriptor:desc];
-              made.label = @"OFX HostSupport image";
-              return made ? (__bridge_retained void *)made : nullptr;
-            });
-            if (!texture) {
-              _images->fail("a Metal texture of " + std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName +
-                            " " + l.depth + ": newTextureWithDescriptor failed");
-              return nullptr;
-            }
-            {
-              std::lock_guard<std::mutex> lock(_resources->mutex);
-              _resources->textures.push_back(texture);
-            }
-            // an input: rect's pixels; the output: all of it cleared to 0 (transparent black), or a
-            // float one to Hooks::floatOutputClearBits (bits), not the host's pixels, which the
-            // plug-in overwrites: it renders "the region that should be written to"
-            // (kOfxImageEffectPropRenderWindow), and nothing gives it the output's pixels before.
-            // Metal has no texture fill: an empty render pass whose load action clears it
-            // ("MTLLoadActionClear: The GPU writes a value to every pixel in the attachment at the
-            // start of the render pass", MTLLoadAction), with no memory of its own. Its clear colour
-            // is a double: a quiet NaN keeps its payload through it, a signalling NaN comes back
-            // quieted (black-box probes on Apple silicon; Hooks::floatOutputClearBits).
-            // The pass is on the queue, committed, not waited for: the plug-in's commands
-            // on the queue that read or write the texture run after it (hazard tracking: see
-            // waitForWork()); readOutput() and the session's end wait for it (waitForCopies()).
-            id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)_queue.native();
-            if (output) {
-              const std::uint32_t bits = GPU::outputClearBits(l, _queue.device().hooks().floatOutputClearBits);
-              float value = 0.f;
-              std::memcpy(&value, &bits, sizeof value);
-              MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-              pass.colorAttachments[0].texture = texture;
-              pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-              pass.colorAttachments[0].clearColor = MTLClearColorMake(value, value, value, value);
-              pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-              id<MTLCommandBuffer> cb = [queue commandBuffer];
-              id<MTLRenderCommandEncoder> clear = cb ? [cb renderCommandEncoderWithDescriptor:pass] : nil;
-              if (!clear) {
-                _images->fail("clearing a Metal texture: no render command encoder");
-                return nullptr;
-              }
-              cb.label = @"OFX HostSupport clear";
-              [clear endEncoding];
-              commitCopy(cb, _resources->mutex, _resources->copies);
-              return new Handle(*this, clip, image, texture, 0);
-            }
-            const OfxRectI r = GPU::intersect(rect, l.bounds);
-            if (r.x2 > r.x1) {
-              id<MTLBuffer> staging = stagingBuffer(device, *_staging, l, r, /*toGPU=*/true);
-              // (retained references: the command buffer keeps the staging buffer until it completes;
-              // the session keeps it until its end, the pool after it)
-              id<MTLCommandBuffer> cb = staging ? [queue commandBuffer] : nil;
-              id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
-              if (!blit) {
-                _images->fail("uploading a Metal texture: no blit command buffer");
-                return nullptr;
-              }
-              cb.label = @"OFX HostSupport upload";
-              const MTLRegion region = textureRegion(l, r);
-              const NSUInteger rowBytes = region.size.width * static_cast<NSUInteger>(l.pixelBytes);
-              [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:rowBytes
-                   sourceBytesPerImage:rowBytes * region.size.height sourceSize:region.size toTexture:texture
-                      destinationSlice:0 destinationLevel:0 destinationOrigin:region.origin];
-              [blit endEncoding];
-              commitCopy(cb, _resources->mutex, _resources->copies);
-            }
-            // "::kOfxImagePropRowBytes has no meaning for a texture and is 0"
-            return new Handle(*this, clip, image, texture, 0);
+            create = [device, desc] { return (id<MTLResource>)[device newTextureWithDescriptor:desc]; };
+          } else {
+            // the pixels, then kPadding bytes for the queue's wait, at a multiple of 4
+            key.bytes = (l.packedRow() * static_cast<size_t>(h) + 3) / 4 * 4 + kPadding;
+            // shared storage: the CPU copies to and from it, and it needs no synchronization on any Mac
+            create = [device, &key] { return (id<MTLResource>)[device newBufferWithLength:key.bytes options:MTLResourceStorageModeShared]; };
           }
-          // the pixels, then kPadding bytes for waitForWork(), at a multiple of 4
-          const size_t pixels = l.packedRow() * static_cast<size_t>(h);
-          const size_t length = (pixels + 3) / 4 * 4 + kPadding;
-          // shared storage: the CPU copies to and from it, and it needs no synchronization on any Mac
-          GPU::PoolKey key;
-          key.bytes = length;
-          id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)_pooled->take(key, [&]() -> void * {
-            id<MTLBuffer> made = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
-            made.label = @"OFX HostSupport image";
-            return made ? (__bridge_retained void *)made : nullptr;
-          });
-          if (!buffer) {
-            _images->fail("a Metal buffer of " + std::to_string(w) + "x" + std::to_string(h) + " " + l.componentsName +
-                          " " + l.depth + " (" + std::to_string(length) + " bytes): newBufferWithLength failed");
+          // (first one that earlier work on this queue used: the commands on it come after that work)
+          void *idle = fromQueue ? _work->takeIdle(key) : nullptr;
+          if (idle) {
+            _pooled->adopt(key, idle);
+          }
+          id<MTLResource> made = (__bridge id<MTLResource>)(idle ? idle : _pooled->take(key, [&]() -> void * {
+            id<MTLResource> r = allocate(create);
+            r.label = @"OFX HostSupport image";
+            return r ? (__bridge_retained void *)r : nullptr;
+          }));
+          if (!made) {
+            // (the queue's idle memory can't be released before a wait, which may never end here: the
+            // plug-in may hold an enqueued command buffer)
+            _images->fail(what + ": it can't be made (" + std::to_string(key.bytes) + " bytes)", GPU::SessionImages::Failure::OutOfMemory);
             return nullptr;
           }
-          {
-            std::lock_guard<std::mutex> lock(_resources->mutex);
-            _resources->buffers.push_back(buffer);
+          bool noMemory = false;
+          const std::string why = init((__bridge void *)made, idle != nullptr, noMemory);
+          if (!why.empty()) {
+            _images->fail(what + ": " + why, noMemory ? GPU::SessionImages::Failure::OutOfMemory : GPU::SessionImages::Failure::Other);
+            return nullptr;
           }
-          if (!output) {
-            // the pixels of rect, in the buffer of the bounds
-            GPU::copyRect(l, GPU::intersect(rect, l.bounds), static_cast<char *>(buffer.contents), l.packedRow(),
-                          l.bounds.x1, l.bounds.y1, /*toRows=*/true);
-          } else {
-            // the output: its pixels cleared to 0 (transparent black), or a float one's to
-            // Hooks::floatOutputClearBits, not the host's (see the textures above), by the CPU as an
-            // input's copy is: shared storage, written before the plug-in's commands, with no GPU
-            // command a CPU write by the plug-in could race
-            GPU::fillPattern(static_cast<char *>(buffer.contents), pixels,
-                             GPU::outputClearBits(l, _queue.device().hooks().floatOutputClearBits));
-          }
-          return new Handle(*this, clip, image, buffer, static_cast<int>(l.packedRow()));
+          use((__bridge void *)made);
+          // "::kOfxImagePropRowBytes has no meaning for a texture and is 0"
+          return new Handle(*this, clip, image, made, textures ? 0 : static_cast<int>(l.packedRow()));
         }
+      }
+
+      void RenderSession::use(void *memory)
+      {
+        id<MTLResource> resource = (__bridge id<MTLResource>)memory;
+        _work->use(resource);
+        std::lock_guard<std::mutex> lock(_used->mutex);
+        _used->resources.push_back(resource);
+      }
+
+      /// r is inside b
+      static bool inside(const OfxRectI &r, const OfxRectI &b)
+      {
+        return r.x1 >= b.x1 && r.y1 >= b.y1 && r.x2 <= b.x2 && r.y2 <= b.y2;
+      }
+
+      /// A command buffer on a queue, to commit, that copies the pixels of part, inside fromBounds, from
+      /// a resource of fromBounds to one of part's bounds (buffers or textures, of the same format);
+      /// nil if it can't be made, with the reason in why
+      static id<MTLCommandBuffer> copyPart(Queue &on, id<MTLResource> from, const OfxRectI &fromBounds, id<MTLResource> to,
+                                           const OfxRectI &part, int pixelBytes, std::string &why)
+      {
+        id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)on.native();
+        const NSUInteger x = static_cast<NSUInteger>(part.x1 - fromBounds.x1), y = static_cast<NSUInteger>(part.y1 - fromBounds.y1);
+        const NSUInteger w = static_cast<NSUInteger>(part.x2 - part.x1), h = static_cast<NSUInteger>(part.y2 - part.y1);
+        if ([from conformsToProtocol:@protocol(MTLTexture)]) {
+          id<MTLCommandBuffer> cb = [queue commandBuffer];
+          id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
+          if (!blit) {
+            why = "copying it: no blit command buffer";
+            return nil;
+          }
+          cb.label = @"OFX HostSupport copy";
+          [blit copyFromTexture:(id<MTLTexture>)from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(x, y, 0)
+                     sourceSize:MTLSizeMake(w, h, 1) toTexture:(id<MTLTexture>)to destinationSlice:0 destinationLevel:0
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+          [blit endEncoding];
+          return cb;
+        }
+        // (the kernel's struct Part)
+        struct {
+          std::uint64_t offset, fromRow, toRow;
+          std::uint32_t pixelBytes, width, height;
+        } p;
+        p.pixelBytes = static_cast<std::uint32_t>(pixelBytes);
+        p.fromRow = static_cast<std::uint64_t>(fromBounds.x2 - fromBounds.x1) * p.pixelBytes;
+        p.toRow = static_cast<std::uint64_t>(w) * p.pixelBytes;
+        p.offset = y * p.fromRow + x * p.pixelBytes;
+        p.width = static_cast<std::uint32_t>(w);
+        p.height = static_cast<std::uint32_t>(h);
+        return QueueWork::dispatch(on.device(), queue, "copyPart", w, h, why, ^(id<MTLComputeCommandEncoder> enc) {
+          [enc setBuffer:(id<MTLBuffer>)from offset:0 atIndex:0];
+          [enc setBuffer:(id<MTLBuffer>)to offset:0 atIndex:1];
+          [enc setBytes:&p length:sizeof p atIndex:2];
+        });
+      }
+
+      RenderSession::Handle *RenderSession::borrow(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
+                                                   const ImageEffect::GPUImagePtr &from)
+      {
+        const auto &kept = dynamic_cast<const KeptImage &>(*from);
+        QueueWork &work = kept.work();
+        const bool sameQueue = &work == _work.get();
+        if (!sameQueue && work.pending()) {
+          if (work.inSession()) {
+            _images->fail("clip " + clip.getName() + ": its image is on a queue that another render session uses",
+                          GPU::SessionImages::Failure::Refused);
+            return nullptr;
+          }
+          _images->count(&ImageEffect::GPUTransferCounts::waits);
+          const std::string why = work.wait(false).why;
+          if (!why.empty()) {
+            _images->fail("clip " + clip.getName() + ": the render of its image, or another on its queue: " + why);
+            return nullptr;
+          }
+        }
+        const std::string error = work.error();
+        if (!error.empty()) {
+          _images->fail("clip " + clip.getName() + ": the render of its image, or another on its queue: " + error);
+          return nullptr;
+        }
+        const OfxRectI b = image.getBounds(), &k = kept.bounds();
+        Handle *handle = nullptr;
+        if (sameQueue && b.x1 == k.x1 && b.y1 == k.y1 && b.x2 == k.x2 && b.y2 == k.y2) {
+          {
+            // (the host may drop it, and a nested session use its memory again, before the plug-in
+            // enqueues the work that reads it)
+            std::lock_guard<std::mutex> lock(_used->mutex);
+            _used->images.push_back(from);
+          }
+          @autoreleasepool {
+            use((__bridge void *)kept.resource());
+            handle = new Handle(*this, clip, image, kept.resource(), kept.rowBytes());
+          }
+        } else {
+          // A copy made on the device. Of a part: an id<MTLBuffer> has no offset for the plug-in to start
+          // at, nor a texture. Of an image of another queue: Metal tracks the hazards of a queue's
+          // commands, and the plug-in's that read the image and those of the other queue that write its
+          // memory next would be on two. So it is made on a queue of its own and waited for, and
+          // not in memory that the work of this session's queue may still use
+          auto timer = _images->timer(&ImageEffect::GPUTransferTimes::upload);
+          handle = make(clip, image, /*output=*/false, /*fromQueue=*/sameQueue, [&](void *memory, bool, bool &) {
+            id<MTLResource> made = (__bridge id<MTLResource>)memory;
+            std::string why;
+            if (sameQueue) {
+              id<MTLCommandBuffer> cb = copyPart(_queue, kept.resource(), k, made, b, GPU::PixelLayout(image).pixelBytes, why);
+              if (cb) {
+                _work->commit(cb);
+              }
+              return why;
+            }
+            Queue own(_queue.device());
+            id<MTLCommandBuffer> cb = own.native() ? copyPart(own, kept.resource(), k, made, b, GPU::PixelLayout(image).pixelBytes, why) : nil;
+            if (cb) {
+              why = work.readElsewhere(cb);
+            }
+            return own.native() ? why : own.error();
+          });
+          if (!handle) {
+            return nullptr;
+          }
+          _images->count(&ImageEffect::GPUTransferCounts::copies);
+        }
+        _images->count(&ImageEffect::GPUTransferCounts::reused);
+        return handle;
+      }
+
+      bool RenderSession::usable(const ImageEffect::GPUImage &from, const ImageEffect::Image &image) const
+      {
+        const OfxRectI b = image.getBounds();
+        return from.api() == (_mode == RenderMode::Textures ? ImageEffect::GPUImage::API::MetalTexture : ImageEffect::GPUImage::API::MetalBuffer) &&
+          from.device() == &_queue.device() && from.depth() == image.getStringProperty(kOfxImageEffectPropPixelDepth) &&
+          from.components() == image.getStringProperty(kOfxImageEffectPropComponents) && b.x2 > b.x1 && b.y2 > b.y1 &&
+          inside(b, from.bounds());
       }
 
       ImageEffect::Image *RenderSession::setOutput(ImageEffect::ClipInstance &clip, ImageEffect::Image &image,
                                                    const OfxRectI &renderWindow)
       {
+        _kept = false;
         return _images->setOutput(clip, image, renderWindow, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
                                                                     const OfxRectI &r) { return copy(c, i, r, true); });
+      }
+
+      /// A command buffer on queue, to commit, that copies the pixels of r from texture, of bounds,
+      /// to staging, in packed rows; nil if it can't be made
+      static id<MTLCommandBuffer> readTexture(id<MTLCommandQueue> queue, id<MTLTexture> texture, const OfxRectI &bounds,
+                                              const OfxRectI &r, int pixelBytes, id<MTLBuffer> staging)
+      {
+        const NSUInteger w = static_cast<NSUInteger>(r.x2 - r.x1), h = static_cast<NSUInteger>(r.y2 - r.y1);
+        const NSUInteger rowBytes = w * static_cast<NSUInteger>(pixelBytes);
+        id<MTLCommandBuffer> cb = staging ? [queue commandBuffer] : nil;
+        id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
+        cb.label = @"OFX HostSupport readback";
+        [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0
+                 sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(r.x1 - bounds.x1), static_cast<NSUInteger>(r.y1 - bounds.y1), 0)
+                   sourceSize:MTLSizeMake(w, h, 1) toBuffer:staging destinationOffset:0
+       destinationBytesPerRow:rowBytes destinationBytesPerImage:rowBytes * h];
+        [blit endEncoding];
+        return blit ? cb : nil;
+      }
+
+      /// the pixels of r from a buffer of bounds to l's CPU pixels: the GPU doesn't write them any more
+      static void readBuffer(id<MTLBuffer> buffer, const OfxRectI &bounds, const GPU::PixelLayout &l, const OfxRectI &r)
+      {
+        GPU::copyRect(l, r, static_cast<char *>(buffer.contents),
+                      static_cast<size_t>(bounds.x2 - bounds.x1) * static_cast<size_t>(l.pixelBytes), bounds.x1, bounds.y1,
+                      /*toRows=*/false);
       }
 
       bool RenderSession::readOutput()
@@ -572,17 +688,8 @@ namespace OFX {
         if (!_images->hasOutput()) {
           return false;
         }
-        // the copies' command buffers first (their status: a failed upload fails the render)
-        const std::string copies = waitForCopies(_resources->mutex, _resources->copies);
-        if (!copies.empty()) {
-          _images->fail("the copies to the render's buffers or textures: " + copies);
-          return false;
-        }
         @autoreleasepool {
           id<MTLResource> output = static_cast<Handle *>(_images->output())->resource();
-          const bool textures = _mode == RenderMode::Textures;
-          id<MTLBuffer> buffer = textures ? nil : (id<MTLBuffer>)output;
-          id<MTLTexture> texture = textures ? (id<MTLTexture>)output : nil;
           const GPU::PixelLayout l(*_images->outputImage());
           if (!l.data) {
             _images->fail("an output image without pixel data");
@@ -590,36 +697,83 @@ namespace OFX {
           }
           // the render window only: the plug-in renders "the window (in PixelCoordinates) to render"
           // (kOfxImageEffectPropRenderWindow), and the host's other pixels stay as they are
+          const OfxRectI bounds = _images->output()->getBounds();
           const OfxRectI r = GPU::intersect(_images->renderWindow(), l.bounds);
-          Readback readback = { texture, MTLRegion(), nil, 0 };
-          if (textures && r.x2 > r.x1) {
-            readback.region = textureRegion(l, r);
-            readback.rowBytes = readback.region.size.width * static_cast<NSUInteger>(l.pixelBytes);
-            readback.staging = stagingBuffer((__bridge id<MTLDevice>)_queue.device().nativeDevice(), *_staging, l, r,
-                                             /*toGPU=*/false);
-            if (!readback.staging) {
-              _images->fail("reading a Metal texture back: no staging buffer");
+          const bool staged = _mode == RenderMode::Textures && r.x2 > r.x1 && r.y2 > r.y1;
+          id<MTLBuffer> staging = nil;
+          if (staged) {
+            staging = stagingBuffer((__bridge id<MTLDevice>)_queue.device().nativeDevice(), *_staging, l, r, /*toGPU=*/false);
+            id<MTLCommandBuffer> cb = readTexture((__bridge id<MTLCommandQueue>)_queue.native(), (id<MTLTexture>)output, bounds, r,
+                                                  l.pixelBytes, staging);
+            if (!cb) {
+              _images->fail(staging ? "reading a Metal texture back: no blit command buffer"
+                                    : "reading a Metal texture back: no staging buffer",
+                            staging ? GPU::SessionImages::Failure::Other : GPU::SessionImages::Failure::OutOfMemory);
               return false;
             }
+            _work->commit(cb);
           }
-          const std::string why = waitForWork((__bridge id<MTLCommandQueue>)_queue.native(),
-                                              textures ? std::vector<id<MTLBuffer>>() : std::vector<id<MTLBuffer>>{ buffer },
-                                              textures ? std::vector<id<MTLTexture>>{ texture } : std::vector<id<MTLTexture>>(),
-                                              /*writeTextures=*/false, readback.staging ? &readback : nullptr);
+          // (an error that a session nested in this one found before is this render's too)
+          const std::string earlier = _work->errorSince(_errorsBefore);
+          // for the uploads (a failed one fails the render), the plug-in's commands, that copy, and the
+          // renders before on the queue
+          std::string why = _work->wait(true).why;
+          if (why.empty()) {
+            why = earlier;
+          }
           if (!why.empty()) {
-            _images->fail("waiting for the render's command buffers: " + why);
+            _images->fail("the render's command buffers, or earlier ones on its queue: " + why);
             return false;
           }
-          if (textures) {
-            if (readback.staging) {
-              GPU::copyRect(l, r, static_cast<char *>(readback.staging.contents), readback.rowBytes, r.x1, r.y1,
-                            /*toRows=*/false);
-            }
-          } else {
-            GPU::copyRect(l, GPU::intersect(_images->renderWindow(), l.bounds), static_cast<char *>(buffer.contents),
-                          l.packedRow(), l.bounds.x1, l.bounds.y1, /*toRows=*/false);
+          if (staged) {
+            GPU::copyRect(l, r, static_cast<char *>(staging.contents),
+                          static_cast<size_t>(r.x2 - r.x1) * static_cast<size_t>(l.pixelBytes), r.x1, r.y1, /*toRows=*/false);
+          } else if (_mode == RenderMode::Buffers) {
+            readBuffer((id<MTLBuffer>)output, bounds, l, r);
           }
+          _images->count(&ImageEffect::GPUTransferCounts::readbacks);
           return true;
+        }
+      }
+
+      bool RenderSession::canKeepOutput() const
+      {
+        return _ok && !_kept && _images->output() && !_images->failed() &&
+          inside(_images->output()->getBounds(), _images->renderWindow());
+      }
+
+      ImageEffect::GPUImagePtr RenderSession::keepOutput()
+      {
+        if (!canKeepOutput()) {
+          _images->fail("the output can't be kept (see canKeepOutput())");
+          return nullptr;
+        }
+        // (a session nested in this one may have waited for some of its work)
+        const std::string earlier = _work->errorSince(_errorsBefore);
+        if (!earlier.empty()) {
+          _images->fail("the output isn't kept, after an error of the work on its queue: " + earlier);
+          return nullptr;
+        }
+        // (nothing to start: a command buffer runs once committed)
+        @autoreleasepool {
+          id<MTLResource> output = static_cast<Handle *>(_images->output())->resource();
+          try {
+            std::lock_guard<std::mutex> lock(_used->mutex);
+            // (the plug-in may not have released its output: the session keeps the image too)
+            _used->images.reserve(_used->images.size() + 1);
+            void *resource = (__bridge void *)output;
+            ImageEffect::GPUImagePtr kept = std::make_shared<KeptImage>(_work, GPU::PixelLayout(*_images->output()),
+                                                                        _pooled->keyOf(resource), output, _mode == RenderMode::Textures);
+            _pooled->hand(resource);
+            _used->images.push_back(kept);
+            _work->imageKept(true);
+            _kept = true;
+            _images->count(&ImageEffect::GPUTransferCounts::kept);
+            return kept;
+          } catch (const std::bad_alloc &) {
+            _images->fail("out of host memory when the output was kept", GPU::SessionImages::Failure::OutOfMemory);
+          }
+          return nullptr;
         }
       }
 
@@ -627,6 +781,58 @@ namespace OFX {
       {
         return _images->getImage(clip, image, [this](ImageEffect::ClipInstance &c, ImageEffect::Image &i,
                                                      const OfxRectI &r) { return copy(c, i, r, false); });
+      }
+
+      ImageEffect::GPUWaitResult readBack(const ImageEffect::GPUImage &image, ImageEffect::Image &to, const OfxRectI &r,
+                                          std::string *error)
+      {
+        std::string why;
+        ImageEffect::GPUWaitResult result = ImageEffect::GPUWaitResult::Failed;
+        const auto *kept = dynamic_cast<const KeptImage *>(&image);
+        const GPU::PixelLayout l(to);
+        if (!kept || !kept->available()) {
+          why = "the image isn't available on a Metal device";
+        } else if (!l.data || l.depth != image.depth() || l.componentsName != image.components() ||
+                   !inside(r, l.bounds) || !inside(r, image.bounds())) {
+          why = "no such pixels to read back, or no memory for them";
+        } else if (kept->work().inSession()) {
+          why = "a render session is open on the image's queue";
+          result = ImageEffect::GPUWaitResult::Refused;
+        } else {
+          why = kept->work().wait(true).why;
+          if (why.empty() && r.x2 > r.x1 && r.y2 > r.y1) {
+            @autoreleasepool {
+              if (image.api() == ImageEffect::GPUImage::API::MetalBuffer) {
+                readBuffer((id<MTLBuffer>)kept->resource(), image.bounds(), l, r);
+              } else {
+                // (on a queue of its own: the image's may have ended, and its work is done)
+                Queue queue(kept->work().device());
+                GPU::SessionResources staging(kept->work().stagingPool());
+                id<MTLBuffer> rows = stagingBuffer((__bridge id<MTLDevice>)queue.device().nativeDevice(), staging, l, r, /*toGPU=*/false);
+                id<MTLCommandBuffer> cb = queue.native() ? readTexture((__bridge id<MTLCommandQueue>)queue.native(),
+                                                                       (id<MTLTexture>)kept->resource(), image.bounds(), r,
+                                                                       l.pixelBytes, rows) : nil;
+                if (cb) {
+                  why = kept->work().readElsewhere(cb);
+                } else {
+                  why = queue.native() ? "no staging buffer or blit command buffer" : queue.error();
+                }
+                if (why.empty()) {
+                  GPU::copyRect(l, r, static_cast<char *>(rows.contents),
+                                static_cast<size_t>(r.x2 - r.x1) * static_cast<size_t>(l.pixelBytes), r.x1, r.y1, /*toRows=*/false);
+                }
+                staging.end(GPU::SessionResources::Ending::Keep);
+              }
+            }
+          }
+          if (why.empty()) {
+            result = ImageEffect::GPUWaitResult::Done;
+          }
+        }
+        if (error) {
+          *error = why;
+        }
+        return result;
       }
 
     } // Metal

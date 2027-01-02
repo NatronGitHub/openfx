@@ -183,7 +183,7 @@ namespace OFX {
           }
         }
         /// the staging copy (null for l's own rows), for a device copy that may still read it
-        /// after this ends (SessionImages::keepUntilFence()); data() then points into it
+        /// after this ends (PendingCopies::keep()); data() then points into it
         std::shared_ptr<char> takeStaging() { return std::move(_staging); }
 
         const OfxRectI r;
@@ -218,8 +218,7 @@ namespace OFX {
             *this = Kept();
           }
           /// When the wait failed or couldn't be made (a driver error, a hook that threw): the
-          /// copies may still read the memory, so it is leaked, not released, as a Metal session
-          /// leaks what nothing waited for (ofxhMetalRender.mm, Ending::Leak): "The memory pointed
+          /// copies may still read the memory, so it is leaked, not released: "The memory pointed
           /// to by ptr cannot be reused by the application after the call returns"
           /// (clEnqueueWriteBuffer) until the command completes. Logs a warning with the counts,
           /// whenever anything is leaked.
@@ -415,21 +414,6 @@ namespace OFX {
             _times.*phase += seconds;
           });
         }
-        /// PendingCopies::keep(), until fenced(): the host memory of an upload that isn't waited for
-        void keepUntilFence(ImageEffect::Image &image, std::shared_ptr<char> staging)
-        {
-          _pending.keep(image, std::move(staging));
-        }
-        void keepUntilFence(std::shared_ptr<const char> fill) { _pending.keep(std::move(fill)); }
-        /// after a wait for every copy enqueued before it (clFinish): releases what
-        /// keepUntilFence() kept for them. The session's destructor calls it after its own wait,
-        /// and ~PendingCopies releases what is left.
-        void fenced() { _pending.take().release(); }
-        /// when the session's wait failed or couldn't be made: PendingCopies::Kept::abandon()
-        void abandonPending()
-        {
-          _pending.take().abandon([this](LogLevel level, const std::string &message) { log(level, message); });
-        }
         /// the message to the session's log, prefixed with "<api>: "
         void log(LogLevel level, const std::string &message) const
         {
@@ -509,7 +493,6 @@ namespace OFX {
         ImageEffect::Image *_output = nullptr;      ///< (the session's reference)
         mutable std::mutex _mutex;
         std::set<ImageEffect::Image *> _images;
-        PendingCopies _pending;
         bool _failed = false;
         std::string _failure;      ///< the first one
         Failure _firstFailure = Failure::Other;

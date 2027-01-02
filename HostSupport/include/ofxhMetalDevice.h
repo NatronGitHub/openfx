@@ -24,6 +24,7 @@
     ... render (ofxhMetalRender.h) ...
 */
 
+#include "ofxhGPUImage.h"
 #include "ofxhUtilities.h"
 
 #include <cstdint>
@@ -37,6 +38,8 @@ namespace OFX {
     namespace GPU { class BufferPool; } // (internal: src/gpu/ofxhGPUPool.h)
 
     namespace Metal {
+
+      namespace Detail { class QueueWork; }
 
       /// Services the host gives the devices; all optional
       struct Hooks {
@@ -123,19 +126,28 @@ namespace OFX {
         /// their own, of Hooks::bufferPoolBytes)
         GPUBufferPoolStats stagingPoolStats() const;
         /// releases the idle buffers, textures and staging buffers (e.g. when the host is short of
-        /// memory); those of the renders in progress are kept again when they end. Thread-safe.
+        /// memory); those of the renders in progress are kept again when they end. Not the memory
+        /// that renders which kept their output (RenderSession::keepOutput()) left to their Queue: it
+        /// isn't in the pool, nor counted in Hooks::bufferPoolBytes, before that Queue's next wait
+        /// (Queue::wait()). Thread-safe.
         void trimBufferPool();
 
       private:
         struct Impl;  ///< (the Objective-C++ state, ofxhMetalDevice.mm)
         friend class Queue;
         friend class RenderSession;  ///< (the pool)
+        friend class Detail::QueueWork;
         friend struct DeviceFactory;
         Device(const Hooks &hooks, const DeviceInfo &info, std::unique_ptr<Impl> impl);
         /// an idle queue, else a new one; the caller owns it (+1), nullptr if none could be made
         void *takeQueue(std::string &error);
         /// takes back queue, from takeQueue(), as idle
         void giveBack(void *queue);
+        /// releases a queue whose last wait failed
+        void discard(void *queue);
+        /// the id<MTLComputePipelineState> of one of HostSupport's own kernels, compiled at its first
+        /// use (the Device owns it); nullptr if that fails, with the reason in error
+        void *pipeline(const char *function, std::string &error);
 
         Hooks _hooks;
         DeviceInfo _info;
@@ -158,15 +170,33 @@ namespace OFX {
       std::unique_ptr<Device> createDeviceWithRegistryID(const Hooks &hooks, unsigned long long registryID,
                                                          std::string *error = nullptr);
 
-      /// A command queue of device for the lifetime of the scope: an idle one, else a new one (there
-      /// is no maximum, so taking one never waits), given back on exit. It doesn't wait for the
-      /// commands committed to it: the RenderSession waits for the plug-in's work on its buffers
-      /// (ofxhMetalRender.h). Use it on one render at a time.
+      /// A command queue of device for the lifetime of the scope: an idle one (the one given back
+      /// last), else a new one (there is no maximum, so taking one never waits). On exit, waits for
+      /// the work that no session waited for, and gives it back; if that fails, the queue is released
+      /// instead.
+      ///
+      /// A host may keep one Queue for a whole frame (the render of a tree of nodes) and give it to
+      /// the RenderSession of each node, one after the other: the work of the nodes is then in order.
+      /// Such a frame's renders can keep their outputs on the device (RenderSession::keepOutput()),
+      /// and nothing waits for the queue between them: wait() does, and tells the errors of all their
+      /// work. These images may outlive the Queue: their work is then done. If its last wait failed,
+      /// they aren't available() any more. An error that no wait() told the host is logged when the
+      /// Queue ends.
+      ///
+      /// Render a node's inputs before its own RenderSession. A render nested in it (by its
+      /// clipGetImage) needs a Queue of its own, whose image is then waited for and copied: a plug-in
+      /// may reserve a place in the queue (MTLCommandBuffer enqueue) before it gets its images, and
+      /// what is committed to the same queue then runs only after the plug-in commits. A wait of the
+      /// nested session would never end, and its output would come too late. For the same reason, such a
+      /// command buffer must not read a texture, or a part of a kept image, that the plug-in gets after
+      /// it reserved its place: the session copies it on this queue.
       ///
       /// A command buffer of the plug-in that fails (MTLCommandBufferStatusError) goes undetected:
-      /// the host only sees its own command buffers' status, and Metal has no queue-wide error (as
-      /// OpenCL's clFinish has). The render then reads back what the output buffer holds, and there
-      /// is no CPU retry, unless the plug-in returns kOfxStatGPURenderFailed itself.
+      /// the host only sees its own command buffers' status, and Metal has no queue-wide error. The
+      /// render then reads back (or keeps) what the output holds, and there is no CPU retry, unless
+      /// the plug-in returns kOfxStatGPURenderFailed itself.
+      ///
+      /// A Queue is used by one thread at a time, except wait().
       class Queue {
       public:
         explicit Queue(Device &device);
@@ -178,11 +208,23 @@ namespace OFX {
         void *native() const { return _queue; }
         const std::string &error() const { return _error; }
         Device &device() const { return _device; }
+        /// Waits for the work of the sessions on the queue that kept their output, and gives the
+        /// memory that it used back to the Device's pool. Failed if the wait fails (which is logged),
+        /// or if an earlier one did, in a session or in the getImage() of another Queue's, since an
+        /// image was kept on this queue (RenderSession::keepOutput()) and nobody told the host: the
+        /// first error is in *error (if not null), and then it is forgotten. The images kept on the
+        /// queue since the last result that the host got may all be wrong: render them again. Failed
+        /// too without a queue (error()). Refused while a RenderSession is open on the queue: its
+        /// plug-in may have a command buffer that it enqueued and will commit only later, and the
+        /// wait would never end. Any thread, also two at once (one of them gets the error).
+        ImageEffect::GPUWaitResult wait(std::string *error = nullptr);
 
       private:
         Device &_device;
+        friend class RenderSession;
         std::string _error;  ///< (before _queue: the constructor fills it)
         void *_queue;        ///< (+1, from Device::takeQueue())
+        std::shared_ptr<Detail::QueueWork> _work;  ///< (shared with the GPUImages kept on it)
       };
 
     } // Metal

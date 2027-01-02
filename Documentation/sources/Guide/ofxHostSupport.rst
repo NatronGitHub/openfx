@@ -942,6 +942,46 @@ spec says that a plug-in "MUST NOT assume that the same textures are passed
 in the next render", and it promises nothing about it for the other APIs
 either.
 
+A chain of OpenCL effects can keep its images on the device
+(``ofxhGPUImage.h``), when the host renders them on one ``Queue``, as CUDA
+effects on one ``Stream`` ("CUDA Rendering", below, has the rules for the
+waits, the errors, the images of another queue and the host images of the
+uploads; they are the same). ``keepOutput()`` calls ``clFlush``, so that the
+device starts without a wait. What differs:
+
+-  an image is a buffer or an OpenCL image, as its session's mode, and only
+   a session of the same mode gets it: nothing converts one to the other. A
+   host that renders a chain chooses one mode for it, if the effects allow;
+-  a reader that needs a part of an image gets a copy of that part, made on
+   the device, since a ``cl_mem`` doesn't say where in it an image starts;
+-  ``clFinish`` doesn't say that a command failed. HostSupport checks its own
+   uploads, fills and copies (their events), and a plug-in must report the
+   failures of its kernels itself.
+
+A chain of Metal effects on one ``Queue`` works as the OpenCL one: an image
+is a buffer or a texture, as its session's mode, a reader that needs a part
+of it gets a copy made on the device, and a plug-in must report the failures
+of its own command buffers. What differs:
+
+-  nothing has to be started: a command buffer runs once it is committed.
+   Metal runs a command after the earlier ones of the queue that write what
+   it reads ("Metal automatically delays write operations until previous read
+   operations finish, and prevents subsequent commands from running until
+   write operations complete", Apple's ``MTLHazardTrackingMode``), and the
+   order of the chain relies on it. Apple doesn't say explicitly that this
+   holds from one command buffer to the next; ``metalRenderChecks`` checks
+   that it does;
+-  a plug-in of the chain must leave the buffers to the GPU: on the CPU
+   (``[buffer contents]``), an input may not be rendered yet;
+-  a node's inputs are rendered before its session. A render nested in it,
+   from its ``clipGetImage``, needs a ``Queue`` of its own, since the plug-in
+   may have reserved a place in the queue (``enqueue``), before which nothing
+   committed later runs (see ``Queue`` in ``ofxhMetalDevice.h``);
+-  Metal can't wait for a queue. A wait commits a small copy that reads and
+   writes every buffer and texture that the chain used, and waits for that;
+-  a reader on another ``Queue`` gets a copy made on the device, which its
+   session waits for, since Apple documents no order between two queues.
+
 After a failure, the host
 may render on the CPU ("If a call using OpenCL rendering fails, the host may
 re-attempt using CPU buffers instead"): ``cpuRetryAllowed()`` says when the

@@ -345,8 +345,7 @@ namespace OFX {
         enum class Ending {
           Keep,     ///< the wait for the session's work worked: back to the pool
           /// it failed (the device may be broken): released (OpenCL keeps an object in use alive)
-          Release,
-          Leak      ///< nothing waited, and releasing one in use isn't safe (Metal): neither
+          Release
         };
         explicit SessionResources(BufferPool &pool) : _pool(pool) {}
         /// (the session calls end() itself: this releases what it didn't)
@@ -359,28 +358,50 @@ namespace OFX {
         {
           void *r = _pool.take(key, make);
           if (r) {
-            try {
-              std::lock_guard<std::mutex> lock(_mutex);
-              _taken.emplace_back(key, r);
-            } catch (...) {
-              _pool.releaseQuietly(r);  // (a release that throws doesn't replace this exception)
-              throw;
-            }
+            adopt(key, r);
           }
           return r;
+        }
+        /// keeps resource, of key, that the session got elsewhere (QueueWork::takeIdle())
+        void adopt(const PoolKey &key, void *resource)
+        {
+          try {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _taken.emplace_back(key, resource);
+          } catch (...) {
+            _pool.releaseQuietly(resource);  // (a release that throws doesn't replace this exception)
+            throw;
+          }
+        }
+        /// the key of resource, one of the session's
+        PoolKey keyOf(const void *resource) const
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          const auto i = std::find_if(_taken.begin(), _taken.end(), [&](const Taken &t) { return t.second == resource; });
+          return i == _taken.end() ? PoolKey() : i->first;
+        }
+        /// the session no longer has resource, whose caller does (its output is kept:
+        /// RenderSession::keepOutput())
+        void hand(const void *resource)
+        {
+          std::lock_guard<std::mutex> lock(_mutex);
+          const auto i = std::find_if(_taken.begin(), _taken.end(), [&](const Taken &t) { return t.second == resource; });
+          if (i != _taken.end()) {
+            _taken.erase(i);
+          }
+        }
+        /// the same for all of them
+        std::vector<std::pair<PoolKey, void *>> handAll()
+        {
+          std::vector<std::pair<PoolKey, void *>> taken;
+          std::lock_guard<std::mutex> lock(_mutex);
+          taken.swap(_taken);
+          return taken;
         }
         /// releases resource, which take() gave, at once (a first copy to it failed): not kept
         void discard(void *resource)
         {
-          {
-            std::lock_guard<std::mutex> lock(_mutex);
-            for (auto it = _taken.begin(); it != _taken.end(); ++it) {
-              if (it->second == resource) {
-                _taken.erase(it);
-                break;
-              }
-            }
-          }
+          hand(resource);
           _pool.release(resource);
         }
         /// releases the device's idle resources (BufferPool::clear()); how many there were
@@ -403,9 +424,6 @@ namespace OFX {
             std::lock_guard<std::mutex> lock(_mutex);
             taken.swap(_taken);
           }
-          if (ending == Ending::Leak) {
-            return;
-          }
           for (const auto &t : taken) {
             try {
               if (ending == Ending::Keep) {
@@ -420,6 +438,7 @@ namespace OFX {
         }
 
       private:
+        typedef std::pair<PoolKey, void *> Taken;
         BufferPool &_pool;
         mutable std::mutex _mutex;
         std::vector<std::pair<PoolKey, void *>> _taken;

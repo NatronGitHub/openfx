@@ -24,7 +24,7 @@
 
   The buffers have the bounds, depth and components of the CPU images, with no conversion, packed
   (kOfxImagePropRowBytes is the width times the pixel size), in shared storage
-  (MTLResourceStorageModeShared). A buffer's length includes up to 7 bytes of padding after the
+  (MTLResourceStorageModeShared). A buffer's length includes 4 to 7 bytes of padding after the
   pixels (packedRow x height): a plug-in sizes its work from the image's bounds and row bytes, not
   from [buffer length]. The rows are bottom up, as in CPU memory: this library's rule for all
   its devices (CUDA, Metal, OpenCL; kOfxImagePropRowBytes is positive).
@@ -43,7 +43,8 @@
 
   The buffers and textures come from the Device's pool (Hooks::bufferPoolBytes): an idle one of the
   same length (a texture: size, pixel format and usage) left by an earlier render, else a new one.
-  The session gives them back when it ends, after its wait for the work on them ("The plug-in MUST
+  The session gives them back when it ends, after its wait for the work on them, or after
+  keepOutput(), without a wait, to the Queue, for its next render ("The plug-in MUST
   NOT release them and MUST NOT assume that the same textures are passed in the next render. The
   host MUST keep them alive until the work the plug-in enqueued on the command queue has
   completed"). An input's bounds are copied whole (a buffer's by the CPU, a texture's by a blit);
@@ -51,9 +52,10 @@
   Hooks::floatOutputClearBits (a buffer by the CPU, a texture by an empty render pass that clears
   it, so the output texture is also a render target; its clear colour may quiet a signalling NaN),
   not copied from the host, since the plug-in writes its render window, so that no pixel of an
-  earlier render (of any effect) that a reused one holds is read back. The textures' blits and
+  earlier render (of any effect) that a reused one holds is read back. (A buffer that earlier work
+  on the queue may still use is cleared by a compute kernel on the queue instead.) The textures' blits and
   clears are committed and not waited for: the plug-in's commands on the queue that use the same
-  buffers and textures run after them (Metal's hazard tracking, see ofxhMetalRender.mm), and
+  buffers and textures run after them (Metal's hazard tracking, see ofxhMetalQueueWork.h), and
   readOutput() waits for them, then for the plug-in's work, then copies back.
 
   A host's render with Metal, one queue per render:
@@ -68,13 +70,24 @@
       if (st == kOfxStatOK) session.readOutput();
       if (cpuRetryAllowed(effect, session, st)) ... render again on the CPU (after the session)
     }
+
+  Several renders on one Queue can keep their images on the device between them: keepOutput()
+  instead of readOutput() (ofxhGPUImage.h). Such a session ends without a wait. The order of their
+  work relies on Metal's hazard tracking, so on command buffers that the plug-in commits to this
+  queue, for resources that it doesn't ask Metal to leave untracked. There a plug-in must not read or
+  write a buffer's contents on the CPU, as it can when its images come from the host: the GPU may not
+  have written the input yet, nor cleared the output. For a render nested in another
+  one, see Queue (ofxhMetalDevice.h).
 */
 
 #include "ofxhClip.h"
 #include "ofxhImageEffect.h"
 #include "ofxhMetalDevice.h"
 
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace OFX {
   namespace Host {
@@ -143,11 +156,12 @@ namespace OFX {
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
         /// Waits for the plug-in's work on every buffer and texture of the session (a blit on the
         /// queue that reads and writes each, which hazard tracking runs after it), whether
-        /// readOutput() ran or not, then gives them back to the device's pool (released instead if
-        /// the wait failed, leaked if nothing could wait), and deletes the images the plug-in didn't
-        /// release. A plug-in releases its images (clipReleaseImage) while its command buffers may
-        /// still use them, and for textures "The host MUST keep them alive until the work the
-        /// plug-in enqueued on the command queue has completed": the session keeps them until then.
+        /// readOutput() ran or not, then gives them back to the device's pool, and deletes the images
+        /// the plug-in didn't release. After keepOutput(), or if the wait failed, they stay with the
+        /// Queue, whose next sessions use them again, until the Queue's next wait. A plug-in releases
+        /// its images (clipReleaseImage) while its command buffers may still use them, and for textures
+        /// "The host MUST keep them alive until the work the plug-in enqueued on the command queue has
+        /// completed": the session keeps them until then.
         ~RenderSession();
         RenderSession(const RenderSession &) = delete;
         RenderSession &operator=(const RenderSession &) = delete;
@@ -170,9 +184,18 @@ namespace OFX {
         /// the output buffer, since "The plug-in SHOULD NOT wait for final asynchronous operations
         /// to complete before returning from the render action"
         /// (kOfxImageEffectPropMetalCommandQueue): a blit on the queue that reads the buffer, which
-        /// Metal's hazard tracking runs after them (see ofxhMetalRender.mm); then copies the output's
+        /// Metal's hazard tracking runs after them (see ofxhMetalQueueWork.h); then copies the output's
         /// render window to the host's output image. false if that fails (then failed()).
         bool readOutput();
+        /// The output can be kept: the render window is all of its image's bounds, nothing failed(),
+        /// and it isn't kept yet. No GPU work
+        bool canKeepOutput() const;
+        /// Instead of readOutput(), at the same point: the output stays on the device, without
+        /// waiting for the plug-in's command buffers. An error of an upload or a copy shows
+        /// at a later wait: Queue::wait(). nullptr only on an error, and then the session failed():
+        /// also one that another session's wait found on the queue meanwhile, which may be this
+        /// render's. Once per setOutput()
+        ImageEffect::GPUImagePtr keepOutput();
 
         /// ClipInstance::getImage() during the session: for the output clip, the output
         /// (setOutput(); image is ignored); for an input clip, image (what the host returns for a
@@ -180,6 +203,14 @@ namespace OFX {
         /// pool. Each result is a new reference, for clipReleaseImage. nullptr if image is nullptr,
         /// and if the copy fails (then failed(): a Metal error, an empty image, an unknown depth or
         /// components, RGB as a texture).
+        /// An image that has an available() gpuImage() (ofxhGPUImage.h) of this Device and of the
+        /// session's mode (Buffers or Textures), and of its depth and components, isn't uploaded: the
+        /// plug-in gets that buffer or texture, or for a part of it (image's bounds) a copy made on
+        /// the device. Otherwise its host pixels are copied; without any, the session fails. Nothing
+        /// converts the kept pixels, nor a buffer to a texture: give host pixels for that. If the
+        /// gpuImage() was kept on another Queue, this waits for that one (refused() if it has an open
+        /// session; an error found stays until the host is told), then for a copy made on the device,
+        /// since Metal doesn't document the hazard tracking between queues.
         /// Thread-safe while the output doesn't change (clipGetImage on the plug-in's threads
         /// during the actions); setOutput() and readOutput() aren't.
         ImageEffect::Image *getImage(ImageEffect::ClipInstance &clip, ImageEffect::Image *image);
@@ -187,32 +218,72 @@ namespace OFX {
         /// an image couldn't be copied to or from Metal: drop this output, or render it again on
         /// the CPU (cpuRetryAllowed())
         bool failed() const;
+        /// Why failed() is true (the first reason), for the host's log; empty if it isn't
+        std::string failure() const;
+        /// The first failure is memory that the session couldn't get, not the failure of some work:
+        /// the host may free its GPUImages and wait for the queue (after this session), and render
+        /// once more
+        bool outOfMemory() const;
+        /// The session failed only because getImage() was given an image whose Queue has an open
+        /// session. It says nothing about Metal or the device: give the image in host memory, or
+        /// render it again
+        bool refused() const;
         /// the images not released (clipReleaseImage) yet, the output included (a diagnostic)
         int liveImages() const;
         /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): its
         /// uploads (setOutput(), getImage()) and readOutput(). Thread-safe.
         ImageEffect::GPUTransferTimes transferTimes() const;
+        /// what it did with its images so far. Thread-safe.
+        ImageEffect::GPUTransferCounts transferCounts() const;
 
       private:
         class Handle;
         friend class Handle;
+        /// starts the contents of memory, a buffer or texture (id<MTLResource>) that make() took;
+        /// inUse: earlier work on the queue may still use it. "" or why it failed; noMemory: for lack of memory
+        using Init = std::function<std::string(void *memory, bool inUse, bool &noMemory)>;
         /// a buffer or texture (in the session's mode, from the device's pool) of image's bounds,
         /// with rect's pixels copied to it; output: for setOutput() (a texture the plug-in writes),
         /// cleared instead
         Handle *copy(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const OfxRectI &rect, bool output);
+        /// an input whose pixels are in from, on this device: its buffer or texture, or a copy of a part
+        Handle *borrow(ImageEffect::ClipInstance &clip, ImageEffect::Image &image, const ImageEffect::GPUImagePtr &from);
+        /// a buffer or texture of image's bounds, with the contents init gives it; fromQueue: it may be
+        /// one that earlier work on the queue still uses
+        Handle *make(ImageEffect::ClipInstance &clip, const ImageEffect::Image &image, bool output, bool fromQueue,
+                     const Init &init);
+        /// clears a texture, of the output: "" or why it failed
+        std::string clearTexture(void *texture, std::uint32_t bits);
+        /// copies the pixels of rect to a texture of image's bounds: "" or why it failed
+        std::string uploadTexture(void *texture, ImageEffect::Image &image, const OfxRectI &rect, bool &noMemory);
+        /// the plug-in may use memory (id<MTLResource>) until the session ends
+        void use(void *memory);
+        /// from can be image's pixels in this session
+        bool usable(const ImageEffect::GPUImage &from, const ImageEffect::Image &image) const;
 
         Queue &_queue;
+        const std::shared_ptr<Detail::QueueWork> _work;  ///< _queue's
         RenderMode _mode;
         bool _ok;
         ImageEffect::GPURenderScope _scope;
-        struct Resources;                             ///< (Objective-C++: ofxhMetalRender.mm)
-        std::unique_ptr<Resources> _resources;        ///< every buffer and texture of the session, until it ends
-        /// the same, from the device's pool, to give back
+        struct Used;                       ///< (Objective-C++: ofxhMetalRender.mm)
+        std::unique_ptr<Used> _used;       ///< the buffers, textures and GPUImages it uses, until it ends
+        /// the buffers and textures, from the device's pool, to give back
         std::unique_ptr<GPU::SessionResources> _pooled;
         /// the shared staging buffers of the textures' copies, from the device's staging pool
         std::unique_ptr<GPU::SessionResources> _staging;
         std::unique_ptr<GPU::SessionImages> _images;  ///< the images, the output, failed()
+        const unsigned long long _errorsBefore;  ///< the errors found on the queue before this session
+        bool _kept = false;  ///< the output is kept (keepOutput()), since the last setOutput()
       };
+
+      /// Outside any session: copies the pixels of r (in image's bounds and to's) from image, kept
+      /// by a Metal session, to to's host memory, after the work of image's Queue, and waits for
+      /// it, as Queue::wait(), which see for the result: not Done, with the reason in *error if not
+      /// null, and then to's pixels of r are undefined. image stays available(), also to other
+      /// threads. The Queue may have ended before the call, but must not end during it
+      ImageEffect::GPUWaitResult readBack(const ImageEffect::GPUImage &image, ImageEffect::Image &to, const OfxRectI &r,
+                                          std::string *error = nullptr);
 
     } // Metal
   } // Host

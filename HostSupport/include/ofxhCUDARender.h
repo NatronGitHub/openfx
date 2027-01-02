@@ -27,7 +27,7 @@
   (cuMemAllocFromPoolAsync from the Device's memory pool, or cuMemAllocAsync without one;
   cuMemFreeAsync), so that the end of a session waits for no other stream of the device, and the
   pool keeps the memory for the next renders (Hooks::bufferPoolBytes); else, and without a stream,
-  cuMemAlloc and cuMemFree, which waits for every stream of the device. An input's bounds are
+  cuMemAlloc and cuMemFree, which may wait for every stream of the device. An input's bounds are
   copied whole; the output is cleared, all of its bounds, to 0 (cuMemsetD8Async: transparent black),
   or a float output to Hooks::floatOutputClearBits if not 0 (cuMemsetD32Async; without these in the
   driver, the pattern is uploaded from a host buffer of the Device, freed by trimBufferPool() and

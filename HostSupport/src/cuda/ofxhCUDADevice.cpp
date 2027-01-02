@@ -525,11 +525,11 @@ namespace OFX {
           if (!result.why.empty()) {
             _device.log(LogLevel::Error, "CUDA: " + result.why);
           }
-          _work->end(result.error == kCudaSuccess);
+          _work->end(result.done);
           if (!_stream) {
             return;
           }
-          if (result.error == kCudaSuccess) {
+          if (result.done) {
             _device.giveBack(_stream);
           } else {
             // (e.g. CUDA_ERROR_LAUNCH_FAILED): not lent to another render

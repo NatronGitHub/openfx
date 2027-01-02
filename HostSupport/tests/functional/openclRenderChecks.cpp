@@ -22,6 +22,9 @@
 ///   Hooks::bufferPoolBytes, released by trimBufferPool()); Hooks::floatOutputClearBits: a device
 ///   whose float outputs start as the NaN 0x7fc0cdcd (filled on the device, or uploaded without
 ///   clEnqueueFill*), so that a render that leaves pixels unwritten reads them back with those bits.
+/// And the images kept on the device between two renders, as Buffers and as Images (checkChains()):
+/// chains of GPUGain and of the checks' own kernels on one Queue, without a wait between them, the
+/// memory used again, images of another Queue, and the errors, each told once.
 /// GPURenderScope itself (another instance, nested scopes) is checked for every API by
 /// suiteHandleChecks (checkGPURenderScope()), and the comparison's catch of unwritten (NaN)
 /// output pixels on the CPU by cudaRenderChecks (in CI on Linux and Windows). All these checks are
@@ -33,6 +36,7 @@
 /// Exits with 1 if a check fails.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -44,6 +48,8 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -132,6 +138,7 @@ namespace {
   public:
     CL::RenderSession *session = nullptr;
     std::vector<GPUArgs> args;
+    ImageEffect::GPUImagePtr keptInput;  ///< the source, in a session, instead of hostDemo's
 
     CLTestInstance(ImageEffect::ImageEffectPlugin *plugin, ImageEffect::Descriptor &desc, const std::string &context)
       : MyHost::MyEffectInstance(plugin, desc, context) {}
@@ -159,8 +166,28 @@ namespace {
   CLTestClip::CLTestClip(CLTestInstance *effect, ImageEffect::ClipDescriptor *desc)
     : MyHost::MyClipInstance(effect, desc), _clEffect(effect) {}
 
+  /// what a host's getImage() returns for an input whose pixels are in kept only, over bounds: no
+  /// pixels in host memory
+  struct KeptInput : ImageEffect::Image {
+    KeptInput(ImageEffect::ClipInstance &clip, const ImageEffect::GPUImagePtr &kept, const OfxRectI &bounds)
+      : ImageEffect::Image(clip)
+    {
+      setStringProperty(kOfxImageEffectPropPixelDepth, kept->depth());
+      setStringProperty(kOfxImageEffectPropComponents, kept->components());
+      setIntPropertyN(kOfxImagePropBounds, &bounds.x1, 4);
+      setIntPropertyN(kOfxImagePropRegionOfDefinition, &bounds.x1, 4);
+      setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+    }
+  };
+
   ImageEffect::Image *CLTestClip::getImage(OfxTime time, const OfxRectD *optionalBounds)
   {
+    if (_clEffect->session && _clEffect->keptInput && !isOutput()) {
+      ImageEffect::Image *image = new KeptInput(*this, _clEffect->keptInput, _clEffect->keptInput->bounds());
+      ImageEffect::Image *given = _clEffect->session->getImage(*this, image);
+      image->releaseReference();
+      return given;
+    }
     ImageEffect::Image *image = MyHost::MyClipInstance::getImage(time, optionalBounds);
     if (!_clEffect->session) {
       return image;
@@ -285,6 +312,12 @@ namespace {
   /// "write blocking", "read", "read blocking", "clFinish", "fill" (with an output event), "fill
   /// without an event"; and "released", a host image's release (checkOneWait())
   std::vector<std::string> gCLCalls;
+  std::mutex gCLCallsMutex;
+  void called(const char *name)
+  {
+    std::lock_guard<std::mutex> lock(gCLCallsMutex);
+    gCLCalls.push_back(name);
+  }
   int32_t CHECKS_CLAPI getEventInfo(void *e, uint32_t what, size_t n, void *v, size_t *r)
   {
     const int32_t err = gRealGetEventInfo(e, what, n, v, r);
@@ -297,9 +330,80 @@ namespace {
   /// how many of the next recorded clFinish calls report CL_OUT_OF_RESOURCES (after the real clFinish,
   /// which waits): a session's wait that fails (checkOneWait())
   int gFailedFinishes = 0;
+  typedef int32_t (CHECKS_CLAPI *ReleaseFn)(void *);
+  /// Keeps a queue busy for a while, and tells whether somebody waited for it since, with the recorded
+  /// clFinish: the work enqueued after it is very likely pending when the next checks look (a slow
+  /// kernel; not a user event, which would hold the queue for sure, but no OpenCL object may be
+  /// released while commands wait for one, clSetUserEventStatus, and Apple's clFlush blocks)
+  class Gate {
+  public:
+    /// before the first one: program has the kernel, and lives as long as the gates; queue is any
+    static void setUp(CL::Queue &queue, void *program)
+    {
+      Gate::program() = program;
+      // (the first launch of a kernel may include the driver's own work: not timed)
+      iterations() = 1;
+      bool ok = ran(queue);
+      // on this device: about 50 ms
+      auto time = std::chrono::steady_clock::duration::zero();
+      for (iterations() = 1000; ok && iterations() < 1 << 30; iterations() *= 2) {
+        const auto start = std::chrono::steady_clock::now();
+        ok = ran(queue);
+        time = std::chrono::steady_clock::now() - start;
+        if (time > std::chrono::milliseconds(50)) {
+          break;
+        }
+      }
+      check("a slow kernel: " + std::to_string(iterations()) + " iterations, " +
+              std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()) + " ms", ok);
+    }
+    Gate(CL::Queue &queue) : _queue(queue.native())
+    {
+      check("a slow kernel before the checks", slow(queue));
+      std::lock_guard<std::mutex> lock(mutex());
+      gates().push_back(this);
+    }
+    ~Gate()
+    {
+      std::lock_guard<std::mutex> lock(mutex());
+      gates().remove(this);
+    }
+    Gate(const Gate &) = delete;
+    Gate &operator=(const Gate &) = delete;
+    /// somebody waited for the queue
+    bool waitedFor() const
+    {
+      std::lock_guard<std::mutex> lock(mutex());
+      return _waited;
+    }
+    /// a wait for queue starts
+    static void waiting(void *queue)
+    {
+      std::lock_guard<std::mutex> lock(mutex());
+      for (Gate *g : gates()) {
+        g->_waited = g->_waited || g->_queue == queue;
+      }
+    }
+
+  private:
+    static bool slow(CL::Queue &queue);
+    /// slow(), and its end
+    static bool ran(CL::Queue &queue)
+    {
+      return slow(queue) && reinterpret_cast<ReleaseFn>(openCLSymbol("clFinish"))(queue.native()) == 0;
+    }
+    static void *&program() { static void *p = nullptr; return p; }
+    static int32_t &iterations() { static int32_t n = 0; return n; }
+    static std::mutex &mutex() { static std::mutex m; return m; }
+    static std::list<Gate *> &gates() { static std::list<Gate *> l; return l; }
+    void *const _queue;
+    bool _waited = false;
+  };
+
   int32_t CHECKS_CLAPI finish(void *q)
   {
-    gCLCalls.push_back("clFinish");
+    called("clFinish");
+    Gate::waiting(q);
     const int32_t err = gRecordedFinish(q);
     if (gFailedFinishes > 0) {
       --gFailedFinishes;
@@ -310,19 +414,19 @@ namespace {
   int32_t CHECKS_CLAPI fillBuffer(void *q, void *m, const void *p, size_t ps, size_t o, size_t sz, uint32_t n, const void *w,
                                   void *e)
   {
-    gCLCalls.push_back(e ? "fill" : "fill without an event");
+    called(e ? "fill" : "fill without an event");
     return gRealFillBuffer(q, m, p, ps, o, sz, n, w, e);
   }
   int32_t CHECKS_CLAPI fillImage(void *q, void *m, const void *c, const size_t *o, const size_t *r, uint32_t n, const void *w,
                                  void *e)
   {
-    gCLCalls.push_back(e ? "fill" : "fill without an event");
+    called(e ? "fill" : "fill without an event");
     return gRealFillImage(q, m, c, o, r, n, w, e);
   }
   int32_t CHECKS_CLAPI writeBuffer(void *q, void *m, uint32_t b, size_t o, size_t n, const void *p, uint32_t k,
                                    const void *w, void *e)
   {
-    gCLCalls.push_back(b ? "write blocking" : "write");
+    called(b ? "write blocking" : "write");
     GPUChecks::gUpload = { p, n };
     return gRealWriteBuffer(q, m, b, o, n, p, k, w, e);
   }
@@ -330,7 +434,7 @@ namespace {
                                        size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
                                        void *e)
   {
-    gCLCalls.push_back(b ? "write blocking" : "write");
+    called(b ? "write blocking" : "write");
     GPUChecks::gUpload = { p, hrp };
     return gRealWriteBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
   }
@@ -338,23 +442,80 @@ namespace {
                                       size_t brp, size_t bsp, size_t hrp, size_t hsp, void *p, uint32_t n, const void *w,
                                       void *e)
   {
-    gCLCalls.push_back(b ? "read blocking" : "read");
+    called(b ? "read blocking" : "read");
     GPUChecks::gReadback = { p, hrp };
     return gRealReadBufferRect(q, m, b, bo, ho, r, brp, bsp, hrp, hsp, p, n, w, e);
   }
   int32_t CHECKS_CLAPI writeImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
                                   void *p, uint32_t n, const void *w, void *e)
   {
-    gCLCalls.push_back(b ? "write blocking" : "write");
+    called(b ? "write blocking" : "write");
     GPUChecks::gUpload = { p, rp };
     return gRealWriteImage(q, m, b, o, r, rp, sp, p, n, w, e);
   }
   int32_t CHECKS_CLAPI readImage(void *q, void *m, uint32_t b, const size_t *o, const size_t *r, size_t rp, size_t sp,
                                  void *p, uint32_t n, const void *w, void *e)
   {
-    gCLCalls.push_back(b ? "read blocking" : "read");
+    called(b ? "read blocking" : "read");
     GPUChecks::gReadback = { p, rp };
     return gRealReadImage(q, m, b, o, r, rp, sp, p, n, w, e);
+  }
+
+  typedef int32_t (CHECKS_CLAPI *CopyBufferRectFn)(void *, void *, void *, const size_t *, const size_t *, const size_t *, size_t,
+                                                   size_t, size_t, size_t, uint32_t, const void *, void *);
+  typedef int32_t (CHECKS_CLAPI *CopyImageFn)(void *, void *, void *, const size_t *, const size_t *, const size_t *, uint32_t,
+                                              const void *, void *);
+  typedef void *(CHECKS_CLAPI *MakeBufferFn)(void *, uint64_t, size_t, void *, int32_t *);
+  typedef void *(CHECKS_CLAPI *MakeImageFn)(void *, uint64_t, const void *, size_t, size_t, size_t, void *, int32_t *);
+  CopyBufferRectFn gRealCopyBufferRect = nullptr;
+  CopyImageFn gRealCopyImage = nullptr;
+  RecordedFinishFn gRealFlush = nullptr;
+  MakeBufferFn gRealMakeBuffer = nullptr;
+  MakeImageFn gRealMakeImage = nullptr;
+  ReleaseFn gRealReleaseMem = nullptr;
+  /// the recorded device's buffers and Images made and released, and the error of the next ones
+  std::atomic<int> gMade{ 0 }, gReleased{ 0 };
+  int32_t gMakeError = 0;
+  int32_t gFlushError = 0;  ///< the error of every recorded clFlush, if not 0
+  int32_t CHECKS_CLAPI copyBufferRect(void *q, void *s, void *d, const size_t *so, const size_t *to, const size_t *r, size_t srp,
+                                      size_t ssp, size_t drp, size_t dsp, uint32_t n, const void *w, void *e)
+  {
+    called("copy");
+    return gRealCopyBufferRect(q, s, d, so, to, r, srp, ssp, drp, dsp, n, w, e);
+  }
+  int32_t CHECKS_CLAPI copyImage(void *q, void *s, void *d, const size_t *so, const size_t *to, const size_t *r, uint32_t n,
+                                 const void *w, void *e)
+  {
+    called("copy");
+    return gRealCopyImage(q, s, d, so, to, r, n, w, e);
+  }
+  int32_t CHECKS_CLAPI flush(void *q)
+  {
+    called("clFlush");
+    return gFlushError ? gFlushError : gRealFlush(q);
+  }
+  void *CHECKS_CLAPI makeBuffer(void *c, uint64_t f, size_t n, void *h, int32_t *e)
+  {
+    if (gMakeError) {
+      *e = gMakeError;
+      return nullptr;
+    }
+    ++gMade;
+    return gRealMakeBuffer(c, f, n, h, e);
+  }
+  void *CHECKS_CLAPI makeImage(void *c, uint64_t f, const void *m, size_t w, size_t h, size_t p, void *d, int32_t *e)
+  {
+    if (gMakeError) {
+      *e = gMakeError;
+      return nullptr;
+    }
+    ++gMade;
+    return gRealMakeImage(c, f, m, w, h, p, d, e);
+  }
+  int32_t CHECKS_CLAPI releaseMem(void *m)
+  {
+    ++gReleased;
+    return gRealReleaseMem(m);
   }
 
   /// device's device again, with its copy functions recorded; nullptr if it can't be made
@@ -386,6 +547,30 @@ namespace {
       if (std::strcmp(name, "clEnqueueReadImage") == 0) {
         gRealReadImage = reinterpret_cast<ImageCopyFn>(real);
         return reinterpret_cast<void *>(&readImage);
+      }
+      if (std::strcmp(name, "clEnqueueCopyBufferRect") == 0) {
+        gRealCopyBufferRect = reinterpret_cast<CopyBufferRectFn>(real);
+        return reinterpret_cast<void *>(&copyBufferRect);
+      }
+      if (std::strcmp(name, "clEnqueueCopyImage") == 0) {
+        gRealCopyImage = reinterpret_cast<CopyImageFn>(real);
+        return reinterpret_cast<void *>(&copyImage);
+      }
+      if (std::strcmp(name, "clFlush") == 0) {
+        gRealFlush = reinterpret_cast<RecordedFinishFn>(real);
+        return reinterpret_cast<void *>(&flush);
+      }
+      if (std::strcmp(name, "clCreateBuffer") == 0) {
+        gRealMakeBuffer = reinterpret_cast<MakeBufferFn>(real);
+        return reinterpret_cast<void *>(&makeBuffer);
+      }
+      if (std::strcmp(name, "clCreateImage2D") == 0) {
+        gRealMakeImage = reinterpret_cast<MakeImageFn>(real);
+        return reinterpret_cast<void *>(&makeImage);
+      }
+      if (std::strcmp(name, "clReleaseMemObject") == 0) {
+        gRealReleaseMem = reinterpret_cast<ReleaseFn>(real);
+        return reinterpret_cast<void *>(&releaseMem);
       }
       if (std::strcmp(name, "clFinish") == 0) {
         gRecordedFinish = reinterpret_cast<RecordedFinishFn>(real);
@@ -428,7 +613,7 @@ namespace {
       ~Watched() override
       {
         _gone = true;
-        gCLCalls.push_back("released");
+        called("released");
       }
       bool &_gone;
     };
@@ -493,29 +678,60 @@ namespace {
     check(what + "a session that ends without readOutput(): clFinish, then the host image released (" + join(gCLCalls) +
           ")", keptToEnd && gone && gCLCalls == std::vector<std::string>{ "write", "clFinish", "released", "clFinish" });
     // the same session whose wait fails (its clFinish reports an error): the pending upload's host image is
-    // leaked, not released, since the write may still read it (SessionImages::abandonPending())
+    // kept, since the write may still read it, until a later wait works, here the Queue's last one
     gone = false;
     gCLCalls.clear();
-    Watched *leaked = nullptr;
+    bool keptByFailure = false;
+    const auto upload = [&](CLSession &f) {
+      Watched *input = new Watched(source, gone);
+      if (ImageEffect::Image *in = f.session.getImage(source, input)) {
+        in->releaseReference();
+      }
+      input->releaseReference();
+      keptByFailure = !gone;
+    };
     {
       CLSession f(device, instance, mode);
-      leaked = new Watched(source, gone);
-      ImageEffect::Image *in = f.session.getImage(source, leaked);
-      leaked->releaseReference();
-      if (in) {
-        in->releaseReference();
-      } else {
-        leaked = nullptr;  // (released by its host already)
+      upload(f);
+      gFailedFinishes = 1;
+    }
+    gFailedFinishes = 0;
+    check(what + "a session whose wait fails: the pending upload's host image released by the Queue's last wait only (" +
+          join(gCLCalls) + "); the device checked with a small write on a new queue, and still usable",
+          keptByFailure && gone && device.usable() &&
+          gCLCalls == std::vector<std::string>{ "write", "clFinish", "write", "clFinish", "clFinish", "released" });
+    // both fail: leaked, not released
+    gone = false;
+    gCLCalls.clear();
+    ImageEffect::Image *leaked = nullptr;
+    {
+      CL::Queue queue(device);
+      {
+        CL::RenderSession session(instance, queue, mode);
+        leaked = new Watched(source, gone);
+        if (ImageEffect::Image *in = session.getImage(source, leaked)) {
+          in->releaseReference();
+          leaked->releaseReference();
+        }
+      }  // (waits, and releases it)
+      gone = false;
+      {
+        CL::RenderSession session(instance, queue, mode);
+        TestImage o(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+        session.setOutput(clip, o, bounds);
+        leaked = new Watched(source, gone);
+        if (ImageEffect::Image *in = session.getImage(source, leaked)) {
+          in->releaseReference();
+        }
+        leaked->releaseReference();
+        session.keepOutput();  // (so that only the Queue's end waits)
       }
       gFailedFinishes = 1;
     }
     gFailedFinishes = 0;
-    check(what + "a session whose wait fails: the pending upload's host image leaked, not released (" + join(gCLCalls) +
-          "); the device checked with a small write on a new queue, and still usable",
-          leaked && !gone && device.usable() &&
-          gCLCalls == std::vector<std::string>{ "write", "clFinish", "write", "clFinish", "clFinish" });
-    if (leaked && !gone) {
-      leaked->releaseReference();  // (the checks' own clean-up of what the session leaked)
+    check(what + "a Queue whose last wait fails: the host image of an upload leaked, not released", !gone && device.usable());
+    if (!gone) {
+      leaked->releaseReference();  // (the checks' own clean-up of what was leaked)
     }
     // an upload that fails when it runs (its event's CL_EVENT_COMMAND_EXECUTION_STATUS negative: clFinish
     // doesn't report it): readOutput() fails the render
@@ -667,7 +883,6 @@ namespace {
   typedef void *(CHECKS_CLAPI *CreateBufferFn)(void *, uint64_t, size_t, void *, int32_t *);
   typedef int32_t (CHECKS_CLAPI *EnqueueReadBufferFn)(void *, void *, uint32_t, size_t, size_t, void *, uint32_t,
                                                       const void *, void *);
-  typedef int32_t (CHECKS_CLAPI *ReleaseFn)(void *);
 
   /// the test kernel: out[i] = v * OFXH_GAIN, a macro of the host's build options
   const char kFillSource[] =
@@ -968,6 +1183,8 @@ namespace {
     std::filesystem::remove_all(dir, ec);
   }
 
+  void checkChains(CLTestInstance &instance, CL::Device &device, const CL::Hooks &hooks);
+
   /// #370.
   void checkRenders(CLTestHost &host, CL::Device &device, const CL::Hooks &hooks)
   {
@@ -1098,6 +1315,7 @@ namespace {
                 after.allocations == before.allocations);
       }
     }
+    checkChains(*instance, device, hooks);
     if (std::unique_ptr<CL::Device> lost = recordingDevice(device, hooks)) {
       // OpenCL broken during a render (every clFinish fails from then on, as after a faulty kernel)
       gFailedFinishes = 1000;
@@ -1185,6 +1403,870 @@ namespace {
         } },
     });
     instance->destroyInstanceAction();
+  }
+
+  ////////////////////////////////////////////////////////////////////////////////
+  // images kept on the device (RenderSession::keepOutput(), ofxhGPUImage.h)
+
+  typedef ImageEffect::GPUWaitResult Wait;
+
+  /// the checks' own nodes, on float RGBA: buffers and Images
+  const char kNodeSource[] =
+    "__constant sampler_t s = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;\n"
+    "__kernel void fillBuffer(__global float4 *o, int w, float v) { o[get_global_id(1) * w + get_global_id(0)] = (float4)(v); }\n"
+    "__kernel void fillImage(__write_only image2d_t o, int w, float v)\n"
+    "{ write_imagef(o, (int2)(get_global_id(0), get_global_id(1)), (float4)(v)); }\n"
+    "__kernel void addBuffer(__global float4 *o, int w, float v, __global const float4 *i)\n"
+    "{ size_t k = get_global_id(1) * w + get_global_id(0); o[k] = i[k] + v; }\n"
+    "__kernel void addImage(__write_only image2d_t o, int w, float v, __read_only image2d_t i)\n"
+    "{ int2 p = (int2)(get_global_id(0), get_global_id(1)); write_imagef(o, p, read_imagef(i, s, p) + v); }\n"
+    "__kernel void slow(__global float *o, int n)\n"
+    "{ float v = 0.f; for (int i = 0; i < n; ++i) { v = sin(v) + 0.5f; } o[0] = v; }\n";
+
+  bool Gate::slow(CL::Queue &queue)
+  {
+    static const CreateKernelFn create = reinterpret_cast<CreateKernelFn>(openCLSymbol("clCreateKernel"));
+    static const SetKernelArgFn arg = reinterpret_cast<SetKernelArgFn>(openCLSymbol("clSetKernelArg"));
+    static const EnqueueNDRangeKernelFn enqueue = reinterpret_cast<EnqueueNDRangeKernelFn>(openCLSymbol("clEnqueueNDRangeKernel"));
+    static const ReleaseFn release = reinterpret_cast<ReleaseFn>(openCLSymbol("clReleaseKernel"));
+    int32_t err = 0;
+    void *kernel = program() ? create(program(), "slow", &err) : nullptr;
+    void *memory = kernel ? gRealMakeBuffer(queue.device().nativeContext(), 1 /* CL_MEM_READ_WRITE */, sizeof(float), nullptr, &err) : nullptr;
+    const int32_t n = iterations();
+    const size_t one = 1;
+    const bool ok = memory && arg(kernel, 0, sizeof memory, &memory) == 0 && arg(kernel, 1, sizeof n, &n) == 0 &&
+      enqueue(queue.native(), kernel, 1, nullptr, &one, nullptr, 0, nullptr, nullptr) == 0;
+    // (released once the kernel ran)
+    if (memory) {
+      gRealReleaseMem(memory);
+    }
+    if (kernel) {
+      release(kernel);
+    }
+    return ok;
+  }
+
+  /// A chain of nodes on float RGBA images of bounds, made of sessions of instance and of the
+  /// checks' own kernels, enqueued on the queues of a recording device
+  struct ChainChecks {
+    CLTestInstance &instance;
+    CL::Device &device;
+    const CL::RenderMode mode;
+    const std::string suffix;
+    ImageEffect::ClipInstance &source, &output;
+    const OfxRectI bounds = { -2, 3, 6, 7 };
+    void *program = nullptr;
+
+    ChainChecks(CLTestInstance &i, CL::Device &d, CL::RenderMode m)
+      : instance(i), device(d), mode(m), suffix(std::string(" (") + modeName(m) + ")")
+      , source(*i.getClip(kOfxImageEffectSimpleSourceClipName)), output(*i.getClip(kOfxImageEffectOutputClipName))
+    {
+      CL::Queue queue(device);
+      check("the chains' kernels" + suffix, device.compileProgram(queue.native(), kNodeSource, 0, &program) == kOfxStatOK && program);
+      Gate::setUp(queue, program);
+    }
+    ~ChainChecks()
+    {
+      if (program) {
+        reinterpret_cast<ReleaseFn>(openCLSymbol("clReleaseProgram"))(program);
+      }
+    }
+    ChainChecks(const ChainChecks &) = delete;
+    ChainChecks &operator=(const ChainChecks &) = delete;
+
+    static void *memory(ImageEffect::Image &image) { return image.getPointerProperty(kOfxImagePropData); }
+
+    /// enqueues on queue: to = value, or from + value
+    bool run(CL::Queue &queue, ImageEffect::Image &to, float value, ImageEffect::Image *from = nullptr) const
+    {
+      static const CreateKernelFn create = reinterpret_cast<CreateKernelFn>(openCLSymbol("clCreateKernel"));
+      static const SetKernelArgFn arg = reinterpret_cast<SetKernelArgFn>(openCLSymbol("clSetKernelArg"));
+      static const EnqueueNDRangeKernelFn enqueue = reinterpret_cast<EnqueueNDRangeKernelFn>(openCLSymbol("clEnqueueNDRangeKernel"));
+      static const ReleaseFn release = reinterpret_cast<ReleaseFn>(openCLSymbol("clReleaseKernel"));
+      int32_t err = 0;
+      const std::string name = std::string(from ? "add" : "fill") + (mode == CL::RenderMode::Images ? "Image" : "Buffer");
+      void *kernel = program ? create(program, name.c_str(), &err) : nullptr;
+      if (!kernel) {
+        return false;
+      }
+      const OfxRectI b = to.getBounds();
+      const size_t size[2] = { static_cast<size_t>(b.x2 - b.x1), static_cast<size_t>(b.y2 - b.y1) };
+      const int32_t w = b.x2 - b.x1;
+      void *o = memory(to), *i = from ? memory(*from) : nullptr;
+      const bool ok = arg(kernel, 0, sizeof o, &o) == 0 && arg(kernel, 1, sizeof w, &w) == 0 &&
+        arg(kernel, 2, sizeof value, &value) == 0 && (!from || arg(kernel, 3, sizeof i, &i) == 0) &&
+        enqueue(queue.native(), kernel, 2, nullptr, size, nullptr, 0, nullptr, nullptr) == 0;
+      release(kernel);
+      return ok;
+    }
+
+    /// a node that fills its output with value, and keeps it
+    ImageEffect::GPUImagePtr fill(CL::Queue &queue, float value)
+    {
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      CL::RenderSession session(instance, queue, mode);
+      ImageEffect::Image *out = session.setOutput(output, image, bounds);
+      return out && run(queue, *out, value) && session.canKeepOutput() ? session.keepOutput() : nullptr;
+    }
+
+    /// what session gives for the source clip, kept in kept only
+    ImageEffect::Image *given(CL::RenderSession &session, const ImageEffect::GPUImagePtr &kept) const
+    {
+      return given(session, kept, bounds);
+    }
+    ImageEffect::Image *given(CL::RenderSession &session, const ImageEffect::GPUImagePtr &kept, const OfxRectI &b) const
+    {
+      ImageEffect::Image *image = new KeptInput(source, kept, b);
+      ImageEffect::Image *in = session.getImage(source, image);
+      image->releaseReference();
+      return in;
+    }
+    static void release(std::initializer_list<ImageEffect::Image *> images)
+    {
+      for (ImageEffect::Image *i : images) {
+        if (i) {
+          i->releaseReference();
+        }
+      }
+    }
+
+    /// a node that adds 1 to from, and keeps its output
+    ImageEffect::GPUImagePtr addOne(CL::Queue &queue, const ImageEffect::GPUImagePtr &from, void **memoryRead = nullptr)
+    {
+      TestImage image(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      CL::RenderSession session(instance, queue, mode);
+      ImageEffect::Image *out = session.setOutput(output, image, bounds);
+      ImageEffect::Image *in = given(session, from);
+      const bool ok = out && in && run(queue, *out, 1, in);
+      if (memoryRead) {
+        *memoryRead = in ? memory(*in) : nullptr;
+      }
+      release({ in });
+      return ok ? session.keepOutput() : nullptr;
+    }
+
+    /// kept's pixels are all value (CL::readBack())
+    bool all(const ImageEffect::GPUImagePtr &kept, float value)
+    {
+      TestImage to(output, kOfxBitDepthFloat, kOfxImageComponentRGBA, bounds, 0);
+      return kept && CL::readBack(*kept, to, bounds) == Wait::Done && allPixels(to, value);
+    }
+    static bool allPixels(TestImage &image, float value)
+    {
+      const std::vector<char> bytes = image.pixels();
+      std::vector<float> p(bytes.size() / sizeof(float));
+      std::memcpy(p.data(), bytes.data(), bytes.size());
+      return std::all_of(p.begin(), p.end(), [value](float v) { return v == value; });
+    }
+  };
+
+  /// Six renders of GPUGain in a row on one Queue, each reading the output of the one before on the
+  /// device, which the host then drops: nothing is uploaded, read back nor waited for between them,
+  /// and the pixels are those of the same chain through host memory (a gain of 0.5 is exact)
+  void checkGainChain(ChainChecks &c)
+  {
+    std::vector<float> first, last;
+    ImageEffect::GPUImagePtr kept, firstKept;
+    std::vector<std::string> calls;
+    float firstError = INFINITY;
+    const int made = gMade;
+    {
+      CL::Queue queue(c.device);
+      const auto pixelsOf = [](ImageEffect::Image &image) {
+        const OfxRectI b = image.getBounds();
+        const float *p = static_cast<const float *>(image.getPointerProperty(kOfxImagePropData));
+        return std::vector<float>(p, p + static_cast<size_t>(b.x2 - b.x1) * static_cast<size_t>(b.y2 - b.y1) * 4);
+      };
+      const auto node = [&](bool keep, ImageEffect::GPUTransferCounts &counts) {
+        c.instance.keptInput = kept;
+        const RenderResult r = GPUChecks::renderGPUGain(c.instance, "ramp", false,
+                                                        [&](MyHost::MyClipInstance &output, ImageEffect::Image &outputImage,
+                                                            const OfxRectI &window, const std::function<OfxStatus()> &actions,
+                                                            RenderResult &result) {
+          CL::RenderSession session(c.instance, queue, c.mode);
+          session.setOutput(output, outputImage, window);
+          c.instance.session = &session;
+          result.status = actions();
+          c.instance.session = nullptr;
+          if (keep) {
+            kept = session.canKeepOutput() ? session.keepOutput() : nullptr;
+          } else {
+            kept.reset();
+            result.readBack = session.readOutput();
+            last = pixelsOf(outputImage);
+          }
+          result.failed = session.failed();
+          counts = session.transferCounts();
+        });
+        c.instance.keptInput = nullptr;
+        return r.status == kOfxStatOK && !r.failed && (keep ? kept != nullptr : r.readBack);
+      };
+      gCLCalls.clear();
+      Gate gate(queue);
+      ImageEffect::GPUTransferCounts a, b, d;
+      bool ok = node(true, a);
+      firstKept = kept;
+      for (int i = 0; ok && i < 4; ++i) {
+        ok = node(true, b);
+      }
+      const bool waited = gate.waitedFor();
+      ok = ok && node(false, d);
+      calls = gCLCalls;
+      check("a chain of six renders of GPUGain: kept, then read back" + c.suffix, ok);
+      if (!ok) {
+        return;
+      }
+      check("... no wait before the last one's readOutput()" + c.suffix,
+            !waited && std::count(calls.begin(), calls.end(), "clFinish") >= 1 &&
+            std::find(calls.begin(), calls.end(), "clFinish") > std::find(calls.rbegin(), calls.rend(), "clFlush").base() - 1);
+      check("... one upload, and a clFlush for each image kept" + c.suffix,
+            std::count(calls.begin(), calls.end(), "write") == 1 && std::count(calls.begin(), calls.end(), "clFlush") == 5 &&
+            std::count(calls.begin(), calls.end(), "copy") == 0);
+      check("... transferCounts()" + c.suffix, a.uploads == 1 && a.kept == 1 && a.readbacks == 0 && a.reused == 0 && a.waits == 0 &&
+            b.uploads == 0 && b.kept == 1 && b.readbacks == 0 && b.reused == 1 && b.copies == 0 && b.waits == 0 &&
+            d.uploads == 0 && d.kept == 0 && d.readbacks == 1 && d.reused == 1 && d.copies == 0 && d.waits == 0);
+      check("... memory for four images at most: " + std::to_string(gMade - made) + c.suffix, gMade - made <= 4);
+      const RenderResult back = GPUChecks::renderGPUGain(c.instance, "ramp", false,
+                                                         [&](MyHost::MyClipInstance &, ImageEffect::Image &outputImage, const OfxRectI &window,
+                                                             const std::function<OfxStatus()> &, RenderResult &result) {
+        result.status = kOfxStatOK;
+        result.readBack = CL::readBack(*firstKept, outputImage, window) == Wait::Done;
+        first = pixelsOf(outputImage);
+      });
+      firstError = back.readBack ? back.maxError : INFINITY;
+    }
+    check("... readBack() gives the first render's expected pixels" + c.suffix, firstError <= 1e-6f);
+    bool same = !first.empty() && first.size() == last.size();
+    for (size_t i = 0; same && i < first.size(); ++i) {
+      same = last[i] == first[i] * (i % 4 == 3 ? 1.f : 0.03125f);
+    }
+    check("... the last render's pixels are the first one's times 0.5 five times" + c.suffix, same);
+  }
+
+  /// which outputs can be kept, and what a session gives of a kept image
+  void checkKeptOutputs(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    const bool images = c.mode == CL::RenderMode::Images;
+    CL::Queue queue(c.device);
+    {
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CL::RenderSession session(c.instance, queue, c.mode);
+      check("canKeepOutput(): not without an output" + suffix, !session.canKeepOutput());
+      OfxRectI part = c.bounds;
+      part.x2 -= 1;
+      session.setOutput(c.output, image, part);
+      check("... nor with a render window smaller than the image" + suffix, !session.canKeepOutput());
+      session.setOutput(c.output, image, c.bounds);
+      const bool can = session.canKeepOutput();
+      const ImageEffect::GPUImagePtr kept = session.keepOutput();
+      check("... once per setOutput()" + suffix, can && kept && !session.canKeepOutput() && !session.failed());
+      session.setOutput(c.output, image, c.bounds);
+      check("... again after the next one" + suffix, session.canKeepOutput());
+      check("the kept image's properties" + suffix, kept &&
+            kept->api() == (images ? ImageEffect::GPUImage::API::OpenCLImage : ImageEffect::GPUImage::API::OpenCLBuffer) &&
+            kept->device() == &c.device && kept->available() && kept->depth() == kOfxBitDepthFloat &&
+            kept->components() == kOfxImageComponentRGBA && kept->rowBytes() == (images ? 0 : 8 * 16) && kept->bytes() == 8 * 16 * 4 &&
+            kept->bounds().x1 == c.bounds.x1 && kept->bounds().y1 == c.bounds.y1 && kept->bounds().x2 == c.bounds.x2 &&
+            kept->bounds().y2 == c.bounds.y2);
+      session.keepOutput();
+      check("keepOutput() twice: failed(), and failure() says why" + suffix,
+            !session.keepOutput() && session.failed() && session.failure().find("can't be kept") != std::string::npos &&
+            !session.outOfMemory() && !session.refused());
+    }
+    {
+      // an output without host memory: kept, not read back
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      image.setPointerProperty(kOfxImagePropData, nullptr);
+      CL::RenderSession session(c.instance, queue, c.mode);
+      check("an output without host memory can be kept" + suffix,
+            session.setOutput(c.output, image, c.bounds) && session.canKeepOutput() && session.keepOutput());
+      check("... and isn't read back" + suffix, !session.readOutput() && session.failed());
+    }
+    for (const int32_t error : { -4, -5, -6, -30 }) {
+      // CL_MEM_OBJECT_ALLOCATION_FAILURE, CL_OUT_OF_RESOURCES, CL_OUT_OF_HOST_MEMORY; CL_INVALID_VALUE
+      CL::RenderSession session(c.instance, queue, c.mode);
+      gMakeError = error;
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 9, 9 }, 0);  // (no idle memory of that size)
+      const bool none = !session.getImage(c.source, &image);
+      gMakeError = 0;
+      check("no memory for an input (" + std::to_string(error) + "): outOfMemory() " + (error == -30 ? "false" : "true") +
+              ", with the reason (" + session.failure() + ")" + suffix,
+            none && session.outOfMemory() == (error != -30) && !session.refused() && !session.failure().empty());
+    }
+    for (const int32_t error : { -36, -5 }) {  // CL_INVALID_COMMAND_QUEUE, CL_OUT_OF_RESOURCES
+      gFlushError = error;
+      TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      CL::RenderSession session(c.instance, queue, c.mode);
+      const bool none = session.setOutput(c.output, image, c.bounds) && !session.keepOutput();
+      gFlushError = 0;
+      check("a clFlush that fails (" + std::to_string(error) + "): the output isn't kept, failed(), not outOfMemory()" + suffix,
+            none && session.failed() && !session.outOfMemory() && session.failure().find("clFlush") != std::string::npos);
+    }
+
+    const ImageEffect::GPUImagePtr kept = c.addOne(queue, c.fill(queue, 2));
+    if (!kept) {
+      check("an image to read" + suffix, false);
+      return;
+    }
+    {
+      // a part: a copy made on the device, of the right pixels
+      TestImage whole(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 32; ++x) {
+          reinterpret_cast<float *>(whole.row(y))[x] = static_cast<float>(y * 100 + x);
+        }
+      }
+      ImageEffect::GPUImagePtr pattern;
+      {
+        TestImage image(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CL::RenderSession session(c.instance, queue, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, image, c.bounds);
+        ImageEffect::Image *i = session.getImage(c.source, &whole);
+        if (o && i && c.run(queue, *o, 0, i)) {
+          pattern = session.keepOutput();
+        }
+        c.release({ i });
+      }
+      const OfxRectI part = { c.bounds.x1 + 2, c.bounds.y1 + 1, c.bounds.x2 - 1, c.bounds.y2 };
+      TestImage cropped(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, part, 0);
+      CL::RenderSession session(c.instance, queue, c.mode);
+      ImageEffect::Image *o = session.setOutput(c.output, cropped, part);
+      ImageEffect::Image *crop = pattern ? c.given(session, pattern, part) : nullptr;
+      const ImageEffect::GPUTransferCounts counts = session.transferCounts();
+      bool right = o && crop && crop->getBounds().x1 == part.x1 && crop->getBounds().y2 == part.y2 && c.run(queue, *o, 0, crop);
+      c.release({ crop });
+      right = session.readOutput() && right;
+      for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 20; ++x) {
+          right = right && reinterpret_cast<const float *>(cropped.row(y))[x] == static_cast<float>((y + 1) * 100 + x + 8);
+        }
+      }
+      check("a part of a kept image: its pixels, copied on the device" + suffix,
+            right && counts.reused == 1 && counts.copies == 1 && counts.uploads == 0 && counts.waits == 0);
+    }
+    {
+      CL::RenderSession session(c.instance, queue, c.mode);
+      ImageEffect::Image *one = c.given(session, kept), *two = c.given(session, kept);
+      check("a kept image given twice in one session: the same cl_mem" + suffix, one && two && c.memory(*one) == c.memory(*two) &&
+            (one->getPointerProperty(kOfxImageEffectPropOpenCLImage) != nullptr) == images && session.transferCounts().reused == 2 &&
+            session.transferCounts().copies == 0);
+      c.release({ one, two });
+      OfxRectI larger = c.bounds;
+      larger.x2 += 1;
+      check("a kept image that lacks some of the pixels, without host memory: the session fails" + suffix,
+            !c.given(session, kept, larger) && session.failed() && !session.refused());
+    }
+    // another Device, or the other kind of memory: its host pixels are uploaded, if it has any
+    const std::unique_ptr<CL::Device> other = CL::createDevice(c.device.hooks(), c.device.info().platform, c.device.info().device);
+    for (const bool otherKind : { false, true }) {
+      if (!other || (otherKind && !c.device.info().imageSupport)) {
+        continue;
+      }
+      CL::Queue q(otherKind ? c.device : *other);
+      const CL::RenderMode mode = !otherKind ? c.mode : images ? CL::RenderMode::Buffers : CL::RenderMode::Images;
+      TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);  // (outlives the session)
+      CL::RenderSession session(c.instance, q, mode);
+      image.setGPUImage(kept, ImageEffect::GPUImageUse::Last);
+      ImageEffect::Image *in = session.getImage(c.source, &image);
+      const std::string what = otherKind ? "an image kept in the other kind of memory" : "an image kept on another device";
+      check(what + ": its host pixels are uploaded" + suffix,
+            in && session.transferCounts().uploads == 1 && session.transferCounts().reused == 0);
+      c.release({ in });
+      check("... and without any, the session fails" + suffix, !c.given(session, kept) && session.failed());
+    }
+
+    // readBack(): a part, also to top-down rows; the other pixels stay
+    for (const int rows : { 0, 1, -1 }) {
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, rows);
+      const std::vector<char> before = to.pixels();
+      const OfxRectI part = { c.bounds.x1 + 1, c.bounds.y1 + 2, c.bounds.x1 + 3, c.bounds.y1 + 3 };
+      bool right = CL::readBack(*kept, to, part) == Wait::Done;
+      for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) {
+          const float *p = reinterpret_cast<const float *>(to.row(y)) + x * 4;
+          right = right && (y == 2 && x >= 1 && x < 3 ? p[0] == 3 && p[3] == 3
+                                                     : std::memcmp(p, &before[static_cast<size_t>(y * to.packed + x * 16)], 16) == 0);
+        }
+      }
+      check(std::string("readBack() of a part, ") + GPUChecks::rowsWord(rows) + suffix, right);
+    }
+    std::string error;
+    TestImage bytes(c.output, kOfxBitDepthByte, kOfxImageComponentRGBA, c.bounds, 0);
+    check("readBack() to another depth: Failed, with the reason" + suffix,
+          CL::readBack(*kept, bytes, c.bounds, &error) == Wait::Failed && !error.empty());
+  }
+
+  /// What the work uses stays until the next wait, and a dropped image's memory can be used again on
+  /// the same queue at once.
+  void checkChainMemory(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    c.device.trimBufferPool();
+    const int before = gMade - gReleased;
+    {
+      // the host image of an upload, and a long chain
+      struct Watched : TestImage {
+        Watched(ImageEffect::ClipInstance &clip, const OfxRectI &b, bool &gone)
+          : TestImage(clip, kOfxBitDepthFloat, kOfxImageComponentRGBA, b, 0), _gone(gone) {}
+        ~Watched() override { _gone = true; }
+        bool &_gone;
+      };
+      CL::Queue queue(c.device);
+      Gate gate(queue);
+      bool gone = false;
+      const int made = gMade;
+      ImageEffect::GPUImagePtr last;
+      {
+        Watched *image = new Watched(c.source, c.bounds, gone);
+        for (int y = 0; y < 4; ++y) {
+          std::fill_n(reinterpret_cast<float *>(image->row(y)), 32, 1.f);
+        }
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CL::RenderSession session(c.instance, queue, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        ImageEffect::Image *i = session.getImage(c.source, image);
+        image->releaseReference();
+        if (o && i && c.run(queue, *o, 1, i)) {
+          last = session.keepOutput();
+        }
+        c.release({ i });
+      }
+      for (int node = 1; last && node < 6; ++node) {
+        last = c.addOne(queue, last);  // (the image before is dropped while the work that reads it is pending)
+      }
+      check("six nodes in a row: no wait, and the uploaded host image still held" + suffix, last && !gate.waitedFor() && !gone);
+      check("... the dropped images' memory used again: " + std::to_string(gMade - made) + " made for 7 images" + suffix,
+            gMade - made == 2);
+      check("... the expected pixels" + suffix, c.all(last, 7));
+      check("... and the host image released by the wait" + suffix, gone && gate.waitedFor());
+      {
+        // no memory but the queue's idle ones, of another size
+        Gate second(queue);
+        ImageEffect::GPUImagePtr a = c.fill(queue, 1), b = c.fill(queue, 2);
+        a.reset();
+        const int released = gReleased;
+        CL::RenderSession session(c.instance, queue, c.mode);
+        gMakeError = -4;
+        TestImage image(c.source, kOfxBitDepthFloat, kOfxImageComponentRGBA, { 0, 0, 9, 9 }, 0);
+        const bool none = !session.getImage(c.source, &image);
+        gMakeError = 0;
+        check("no device memory: the queue's idle memory is released, without a wait" + suffix,
+              none && session.outOfMemory() && gReleased > released && !second.waitedFor());
+      }
+      last.reset();
+      check("wait(): Done" + suffix, queue.wait() == Wait::Done);
+    }
+    {
+      // dropped on another thread; and after its Queue
+      ImageEffect::GPUImagePtr a, b;
+      {
+        CL::Queue queue(c.device);
+        a = c.fill(queue, 1);
+        b = c.fill(queue, 2);
+        std::thread([&a] { a.reset(); }).join();
+      }
+      check("an image after its Queue's end: available(), its pixels" + suffix, b && b->available() && c.all(b, 2));
+      const int idle = c.device.bufferPoolStats().idle;
+      std::thread([&b] { b.reset(); }).join();
+      check("... dropped on another thread: its memory goes to the device's pool" + suffix, c.device.bufferPoolStats().idle == idle + 1);
+    }
+    {
+      // the native queue of an image's ended Queue is another Queue's: not the image's any more
+      ImageEffect::GPUImagePtr a;
+      void *native = nullptr;
+      {
+        CL::Queue queue(c.device);
+        native = queue.native();
+        a = c.fill(queue, 3);
+      }
+      CL::Queue next(c.device);
+      Gate gate(next);
+      TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      std::string error;
+      gFailedStatus = -5;  // (of the other Queue's work)
+      const Wait wait = CL::readBack(*a, to, c.bounds, &error);
+      gFailedStatus = 0;
+      check("an image whose Queue ended, and whose native queue another Queue has: read back without a wait for that one (" +
+              error + ")" + suffix,
+            next.native() == native && wait == Wait::Done && reinterpret_cast<const float *>(to.row(0))[0] == 3.f &&
+            !gate.waitedFor());
+    }
+    c.device.trimBufferPool();
+    check("... nothing left on the device" + suffix, gMade - gReleased == before);
+    {
+      // two threads that wait at once, and a third that drops images
+      CL::Queue queue(c.device);
+      bool done = true;
+      for (int i = 0; i < 50; ++i) {
+        ImageEffect::GPUImagePtr a = c.fill(queue, 1), b = c.fill(queue, 2);
+        bool one = false, two = false;
+        std::thread t1([&] { one = queue.wait() == Wait::Done; }), t2([&] { two = queue.wait() == Wait::Done; });
+        std::thread t3([&] { a.reset(); });
+        t1.join();
+        t2.join();
+        t3.join();
+        done = done && one && two && c.all(b, 2);
+      }
+      check("wait() on two threads at once: Done for both" + suffix, done);
+    }
+  }
+
+  /// An image kept on one Queue and read by a render on another
+  void checkOtherQueue(ChainChecks &c)
+  {
+    const std::string &suffix = c.suffix;
+    CL::Queue producer(c.device), reader(c.device);
+    ImageEffect::GPUImagePtr kept, result;
+    {
+      Gate gate(producer);
+      kept = c.fill(producer, 5);
+      if (!kept) {
+        check("an image on another queue" + suffix, false);
+        return;
+      }
+      {
+        // the producer's queue has an open session: refused, not waited for
+        CL::RenderSession open(c.instance, producer, c.mode);
+        CL::RenderSession session(c.instance, reader, c.mode);
+        check("an image whose queue has an open session: refused(), nothing waited for" + suffix,
+              !c.given(session, kept) && session.failed() && session.refused() && !session.outOfMemory() &&
+              !session.failure().empty() && !gate.waitedFor());
+        std::string error;
+        check("... wait(): Refused" + suffix, producer.wait(&error) == Wait::Refused && !error.empty() && !gate.waitedFor());
+        TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        check("... readBack(): Refused" + suffix, CL::readBack(*kept, to, c.bounds) == Wait::Refused && !gate.waitedFor());
+        session.keepOutput();
+        check("... refused() is false after another failure" + suffix, !session.refused() && session.failed());
+      }
+    }
+    void *memory = nullptr;
+    {
+      kept.reset();
+      Gate gate(producer);
+      kept = c.fill(producer, 5);
+      Gate late(reader);
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      {
+        CL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        ImageEffect::Image *i = c.given(session, kept), *again = c.given(session, kept);
+        check("an image of another queue: that queue is waited for, once" + suffix,
+              o && i && again && gate.waitedFor() && session.transferCounts().waits == 1 && session.transferCounts().reused == 2);
+        if (o && i) {
+          memory = c.memory(*i);
+          c.run(reader, *o, 1, i);
+        }
+        c.release({ i, again });
+        result = session.keepOutput();
+      }
+      // the host drops it, and a render on the producer's queue overwrites the memory it gets
+      kept.reset();
+      bool reused = false;
+      {
+        CL::RenderSession session(c.instance, producer, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        reused = !o || c.memory(*o) == memory;
+        session.readOutput();
+      }
+      check("... its memory isn't used again while the reader's work is pending" + suffix, !reused && !late.waitedFor());
+      check("... and the reader gets the old pixels" + suffix, c.all(result, 6));
+    }
+    {
+      // the same, but a session nested in the reader's waits for the queue between the fetch of the
+      // image and the work that reads it
+      kept = c.fill(producer, 5);
+      std::unique_ptr<Gate> late;
+      TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+      {
+        CL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        ImageEffect::Image *i = c.given(session, kept);
+        memory = i ? c.memory(*i) : nullptr;
+        {
+          TestImage nestedOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+          CL::RenderSession nested(c.instance, reader, c.mode);
+          nested.setOutput(c.output, nestedOut, c.bounds);
+          check("a session nested in another one's reads its output back" + suffix, nested.readOutput());
+        }
+        late = std::make_unique<Gate>(reader);
+        if (o && i) {
+          c.run(reader, *o, 1, i);
+        }
+        c.release({ i });
+        result = session.keepOutput();
+      }
+      kept.reset();
+      bool reused = false;
+      {
+        CL::RenderSession session(c.instance, producer, c.mode);
+        ImageEffect::Image *o = session.setOutput(c.output, out, c.bounds);
+        reused = !o || c.memory(*o) == memory;
+        session.readOutput();
+      }
+      check("... the image of another queue that the outer one fetched before isn't used again while its work is pending" + suffix,
+            !reused && !late->waitedFor());
+      check("... and the outer one gets its pixels" + suffix, c.all(result, 6));
+    }
+    {
+      // two threads that each need the same other queue's work
+      bool right = true;
+      for (int k = 0; k < 50; ++k) {
+        const ImageEffect::GPUImagePtr a = c.fill(producer, 8), b = c.fill(producer, 9);
+        CL::RenderSession session(c.instance, reader, c.mode);
+        ImageEffect::Image *i = nullptr, *j = nullptr;
+        std::thread t1([&] { i = c.given(session, a); }), t2([&] { j = c.given(session, b); });
+        t1.join();
+        t2.join();
+        right = right && i && j && !session.failed() && session.transferCounts().waits >= 1;
+        c.release({ i, j });
+      }
+      check("getImage() on two threads at once, for images of the same other queue: both complete" + suffix, right);
+    }
+    {
+      // a session of two frames: the first is read back, the second kept, and read elsewhere while the session is open
+      std::unique_ptr<Gate> gate;
+      {
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        CL::RenderSession session(c.instance, producer, c.mode);
+        session.setOutput(c.output, out, c.bounds);
+        const bool read = session.readOutput();
+        gate = std::make_unique<Gate>(producer);
+        session.setOutput(c.output, out, c.bounds);
+        kept = session.keepOutput();
+        CL::RenderSession other(c.instance, reader, c.mode);
+        check("an image kept by a session still open, after a wait: refused() on another queue, not given unfinished" + suffix,
+              read && kept && !c.given(other, kept) && other.refused() && !gate->waitedFor());
+      }
+      check("... and given once that session ended" + suffix, c.all(kept, 0) && gate->waitedFor());
+    }
+  }
+
+  /// No error of a kept image's work is lost, whichever wait finds it, and each is told once
+  void checkChainErrors(ChainChecks &c, const CL::Hooks &hooks)
+  {
+    const std::string &suffix = c.suffix;
+    const std::string launch = "CL_OUT_OF_RESOURCES";
+    /// how a wait finds an error: clFinish fails, or a command's event does
+    for (const bool finishFails : { true, false }) {
+      const std::string how = (finishFails ? ", clFinish" : ", an event") + suffix;
+      const auto fails = [finishFails](const std::function<void()> &f) {
+        (finishFails ? gFailedFinishes : gFailedStatus) = finishFails ? 1 : -5;
+        f();
+        gFailedFinishes = 0;
+        gFailedStatus = 0;
+      };
+      /// a session on queue that fails for a reason of its own, and so waits as it ends
+      const auto failedSession = [&c](CL::Queue &queue) {
+        CL::RenderSession session(c.instance, queue, c.mode);
+        session.keepOutput();
+      };
+      for (const bool useReadBack : { false, true }) {
+        CL::Queue queue(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        fails([&] { failedSession(queue); });
+        {
+          CL::RenderSession session(c.instance, queue, c.mode);
+          check("a node fails, and the next session's own wait finds it: the image isn't given" + how,
+                !c.given(session, a) && session.failure().find(launch) != std::string::npos && !session.outOfMemory());
+        }
+        std::string error;
+        TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        const Wait first = useReadBack ? CL::readBack(*a, to, c.bounds, &error) : queue.wait(&error);
+        check(std::string("... the next ") + (useReadBack ? "readBack()" : "wait()") + ": Failed, with the error" + how,
+              first == Wait::Failed && error.find(launch) != std::string::npos);
+        check("... and the one after it: Done" + how, queue.wait(&error) == Wait::Done && error.empty());
+      }
+      {
+        // readOutput() tells it too
+        CL::Queue queue(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        fails([&] { failedSession(queue); });
+        TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        {
+          CL::RenderSession session(c.instance, queue, c.mode);
+          session.setOutput(c.output, out, c.bounds);
+          const bool read = session.readOutput();
+          check("... readOutput() of a later render: false, with the error" + how,
+                !read && session.failure().find(launch) != std::string::npos);
+        }
+        check("... then wait(): Done" + how, queue.wait() == Wait::Done);
+      }
+      {
+        // nothing kept: the error is that session's only
+        CL::Queue queue(c.device);
+        const auto unkept = [&] {
+          TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+          CL::RenderSession session(c.instance, queue, c.mode);
+          session.setOutput(c.output, out, c.bounds);
+        };
+        fails(unkept);
+        check("without a kept image, an error of a render doesn't fail the next wait()" + how, queue.wait() == Wait::Done);
+        const ImageEffect::GPUImagePtr a = c.fill(queue, 1);
+        check("... nor the next render" + how, queue.wait() == Wait::Done);
+        fails(unkept);
+        check("... nor an image whose work was waited for before" + how, c.all(a, 1));
+      }
+      {
+        // found by a reader on another queue: it fails, the error stays with the producer, for all its images
+        CL::Queue producer(c.device), reader(c.device);
+        const ImageEffect::GPUImagePtr a = c.fill(producer, 1), b = c.fill(producer, 2);
+        {
+          CL::RenderSession session(c.instance, reader, c.mode);
+          fails([&] {
+            check("an image of another queue whose work failed: the session fails, with the error" + how,
+                  !c.given(session, a) && session.failure().find(launch) != std::string::npos && !session.refused());
+          });
+        }
+        {
+          CL::RenderSession session(c.instance, reader, c.mode);
+          check("... as with any other image of that queue" + how, !c.given(session, b) && session.failed());
+        }
+        check("... the reader's queue has no error" + how, reader.wait() == Wait::Done);
+        check("... the producer's wait() tells it, once" + how, producer.wait() == Wait::Failed && producer.wait() == Wait::Done);
+      }
+      for (const bool innerReads : { false, true }) {
+        for (const bool keep : { false, true }) {
+          // a nested session's wait finds the error of the outer one's work
+          CL::Queue queue(c.device);
+          TestImage out(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+          CL::RenderSession outer(c.instance, queue, c.mode);
+          outer.setOutput(c.output, out, c.bounds);
+          fails([&] {
+            TestImage innerOut(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+            CL::RenderSession inner(c.instance, queue, c.mode);
+            inner.setOutput(c.output, innerOut, c.bounds);
+            if (innerReads) {
+              inner.readOutput();
+            }
+          });
+          const bool none = keep ? !outer.keepOutput() : !outer.readOutput();
+          check(std::string("an error found by a nested session's ") + (innerReads ? "readOutput()" : "end") + ": the outer one's " +
+                (keep ? "keepOutput()" : "readOutput()") + " fails, with the error" + how,
+                none && outer.failed() && outer.failure().find(launch) != std::string::npos);
+        }
+      }
+    }
+    {
+      // on a device of its own: Hooks::driverCall throws in a Queue's wait
+      int throwAt = 0;  ///< the call that throws, from 1
+      std::vector<std::string> log;
+      CL::Hooks own = hooks;
+      own.log = [&log](LogLevel, const std::string &message) { log.push_back(message); };
+      const auto logged = [&log](const std::string &what) {
+        return std::any_of(log.begin(), log.end(), [&what](const std::string &m) { return m.find(what) != std::string::npos; });
+      };
+      own.driverCall = [&throwAt](const std::function<void()> &call) {
+        if (throwAt > 0 && --throwAt == 0) {
+          throw std::runtime_error("the host's hook");
+        }
+        call();
+      };
+      const std::unique_ptr<CL::Device> device = recordingDevice(c.device, own);
+      if (!device) {
+        check("a device with a hook that throws" + suffix, false);
+        return;
+      }
+      ChainChecks d(c.instance, *device, c.mode);
+      for (const bool hookThrows : { true, false }) {
+        ImageEffect::GPUImagePtr a;
+        {
+          CL::Queue queue(*device);
+          a = d.fill(queue, 1);
+          (hookThrows ? throwAt : gFailedFinishes) = 1;
+        }
+        gFailedFinishes = 0;
+        const std::string what = hookThrows ? "the hook throws in a Queue's last wait" : "a Queue's last wait fails";
+        CL::Queue other(*device);
+        TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        check(what + ": its image isn't available(), nor read back" + suffix,
+              a && !a->available() && device->usable() && CL::readBack(*a, to, c.bounds) == Wait::Failed);
+        {
+          CL::RenderSession session(c.instance, other, c.mode);
+          check("... nor given to a render" + suffix, !d.given(session, a) && session.failed());
+        }
+        const int released = gReleased;
+        a.reset();
+        check("... its memory is released, not given to the pool" + suffix, gReleased == released + 1);
+      }
+      for (const bool finishFails : { true, false }) {
+        // in Queue::wait(): before the wait, or after a clFinish that failed (the small write of Device::usable())
+        CL::Queue queue(*device);
+        const ImageEffect::GPUImagePtr a = d.fill(queue, 1);
+        (finishFails ? gFailedFinishes : gFailedStatus) = finishFails ? 1 : -5;
+        throwAt = finishFails ? 2 : 1;
+        bool thrown = false;
+        try {
+          queue.wait();
+        } catch (const std::runtime_error &) {
+          thrown = true;
+        }
+        std::string error;
+        const Wait wait = queue.wait(&error);
+        gFailedStatus = 0;
+        check(std::string("the hook throws in wait(), ") + (finishFails ? "after clFinish failed" : "before a failed event is seen") +
+                ": the next wait() has the error" + suffix,
+              thrown && throwAt == 0 && wait == Wait::Failed && error.find(launch) != std::string::npos && queue.wait() == Wait::Done);
+      }
+      {
+        log.clear();
+        ImageEffect::GPUImagePtr a;
+        {
+          CL::Queue queue(*device);
+          a = d.fill(queue, 1);
+          gFailedStatus = -5;
+          {
+            CL::RenderSession session(c.instance, queue, c.mode);
+            session.keepOutput();
+          }
+          gFailedStatus = 0;
+          log.clear();
+        }
+        check("a Queue that ends with an error that nobody was told: logged" + suffix, logged(launch));
+        CL::Queue other(*device);
+        CL::RenderSession session(c.instance, other, c.mode);
+        check("... and its images aren't given" + suffix, !d.given(session, a) && session.failed());
+      }
+      {
+        CL::Queue queue(*device);
+        const ImageEffect::GPUImagePtr a = d.fill(queue, 1);
+        gFailedFinishes = 2;  // (the wait, and the small write on a new queue)
+        const Wait wait = queue.wait();
+        gFailedFinishes = 0;
+        TestImage to(c.output, kOfxBitDepthFloat, kOfxImageComponentRGBA, c.bounds, 0);
+        check("a broken device: wait() Failed, the image isn't available() nor read back" + suffix,
+              wait == Wait::Failed && a && !a->available() && !device->usable() && CL::readBack(*a, to, c.bounds) == Wait::Failed);
+      }
+    }
+  }
+
+  /// the images kept on the device between renders, as Buffers and as Images, on device with its
+  /// calls recorded
+  void checkChains(CLTestInstance &instance, CL::Device &device, const CL::Hooks &hooks)
+  {
+    const int made = gMade, released = gReleased;
+    const std::unique_ptr<CL::Device> recording = recordingDevice(device, hooks);
+    check("the device again, with its calls recorded, for the chains", recording != nullptr);
+    for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
+      if (!recording || (mode == CL::RenderMode::Images && !device.info().imageSupport)) {
+        skip(std::string("chains of OpenCL ") + modeName(mode));
+        continue;
+      }
+      ChainChecks c(instance, *recording, mode);
+      if (!c.program) {
+        continue;
+      }
+      checkGainChain(c);
+      checkKeptOutputs(c);
+      checkChainMemory(c);
+      checkOtherQueue(c);
+      checkChainErrors(c, hooks);
+    }
+    if (recording) {
+      recording->trimBufferPool();
+      check("the chains: all the device memory released (" + std::to_string((gMade - made) - (gReleased - released)) + " left)",
+            gMade - made == gReleased - released);
+    }
   }
 
   ////////////////////////////////////////////////////////////////////////////////
@@ -1376,14 +2458,14 @@ namespace {
     // CL_MEM_OBJECT_ALLOCATION_FAILURE, CL_OUT_OF_RESOURCES (which clFinish gives for a broken device)
     for (int32_t shortage : { -4, -5 }) {
       for (int32_t *error : { &gCreateBufferError, &gWriteBufferError }) {
-        gFailFinishes = 2;  // (q.finish(), then ~Queue)
+        gFailFinishes = 2;  // (q.wait(), then ~Queue)
         *error = shortage;
         {
           CL::Queue q(*device);
           check("a clFinish that fails, then " + std::to_string(shortage) + " from " +
                   (error == &gCreateBufferError ? "clCreateBuffer" : "clEnqueueWriteBuffer") +
                   " in the small write: the device still usable",
-                !q.finish() && device->usable() && unusable == 0);
+                q.wait() == ImageEffect::GPUWaitResult::Failed && device->usable() && unusable == 0);
         }
         *error = 0;
       }
@@ -1392,7 +2474,7 @@ namespace {
     {
       CL::Queue q(*device);
       gFailFinishes = 2;
-      check("a clFinish that fails on a new queue too: the device unusable", !q.finish() && !device->usable());
+      check("a clFinish that fails on a new queue too: the device unusable", q.wait() == ImageEffect::GPUWaitResult::Failed && !device->usable());
       gFailFinishes = 1;
     }
     check("the device stays unusable, and is checked and logged once",
@@ -1442,7 +2524,7 @@ int main()
     }
     {
       CL::Queue c(*device);
-      check("a queue after they were given back: an idle one", c.native() && device->queueCount() == 2 && c.finish());
+      check("a queue after they were given back: an idle one", c.native() && device->queueCount() == 2 && c.wait() == ImageEffect::GPUWaitResult::Done);
     }
     checkFailedQueue();
     PluginCache::useStdOFXPluginsLocation(false); // only OFX_PLUGIN_PATH
