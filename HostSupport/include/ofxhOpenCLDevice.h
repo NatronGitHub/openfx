@@ -34,6 +34,7 @@
 #include "ofxCore.h"
 #include "ofxhUtilities.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -162,6 +163,16 @@ namespace OFX {
       /// An OpenCL context on one device, and the command queues it lends to renders (Queue).
       /// It must outlive every Queue and every RenderSession on it, and every image of its renders
       /// (the sessions use its pool of buffers).
+      ///
+      /// A faulty kernel of a plug-in (e.g. a write far outside its buffer) can break OpenCL for the
+      /// whole process: every later command fails, on new queues and contexts too (seen with
+      /// NVIDIA's driver). OpenCL has no error code of its own for it, and CL_OUT_OF_RESOURCES can
+      /// also be a passing shortage of memory, so after a failed clFinish (Queue::finish()) the
+      /// Device frees its pool, writes a few bytes on a new queue and waits for them. If that fails
+      /// too, other than by a failed allocation, it is no longer usable() (logged once): its sessions
+      /// refuse OpenCL, and a host that passes usable() to chooseRenderMode() renders on the CPU
+      /// instead of failing again. A new Device starts as usable(), but NVIDIA's driver stays broken
+      /// until the process ends.
       class Device {
       public:
         ~Device();
@@ -181,6 +192,9 @@ namespace OFX {
         void log(LogLevel level, const std::string &message) const;
         /// the command queues created so far (in use or idle)
         int queueCount() const;
+        /// OpenCL still worked on this device after the last failed clFinish, if any (see the class
+        /// doc); once false, it stays false
+        bool usable() const { return _usable; }
 
         /// OfxOpenCLProgramSuiteV1::compileProgram for a render on queue (a cl_command_queue of
         /// this device, or nullptr if the caller isn't in an OpenCL render): builds
@@ -236,6 +250,9 @@ namespace OFX {
         void giveBack(void *queue);
         /// releases a queue that failed
         void discard(void *queue);
+        /// after a failed clFinish: the device is no longer usable() if a small write on a new queue
+        /// fails too, except for a failed allocation. Without _mutex held.
+        void checkUsable();
 
         Hooks _hooks;
         std::shared_ptr<const Detail::CLFunctions> _cl;
@@ -245,6 +262,7 @@ namespace OFX {
         mutable std::mutex _mutex;
         std::vector<void *> _idle;  ///< idle queues
         int _queues = 0;            ///< queues created
+        std::atomic<bool> _usable{ true };
         /// compileProgram(): the program binaries by key (the environment, options and source)
         std::map<std::string, std::vector<unsigned char>> _binaries;
         ProgramCacheStats _programStats;
@@ -286,7 +304,8 @@ namespace OFX {
         void *native() const { return _queue; }
         const std::string &error() const { return _error; }
         Device &device() const { return _device; }
-        /// waits for the queue's commands (clFinish); false if that fails
+        /// waits for the queue's commands (clFinish); false if that fails (which is logged, and may
+        /// make the device unusable())
         bool finish();
 
       private:

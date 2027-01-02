@@ -833,11 +833,15 @@ host gives its own loader.
 -  ``ofxhOpenCLDevice.h``: the devices of the OpenCL platforms, a context
    on one of them (``createDevice()``, by default on the first GPU device,
    else the first device), and ``Queue``, which lends a render one of the
-   device's in-order command queues. The host may refuse the devices that
-   aren't GPUs (``Hooks::acceptSoftware = false``, as for OpenGL's software
-   renderers: CPU, accelerator or custom devices, e.g. PoCL's CPU device;
-   by default they are accepted, as headless hosts and CI use them;
-   ``listDevices()`` lists them, ``gpu`` false). Without a GPU device there
+   device's in-order command queues. A plug-in's faulty kernel can break
+   OpenCL for the whole process: when a ``clFinish`` fails and a small
+   write on a new queue then fails too (other than for lack of memory), the
+   device is no longer ``usable()``, and the host renders on the CPU. The
+   host may refuse the devices that aren't GPUs (``Hooks::acceptSoftware =
+   false``, as for OpenGL's software renderers: CPU, accelerator or custom
+   devices, e.g. PoCL's CPU device; by default they are accepted, as
+   headless hosts and CI use them; ``listDevices()`` lists them, ``gpu``
+   false). Without a GPU device there
    is then no device, so the host doesn't set
    :c:macro:`kOfxImageEffectPropOpenCLRenderSupported` and
    :c:macro:`kOfxImageEffectPropOpenCLSupported` to ``"true"``: a plug-in

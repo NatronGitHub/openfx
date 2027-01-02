@@ -6,7 +6,8 @@
 /// ofxhOpenCLRender.h) and of ImageEffect::GPURenderScope, on hostDemo's host classes:
 /// - without OpenCL: a loader that finds nothing;
 /// - with an OpenCL device: the device list, the queues lent and given back, and released when
-///   their clFinish fails (a loader with a failing clFinish);
+///   their clFinish fails (a loader with a failing clFinish); Device::usable(), false once a small
+///   write on a new queue fails too;
 /// - with Support/Plugins/GPUGain built with OpenCL (com.OpenFXSample.GPUGain, from
 ///   OFX_PLUGIN_PATH): chooseRenderMode(); the copies to OpenCL buffers and images and back (all
 ///   depths and components, packed, padded and negative rowBytes, the host rows copied in place
@@ -510,7 +511,9 @@ namespace {
     }
     gFailedFinishes = 0;
     check(what + "a session whose wait fails: the pending upload's host image leaked, not released (" + join(gCLCalls) +
-          ")", leaked && !gone && gCLCalls == std::vector<std::string>{ "write", "clFinish", "clFinish" });
+          "); the device checked with a small write on a new queue, and still usable",
+          leaked && !gone && device.usable() &&
+          gCLCalls == std::vector<std::string>{ "write", "clFinish", "write", "clFinish", "clFinish" });
     if (leaked && !gone) {
       leaked->releaseReference();  // (the checks' own clean-up of what the session leaked)
     }
@@ -1095,6 +1098,20 @@ namespace {
                 after.allocations == before.allocations);
       }
     }
+    if (std::unique_ptr<CL::Device> lost = recordingDevice(device, hooks)) {
+      // OpenCL broken during a render (every clFinish fails from then on, as after a faulty kernel)
+      gFailedFinishes = 1000;
+      r = render(in, *lost, CL::RenderMode::Buffers, "ramp");
+      check("OpenCL broken during a render: failed, the CPU retry allowed, the device unusable",
+            r.failed && r.cpuRetry && !r.readBack && !lost->usable());
+      check("chooseRenderMode() with its usable(), now false = CPU",
+            CL::chooseRenderMode(in, lost->usable(), lost->usable()) == CL::RenderMode::CPU);
+      r = render(in, *lost, CL::RenderMode::Buffers, "ramp");
+      gFailedFinishes = 0;
+      check("the next session on the unusable device refuses OpenCL", r.failed && in.args == expectedArgs(0, nullptr));
+    } else {
+      check("a recording device", false);
+    }
 
     // renders on a device whose float outputs start as the NaN 0x7fc0cdcd (Hooks::floatOutputClearBits),
     // filled on the device or uploaded without clEnqueueFill*: GPUGain writes them whole, the expected
@@ -1264,10 +1281,26 @@ namespace {
 
   typedef int32_t (CHECKS_CLAPI *FinishFn)(void *);
   FinishFn gRealFinish = nullptr;
-  bool gFailFinish = false;
+  int gFailFinishes = 0;  ///< how many of the next clFinish calls fail
   int32_t CHECKS_CLAPI failingFinish(void *queue)
   {
-    return gFailFinish ? -5 /* CL_OUT_OF_RESOURCES */ : gRealFinish(queue);
+    if (gFailFinishes == 0) {
+      return gRealFinish(queue);
+    }
+    --gFailFinishes;
+    return -5;  // CL_OUT_OF_RESOURCES
+  }
+
+  typedef void *(CHECKS_CLAPI *CreateBufferFn)(void *, uint64_t, size_t, void *, int32_t *);
+  CreateBufferFn gRealCreateBuffer = nullptr;
+  int32_t gCreateBufferError = 0;  ///< the error of every clCreateBuffer, if not 0
+  void *CHECKS_CLAPI failingCreateBuffer(void *context, uint64_t flags, size_t size, void *host, int32_t *error)
+  {
+    if (gCreateBufferError == 0) {
+      return gRealCreateBuffer(context, flags, size, host, error);
+    }
+    *error = gCreateBufferError;
+    return nullptr;
   }
 
   void *openCLSymbol(const char *name)
@@ -1288,7 +1321,8 @@ namespace {
 #endif
   }
 
-  /// ~Queue releases a queue whose clFinish failed instead of lending it again
+  /// ~Queue releases a queue whose clFinish failed instead of lending it again; the device stays usable()
+  /// when only that clFinish fails (a passing shortage), and not when the small write on a new queue fails too
   /// #370.
   void checkFailedQueue()
   {
@@ -1298,7 +1332,15 @@ namespace {
         gRealFinish = reinterpret_cast<FinishFn>(openCLSymbol(name));
         return gRealFinish ? reinterpret_cast<void *>(&failingFinish) : nullptr;
       }
+      if (std::strcmp(name, "clCreateBuffer") == 0) {
+        gRealCreateBuffer = reinterpret_cast<CreateBufferFn>(openCLSymbol(name));
+        return gRealCreateBuffer ? reinterpret_cast<void *>(&failingCreateBuffer) : nullptr;
+      }
       return openCLSymbol(name);
+    };
+    int unusable = 0;  // (the log's messages)
+    hooks.log = [&unusable](OFX::Host::LogLevel, const std::string &message) {
+      unusable += message.find("unusable from now on") != std::string::npos;
     };
     std::unique_ptr<CL::Device> device = CL::createDevice(hooks);
     check("a device with a clFinish that can fail", device != nullptr);
@@ -1309,15 +1351,32 @@ namespace {
     {
       CL::Queue q(*device);
       failed = q.native();
-      gFailFinish = true;
+      gFailFinishes = 1;
     }
-    gFailFinish = false;
     check("a queue whose clFinish failed: released, not given back", failed && device->queueCount() == 0);
+    check("one clFinish that fails: the device still usable", device->usable() && unusable == 0);
     {
       CL::Queue q(*device);
       check("the next queue: a new one", q.native() && device->queueCount() == 1);
     }
     check("a queue whose clFinish worked: given back", device->queueCount() == 1);
+    {
+      CL::Queue q(*device);
+      gFailFinishes = 2;  // (q.finish(), then ~Queue)
+      gCreateBufferError = -4;  // CL_MEM_OBJECT_ALLOCATION_FAILURE
+      check("a clFinish that fails, then no memory for the small write: the device still usable",
+            !q.finish() && device->usable() && unusable == 0);
+    }
+    gCreateBufferError = 0;
+    check("that queue released", gFailFinishes == 0 && device->queueCount() == 0);
+    {
+      CL::Queue q(*device);
+      gFailFinishes = 2;
+      check("a clFinish that fails on a new queue too: the device unusable", !q.finish() && !device->usable());
+      gFailFinishes = 1;
+    }
+    check("the device stays unusable, and is checked and logged once",
+          !device->usable() && unusable == 1 && gFailFinishes == 0 && device->queueCount() == 0);
   }
 
 } // namespace

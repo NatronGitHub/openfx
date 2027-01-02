@@ -1000,8 +1000,8 @@ class _Run:
                      option: dict) -> None:
         """endSequenceRender, into the report (a failure doesn't stop the run).
 
-        With its begin's GPU option, unless the instance no longer renders with it (a sticky CUDA error during a
-        render: ofxh would refuse it), as ofxhost.hostdemo's.
+        With its begin's GPU option, unless the instance no longer renders with it (a sticky CUDA error, or
+        OpenCL broken by a faulty kernel, during a render: ofxh would refuse it), as ofxhost.hostdemo's.
         """
         inst = ns.instance
         if option and specs.gpu_option(inst, next(iter(option))) != option:

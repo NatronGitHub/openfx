@@ -246,14 +246,15 @@ static OfxStatus withOpenGL(PyEffectInstance *p, OHIE::ClipInstance *output, Ofx
 namespace CL = OFX::Host::OpenCL;
 
 /// the OpenCL render mode of the instance (CL::chooseRenderMode()) with the host's device (Buffers,
-/// and Images if the device has them), preferring Images if preferImages; without a device, as
-/// without OpenCL. (The host descriptor's properties, set by init(), say the same; RenderSession
-/// checks them.)
+/// and Images if the device has them), preferring Images if preferImages; without a device, or once
+/// OpenCL is broken on it (Device::usable()), as without OpenCL. (The host descriptor's
+/// properties, set by init(), say the same while it works; RenderSession checks them.)
 static CL::RenderMode renderModeCL(PyEffectInstance *p, bool preferImages)
 {
   PyHost *h = state().host.get();
   const CL::Device *d = h ? h->_clDevice.get() : nullptr;
-  return CL::chooseRenderMode(*p, d != nullptr, d && d->info().imageSupport, preferImages);
+  const bool usable = d && d->usable();
+  return CL::chooseRenderMode(*p, usable, usable && d->info().imageSupport, preferImages);
 }
 
 static const char *modeName(CL::RenderMode m)

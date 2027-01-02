@@ -1489,10 +1489,11 @@ namespace CL = OFX::Host::OpenCL;
 struct OpenCLHost {
   std::unique_ptr<CL::Device> device;
   /// how the instance renders now: OpenCL Buffers (preferred when the plug-in can do both), OpenCL
-  /// Images, the CPU, or neither
+  /// Images, the CPU, or neither (the CPU once OpenCL is broken on the device)
   CL::RenderMode mode(const MyHost::MyEffectInstance& instance) const
   {
-    return CL::chooseRenderMode(instance, device != nullptr, device && device->info().imageSupport);
+    const bool usable = device && device->usable();
+    return CL::chooseRenderMode(instance, usable, usable && device->info().imageSupport);
   }
 };
 #endif

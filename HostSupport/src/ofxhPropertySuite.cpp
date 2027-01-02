@@ -567,6 +567,7 @@ namespace OFX {
 
       void Set::removeProperty(const std::string &name)
       {
+        // (name may be the property's own name or its key in _props: don't use it after the delete)
         PropertyMap::iterator t = _props.find(name);
         if (t != _props.end()) {
           delete t->second;

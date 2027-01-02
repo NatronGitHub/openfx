@@ -60,6 +60,7 @@
 
   A host's render with OpenCL, one queue per render:
 
+    // (hostBuffers and hostImages false once !device.usable())
     const RenderMode mode = chooseRenderMode(effect, hostBuffers, hostImages);
     if (mode == RenderMode::Buffers || mode == RenderMode::Images) {
       Queue queue(device);
@@ -97,17 +98,17 @@ namespace OFX {
       };
 
       /// The mode of the next render of effect, for a host that can pass its images now as OpenCL
-      /// buffers (hostBuffers: it has a Device, and its kOfxImageEffectPropOpenCLRenderSupported is
-      /// "true") and Images (hostImages: likewise with kOfxImageEffectPropOpenCLSupported, and the
-      /// device's DeviceInfo::imageSupport). Buffers or Images if the plug-in can too (its property
-      /// is "true"; for Buffers, a stray "needed", which the property doesn't have, is "true" too,
-      /// with a warning: "A host treats a plug-in's "needed" as "true"", ofxGPURender.h), Images
-      /// only if
-      /// the output and the connected inputs are RGBA (the clips' components: the session's
-      /// OpenCL Images are CL_RGBA); if both, Images if preferImages ("If both host and plug-in
-      /// support both, it is up to the host which it uses"); else the CPU if
-      /// ImageEffect::canRenderOnCPU() (its kOfxImageEffectPropCPURenderSupported isn't "false", and
-      /// its OpenGL isn't "needed"); else None.
+      /// buffers (hostBuffers: it has a Device that is usable(), and its
+      /// kOfxImageEffectPropOpenCLRenderSupported is "true") and Images (hostImages: likewise with
+      /// kOfxImageEffectPropOpenCLSupported, and the device's DeviceInfo::imageSupport). Buffers or
+      /// Images if the plug-in can too (its property is "true"; for Buffers, a stray "needed",
+      /// which the property doesn't have, is "true" too, with a warning: "A host treats a plug-in's
+      /// "needed" as "true"", ofxGPURender.h), Images only if the output and the connected inputs
+      /// are RGBA (the clips' components: the session's OpenCL Images are CL_RGBA); if both, Images
+      /// if preferImages ("If both host and plug-in support both, it is up to the host which it
+      /// uses"); else the CPU if ImageEffect::canRenderOnCPU() (its
+      /// kOfxImageEffectPropCPURenderSupported isn't "false", and its OpenGL isn't "needed"); else
+      /// None.
       /// After a failed OpenCL render, the CPU retry is cpuRetryAllowed().
       /// Reads the instance properties, which the plug-in may change in kOfxActionInstanceChanged.
       RenderMode chooseRenderMode(const ImageEffect::Instance &effect, bool hostBuffers, bool hostImages,
@@ -148,7 +149,8 @@ namespace OFX {
         /// and host have both set kOfxImageEffectPropOpenCLRenderSupported="true" or have both set
         /// kOfxImageEffectPropOpenCLSupported="true" then the host MAY set this property"
         /// (kOfxImageEffectPropOpenCLEnabled; for Buffers, the plug-in's stray "needed" counts as "true").
-        /// Otherwise (another mode, no queue, a property that doesn't allow it, which is logged)
+        /// Otherwise (another mode, no queue, a device that is no longer usable(), a property that
+        /// doesn't allow it, which is logged)
         /// the actions get kOfxImageEffectPropOpenCLEnabled 0 and no queue, and nothing is copied.
         RenderSession(ImageEffect::Instance &effect, Queue &queue, RenderMode mode);
         /// waits for the queue (clFinish), deletes the images the plug-in didn't release, then gives

@@ -5438,7 +5438,8 @@ namespace OFX {
 #ifdef OFX_EXTENSIONS_TUTTLE
       OFX::Log::error(effectInstance->getContext() != eContextGeneral &&
                       effectInstance->getContext() != eContextReader &&
-                      effectInstance->getContext() != eContextGenerator, "Calling kOfxImageEffectActionGetTimeDomain on an effect that is not a 'general', 'reader' or 'generator' context effect.");
+                      effectInstance->getContext() != eContextWriter &&
+                      effectInstance->getContext() != eContextGenerator, "Calling kOfxImageEffectActionGetTimeDomain on an effect that is not a 'general', 'reader', 'writer' or 'generator' context effect.");
 #else
       OFX::Log::error(effectInstance->getContext() != eContextGeneral, "Calling kOfxImageEffectActionGetTimeDomain on an effect that is not a general context effect.");
 #endif

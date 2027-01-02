@@ -518,12 +518,13 @@ What it does (see its docstring):
   `ImageEffect::canRenderOnCPU()`), else on the CPU. Each render, begin and end sequence render gets the API
   the instance renders with when it is sent (the end: its begin's, unless the instance no longer renders with it),
   so the three may differ in one sequence: a plug-in that changes its support property in its begin, a sticky CUDA
-  error in a render, an attach that failed, or a render on the CPU during an OpenGL render (below). The spec allows
-  it: each of these actions has its own Enabled flag in its inArgs (`kOfxImageEffectPropOpenGLEnabled`, and
-  OpenCL's, Metal's and CUDA's), and nothing says they match. A GPU render that ofxh couldn't send, or that
-  failed with a status that allows a CPU retry (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory, kOfxStatErrMemory,
-  or an input it couldn't copy), is rendered again on the CPU if the plug-in can render there. A plug-in that can't
-  render on the CPU and can't use the API fails the run. Without a context or device, the run renders on the CPU (a
+  error (or OpenCL broken by a faulty kernel) in a render, an attach that failed, or a render on the CPU during an
+  OpenGL render (below). The spec allows it: each of these actions has its own Enabled flag in its inArgs
+  (`kOfxImageEffectPropOpenGLEnabled`, and OpenCL's, Metal's and CUDA's), and nothing says they match. A GPU render
+  that ofxh couldn't send, or that failed with a status that allows a CPU retry (kOfxStatGPURenderFailed,
+  kOfxStatGPUOutOfMemory, kOfxStatErrMemory, or an input it couldn't copy), is rendered again on the CPU if the
+  plug-in can render there. A plug-in that can't render on the CPU and can't use the API fails the run. Without a
+  context or device, the run renders on the CPU (a
   warning), unless the device (OpenGL's renderer) was chosen: then it is an error, as hostDemo's `--gpu-renderer`.
   An input node that an OpenGL render fetches and that wasn't rendered before it (a fetch that wasn't planned)
   renders on the CPU, so that no render nests in the OpenGL render: HostSupport would restore only the framebuffer
