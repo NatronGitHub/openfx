@@ -230,7 +230,7 @@ enum class PropId {
   NatronOfxHostIsNatron, // 181
   NatronOfxImageEffectHostPropSupportsTransformEdges, // 182
   NatronOfxImageEffectPropChannelSelector, // 183
-  NatronOfxImageEffectPropGPUOnlyInChain, // 184
+  NatronOfxImageEffectPropGPUPreference, // 184
   NatronOfxImageEffectPropGroupId, // 185
   NatronOfxImageEffectPropInViewerContextDefaultShortcuts, // 186
   NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, // 187
@@ -668,7 +668,7 @@ static constexpr PropType NatronOfxGroupParamPropIsDialog_types[] = {PropType::I
 static constexpr PropType NatronOfxHostIsNatron_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxImageEffectHostPropSupportsTransformEdges_types[] = {PropType::Bool};
 static constexpr PropType NatronOfxImageEffectPropChannelSelector_types[] = {PropType::Enum};
-static constexpr PropType NatronOfxImageEffectPropGPUOnlyInChain_types[] = {PropType::Bool};
+static constexpr PropType NatronOfxImageEffectPropGPUPreference_types[] = {PropType::Int};
 static constexpr PropType NatronOfxImageEffectPropGroupId_types[] = {PropType::String};
 static constexpr PropType NatronOfxImageEffectPropInViewerContextDefaultShortcuts_types[] = {PropType::String};
 static constexpr PropType NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier_types[] = {PropType::Bool};
@@ -1199,8 +1199,8 @@ static inline constexpr PropDefsArray<PropDef> prop_defs = {
   openfx::span(prop_type_arrays::NatronOfxImageEffectHostPropSupportsTransformEdges_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxImageEffectPropChannelSelector",
   openfx::span(prop_type_arrays::NatronOfxImageEffectPropChannelSelector_types, 1), 1, openfx::span(prop_enum_values::NatronOfxImageEffectPropChannelSelector.data(), prop_enum_values::NatronOfxImageEffectPropChannelSelector.size())},
-{ "NatronOfxImageEffectPropGPUOnlyInChain",
-  openfx::span(prop_type_arrays::NatronOfxImageEffectPropGPUOnlyInChain_types, 1), 1, openfx::span<const char* const>()},
+{ "NatronOfxImageEffectPropGPUPreference",
+  openfx::span(prop_type_arrays::NatronOfxImageEffectPropGPUPreference_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxImageEffectPropGroupId",
   openfx::span(prop_type_arrays::NatronOfxImageEffectPropGroupId_types, 1), 1, openfx::span<const char* const>()},
 { "NatronOfxImageEffectPropInViewerContextDefaultShortcuts",
@@ -1646,7 +1646,7 @@ DEFINE_PROP_TRAITS(NatronOfxGroupParamPropIsDialog, int, false);
 DEFINE_PROP_TRAITS(NatronOfxHostIsNatron, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectHostPropSupportsTransformEdges, bool, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectPropChannelSelector, const char *, false);
-DEFINE_PROP_TRAITS(NatronOfxImageEffectPropGPUOnlyInChain, bool, false);
+DEFINE_PROP_TRAITS(NatronOfxImageEffectPropGPUPreference, int, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectPropGroupId, const char *, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectPropInViewerContextDefaultShortcuts, const char *, false);
 DEFINE_PROP_TRAITS(NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, bool, false);
@@ -1968,7 +1968,7 @@ static_assert(string_view("NatronOfxGroupParamPropIsDialog") == string_view(kNat
 static_assert(string_view("NatronOfxHostIsNatron") == string_view(kNatronOfxHostIsNatron));
 static_assert(string_view("NatronOfxImageEffectHostPropSupportsTransformEdges") == string_view(kNatronOfxImageEffectHostPropSupportsTransformEdges));
 static_assert(string_view("NatronOfxImageEffectPropChannelSelector") == string_view(kNatronOfxImageEffectPropChannelSelector));
-static_assert(string_view("NatronOfxImageEffectPropGPUOnlyInChain") == string_view(kNatronOfxImageEffectPropGPUOnlyInChain));
+static_assert(string_view("NatronOfxImageEffectPropGPUPreference") == string_view(kNatronOfxImageEffectPropGPUPreference));
 static_assert(string_view("NatronOfxImageEffectPropGroupId") == string_view(kNatronOfxImageEffectPropGroupId));
 static_assert(string_view("NatronOfxImageEffectPropInViewerContextDefaultShortcuts") == string_view(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts));
 static_assert(string_view("NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier") == string_view(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier));

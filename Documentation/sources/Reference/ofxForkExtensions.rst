@@ -52,14 +52,15 @@ Natron-specific extensions, among them:
   ``OFX::ImageBase::getTransformEdges()``;
 - host masking and mixing (``kNatronOfxImageEffectPropHostMasking``,
   ``kNatronOfxImageEffectPropHostMixing``);
-- GPU renders only between GPU effects
-  (``kNatronOfxImageEffectPropGPUOnlyInChain``): an effect whose CPU render
-  costs less than copying its images to the GPU and back asks the host to
-  render it on the GPU only if an effect before it and one after it render
-  there. A host that applies the rule sets the property to 1 on its host
-  descriptor; on other hosts the property doesn't exist on effects, and
-  setting it fails. With the Support library, ``setGPUOnlyInChain()`` returns
-  whether the host took it;
+- the plug-in's advice on CPU or GPU renders
+  (``kNatronOfxImageEffectPropGPUPreference``): an effect that can render on
+  both says whether the GPU is worth it even alone, or gives no advice (0, the
+  default), only next to effects that render there, when copies are saved (1),
+  or not even then (2). It is a hint: the host chooses, and its user's choice
+  wins. A host that uses it sets the property to 1 on its host descriptor; on
+  other hosts the property doesn't exist on effects, and setting it fails.
+  With the Support library, ``setGPUPreference()`` returns whether the host
+  took it;
 - in-viewer interface: in-viewport parameters and toolbars, shortcuts, the
   host selection rectangle, right-click menus, undo/redo
   (``kNatronOfxImageEffectPropInViewerContextParamsOrder`` and related

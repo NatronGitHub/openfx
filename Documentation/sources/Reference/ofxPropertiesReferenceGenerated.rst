@@ -45,16 +45,6 @@ Integer (Boolean) Properties
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectHostPropSupportsTransformEdges`.
 
-.. _prop_NatronOfxImageEffectPropGPUOnlyInChain:
-
-**NatronOfxImageEffectPropGPUOnlyInChain**
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- **C #define**: :c:macro:`kNatronOfxImageEffectPropGPUOnlyInChain`
-- **Type**: bool
-- **Dimension**: 1
-- **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropGPUOnlyInChain`.
-
 .. _prop_NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier:
 
 **NatronOfxImageEffectPropInViewerContextShortcutHasAltModifier**
@@ -1960,6 +1950,16 @@ Integer Properties
 - **Type**: int
 - **Dimension**: 1
 - **Doc**: For detailed doc, see :c:macro:`kNatronOfxGroupParamPropIsDialog`.
+
+.. _prop_NatronOfxImageEffectPropGPUPreference:
+
+**NatronOfxImageEffectPropGPUPreference**
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **C #define**: :c:macro:`kNatronOfxImageEffectPropGPUPreference`
+- **Type**: int
+- **Dimension**: 1
+- **Doc**: For detailed doc, see :c:macro:`kNatronOfxImageEffectPropGPUPreference`.
 
 .. _prop_NatronOfxImageEffectPropInViewerContextShortcutSymbol:
 

@@ -933,9 +933,9 @@ namespace Regression {
     }
 #ifdef OFX_EXTENSIONS_NATRON
     {
-      // kNatronOfxImageEffectPropGPUOnlyInChain in the cache of a host that applies its rule: a host
+      // kNatronOfxImageEffectPropGPUPreference in the cache of a host that uses it: a host
       // that doesn't "must not have it there" (ofxNatron.h) ignores it, and reads the rest
-      const char *const name = kNatronOfxImageEffectPropGPUOnlyInChain;
+      const char *const name = kNatronOfxImageEffectPropGPUPreference;
       const char *const start = "<apiproperties>";
       const size_t api = cache.find(start);
       std::string with = cache;
@@ -952,11 +952,11 @@ namespace Regression {
         for (Plugin *plug : other.cache.getPlugins()) {
           if (ImageEffect::ImageEffectPlugin *p = dynamic_cast<ImageEffect::ImageEffectPlugin *>(plug)) {
             n += p->getDescriptor().getProps().fetchProperty(name) != nullptr;
-            set += p->getDescriptor().isGPUOnlyInChain();
+            set += p->getDescriptor().getGPUPreference() == ImageEffect::GPUPreference::InChain;
           }
         }
-        check(applied ? "a cache with the GPU only in chain property, a host that applies it: read, for its plug-in" :
-                        "a cache with the GPU only in chain property, another host: ignored, and the rest read",
+        check(applied ? "a cache with the GPU preference property, a host that uses it: read, for its plug-in" :
+                        "a cache with the GPU preference property, another host: ignored, and the rest read",
               ok && (n > 0) == applied && set == (applied ? 1 : 0) && !other.cache.getPlugins().empty());
       }
       host.getProperties().setIntProperty(name, 0);

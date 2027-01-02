@@ -521,9 +521,9 @@ static Json effectFlagsJson(const OFX::Host::Property::Set& p)
   j["metalTextureSupported"] = propJson(p, kOfxImageEffectPropMetalTextureSupported);
   j["cpuRenderSupported"] = propJson(p, kOfxImageEffectPropCPURenderSupported);
 #ifdef OFX_EXTENSIONS_NATRON
-  // only with --gpu-only-in-chain: the effects of another host don't have the property (ofxNatron.h)
-  if (p.fetchProperty(kNatronOfxImageEffectPropGPUOnlyInChain)) {
-    j["gpuOnlyInChain"] = propBoolJson(p, kNatronOfxImageEffectPropGPUOnlyInChain);
+  // only with --gpu-preference: the effects of another host don't have the property (ofxNatron.h)
+  if (p.fetchProperty(kNatronOfxImageEffectPropGPUPreference)) {
+    j["gpuPreference"] = propJson(p, kNatronOfxImageEffectPropGPUPreference);
   }
 #endif
   return j;
@@ -1025,12 +1025,13 @@ static void usage(const char* prog)
     "  --setable-fielding a test hook: say the host lets the plug-ins set the output fielding in\n"
     "                     getClipPreferences (kOfxImageEffectPropSetableFielding 1; default 0, when\n"
     "                     HostSupport ignores what they set, with a warning)\n"
-    "  --gpu-only-in-chain  a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the\n"
-    "                     host applies the rule of kNatronOfxImageEffectPropGPUOnlyInChain (1 on the\n"
-    "                     host descriptor), so that the plug-ins can set it, and those that have a GPU\n"
-    "                     render only in such a host declare it. With --gpu=MODE the effect renders on\n"
-    "                     the GPU as any other, although it is in no chain: the rule doesn't apply\n"
-    "                     where the user chose the GPU API\n"
+    "  --gpu-preference   a test hook (Natron-extension builds, not with --ofx14 or --ofx11): say the\n"
+    "                     host uses kNatronOfxImageEffectPropGPUPreference (1 on the host\n"
+    "                     descriptor), the plug-in's advice on CPU or GPU renders, so that the\n"
+    "                     plug-ins can set it, and those that have a GPU render only in such a\n"
+    "                     host declare it. The user's choice wins over the advice: with\n"
+    "                     --gpu=MODE the effect renders on the GPU as any other, without it on\n"
+    "                     the CPU\n"
     "Environment: OFX_HOSTDEMO_KEEP_LOADED=1 keeps the scanned plug-ins loaded (by default they\n"
     "are unloaded after the scan, and loaded again at their first use).\n"
     "Formats and JSON schemas: HostSupport/examples/python/README.md. Exit status: 0 on success.\n";
@@ -2101,7 +2102,7 @@ static int run(int argc, char **argv)
   std::string fieldToRender = kOfxImageFieldNone; ///< --field-to-render
   bool strChoice = false;      ///< --strchoice
   bool setableFielding = false; ///< --setable-fielding
-  bool gpuOnlyInChain = false; ///< --gpu-only-in-chain
+  bool gpuPreference = false; ///< --gpu-preference
   /// --components: kOfxImageEffectPropSupportedComponents of the host descriptor, and their short names
   std::vector<std::string> hostComponents, hostComponentNames;
   /// -i Clip@Plane=spec: by clip, then by short plane name
@@ -2234,11 +2235,11 @@ static int run(int argc, char **argv)
 #endif
     } else if (arg == "--setable-fielding") {
       setableFielding = true;
-    } else if (arg == "--gpu-only-in-chain") {
+    } else if (arg == "--gpu-preference") {
 #ifdef OFX_EXTENSIONS_NATRON
-      gpuOnlyInChain = true;
+      gpuPreference = true;
 #else
-      std::cerr << "Error: --gpu-only-in-chain needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
+      std::cerr << "Error: --gpu-preference needs a hostDemo built with OFX_EXTENSIONS_NATRON" << std::endl;
       return 1;
 #endif
     } else if (arg == "--no-normalised-defaults") {
@@ -2621,9 +2622,9 @@ static int run(int argc, char **argv)
     std::cerr << "Error: --strchoice can't be used with --ofx14 or --ofx11 (StrChoice params are OFX 1.5)" << std::endl;
     return 1;
   }
-  // (an OFX 1.4 or 1.1 host has no kNatronOfxImageEffectPropGPUOnlyInChain)
-  if (gpuOnlyInChain && profile != MyHost::Profile::eDefault) {
-    std::cerr << "Error: --gpu-only-in-chain can't be used with --ofx14 or --ofx11 (the property is an extension)"
+  // (an OFX 1.4 or 1.1 host has no kNatronOfxImageEffectPropGPUPreference)
+  if (gpuPreference && profile != MyHost::Profile::eDefault) {
+    std::cerr << "Error: --gpu-preference can't be used with --ofx14 or --ofx11 (the property is an extension)"
               << std::endl;
     return 1;
   }
@@ -2771,8 +2772,8 @@ static int run(int argc, char **argv)
   // (the plug-ins may describe themselves differently to an OFX 1.4 host, to a host with
   // OpenGL render, to a multi-plane host, to a host with other components, to one that folds
   // the edge handling of transforms, to one that restores Choice params as StrChoice params, to
-  // one that lets them set the output fielding, or to one that applies the rule of
-  // kNatronOfxImageEffectPropGPUOnlyInChain: another cache)
+  // one that lets them set the output fielding, or to one that uses
+  // kNatronOfxImageEffectPropGPUPreference: another cache)
   std::string componentsSuffix;
   if (!hostComponentNames.empty() &&
       hostComponentNames != std::vector<std::string>{"rgba", "alpha"}) {
@@ -2787,7 +2788,7 @@ static int run(int argc, char **argv)
     (hostMetal ? "-metal" : "") + (hostCUDA ? "-cuda" : "") +
     (multiPlane ? "-multiplane" : "") + componentsSuffix + (transformEdges >= 0 ? "-transform-edges" : "") +
     (strChoice ? "-strchoice" : "") + (setableFielding ? "-setable-fielding" : "") +
-    (gpuOnlyInChain ? "-gpu-only-in-chain" : "");
+    (gpuPreference ? "-gpu-preference" : "");
   OFX::Host::PluginCache::getPluginCache()->setCacheVersion("hostDemoV1" + cacheSuffix);
   const std::string cachePath = "hostDemoPluginCache" + cacheSuffix + ".xml";
 
@@ -2875,8 +2876,8 @@ static int run(int argc, char **argv)
   if (strChoice) {
     myHost.enableStrChoice();
   }
-  if (gpuOnlyInChain) {
-    myHost.enableGPUOnlyInChain();
+  if (gpuPreference) {
+    myHost.enableGPUPreference();
   }
 #endif
   if (setableFielding) {

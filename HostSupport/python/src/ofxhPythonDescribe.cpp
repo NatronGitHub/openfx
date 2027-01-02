@@ -293,9 +293,9 @@ static nb::dict effectFlagsJson(const Prop::Set &p)
   j["metalTextureSupported"] = propJson(p, kOfxImageEffectPropMetalTextureSupported);
   j["cpuRenderSupported"] = propJson(p, kOfxImageEffectPropCPURenderSupported);
 #ifdef OFX_EXTENSIONS_NATRON
-  // only in a host that applies its rule: the effects of another one don't have it (ofxNatron.h)
-  if (p.fetchProperty(kNatronOfxImageEffectPropGPUOnlyInChain)) {
-    j["gpuOnlyInChain"] = propBoolJson(p, kNatronOfxImageEffectPropGPUOnlyInChain);
+  // only in a host that uses it: the effects of another one don't have it (ofxNatron.h)
+  if (p.fetchProperty(kNatronOfxImageEffectPropGPUPreference)) {
+    j["gpuPreference"] = propJson(p, kNatronOfxImageEffectPropGPUPreference);
   }
 #endif
   return j;

@@ -224,6 +224,16 @@ namespace OFX {
     eSequentialRenderIfPossible = 2 /**< @brief 2: "best to render sequentially, but will still produce correct results if not" */
   };
 
+#ifdef OFX_EXTENSIONS_NATRON
+  /** @brief Enumerates the values of kNatronOfxImageEffectPropGPUPreference (ofxNatron.h), a plug-in's
+      advice on where to render an effect that can render on the CPU and on the GPU */
+  enum GPUPreferenceEnum {
+    eGPUPreferenceAlone = 0,   /**< @brief the GPU is worth it even for this effect alone, or no advice */
+    eGPUPreferenceInChain = 1, /**< @brief the GPU is worth it only when copies are saved, next to effects that render there */
+    eGPUPreferenceCPU = 2      /**< @brief the CPU is faster, even there */
+  };
+#endif
+
   /** @brief Enumerates the fields present in an image */
   enum FieldEnum {eFieldNone,   /**< @brief unfielded image */
     eFieldBoth,   /**< @brief fielded image with both fields present */
@@ -974,12 +984,12 @@ namespace OFX {
         between the source image at 0 and the full effect at 1. */
       void setHostMixingEnabled(bool enabled);
 
-      /** @brief Ask the host to render the effect on the GPU only between effects that render there
-        (kNatronOfxImageEffectPropGPUOnlyInChain, ofxNatron.h, which has the exact rule), for an effect whose
-        CPU render costs less than copying its images to the GPU and back. Returns whether the host applies
-        the rule: if false, the effect may rather say that it has no GPU render. Doesn't throw on hosts that
-        don't know the property. */
-      bool setGPUOnlyInChain(bool v);
+      /** @brief Advise the host on where to render the effect, if it can render on the CPU and on the GPU
+        (kNatronOfxImageEffectPropGPUPreference, ofxNatron.h). The host chooses; the render support setters
+        alone say what the effect can render. Returns whether the host uses the advice: if false, an effect
+        that would rather not render on the GPU may say that it has no GPU render. Doesn't throw on hosts
+        that don't know the property. */
+      bool setGPUPreference(GPUPreferenceEnum v);
 
       /** @brief Indicates if the plug-in description is written in markdown or plain-text otherwise. */
       void setDescriptionIsMarkdown(bool markdown);
@@ -2311,9 +2321,9 @@ namespace OFX {
     void setSupportsMetalTextureRender(bool v);
 
 #ifdef OFX_EXTENSIONS_NATRON
-    /** @brief As ImageEffectDescriptor::setGPUOnlyInChain(), for this instance, which until then has the
+    /** @brief As ImageEffectDescriptor::setGPUPreference(), for this instance, which until then has the
      descriptor's value. Call it where the GPU render support of the instance is set (below). */
-    bool setGPUOnlyInChain(bool v);
+    bool setGPUPreference(GPUPreferenceEnum v);
 #endif
 
     /** @name GPU render support of this instance (upstream OpenFX main, after OFX 1.5.1)

@@ -927,34 +927,30 @@ with an error
 ``ofxhost.minimal``, which renders on the CPU, and ``ofxhost.graphhost``
 without a GPU API.
 
-GPU Renders Only in a Chain: ``--gpu-only-in-chain``
-----------------------------------------------------
+The Plug-in's GPU Preference: ``--gpu-preference``
+--------------------------------------------------
 
-An effect whose CPU render costs less than copying its images to the GPU
-and back sets ``kNatronOfxImageEffectPropGPUOnlyInChain``
-(``ofxNatron.h``), which asks the host to render it on the GPU only
-between effects that render there. Only a host that applies this rule,
-and says so with the value 1 on its host descriptor, has the property on
-its effects; in any other, setting it fails, and the plug-in may then say
-that it has no GPU render. By default hostDemo is such another host: a
-plug-in that then declares no GPU render renders on the CPU even with
-``--gpu``.
+An effect that can render on the CPU and on the GPU may say which is faster
+with ``kNatronOfxImageEffectPropGPUPreference`` (``ofxNatron.h``): the GPU
+even alone, or no advice (0, the default), the GPU only next to effects that
+render there (1), or the CPU (2). Only a host that uses this hint, and says
+so with the value 1 on its host descriptor, has the property on its effects;
+in any other, setting it fails, and a plug-in may then say that it has no
+GPU render. By default hostDemo is such another host: a plug-in that then
+declares no GPU render renders on the CPU even with ``--gpu``.
 
-``--gpu-only-in-chain`` (builds with ``OFX_EXTENSIONS_NATRON``) is a test
-hook that sets the property to 1 on the host descriptor, to test the GPU
-render of these plug-ins. hostDemo renders one effect, which is in no
-chain, and this follows the rule: a host ignores the value 1 "where its
-user chose the GPU API for this effect or its plug-in", which is what
-``--gpu=MODE`` does for the one effect. With ``--gpu=MODE``, the effect
-thus renders on the GPU as any other, whatever its value; without it,
-every effect renders on the CPU. ``--describe`` gives the plug-in's value
-as the flag ``gpuOnlyInChain``, which is there only with the option. The
-option is refused with ``--ofx14`` and ``--ofx11`` (hosts without the
-Natron extensions), and has its own plug-in cache file
-(``hostDemoPluginCache-gpu-only-in-chain.xml``), since the plug-ins
-describe themselves differently. ``python -m ofxhost.hostdemo`` takes the
-same option, and ``ofxhost.render()`` and ``ofxhost.describe()`` take it
-in ``extra_args``.
+``--gpu-preference`` (builds with ``OFX_EXTENSIONS_NATRON``) is a test hook
+that sets the property to 1 on the host descriptor, to test these plug-ins.
+The property is advice, and "the choice of its user, if it offers one, wins
+over the hint": hostDemo's user makes that choice for its one effect. With
+``--gpu=MODE``, the effect thus renders on the GPU as any other, whatever its
+value; without it, every effect renders on the CPU. ``--describe`` gives the
+plug-in's value as the number ``gpuPreference`` in the flags, which is there
+only with the option. The option is refused with ``--ofx14`` and ``--ofx11``
+(hosts without the Natron extensions), and has its own plug-in cache file
+(``hostDemoPluginCache-gpu-preference.xml``), since the plug-ins describe
+themselves differently. ``python -m ofxhost.hostdemo`` takes the same option,
+and ``ofxhost.render()`` and ``ofxhost.describe()`` take it in ``extra_args``.
 
 Choosing and Listing GPU Devices
 --------------------------------

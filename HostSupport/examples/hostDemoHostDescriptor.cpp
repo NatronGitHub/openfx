@@ -199,11 +199,11 @@ namespace MyHost
     _properties.setIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation, 1);
   }
 
-  void Host::enableGPUOnlyInChain()
+  void Host::enableGPUPreference()
   {
-    // "On the host descriptor, 1 means that the host applies this rule. Such a host has the property
-    // on its effect descriptors and instances" (ofxNatron.h)
-    _properties.setIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain, 1);
+    // "On the host descriptor, 1 means that the host uses the hint. Such a host has the property on
+    // its effect descriptors and instances" (ofxNatron.h)
+    _properties.setIntProperty(kNatronOfxImageEffectPropGPUPreference, 1);
   }
 #endif
   

@@ -387,33 +387,30 @@ works as with 0.
 */
 #define kNatronOfxImageEffectPropHostMixing "kNatronOfxImageEffectPropHostMixing"
 
-/** @brief Asks the host to render an effect on the GPU only between effects that render there.
+/** @brief A hint for the host's choice between the CPU and the GPU for an effect that can render on both.
 
  - Type - int X 1
  - Property Set - host descriptor (read only), image effect descriptor (read/write), image effect instance (read/write)
  - Default - 0; on an instance, the value of its descriptor, until the plug-in sets the instance's
- - Valid Values - This must be one of
-     - 0 no such condition
-     - 1 render the effect on the GPU only between effects that render there, and on the CPU otherwise
+ - Valid Values - On an effect, this must be one of (on the host descriptor, see below)
+     - 0 the GPU is worth it even for this effect alone, with its images copied to the GPU and back, or the plug-in has no advice
+     - 1 the GPU is worth it only when copies are saved, next to effects that render with the same GPU API
+     - 2 the CPU is faster, even there
 
- It is for effects whose CPU render costs less than copying their images to the GPU and back. The host renders an effect with the value 1 on the GPU, with a given GPU API, only if it qualifies for that API: it can render with it, and it has both of these:
- - on at least one of its image inputs (an input with ::kOfxImageClipPropIsMask is not one), an effect that renders with that API, or another effect with the value 1 that qualifies, and
- - among its readers, the effects that have its output as an input, a mask included, an effect that renders with that API, or another effect with the value 1 that qualifies.
+ The plug-in knows how its CPU and GPU renders compare; only the host knows the effects around this one, and the copies that each choice costs. So this is advice: the host chooses where each render runs, by its own rule, and the choice of its user, if it offers one, wins over the hint.
 
- As many effects qualify as these conditions allow: two effects with the value 1, one after the other between two effects that render on the GPU, both qualify. But a chain of them needs an effect with the value 0 that renders on the GPU at each end. An effect that is disabled, or an identity for the render, is skipped: its input counts as connected to its readers.
+ The hint doesn't say what the effect can render: the render support properties alone do (::kOfxImageEffectPropOpenCLRenderSupported, ::kOfxImageEffectPropCPURenderSupported and the others). It is the same for every GPU API. The host ignores it on an effect that can't render on the CPU. An effect with the value 2 may still be rendered on the GPU, and one with the value 0 or 1 on the CPU, for example after a GPU render that failed.
 
- The host reads the instance's value for each render. The value is the same for every GPU API, and doesn't say that the effect supports any: the render support properties do (::kOfxImageEffectPropOpenCLRenderSupported and the others). The host ignores the value 1 on an effect that can't render on the CPU, and where its user chose the GPU API for this effect or its plug-in. It may still render an effect that qualifies on the CPU, for example after a GPU render that failed.
+ The host reads the instance's value for each render. The plug-in may set it on an instance when it may set the render support properties there, for example if only some of its settings are faster on the CPU.
 
- On the host descriptor, 1 means that the host applies this rule. Such a host has the property on its effect descriptors and instances. Any other host must not have it there, so that setting it fails (::kOfxStatErrUnknown): a plug-in may take a successful set as the promise that the rule is applied, and otherwise say that it has no GPU render.
-
- The plug-in may set it on an instance when it may set the render support properties there, for example if only some of its settings are faster on the CPU.
+ On the host descriptor, 1 means that the host uses the hint. Such a host has the property on its effect descriptors and instances. Any other host must not have it there, so that setting it fails (::kOfxStatErrUnknown): a plug-in can thus tell that its advice isn't read.
 
     @propdef
-    type: bool
+    type: int
     dimension: 1
     extension: natron
 */
-#define kNatronOfxImageEffectPropGPUOnlyInChain "NatronOfxImageEffectPropGPUOnlyInChain"
+#define kNatronOfxImageEffectPropGPUPreference "NatronOfxImageEffectPropGPUPreference"
 
 
 /** @brief Generic parameter name for a channel selector. If the plugin doesn't define these, and
