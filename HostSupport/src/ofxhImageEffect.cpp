@@ -501,6 +501,12 @@ namespace OFX {
       }
 
 #ifdef OFX_EXTENSIONS_NATRON
+      bool Base::isGPUOnlyInChain() const
+      {
+        const Property::Int *p = _properties.fetchIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain, true);
+        return p && p->getValue() != 0;
+      }
+
       bool Base::isPluginDescriptionInMarkdown() const
       {
         return _properties.getIntProperty(kNatronOfxPropDescriptionIsMarkdown) != 0;
@@ -564,6 +570,19 @@ namespace OFX {
       ////////////////////////////////////////////////////////////////////////////////
       // descriptor
 
+      /// the properties that a descriptor, and so its instances, have only if the host supports them
+      static void addHostDependentProperties(Property::Set &properties)
+      {
+#ifdef OFX_EXTENSIONS_NATRON
+        // "Any other host must not have it there, so that setting it fails" (ofxNatron.h)
+        if (gImageEffectHost->getProperties().getIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain) != 0) {
+          properties.createProperty({ kNatronOfxImageEffectPropGPUOnlyInChain, Property::eInt, 1, false, "0" });
+        }
+#else
+        (void)properties;
+#endif
+      }
+
       // The labels default to the plug-in identifier: ofxCore.h, kOfxPropLabel: "Default - the
       // ::kOfxPropName the object was created with", and kOfxPropShortLabel, kOfxPropLongLabel:
       // "Default - initially ::kOfxPropName, but will be reset if ::kOfxPropLabel is changed". An
@@ -574,6 +593,7 @@ namespace OFX {
         , _labelHook(_properties)
       {
         Property::addLabelProperties(_properties, plug->getIdentifier(), _labelHook);
+        addHostDependentProperties(_properties);
         _properties.setStringProperty(kOfxPluginPropFilePath, plug->getBinary()->getBundlePath());
         gImageEffectHost->initDescriptor(this);
       }
@@ -594,6 +614,7 @@ namespace OFX {
         , _labelHook(_properties)
       {
         Property::addLabelProperties(_properties, plug ? plug->getIdentifier() : std::string(), _labelHook);
+        addHostDependentProperties(_properties);
         _properties.setStringProperty(kOfxPluginPropFilePath, bundlePath);
         gImageEffectHost->initDescriptor(this);
       }
@@ -5905,6 +5926,10 @@ namespace OFX {
         { kNatronOfxImageEffectPropHostMasking, Property::eInt, 1, true, "0" },
         { kNatronOfxImageEffectPropHostMixing, Property::eInt, 1, true, "0" },
         { kNatronOfxPropDescriptionIsMarkdown, Property::eInt, 1, true, "0" },
+        // a host application that applies the rule of this property sets it to 1, before it reads
+        // the plug-in cache, whose version it changes (Base::isGPUOnlyInChain()): only then do the
+        // effect descriptors and instances have it (addHostDependentProperties())
+        { kNatronOfxImageEffectPropGPUOnlyInChain, Property::eInt, 1, true, "0" },
         // a host application that folds the edge handling of transforms sets this to 1, passes
         // transformEdges to Instance::getTransformAction(), and sets the folded
         // kNatronOfxImageEffectPropTransformEdges on the images next to kFnOfxPropMatrix2D

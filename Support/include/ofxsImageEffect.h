@@ -974,6 +974,13 @@ namespace OFX {
         between the source image at 0 and the full effect at 1. */
       void setHostMixingEnabled(bool enabled);
 
+      /** @brief Ask the host to render the effect on the GPU only between effects that render there
+        (kNatronOfxImageEffectPropGPUOnlyInChain, ofxNatron.h, which has the exact rule), for an effect whose
+        CPU render costs less than copying its images to the GPU and back. Returns whether the host applies
+        the rule: if false, the effect may rather say that it has no GPU render. Doesn't throw on hosts that
+        don't know the property. */
+      bool setGPUOnlyInChain(bool v);
+
       /** @brief Indicates if the plug-in description is written in markdown or plain-text otherwise. */
       void setDescriptionIsMarkdown(bool markdown);
 
@@ -2302,6 +2309,12 @@ namespace OFX {
 
     /** @brief Does this instance support Metal texture render (kOfxImageEffectPropMetalTextureSupported, not in OFX 1.5.1). Ignored by hosts that don't know it. */
     void setSupportsMetalTextureRender(bool v);
+
+#ifdef OFX_EXTENSIONS_NATRON
+    /** @brief As ImageEffectDescriptor::setGPUOnlyInChain(), for this instance, which until then has the
+     descriptor's value. Call it where the GPU render support of the instance is set (below). */
+    bool setGPUOnlyInChain(bool v);
+#endif
 
     /** @name GPU render support of this instance (upstream OpenFX main, after OFX 1.5.1)
 

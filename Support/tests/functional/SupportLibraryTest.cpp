@@ -34,6 +34,8 @@
     eSequentialRenderNo (#437); at compile time, setSequentialRender(int) doesn't compile on
     ImageEffectDescriptor and ImageEffect (it used to write 1 for 2), while bool and the enum do
     (week review 2026-12-06, openfx#395);
+  - setGPUOnlyInChain() of ImageEffectDescriptor and ImageEffect (Natron's extension): the value is
+    written, and whether the host took it is returned, without an exception on a host that lacks it;
   - OFX::EndSequenceRenderArguments' frameRange and frameStep, from the inArgs of
     kOfxImageEffectActionEndSequenceRender through a plug-in's entry point, or 0 if the host
     omits them (#443);
@@ -894,6 +896,63 @@ namespace {
     bool ended = false;
     OFX::EndSequenceRenderArguments last = {};
   };
+
+#ifdef OFX_EXTENSIONS_NATRON
+  // ImageEffectDescriptor::setGPUOnlyInChain() and ImageEffect::setGPUOnlyInChain() write
+  // kNatronOfxImageEffectPropGPUOnlyInChain (ofxNatron.h) and return whether the host took it. A
+  // host that doesn't apply the rule doesn't have the property: false, without an exception.
+  OfxStatus gChainStatus = kOfxStatOK;
+  OfxStatus chainSetInt(OfxPropertySetHandle h, const char* name, int idx, int v)
+  {
+    const bool refused = gChainStatus != kOfxStatOK && std::strcmp(name, kNatronOfxImageEffectPropGPUOnlyInChain) == 0;
+    return refused ? gChainStatus : fakeSetInt(h, name, idx, v);
+  }
+  template <class Effect> void checkGPUOnlyInChain(Effect& effect, FakePropSet& props)
+  {
+    std::map<std::string, std::vector<int>>& ints = props.ints;
+    for (bool v : {true, false}) {
+      for (OfxStatus st : {kOfxStatOK, kOfxStatErrUnknown, kOfxStatErrUnsupported}) {
+        gChainStatus = st;
+        ints.erase(kNatronOfxImageEffectPropGPUOnlyInChain);
+        bool caught = false, taken = false;
+        try {
+          taken = effect.setGPUOnlyInChain(v);
+        } catch (...) {
+          caught = true;
+        }
+        const auto it = ints.find(kNatronOfxImageEffectPropGPUOnlyInChain);
+        CHECK(!caught && taken == (st == kOfxStatOK));
+        CHECK(taken ? it != ints.end() && it->second == std::vector<int>{ int(v) } : it == ints.end());
+      }
+    }
+    gChainStatus = kOfxStatOK;
+  }
+  void testGPUOnlyInChain()
+  {
+    OfxPropertySuiteV1 propSuite = fakePropertySuite();
+    propSuite.propSetInt = chainSetInt;
+    OfxImageEffectSuiteV1 effectSuite = OfxImageEffectSuiteV1();
+    effectSuite.getPropertySet = fakeGetPropertySet;
+    effectSuite.getParamSet = seqGetParamSet;
+    OfxPropertySuiteV1* savedProp = OFX::Private::gPropSuite;
+    OfxImageEffectSuiteV1* savedEffect = OFX::Private::gEffectSuite;
+    const bool savedHostInit = OFX::gHostDescriptionHasInit;
+    OFX::Private::gPropSuite = &propSuite;
+    OFX::Private::gEffectSuite = &effectSuite;
+    OFX::gHostDescriptionHasInit = true; // (the instance's constructor reads the host description)
+    {
+      FakePropSet descProps, effectProps;
+      OFX::ImageEffectDescriptor desc(fakeEffect(descProps));
+      checkGPUOnlyInChain(desc, descProps);
+      effectProps.strings[kOfxImageEffectPropContext] = { kOfxImageEffectContextFilter };
+      EndSequenceEffect effect(fakeEffect(effectProps));
+      checkGPUOnlyInChain(effect, effectProps);
+    }
+    OFX::gHostDescriptionHasInit = savedHostInit;
+    OFX::Private::gPropSuite = savedProp;
+    OFX::Private::gEffectSuite = savedEffect;
+  }
+#endif
 
   // #443: OFX::EndSequenceRenderArguments has the frameRange and frameStep of the inArgs, which
   // kOfxImageEffectActionEndSequenceRender has as BeginSequenceRender has them (ofxImageEffect.h:
@@ -2788,9 +2847,10 @@ int main()
 #endif
 #ifdef OFX_EXTENSIONS_NATRON
   testClipSetLabels();
+  testGPUOnlyInChain();
   testTransformEdges(); // (after testLazyRegistration: its plug-in)
 #else
-  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels() and the transform edges not tested\n");
+  std::printf("support-library-test: OFX_EXTENSIONS_NATRON is off, Clip::setLabels(), setGPUOnlyInChain() and the transform edges not tested\n");
 #endif
   runRegressions();
   const char* kinds[2] = { "functional", "regression" };

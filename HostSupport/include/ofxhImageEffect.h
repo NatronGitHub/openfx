@@ -467,6 +467,16 @@ namespace OFX {
         bool isObsolete() const;
 
 #ifdef OFX_EXTENSIONS_NATRON
+        /// Render this effect on the GPU only between effects that render there
+        /// (kNatronOfxImageEffectPropGPUOnlyInChain, ofxNatron.h, which has the exact rule)? The
+        /// host application applies the rule, and says so by setting this property to 1 on its host
+        /// descriptor (Host::getProperties()), before PluginCache::readCache() and
+        /// scanPluginFiles(), which make the effect descriptors; only then do the descriptors and
+        /// instances have it, and it is false otherwise. An application that starts or stops doing
+        /// so must change its plug-in cache version (PluginCache::setCacheVersion()): the cache
+        /// keeps what the plug-ins described.
+        bool isGPUOnlyInChain() const;
+
         // Is the plug-in description string encoded in markdown instead of plain-text ?
         bool isPluginDescriptionInMarkdown() const;
 
