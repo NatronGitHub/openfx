@@ -501,10 +501,14 @@ namespace OFX {
       }
 
 #ifdef OFX_EXTENSIONS_NATRON
-      bool Base::isGPUOnlyInChain() const
+      GPUPreference Base::getGPUPreference() const
       {
-        const Property::Int *p = _properties.fetchIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain, true);
-        return p && p->getValue() != 0;
+        const Property::Int *p = _properties.fetchIntProperty(kNatronOfxImageEffectPropGPUPreference, true);
+        switch (p ? p->getValue() : 0) {
+        case 1: return GPUPreference::InChain;
+        case 2: return GPUPreference::CPU;
+        default: return GPUPreference::Alone;
+        }
       }
 
       bool Base::isPluginDescriptionInMarkdown() const
@@ -575,8 +579,8 @@ namespace OFX {
       {
 #ifdef OFX_EXTENSIONS_NATRON
         // "Any other host must not have it there, so that setting it fails" (ofxNatron.h)
-        if (gImageEffectHost->getProperties().getIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain) != 0) {
-          properties.createProperty({ kNatronOfxImageEffectPropGPUOnlyInChain, Property::eInt, 1, false, "0" });
+        if (gImageEffectHost->getProperties().getIntProperty(kNatronOfxImageEffectPropGPUPreference) != 0) {
+          properties.createProperty({ kNatronOfxImageEffectPropGPUPreference, Property::eInt, 1, false, "0" });
         }
 #else
         (void)properties;
@@ -5926,10 +5930,10 @@ namespace OFX {
         { kNatronOfxImageEffectPropHostMasking, Property::eInt, 1, true, "0" },
         { kNatronOfxImageEffectPropHostMixing, Property::eInt, 1, true, "0" },
         { kNatronOfxPropDescriptionIsMarkdown, Property::eInt, 1, true, "0" },
-        // a host application that applies the rule of this property sets it to 1, before it reads
-        // the plug-in cache, whose version it changes (Base::isGPUOnlyInChain()): only then do the
-        // effect descriptors and instances have it (addHostDependentProperties())
-        { kNatronOfxImageEffectPropGPUOnlyInChain, Property::eInt, 1, true, "0" },
+        // a host application that uses this hint sets it to 1, before it reads the plug-in cache,
+        // whose version it changes (Base::getGPUPreference()): only then do the effect descriptors
+        // and instances have it (addHostDependentProperties())
+        { kNatronOfxImageEffectPropGPUPreference, Property::eInt, 1, true, "0" },
         // a host application that folds the edge handling of transforms sets this to 1, passes
         // transformEdges to Instance::getTransformAction(), and sets the folded
         // kNatronOfxImageEffectPropTransformEdges on the images next to kFnOfxPropMatrix2D

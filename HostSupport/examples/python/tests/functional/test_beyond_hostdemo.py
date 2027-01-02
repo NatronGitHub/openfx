@@ -206,9 +206,9 @@ def test_setable_fielding_in_extra_args(sample_plugins, isolate):
 
 
 @pytest.mark.parametrize("isolate", [False, True], ids=["in-process", "isolated"])
-def test_gpu_only_in_chain_in_extra_args(sample_plugins, isolate):
-    """hostDemo's --gpu-only-in-chain in extra_args, in this process and isolated: only with it, describe() has Tester's
-    gpuOnlyInChain flag and the host of render() takes the property (the message of Tester's gpuOnlyInChainTest), also
+def test_gpu_preference_in_extra_args(sample_plugins, isolate):
+    """hostDemo's --gpu-preference in extra_args, in this process and isolated: only with it, describe() has Tester's
+    gpuPreference flag and the host of render() takes the property (the message of Tester's gpuPreferenceTest), also
     after a run with it (the in-process host is made again). It is refused with --ofx14, and without the Natron
     extension. (The GPU renders: HostSupport/examples/tests/functional/test_hostdemo_cli.py.)"""
     import ofxh
@@ -219,18 +219,18 @@ def test_gpu_only_in_chain_in_extra_args(sample_plugins, isolate):
         return e.value.stderr
 
     if not ofxh.build_config.get("OFX_EXTENSIONS_NATRON"):
-        assert "Error: --gpu-only-in-chain needs a hostDemo built with OFX_EXTENSIONS_NATRON" in \
-            refused("--gpu-only-in-chain")
+        assert "Error: --gpu-preference needs a hostDemo built with OFX_EXTENSIONS_NATRON" in \
+            refused("--gpu-preference")
         return
-    for extra_args, flag, message in (([], None, "refused"), (["--gpu-only-in-chain"], True, "taken"),
+    for extra_args, flag, message in (([], None, "refused"), (["--gpu-preference"], 2, "taken"),
                                       ([], None, "refused")):
         d = ofxhost.describe(sample_plugins, TESTER, extra_args=extra_args, isolate=isolate)
-        assert d["contexts"]["OfxImageEffectContextFilter"]["flags"].get("gpuOnlyInChain") is flag, extra_args
-        r = ofxhost.render(sample_plugins, TESTER, params={"gpuOnlyInChainTest": True}, frames=[0], isolate=isolate,
+        assert d["contexts"]["OfxImageEffectContextFilter"]["flags"].get("gpuPreference") == flag, extra_args
+        r = ofxhost.render(sample_plugins, TESTER, params={"gpuPreferenceTest": True}, frames=[0], isolate=isolate,
                            extra_args=extra_args)
-        assert f"GPU only in chain: {message}" in [m["text"] for m in r.report["messages"]], extra_args
-    assert "Error: --gpu-only-in-chain can't be used with --ofx14 or --ofx11" in \
-        refused("--ofx14", "--gpu-only-in-chain")
+        assert f"GPU preference: {message}" in [m["text"] for m in r.report["messages"]], extra_args
+    assert "Error: --gpu-preference can't be used with --ofx14 or --ofx11" in \
+        refused("--ofx14", "--gpu-preference")
 
 
 def test_output_files_failure(sample_plugins, tmp_path):

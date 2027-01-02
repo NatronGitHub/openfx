@@ -325,6 +325,16 @@ namespace OFX {
       /// every action of an image effect instance, and Interact::Instance in its arguments
       void removeUnofferedActionArgs(Property::Set &args);
 
+#ifdef OFX_EXTENSIONS_NATRON
+      /// the values of kNatronOfxImageEffectPropGPUPreference (ofxNatron.h), a plug-in's advice on
+      /// where to render an effect that can render on the CPU and on the GPU
+      enum class GPUPreference {
+        Alone = 0,    ///< the GPU is worth it even for this effect alone, or no advice
+        InChain = 1,  ///< the GPU is worth it only when copies are saved, next to effects that render there
+        CPU = 2       ///< the CPU is faster, even there
+      };
+#endif
+
       ////////////////////////////////////////////////////////////////////////////////
       /// base class to both effect descriptors and instances
       class Base : public HandleMagic<0x0fe1385e> {
@@ -467,15 +477,15 @@ namespace OFX {
         bool isObsolete() const;
 
 #ifdef OFX_EXTENSIONS_NATRON
-        /// Render this effect on the GPU only between effects that render there
-        /// (kNatronOfxImageEffectPropGPUOnlyInChain, ofxNatron.h, which has the exact rule)? The
-        /// host application applies the rule, and says so by setting this property to 1 on its host
+        /// The plug-in's advice on where to render this effect, if it can render on the CPU and on
+        /// the GPU (kNatronOfxImageEffectPropGPUPreference, ofxNatron.h): the host application
+        /// chooses. An application that uses it says so by setting this property to 1 on its host
         /// descriptor (Host::getProperties()), before PluginCache::readCache() and
         /// scanPluginFiles(), which make the effect descriptors; only then do the descriptors and
-        /// instances have it, and it is false otherwise. An application that starts or stops doing
-        /// so must change its plug-in cache version (PluginCache::setCacheVersion()): the cache
-        /// keeps what the plug-ins described.
-        bool isGPUOnlyInChain() const;
+        /// instances have it, and it is Alone otherwise, as for a value that ofxNatron.h doesn't
+        /// have. An application that starts or stops doing so must change its plug-in cache version
+        /// (PluginCache::setCacheVersion()): the cache keeps what the plug-ins described.
+        GPUPreference getGPUPreference() const;
 
         // Is the plug-in description string encoded in markdown instead of plain-text ?
         bool isPluginDescriptionInMarkdown() const;

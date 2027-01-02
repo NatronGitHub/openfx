@@ -889,27 +889,30 @@ namespace {
   }
 
 #ifdef OFX_EXTENSIONS_NATRON
-  /// kNatronOfxImageEffectPropGPUOnlyInChain (ofxNatron.h): the effect descriptors and instances
+  /// kNatronOfxImageEffectPropGPUPreference (ofxNatron.h): the effect descriptors and instances
   /// have it only in a host that set it to 1 on its host descriptor: "Any other host must not have
   /// it there, so that setting it fails (::kOfxStatErrUnknown)". With it, the default is 0, an
   /// instance starts with its descriptor's value, the plug-in's set on the instance changes the
-  /// instance only, and isGPUOnlyInChain() reads each; without it, that is false.
-  void checkGPUOnlyInChain(MyHost::Host &host, ImageEffect::ImageEffectPlugin *plugin)
+  /// instance only, and getGPUPreference() reads each (a value that ofxNatron.h doesn't have as
+  /// Alone); without it, that is Alone.
+  void checkGPUPreference(MyHost::Host &host, ImageEffect::ImageEffectPlugin *plugin)
   {
-    const char *const name = kNatronOfxImageEffectPropGPUOnlyInChain;
+    using Preference = ImageEffect::GPUPreference;
+    const char *const name = kNatronOfxImageEffectPropGPUPreference;
     const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)host.fetchSuite(kOfxPropertySuite, 1);
     Property::Set &hp = host.getProperties();
-    check("GPU only in chain: 0 on the host descriptor by default", hp.getIntProperty(name) == 0);
+    check("GPU preference: 0 on the host descriptor by default", hp.getIntProperty(name) == 0);
     // (a host with the value 0, one without the property, as an OFX 1.4 host, and one with 1)
     for (int c = 0; c < 3; ++c) {
       const bool applied = c == 2;
+      const Preference set = applied ? Preference::CPU : Preference::Alone;  // (the plug-in sets 2)
       if (c == 1) {
         hp.removeProperty(name);
       } else {
         hp.createProperty({ name, Property::eInt, 1, true, applied ? "1" : "0" });
       }
-      const std::string what = applied ? "GPU only in chain, a host that applies it: " :
-        c == 1 ? "GPU only in chain, a host without the property: " : "GPU only in chain, another host: ";
+      const std::string what = applied ? "GPU preference, a host that uses it: " :
+        c == 1 ? "GPU preference, a host without the property: " : "GPU preference, another host: ";
       const OfxStatus expected = applied ? kOfxStatOK : kOfxStatErrUnknown;
       ImageEffect::Descriptor desc(plugin);
       // (the constructor for a context read from the plug-in cache)
@@ -917,22 +920,27 @@ namespace {
       const OfxPropertySetHandle dh = desc.getProps().getHandle();
       int v = -1;
       check((what + "the descriptors' property, 0 by default").c_str(),
-            ps->propGetInt(dh, name, 0, &v) == expected && v == (applied ? 0 : -1) && !desc.isGPUOnlyInChain() &&
+            ps->propGetInt(dh, name, 0, &v) == expected && v == (applied ? 0 : -1) &&
+            desc.getGPUPreference() == Preference::Alone &&
             ps->propGetInt(cached.getProps().getHandle(), name, 0, &v) == expected);
       check((what + "set on the descriptor").c_str(),
-            ps->propSetInt(dh, name, 0, 1) == expected && desc.isGPUOnlyInChain() == applied);
+            ps->propSetInt(dh, name, 0, 2) == expected && desc.getGPUPreference() == set);
       ImageEffect::Descriptor context(desc, plugin);
-      check((what + "the context's descriptor has the value").c_str(), context.isGPUOnlyInChain() == applied);
+      check((what + "the context's descriptor has the value").c_str(), context.getGPUPreference() == set);
       const std::unique_ptr<ImageEffect::Instance> instance(
         host.newInstance(NULL, plugin, context, kOfxImageEffectContextFilter));
-      check((what + "an instance has its descriptor's value").c_str(), instance && instance->isGPUOnlyInChain() == applied);
+      check((what + "an instance has its descriptor's value").c_str(), instance && instance->getGPUPreference() == set);
       if (instance) {
         check((what + "set on the instance: the instance's only").c_str(),
-              ps->propSetInt(instance->getProps().getHandle(), name, 0, 0) == expected &&
-              !instance->isGPUOnlyInChain() && context.isGPUOnlyInChain() == applied);
+              ps->propSetInt(instance->getProps().getHandle(), name, 0, 1) == expected &&
+              instance->getGPUPreference() == (applied ? Preference::InChain : Preference::Alone) &&
+              context.getGPUPreference() == set);
         const TestEffectInstance *const test = dynamic_cast<const TestEffectInstance *>(instance.get());
         check((what + "a copy of the instance has the instance's value").c_str(),
-              test && !TestEffectInstance(*test).isGPUOnlyInChain());
+              test && TestEffectInstance(*test).getGPUPreference() == instance->getGPUPreference());
+        check((what + "a value that isn't one of the property's: as 0").c_str(),
+              ps->propSetInt(instance->getProps().getHandle(), name, 0, 3) == expected &&
+              instance->getGPUPreference() == Preference::Alone);
       }
     }
     hp.setIntProperty(name, 0);
@@ -2132,7 +2140,7 @@ namespace {
       Regression::twoComponentPixels(instance);
       checkGPUPropertyInheritance(host, plugin);
 #ifdef OFX_EXTENSIONS_NATRON
-      checkGPUOnlyInChain(host, plugin);
+      checkGPUPreference(host, plugin);
 #endif
 
       TestEffectInstance *test = dynamic_cast<TestEffectInstance *>(instance);

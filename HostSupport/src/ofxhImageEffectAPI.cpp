@@ -639,11 +639,11 @@ namespace OFX {
 
         if (!_currentContext && !_currentParam) {
 #ifdef OFX_EXTENSIONS_NATRON
-          // a cache written by a host that applies the rule of this property, read by one that
-          // doesn't: it "must not have it there" (ofxNatron.h), so the property is ignored
+          // a cache written by a host that uses this property, read by one that doesn't: it "must
+          // not have it there" (ofxNatron.h), so the property is ignored
           const auto name = map.find("name");
-          if (el == "property" && name != map.end() && name->second == kNatronOfxImageEffectPropGPUOnlyInChain &&
-              _host->getProperties().getIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain) == 0) {
+          if (el == "property" && name != map.end() && name->second == kNatronOfxImageEffectPropGPUPreference &&
+              _host->getProperties().getIntProperty(kNatronOfxImageEffectPropGPUPreference) == 0) {
             _currentProp = 0;
             return;
           }
