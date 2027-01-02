@@ -62,6 +62,7 @@ HEADERS = include/ofxhBinary.h                  \
 	include/ofxhArchDirs.h               \
    include/ofxhClip.h                           \
    include/ofxhDrawSuiteOpenGL.h                \
+   include/ofxhGPUImage.h                       \
    include/ofxhHost.h                           \
    include/ofxhImageEffect.h                    \
    include/ofxhImageEffectAPI.h                 \

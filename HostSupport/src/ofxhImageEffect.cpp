@@ -4405,6 +4405,18 @@ namespace OFX {
                           OFX::IsNaN(region->x2) || OFX::IsNaN(region->y2));
       }
 
+      /// image, for a plug-in that reads its pixels, or nullptr (the image released) if they are only
+      /// in its gpuImage(): a null kOfxImagePropData is for RenderSession::loadTexture()
+      static Image *withPixels(Image *image, const ClipInstance &clip)
+      {
+        if (image && image->gpuImage() && !image->getPointerProperty(kOfxImagePropData)) {
+          logMessage(LogLevel::Error, "OFX: clip " + clip.getName() + ": its image is only on the GPU, not in host memory");
+          image->releaseReference();
+          return nullptr;
+        }
+        return image;
+      }
+
       static OfxStatus clipGetImage(OfxImageClipHandle h1, 
                                     OfxTime time, 
                                     const OfxRectD *h2,
@@ -4429,7 +4441,7 @@ namespace OFX {
           return kOfxStatFailed;
         }
 
-        Image* image = clipInstance->getImage(time,h2);
+        Image* image = withPixels(clipInstance->getImage(time,h2), *clipInstance);
         if(!image) {
           *h3 = NULL;
 
@@ -4478,7 +4490,7 @@ namespace OFX {
           return kOfxStatFailed;
         }
 
-        Image* image = clipInstance->getStereoscopicImage(time,view,h2);
+        Image* image = withPixels(clipInstance->getStereoscopicImage(time,view,h2), *clipInstance);
         if(!image) {
           *h3 = NULL;
 
@@ -4805,7 +4817,7 @@ namespace OFX {
 
             return kOfxStatFailed;
           }
-          Image* image = clipInstance->getImagePlane(time, view, plane, region);
+          Image* image = withPixels(clipInstance->getImagePlane(time, view, plane, region), *clipInstance);
           if(!image) {
             *imageHandle = NULL;
 

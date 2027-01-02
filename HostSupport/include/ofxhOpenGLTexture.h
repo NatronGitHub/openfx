@@ -62,6 +62,11 @@ namespace OFX {
         Components components = Components::RGBA;
       };
 
+      namespace Detail {
+        class BorrowedTexture;
+        class TextureImage;
+      }
+
       /// A GL_TEXTURE_2D texture of an OFX pixel rectangle: texel (0, 0) is pixel
       /// (bounds.x1, bounds.y1). Its contents are undefined until uploaded, cleared or rendered.
       /// It may be one that an earlier Texture of the same size and depth on the context gave
@@ -127,6 +132,29 @@ namespace OFX {
         void deleteWhenDestroyed() { _reuse = false; }
 
       private:
+        // For the images that stay on the GPU between two renders (ofxhGPUImage.h)
+        friend class RenderSession;
+        friend class Detail::TextureImage;
+        friend class Detail::BorrowedTexture;
+
+        /// An existing OpenGL texture of the context, of that size, depth and components: index,
+        /// which release() of another Texture gave, or 0: then adopt() one
+        Texture(const Context &context, const OfxRectI &bounds, PixelDepth depth, Components components,
+                unsigned int index);
+        void adopt(unsigned int index) { _index = index; }
+        /// Gives the OpenGL texture away: returns its index, and deletes the framebuffer. This
+        /// Texture has none any more
+        unsigned int release();
+        /// Once it is rendered: makes the texture one that another render reads as if it came from
+        /// host memory. Sets the channels that its components lack, where the plug-in may have left
+        /// anything (Alpha: r, g and b 0; RGB: a 1), puts back the sampling parameters of a new
+        /// texture, unbinds it from the texture units, and flushes OpenGL. Throws on an OpenGL
+        /// error, and if the plug-in changed the texture's size or format.
+        void prepareToKeep();
+        /// copies the texels of from, a texture of the same context and components, that are inside
+        /// this texture's bounds; the depths may differ
+        void copyFrom(const Texture &from);
+
         void bindFramebuffer() const;
         const Context &_context;
         OfxRectI _bounds;

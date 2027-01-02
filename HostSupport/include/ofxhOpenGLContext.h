@@ -84,6 +84,9 @@
 
 namespace OFX {
   namespace Host {
+    namespace ImageEffect {
+      class GPUImage;
+    }
     namespace OpenGL {
 
 /// The calling convention of the OpenGL functions (APIENTRY)
@@ -196,9 +199,11 @@ namespace OFX {
         std::int64_t videoMemoryBytes = 0;
       };
 
+      class RenderSession;
       class Texture;
 
       namespace Detail {
+        struct ContextImages;
         struct GLFunctions;
         struct TexturePool;
         /// the order in which a default renderer tries the renderers whose software flags are
@@ -245,6 +250,13 @@ namespace OFX {
         /// the instances attached to it (kOfxActionOpenGLContextAttached without Detached yet,
         /// see Attachment in ofxhOpenGLRender.h)
         int attachments() const;
+        /// its images that stay on the GPU between two renders (ofxhGPUImage.h) and still have
+        /// their texture. ContextPool::releaseIdle() keeps a context that has some. Thread-safe
+        int liveImages() const;
+        /// the bytes of the textures of the images destroyed while the context wasn't current,
+        /// which are deleted when it is next current (ContextPool::trimUnclaimedTexturePools()
+        /// does it) or destroyed: for a host's budget of GPU memory. Thread-safe
+        std::size_t pendingDeletionBytes() const;
         /// what its pool of idle textures did so far (Hooks::bufferPoolBytes; a diagnostic, for
         /// tests); read it on the thread that holds the context, or while none does
         GPUBufferPoolStats texturePoolStats() const;
@@ -252,7 +264,8 @@ namespace OFX {
         /// returns true if there were any. Otherwise it touches no context (OpenGL deletes a name
         /// in the context current on the calling thread, which may be another one) and returns
         /// false: the textures are deleted the next time a thread makes the context current, or
-        /// makes or destroys a Texture on it. Thread-safe.
+        /// makes or destroys a Texture on it. Thread-safe. The textures of the GPUImages destroyed
+        /// while the context wasn't current go with them, asked or not.
         bool trimTexturePool();
 
       protected:
@@ -277,13 +290,15 @@ namespace OFX {
         friend class CurrentContext;
         friend class ContextPool;
         friend class Attachment;
+        friend class RenderSession;
         friend class Texture;
         /// claimed (held, or reserved by a suspended render) by a thread other than the caller
         bool claimedByAnotherThread() const;
         /// no thread holds or reserves it (current nowhere): trimUnclaimedTexturePools() may
         /// make it current, whether instances are attached to it or not
         bool unclaimed() const;
-        /// unclaimed(), and no instance is attached to it: it can be destroyed
+        /// unclaimed(), and no instance is attached to it, nor has it live images: it can be
+        /// destroyed
         bool unused() const;
         /// Attachment: an instance was attached (+1) or detached (-1)
         void attachmentChanged(int delta);
@@ -292,10 +307,14 @@ namespace OFX {
         void trimIfAsked() const noexcept;
         /// with the context current: deletes the idle textures; true if there were any
         bool trimNow() const noexcept;
+        /// with the context current: deletes the textures of the GPUImages destroyed while it
+        /// wasn't; true if there were any
+        bool deleteImages() const noexcept;
         Hooks _hooks;
         RendererInfo _info;
         std::unique_ptr<Detail::GLFunctions> _gl;
         std::unique_ptr<Detail::TexturePool> _texturePool;   ///< (Hooks::bufferPoolBytes)
+        std::shared_ptr<Detail::ContextImages> _images;      ///< its GPUImages, which may outlive it
         mutable std::mutex _mutex;
         std::condition_variable _released;
         /// the CurrentContext scopes of the thread that holds it (0: free). The holder keeps it
@@ -315,6 +334,10 @@ namespace OFX {
       /// (CurrentContext::suspend()), nullptr if none. For a render nested in getImage() on this
       /// thread: it opens its CurrentContext on reservedContext() instead of asking the pool.
       Context *reservedContext();
+
+      /// the context of an OpenGL image that stays on the GPU between two renders; nullptr if
+      /// it isn't available(), or of another API
+      Context *contextOf(const ImageEffect::GPUImage &image);
 
       /// A new context: the first backend of backends that succeeds, on its renderer rendererId
       /// (RendererInfo::id of that backend; -1: its default). A software renderer is refused, as
@@ -419,11 +442,13 @@ namespace OFX {
         /// A key per render tree; keep its Lease for the whole render, including the
         /// ClipInstance::getImage() calls of its render actions. The context of render key: the
         /// one key holds already (waiting if it is still being
-        /// created), else an idle one (preferably the last one key held), else a new one if
-        /// there are fewer than maxContexts, else waits until one is released or abort()
+        /// created), else the idle one that key held last, else an idle one without live images
+        /// (Context::liveImages()), else a new one if there are fewer than maxContexts, else the
+        /// idle one with the fewest live images, else waits until one is released or abort()
         /// returns true (checked whenever the waiter is woken, see wake()). nullptr if aborted,
         /// or if no context exists and the factory fails; then nothing is held. Each non-null
-        /// result needs a release(key). A failed factory call is retried by a later acquire().
+        /// result needs a release(key). After a failed factory call, a later
+        /// acquire() calls it again only when no context is idle.
         /// Called from a thread that holds or reserves a context, it waits for nothing: it is
         /// tryAcquire(). Don't call it on behalf of a render in progress on another thread (a
         /// fetch's tile renders): it may wait forever for the context that render reserves (such a
@@ -457,6 +482,14 @@ namespace OFX {
         /// doesn't wait for the context that render reserves either. (A host may also use
         /// tryAcquire() for other renders, e.g. to prefer a free context: they are not marked.)
         Context *tryAcquire(Key key);
+        /// acquire(key), but context or nothing, for a render that reads an image which is on
+        /// context only (contextOf()): waits for it, whatever other context is idle. nullptr if
+        /// aborted, if context isn't the pool's (any more), or if key holds another one (after the
+        /// wait, the image may be gone: check contextOf() again). Called from a thread that holds or
+        /// reserves a context, it waits for nothing, as acquire(): so the lock order is the same.
+        Context *acquireContext(Key key, const Context &context, const std::function<bool()> &abort = {});
+        /// tryAcquire(key), but context or nothing
+        Context *tryAcquireContext(Key key, const Context &context);
         /// gives back a context acquired for key
         void release(Key key);
         /// wakes the waiting acquire() calls, e.g. after setting the flag their abort() reads
@@ -470,8 +503,11 @@ namespace OFX {
         /// (instances may be attached to them) until the pool is destroyed.
         void setMaxContexts(int maxContexts);
         int maxContexts() const;
+        /// the sum of Context::pendingDeletionBytes() over its contexts. Thread-safe
+        std::size_t pendingDeletionBytes() const;
         /// Destroys the idle contexts that no instance is attached to (Context::attachments()) and
-        /// no thread holds, with the GPU memory they hold: OfxImageEffectOpenGLRenderSuiteV1's
+        /// no thread holds, and that have no live images (Context::liveImages()), with the GPU
+        /// memory they hold: OfxImageEffectOpenGLRenderSuiteV1's
         /// flushResources, "When a plug-in fails to allocate GPU resources, it can call this
         /// function to request the host to flush its GPU resources if it holds any"
         /// (ofxGPURender.h). The contexts lent, and those instances are attached to, stay. Returns
@@ -526,6 +562,9 @@ namespace OFX {
         public:
           Lease(ContextPool &pool, Key key, const std::function<bool()> &abort = {})
             : _pool(pool), _key(key), _context(pool.acquire(key, abort)) {}
+          /// acquireContext()
+          Lease(ContextPool &pool, Key key, const Context &context, const std::function<bool()> &abort = {})
+            : _pool(pool), _key(key), _context(pool.acquireContext(key, context, abort)) {}
           ~Lease() { if (_context) _pool.release(_key); }
           Lease(const Lease &) = delete;
           Lease &operator=(const Lease &) = delete;
@@ -541,6 +580,15 @@ namespace OFX {
         /// factory fails
         Context *create(std::unique_lock<std::mutex> &lock, Key key);
         int inUse() const; ///< the slots lent (holds > 0); with _mutex held
+        /// the idle slot to lend to key: the one it held last, else the one whose context has the
+        /// fewest live images; nullptr if none. With _mutex held
+        struct Slot;
+        Slot *idleSlot(Key key);
+        /// lends slot, idle or key's, to key. With _mutex held
+        Context *lend(Slot &slot, Key key);
+        /// idle is to be lent to key rather than a new context: key's last one, or one without live
+        /// images (an image keeps its context for the render that reads it)
+        static bool preferred(const Slot &idle, Key key);
         struct Slot {
           std::unique_ptr<Context> context; ///< nullptr while the factory creates it
           Key key = nullptr;    ///< the render holding it, or the last one if idle
@@ -552,6 +600,7 @@ namespace OFX {
         bool trimLent(Slot &slot, Key key);
         Factory _factory;
         int _max;
+        bool _factoryFailed = false;  ///< its last call
         mutable std::mutex _mutex;
         std::condition_variable _changed;
         std::list<Slot> _slots;   ///< (a list: a slot stays put while its context is created)

@@ -35,6 +35,8 @@
       st = effect.renderAction(..., openGLRender = true, ...);
       if (st == kOfxStatOK && !session.inputFailed()) session.readOutput();
     }
+    // the output can stay on the GPU for the next effect instead, on the same context
+    // (ofxhGPUImage.h): keepOutput() instead of readOutput(), if canKeepOutput()
     // the mode of each render: chooseRenderMode(effect, hostHasGL && !attachment.failed());
     // after a failure, retry on the CPU if chooseRenderMode(effect, false) == RenderMode::CPU
 */
@@ -42,6 +44,7 @@
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 
 #include "ofxhClip.h"
+#include "ofxhGPUImage.h"
 #include "ofxhImageEffect.h"
 #include "ofxhOpenGLContext.h"
 #include "ofxhOpenGLTexture.h"
@@ -231,12 +234,24 @@ namespace OFX {
         /// viewport on it (the matrices are left to the plug-in); readOutput() copies it to image.
         /// image must outlive the session. Throws std::bad_alloc if OpenGL is out of memory
         /// (Texture::TooLarge for a render window larger than GL_MAX_TEXTURE_SIZE), and
-        /// std::runtime_error for the other errors (Texture's).
+        /// std::runtime_error for the other errors (Texture's): the render wasn't started, and the
+        /// session hasn't failed (failure()). image's kOfxImagePropData may be null, for an output
+        /// to keep (keepOutput()): then readOutput() throws std::runtime_error, and the output
+        /// clip's getImage(), for a plug-in that calls clipGetImage on it, mustn't return it.
         Texture &setOutput(ImageEffect::Image &image, const OfxRectI &renderWindow);
         /// the output texture, nullptr before setOutput()
         Texture *output() const { return _output.get(); }
         /// waits for OpenGL to finish, and copies the output texture to the output image
         void readOutput();
+        /// The output can be kept: the render window is all of its image's bounds, and its texture
+        /// has the image's depth (it may have another: kOfxOpenGLPropPixelDepth). No GPU work
+        bool canKeepOutput() const;
+        /// Instead of readOutput(), at the same point: checks what readOutput() checks, and gives
+        /// the output away (output() is then nullptr), without waiting for OpenGL: a later command
+        /// of the context comes after the render. The channels that the image's components lack
+        /// are set as in an input (Alpha: r, g and b 0; RGB: a 1). nullptr only on an error, and
+        /// then the session failed (inputFailed(), failure()). Once per setOutput()
+        ImageEffect::GPUImagePtr keepOutput();
 
         /// ClipInstance::loadTexture() for a clip of this render: the output clip's texture,
         /// bound as the render target, or the image of an input clip (clip.getImage()) in a new
@@ -254,30 +269,49 @@ namespace OFX {
         /// A render nested on this thread may use this context (a new scope on it): its GL
         /// state changes (bound textures, program, enables, matrices) are the nested plug-in's,
         /// and only the framebuffer and the viewport are restored after it.
+        /// An image that has an available() gpuImage() (ofxhGPUImage.h) of this context and of its
+        /// components isn't uploaded: the plug-in gets that texture (GPUImageUse::Last, the same
+        /// bounds and depth), or a copy of it made on the GPU. Otherwise its host pixels are
+        /// uploaded; without any (kOfxImagePropData is null), it is an input failure.
         /// nullptr if there is no image or no output (clipLoadTexture: kOfxStatFailed); throws
         /// std::bad_alloc if OpenGL is out of memory, or the image is larger than the context's
         /// GL_MAX_TEXTURE_SIZE (kOfxStatErrMemory: the plug-in "should abort the GL render", and
         /// the host may retry on the CPU), also an input failure (inputFailed()).
         ImageEffect::Texture *loadTexture(ImageEffect::ClipInstance &clip, OfxTime time, const char *format,
                                           const OfxRectD *region);
-        /// A clip had an image that couldn't be given as a texture (an OpenGL error, out of
-        /// OpenGL memory, no texture format), or the context was lost (it couldn't be made current again after
-        /// getImage(): the rest of the plug-in's render ran without a current context, and the
-        /// session leaves their OpenGL names undeleted): loadTexture() returned nullptr, so the plug-in
-        /// rendered with a black input (clipLoadTexture's kOfxStatFailed), or threw std::bad_alloc
-        /// (kOfxStatErrMemory), for a plug-in that renders anyway. Drop this output, or
-        /// render it again on the CPU. (Unlike Attachment::failed(), it concerns this render only.)
+        /// The render's output is wrong: a clip had an image that couldn't be given as a texture (an
+        /// OpenGL error, out of OpenGL memory, no texture format), or the context was lost (it
+        /// couldn't be made current again after getImage(): the rest of the plug-in's render ran
+        /// without a current context, and the session leaves their OpenGL names undeleted):
+        /// loadTexture() returned nullptr, so the plug-in rendered with a black input
+        /// (clipLoadTexture's kOfxStatFailed), or threw std::bad_alloc (kOfxStatErrMemory), for a
+        /// plug-in that renders anyway; or keepOutput() failed. Drop this output, or render it
+        /// again on the CPU. (Unlike Attachment::failed(), it concerns this render only.)
         bool inputFailed() const { return _failed; }
+        /// Why inputFailed() is true (the first reason), for the host's log; empty if it isn't
+        const std::string &failure() const { return _failure; }
+        /// The first failure is an allocation that the session made and couldn't get, in OpenGL
+        /// memory: the host may free its GPUImages (after this session) and render once more. false
+        /// for an image larger than GL_MAX_TEXTURE_SIZE, which that doesn't help
+        bool outOfMemory() const { return _outOfMemory; }
         /// the texture handles not freed (clipFreeTexture) yet (a diagnostic, for tests)
         int liveTextures() const { return static_cast<int>(_handles.size()); }
         /// the time this session's copies took so far (ImageEffect::GPUTransferTimes): setOutput()
         /// (the output texture, made and cleared), the input textures of loadTexture() (made and
-        /// uploaded, after the fetch of their images) and readOutput()
+        /// uploaded, or copied from a GPUImage, after the fetch of their images) and readOutput();
+        /// not keepOutput(), which waits for nothing
         ImageEffect::GPUTransferTimes transferTimes() const { return _times; }
+        /// what it did with its images so far
+        ImageEffect::GPUTransferCounts transferCounts() const { return _counts; }
 
       private:
         class Handle;
         friend class Handle;
+        /// the session failed (inputFailed()), because of why; the first reason stays
+        void fail(const std::string &why, bool outOfMemory = false);
+        /// the texture of an input whose pixels are in from: from's, or a copy of it
+        std::unique_ptr<Texture> textureOf(const ImageEffect::GPUImagePtr &from, ImageEffect::GPUImageUse use,
+                                           const OfxRectI &bounds, PixelDepth depth);
         Attachment &_attachment;
         CurrentContext &_current;
         void *_contextData = nullptr;
@@ -286,11 +320,21 @@ namespace OFX {
         ImageEffect::Image *_outputImage = nullptr;
         std::set<Handle *> _handles;
         bool _failed = false;
+        std::string _failure;
+        bool _outOfMemory = false;
         /// the session ends: the handles left are the host's to dispose of (their textures may be
         /// reused), not the plug-in's clipFreeTexture (which deletes an input's)
         bool _ending = false;
         ImageEffect::GPUTransferTimes _times;
+        ImageEffect::GPUTransferCounts _counts;
       };
+
+      /// Outside any session, with image's context current in current: copies the pixels of r (in
+      /// image's bounds and to's) from image to to's host memory, and waits for them. false, with
+      /// the reason in *error if not null: to's pixels of r are then undefined. image stays
+      /// available()
+      bool readBack(CurrentContext &current, const ImageEffect::GPUImage &image, ImageEffect::Image &to,
+                    const OfxRectI &r, std::string *error = nullptr);
 
     } // OpenGL
   } // Host

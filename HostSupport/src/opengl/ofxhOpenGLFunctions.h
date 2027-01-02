@@ -71,6 +71,7 @@ namespace OFX {
         static const GLenum kGLColorAttachment0 = 0x8CE0;
         static const GLenum kGLViewport = 0x0BA2;
         static const GLenum kGLScissorTest = 0x0C11;
+        static const GLenum kGLRasterizerDiscard = 0x8C89;  // (OpenGL 3.0)
         static const GLenum kGLColorClearValue = 0x0C22;
         static const GLenum kGLColorWritemask = 0x0C23;
         // the pixel-store state of the transfers (GL_UNPACK_*, GL_PACK_*) and the pixel buffer
@@ -136,6 +137,7 @@ namespace OFX {
           GLboolean (OFXH_GLAPIENTRY *IsTexture)(GLuint) = nullptr;
           void (OFXH_GLAPIENTRY *TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *) = nullptr;
           void (OFXH_GLAPIENTRY *TexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *) = nullptr;
+          void (OFXH_GLAPIENTRY *CopyTexSubImage2D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei) = nullptr;
           void (OFXH_GLAPIENTRY *TexParameteri)(GLenum, GLenum, GLint) = nullptr;
           void (OFXH_GLAPIENTRY *TexParameterfv)(GLenum, GLenum, const GLfloat *) = nullptr;
           void (OFXH_GLAPIENTRY *GetTexLevelParameteriv)(GLenum, GLint, GLenum, GLint *) = nullptr;
@@ -145,6 +147,7 @@ namespace OFX {
           void (OFXH_GLAPIENTRY *ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat) = nullptr;
           void (OFXH_GLAPIENTRY *Clear)(GLbitfield) = nullptr;
           void (OFXH_GLAPIENTRY *Finish)() = nullptr;
+          void (OFXH_GLAPIENTRY *Flush)() = nullptr;
           void (OFXH_GLAPIENTRY *GenFramebuffers)(GLsizei, GLuint *) = nullptr;
           void (OFXH_GLAPIENTRY *DeleteFramebuffers)(GLsizei, const GLuint *) = nullptr;
           void (OFXH_GLAPIENTRY *BindFramebuffer)(GLenum, GLuint) = nullptr;

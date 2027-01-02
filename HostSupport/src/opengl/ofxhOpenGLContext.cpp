@@ -6,6 +6,7 @@
 
 #include "ofxhOpenGLContext.h"
 #include "ofxhOpenGLFunctions.h"
+#include "ofxhOpenGLGPUImage.h"
 
 #include <algorithm>
 #include <cctype>
@@ -96,12 +97,19 @@ namespace OFX {
         : _hooks(hooks)
         , _gl(new Detail::GLFunctions)
         , _texturePool(new Detail::TexturePool(hooks.bufferPoolBytes))
+        , _images(std::make_shared<Detail::ContextImages>())
       {
+        _images->context = this;
       }
 
       GPUBufferPoolStats Context::texturePoolStats() const { return _texturePool->stats; }
 
-      Context::~Context() = default;
+      Context::~Context()
+      {
+        // (its images may live on: their textures are gone with the context)
+        std::lock_guard<std::mutex> lock(_images->mutex);
+        _images->context = nullptr;
+      }
 
       ProcAddress Context::getProcAddress(const char *name) const
       {
@@ -168,7 +176,7 @@ namespace OFX {
       bool Context::unused() const
       {
         std::lock_guard<std::mutex> lock(_mutex);
-        return _depth == 0 && _suspended == 0 && _attachments == 0;
+        return _depth == 0 && _suspended == 0 && _attachments == 0 && liveImages() == 0;
       }
 
       void Context::attachmentChanged(int delta)
@@ -252,6 +260,7 @@ namespace OFX {
         } catch (...) {
           ok = false;
         }
+        _context._images->lost = !ok; // (GPUImage::available())
         return ok;
       }
 
@@ -546,8 +555,8 @@ namespace OFX {
         std::unique_lock<std::mutex> lock(_mutex);
         bool factoryFailed = false; // by this call: don't retry it in a loop
         for (;;) {
-          // the context key holds, else the idle one it held last, else any idle one
-          Slot *idle = nullptr;
+          // the context key holds, else the idle one it held last, else an idle one without live
+          // images, else a new one, else an idle one
           bool creating = false; // key's context is being created by another thread
           for (Slot &slot : _slots) {
             if (slot.holds > 0 && slot.key == key) {
@@ -556,17 +565,17 @@ namespace OFX {
                 return slot.context.get();
               }
               creating = true;
-            } else if (slot.holds == 0 && slot.context && (!idle || slot.key == key)) {
-              idle = &slot;
             }
           }
+          Slot *const idle = idleSlot(key);
+          const bool canCreate = !factoryFailed && static_cast<int>(_slots.size()) < _max;
+          // (an idle context with live images is lent rather than calling again a factory that failed)
+          const bool lendIdle = idle && (preferred(*idle, key) || !canCreate || _factoryFailed);
           // (lent: fewer than the maximum, which setMaxContexts() may have lowered below size())
-          if (!creating && idle && inUse() < _max) {
-            idle->key = key;
-            idle->holds = 1;
-            return idle->context.get();
+          if (!creating && lendIdle && inUse() < _max) {
+            return lend(*idle, key);
           }
-          if (!creating && !factoryFailed && static_cast<int>(_slots.size()) < _max) {
+          if (!creating && canCreate) {
             if (Context *context = create(lock, key)) {
               return context;
             }
@@ -599,6 +608,7 @@ namespace OFX {
         } catch (...) {
         }
         lock.lock();
+        _factoryFailed = !context;
         _changed.notify_all(); // the waiters for key's context, or for a free slot
         if (context) {
           slot->context = std::move(context);
@@ -611,7 +621,6 @@ namespace OFX {
       Context *ContextPool::tryAcquire(Key key)
       {
         std::unique_lock<std::mutex> lock(_mutex);
-        Slot *idle = nullptr;
         for (Slot &slot : _slots) {
           if (slot.holds > 0 && slot.key == key) {
             // key's context, unless a thread holds or reserves it (or it is being created)
@@ -621,19 +630,120 @@ namespace OFX {
             ++slot.holds;
             return slot.context.get();
           }
-          if (slot.holds == 0 && slot.context && (!idle || slot.key == key)) {
-            idle = &slot;
-          }
         }
         if (inUse() >= _max) {
           return nullptr;
         }
-        if (idle) {
-          idle->key = key;
-          idle->holds = 1;
-          return idle->context.get();
+        Slot *idle = idleSlot(key);
+        if (!(idle && (preferred(*idle, key) || _factoryFailed)) && static_cast<int>(_slots.size()) < _max) {
+          if (Context *context = create(lock, key)) {
+            return context;
+          }
+          // (the pool may have changed while the factory ran without the lock)
+          if (inUse() >= _max) {
+            return nullptr;
+          }
+          idle = idleSlot(key);
         }
-        return static_cast<int>(_slots.size()) < _max ? create(lock, key) : nullptr;
+        if (!idle) {
+          return nullptr;
+        }
+        return lend(*idle, key);
+      }
+
+      Context *ContextPool::lend(Slot &slot, Key key)
+      {
+        for (Slot &other : _slots) {
+          if (&other != &slot && other.holds == 0 && other.key == key) {
+            other.key = nullptr; // (slot is the one that key held last, from now on)
+          }
+        }
+        slot.key = key;
+        ++slot.holds;
+        return slot.context.get();
+      }
+
+      ContextPool::Slot *ContextPool::idleSlot(Key key)
+      {
+        Slot *best = nullptr;
+        int fewest = 0;
+        for (Slot &slot : _slots) {
+          if (slot.holds > 0 || !slot.context) {
+            continue;
+          }
+          if (slot.key == key) {
+            return &slot;
+          }
+          const int images = slot.context->liveImages();
+          if (!best || images < fewest) {
+            best = &slot;
+            fewest = images;
+          }
+        }
+        return best;
+      }
+
+      bool ContextPool::preferred(const Slot &idle, Key key)
+      {
+        return idle.key == key || idle.context->liveImages() == 0;
+      }
+
+      std::size_t ContextPool::pendingDeletionBytes() const
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        std::size_t bytes = 0;
+        for (const Slot &slot : _slots) {
+          bytes += slot.context ? slot.context->pendingDeletionBytes() : 0;
+        }
+        return bytes;
+      }
+
+      Context *ContextPool::acquireContext(Key key, const Context &context, const std::function<bool()> &abort)
+      {
+        if (heldContext() || reservedContext()) {
+          return tryAcquireContext(key, context); // (as acquire())
+        }
+        std::unique_lock<std::mutex> lock(_mutex);
+        for (;;) {
+          Slot *wanted = nullptr;
+          for (Slot &slot : _slots) {
+            if (slot.context.get() == &context) {
+              wanted = &slot;
+            } else if (slot.holds > 0 && slot.key == key) {
+              return nullptr; // key holds another one
+            }
+          }
+          if (!wanted) {
+            return nullptr;
+          }
+          if (wanted->holds > 0 ? wanted->key == key : inUse() < _max) {
+            return lend(*wanted, key);
+          }
+          if (abort && abort()) {
+            return nullptr;
+          }
+          _changed.wait(lock);
+          if (abort && abort()) {
+            return nullptr;
+          }
+        }
+      }
+
+      Context *ContextPool::tryAcquireContext(Key key, const Context &context)
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        Slot *wanted = nullptr;
+        for (Slot &slot : _slots) {
+          if (slot.context.get() == &context) {
+            wanted = &slot;
+          } else if (slot.holds > 0 && slot.key == key) {
+            return nullptr;
+          }
+        }
+        if (!wanted || (wanted->holds > 0 ? wanted->key != key || wanted->context->claimedByAnotherThread() : inUse() >= _max)) {
+          return nullptr;
+        }
+        return lend(*wanted, key);
       }
 
       int ContextPool::inUse() const
@@ -817,6 +927,7 @@ namespace OFX {
         } restoreAtEnd{ context, restore };
         // (the claim deletes them itself if a trimTexturePool() asked: asked again if it fails)
         context._texturePool->trimAsked = false;
+        const bool images = context._images->any;  // (the claim deletes their textures)
         CurrentContext current(context, CurrentContext::NoWait());
         if (!current.ok()) {
           context.trimTexturePool(); // (when it is next current)
@@ -825,7 +936,7 @@ namespace OFX {
         // (current, restoreAtEnd and giveBack are destroyed in reverse order: the context is
         // released from the thread, the saved context is current again, then the context is
         // given back to the pool)
-        return context.trimNow();
+        return context.trimNow() || (images && !context._images->any);
       }
 
       OfxStatus flushResources(ContextPool &pool)
@@ -884,6 +995,7 @@ namespace OFX {
           OFXH_LOAD(IsTexture)
           OFXH_LOAD(TexImage2D)
           OFXH_LOAD(TexSubImage2D)
+          OFXH_LOAD(CopyTexSubImage2D)
           OFXH_LOAD(TexParameteri)
           OFXH_LOAD(TexParameterfv)
           OFXH_LOAD(GetTexLevelParameteriv)
@@ -893,6 +1005,7 @@ namespace OFX {
           OFXH_LOAD(ClearColor)
           OFXH_LOAD(Clear)
           OFXH_LOAD(Finish)
+          OFXH_LOAD(Flush)
           OFXH_LOAD(GenFramebuffers, "glGenFramebuffersEXT")
           OFXH_LOAD(DeleteFramebuffers, "glDeleteFramebuffersEXT")
           OFXH_LOAD(BindFramebuffer, "glBindFramebufferEXT")

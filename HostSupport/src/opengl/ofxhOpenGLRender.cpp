@@ -5,6 +5,7 @@
 
 #include "ofxhOpenGLRender.h"
 #include "ofxhOpenGLFunctions.h"
+#include "ofxhOpenGLGPUImage.h"
 
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 
@@ -557,7 +558,111 @@ namespace OFX {
         }
         ImageRect rect;
         imageRect(*_outputImage, rect);
+        if (!rect.data) {
+          throw std::runtime_error("OpenGL: the output image has no host memory to read the output back to");
+        }
         _output->readback(rect); // glReadPixels waits for the rendering
+        ++_counts.readbacks;
+      }
+
+      bool RenderSession::canKeepOutput() const
+      {
+        ImageRect rect;
+        if (!_output || !_outputImage || !imageRect(*_outputImage, rect)) {
+          return false;
+        }
+        const OfxRectI &b = _output->bounds();
+        return b.x1 == rect.bounds.x1 && b.y1 == rect.bounds.y1 && b.x2 == rect.bounds.x2 && b.y2 == rect.bounds.y2 &&
+          b.x1 < b.x2 && b.y1 < b.y2 && _output->depth() == rect.depth;
+      }
+
+      ImageEffect::GPUImagePtr RenderSession::keepOutput()
+      {
+        if (!canKeepOutput()) {
+          fail("OpenGL: the output can't be kept (see canKeepOutput())");
+          return nullptr;
+        }
+        if (!_current.ok()) {
+          fail("OpenGL: the context was lost");
+          return nullptr;
+        }
+        try {
+          _output->prepareToKeep();
+          ImageEffect::GPUImagePtr kept = std::make_shared<Detail::TextureImage>(context()._images, context(), *_output);
+          _output.reset();
+          ++_counts.kept;
+          return kept;
+        } catch (const std::bad_alloc &) {
+          fail("OpenGL: out of memory when the output was kept", true);
+        } catch (const std::exception &e) { // (also what Hooks::driverCall throws)
+          fail(e.what());
+        }
+        return nullptr;
+      }
+
+      void RenderSession::fail(const std::string &why, bool outOfMemory)
+      {
+        if (!_failed) {
+          _failure = why;
+          _outOfMemory = outOfMemory;
+        }
+        _failed = true;
+      }
+
+      std::unique_ptr<Texture> RenderSession::textureOf(const ImageEffect::GPUImagePtr &from, ImageEffect::GPUImageUse use,
+                                                        const OfxRectI &bounds, PixelDepth depth)
+      {
+        auto &image = dynamic_cast<Detail::TextureImage &>(*from);
+        const OfxRectI &b = image.bounds();
+        if (use == ImageEffect::GPUImageUse::Last && depth == image.pixelDepth() && b.x1 == bounds.x1 && b.y1 == bounds.y1 &&
+            b.x2 == bounds.x2 && b.y2 == bounds.y2) {
+          std::unique_ptr<Texture> texture(new Texture(context(), bounds, depth, image.pixelComponents(), 0));
+          // (once it is taken, the Texture deletes it)
+          texture->adopt(image.take());
+          ++_counts.reused;
+          return texture;
+        }
+        std::unique_ptr<Texture> texture(new Texture(context(), bounds, depth, image.pixelComponents()));
+        const Detail::BorrowedTexture source(context(), image);
+        texture->copyFrom(source.texture());
+        ++_counts.reused;
+        ++_counts.copies;
+        return texture;
+      }
+
+      /// r is inside b
+      static bool inside(const OfxRectI &r, const OfxRectI &b)
+      {
+        return r.x1 >= b.x1 && r.y1 >= b.y1 && r.x2 <= b.x2 && r.y2 <= b.y2;
+      }
+
+      bool readBack(CurrentContext &current, const ImageEffect::GPUImage &image, ImageEffect::Image &to,
+                    const OfxRectI &r, std::string *error)
+      {
+        std::string why;
+        const auto *source = dynamic_cast<const Detail::TextureImage *>(&image);
+        ImageRect rect;
+        if (!current.ok() || !source || source->context() != &current.context()) {
+          why = "OpenGL: the image isn't available on the current context";
+        } else if (!imageRect(to, rect) || !rect.data || rect.components != source->pixelComponents() ||
+                   !inside(r, rect.bounds) || !inside(r, image.bounds())) {
+          why = "OpenGL: no such pixels to read back, or no memory for them";
+        } else if (r.x1 < r.x2 && r.y1 < r.y2) {
+          // (only r: the other pixels of to stay)
+          rect.data = static_cast<char *>(rect.data) + static_cast<std::ptrdiff_t>(r.y1 - rect.bounds.y1) * rect.rowBytes +
+            static_cast<std::ptrdiff_t>(r.x1 - rect.bounds.x1) * bytesPerPixel(rect.depth, rect.components);
+          rect.bounds = r;
+          try {
+            const Detail::BorrowedTexture texture(current.context(), *source);
+            texture.texture().readback(rect);
+          } catch (const std::exception &e) {
+            why = e.what();
+          }
+        }
+        if (error) {
+          *error = why;
+        }
+        return why.empty();
       }
 
       ImageEffect::Texture *RenderSession::loadTexture(ImageEffect::ClipInstance &clip, OfxTime time,
@@ -619,7 +724,7 @@ namespace OFX {
             throw;
           }
           if (!_current.resume()) {
-            _failed = true; // the context is lost: no OpenGL for the rest of this render
+            fail("OpenGL: the context was lost"); // no OpenGL for the rest of this render
             if (image) {
               image->releaseReference();
             }
@@ -633,16 +738,29 @@ namespace OFX {
             image, [](ImageEffect::Image *i) { i->releaseReference(); });
           ImageRect rect;
           if (!imageRect(*image, rect)) {
-            _failed = true; // an image, but not one a texture can have
+            fail("OpenGL: clip " + clip.getName() + ": an image that a texture can't have");
             return nullptr;
           }
           std::unique_ptr<Texture> texture;
           // (the input's upload: its texture and the copy, not its fetch above)
           GPU::ScopedTimer timer([this](double seconds) { _times.upload += seconds; });
           try {
-            texture.reset(new Texture(context(), rect.bounds, textureDepth(_attachment._effect, requestedDepth, rect.depth),
-                                      rect.components));
-            texture->upload(rect);
+            const PixelDepth depth = textureDepth(_attachment._effect, requestedDepth, rect.depth);
+            const ImageEffect::GPUImagePtr &kept = image->gpuImage();
+            if (kept && contextOf(*kept) == &context() && inside(rect.bounds, kept->bounds()) &&
+                kept->components() == componentsToOfx(rect.components)) {
+              // on the GPU already, from a render on this context
+              texture = textureOf(kept, image->gpuImageUse(), rect.bounds, depth);
+            } else if (!rect.data && (kept || (rect.bounds.x1 < rect.bounds.x2 && rect.bounds.y1 < rect.bounds.y2))) {
+              // (never a black input)
+              throw std::runtime_error("OpenGL: clip " + clip.getName() + ": its image is neither on this context nor in host memory");
+            } else {
+              texture.reset(new Texture(context(), rect.bounds, depth, rect.components));
+              texture->upload(rect);
+              ++_counts.uploads;
+            }
+            Texture &t = *texture;
+            return new Handle(*this, clip, *image, t, std::move(texture));
           } catch (const std::bad_alloc &e) {
             // out of OpenGL or host memory, or larger than GL_MAX_TEXTURE_SIZE (Texture::TooLarge):
             // clipLoadTexture's "kOfxStatErrMemory - not enough OpenGL memory was available for the
@@ -650,7 +768,8 @@ namespace OFX {
             // kOfxStatErrMemory, after which the host can decide to retry the operation with CPU
             // based processing." (ofxGPURender.h; #430). An input failure too, for a plug-in that
             // renders anyway
-            _failed = true;
+            // (freeing GPU memory doesn't help an image that is too large)
+            fail(std::string(e.what()) + " (clip " + clip.getName() + ")", !dynamic_cast<const Texture::TooLarge *>(&e));
             if (context().hooks().log) {
               // (TooLarge's what() has the size and the limit; a plain std::bad_alloc's, nothing)
               context().hooks().log(LogLevel::Error, std::string(e.what()) + " (clip " + clip.getName() +
@@ -658,14 +777,12 @@ namespace OFX {
             }
             throw;
           }
-          Texture &t = *texture;
-          return new Handle(*this, clip, *image, t, std::move(texture));
         } catch (const std::runtime_error &e) {
           // kOfxStatFailed: "the image could not be fetched because it does not exist in the clip
           // at the indicated time and/or region, the plug-in should continue operation, but assume
           // the image was black and transparent" (clipLoadTexture). The image exists here, so the
           // render is wrong: inputFailed() tells the host
-          _failed = true;
+          fail(e.what());
           if (context().hooks().log) {
             context().hooks().log(LogLevel::Error, e.what());
           }
