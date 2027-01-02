@@ -502,6 +502,19 @@ namespace OFX {
       return stat == kOfxStatOK;
     }
 
+    bool propSetIntIfSupported(PropertySet& props, const char* property, int value, int idx)
+    {
+      assert(props.propSetHandle() != 0);
+      OfxStatus stat = gPropSuite->propSetInt(props.propSetHandle(), property, idx, value);
+      if (stat == kOfxStatErrMemory) {
+        throw std::bad_alloc();
+      }
+      Log::error(stat != kOfxStatOK && !hostLacksProperty(stat),
+                 "Failed on setting int property %s[%d] to %d, host returned status %s;",
+                 property, idx, value, mapStatusToString(stat));
+      return stat == kOfxStatOK;
+    }
+
   } // namespace Private
 
 }

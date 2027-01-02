@@ -1549,6 +1549,11 @@ namespace OFX {
     _effectProps.propSetInt(kNatronOfxImageEffectPropHostMixing, (int)enabled, 0, false);
   }
 
+  bool ImageEffectDescriptor::setGPUOnlyInChain(bool v)
+  {
+    return OFX::Private::propSetIntIfSupported(_effectProps, kNatronOfxImageEffectPropGPUOnlyInChain, int(v));
+  }
+
   /*Indicates if the plug-in description is written in markdown or plain-text otherwise */
   void ImageEffectDescriptor::setDescriptionIsMarkdown(bool markdown)
   {
@@ -3205,6 +3210,11 @@ namespace OFX {
   }
 
 #ifdef OFX_EXTENSIONS_NATRON
+  bool ImageEffect::setGPUOnlyInChain(bool v)
+  {
+    return OFX::Private::propSetIntIfSupported(_effectProps, kNatronOfxImageEffectPropGPUOnlyInChain, int(v));
+  }
+
   void ImageEffect::getExtraneousPlanesCreated(std::vector<std::string>* planes) const
   {
       _effectProps.propGetStringN(kNatronOfxExtraCreatedPlanes, planes, false);

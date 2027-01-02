@@ -931,6 +931,37 @@ namespace Regression {
       ImageEffect::ImageEffectPlugin *b = other.effects.getPluginById(pluginId);
       check("the plug-in read from the cache, after the scan", b != NULL && b != a && countPlugins(other.cache.getPlugins(), pluginId) == nInvert);
     }
+#ifdef OFX_EXTENSIONS_NATRON
+    {
+      // kNatronOfxImageEffectPropGPUOnlyInChain in the cache of a host that applies its rule: a host
+      // that doesn't "must not have it there" (ofxNatron.h) ignores it, and reads the rest
+      const char *const name = kNatronOfxImageEffectPropGPUOnlyInChain;
+      const char *const start = "<apiproperties>";
+      const size_t api = cache.find(start);
+      std::string with = cache;
+      if (api != std::string::npos) {
+        with.insert(api + strlen(start), std::string("<property name=\"") + name + "\" type=\"int\" dimension=\"1\">"
+                                         "<value index=\"0\" value=\"1\"/></property>");
+      }
+      for (bool applied : { false, true }) {
+        host.getProperties().setIntProperty(name, applied ? 1 : 0);
+        ScratchCache other(host);
+        const bool ok = api != std::string::npos && other.read(with) && (applied || other.written() == cache);
+        other.cache.scanPluginFiles(); // (getPlugins() lists the plug-ins after a scan)
+        int n = 0, set = 0;
+        for (Plugin *plug : other.cache.getPlugins()) {
+          if (ImageEffect::ImageEffectPlugin *p = dynamic_cast<ImageEffect::ImageEffectPlugin *>(plug)) {
+            n += p->getDescriptor().getProps().fetchProperty(name) != nullptr;
+            set += p->getDescriptor().isGPUOnlyInChain();
+          }
+        }
+        check(applied ? "a cache with the GPU only in chain property, a host that applies it: read, for its plug-in" :
+                        "a cache with the GPU only in chain property, another host: ignored, and the rest read",
+              ok && (n > 0) == applied && set == (applied ? 1 : 0) && !other.cache.getPlugins().empty());
+      }
+      host.getProperties().setIntProperty(name, 0);
+    }
+#endif
     {
       // a malformed cache is discarded entirely (readCache() throws, nothing read is kept): the
       // cases of kMalformed that a whole cache can have

@@ -106,9 +106,9 @@ namespace OFX {
         value; a setter whose value isn't the default logs a warning, as the host ignores it. The *Or
         functions throw on the other failures (bad handle, bad index, illegal value), as the
         PropertySet functions do.
-        propSetStringIfSupported() is for the setters whose result the plug-in needs to know (of
+        propSetStringIfSupported() and propSetIntIfSupported() are for the setters whose result the plug-in needs to know (of
         kOfxParamPropColourManagement, upstream main says "A plug-in MUST check the status returned
-        when setting this property"): it returns false on any status but kOfxStatOK, and throws
+        when setting this property"): they return false on any status but kOfxStatOK, and throw
         only on kOfxStatErrMemory. */
     //@{
     int propGetIntOr(const PropertySet& props, const char* property, int defaultValue, int idx = 0);
@@ -119,9 +119,10 @@ namespace OFX {
     void propSetStringOr(PropertySet& props, const char* property, const std::string& value,
                          const std::string& defaultValue, int idx = 0);
     void propSetPointerOr(PropertySet& props, const char* property, void* value, void* defaultValue, int idx = 0);
-    /** @brief sets a string property and returns whether the host accepted it, whatever
+    /** @brief sets a string or int property and returns whether the host accepted it, whatever
         PropertySet::setThrowOnUnsupportedProperties() says; throws std::bad_alloc on kOfxStatErrMemory */
     bool propSetStringIfSupported(PropertySet& props, const char* property, const std::string& value, int idx = 0);
+    bool propSetIntIfSupported(PropertySet& props, const char* property, int value, int idx = 0);
     //@}
 
     /** @brief whether paramDefine of a param type that the host doesn't know may crash the host,

@@ -888,6 +888,57 @@ namespace {
     }
   }
 
+#ifdef OFX_EXTENSIONS_NATRON
+  /// kNatronOfxImageEffectPropGPUOnlyInChain (ofxNatron.h): the effect descriptors and instances
+  /// have it only in a host that set it to 1 on its host descriptor: "Any other host must not have
+  /// it there, so that setting it fails (::kOfxStatErrUnknown)". With it, the default is 0, an
+  /// instance starts with its descriptor's value, the plug-in's set on the instance changes the
+  /// instance only, and isGPUOnlyInChain() reads each; without it, that is false.
+  void checkGPUOnlyInChain(MyHost::Host &host, ImageEffect::ImageEffectPlugin *plugin)
+  {
+    const char *const name = kNatronOfxImageEffectPropGPUOnlyInChain;
+    const OfxPropertySuiteV1 *ps = (const OfxPropertySuiteV1 *)host.fetchSuite(kOfxPropertySuite, 1);
+    Property::Set &hp = host.getProperties();
+    check("GPU only in chain: 0 on the host descriptor by default", hp.getIntProperty(name) == 0);
+    // (a host with the value 0, one without the property, as an OFX 1.4 host, and one with 1)
+    for (int c = 0; c < 3; ++c) {
+      const bool applied = c == 2;
+      if (c == 1) {
+        hp.removeProperty(name);
+      } else {
+        hp.createProperty({ name, Property::eInt, 1, true, applied ? "1" : "0" });
+      }
+      const std::string what = applied ? "GPU only in chain, a host that applies it: " :
+        c == 1 ? "GPU only in chain, a host without the property: " : "GPU only in chain, another host: ";
+      const OfxStatus expected = applied ? kOfxStatOK : kOfxStatErrUnknown;
+      ImageEffect::Descriptor desc(plugin);
+      // (the constructor for a context read from the plug-in cache)
+      ImageEffect::Descriptor cached(plugin->getBinary()->getBundlePath(), plugin);
+      const OfxPropertySetHandle dh = desc.getProps().getHandle();
+      int v = -1;
+      check((what + "the descriptors' property, 0 by default").c_str(),
+            ps->propGetInt(dh, name, 0, &v) == expected && v == (applied ? 0 : -1) && !desc.isGPUOnlyInChain() &&
+            ps->propGetInt(cached.getProps().getHandle(), name, 0, &v) == expected);
+      check((what + "set on the descriptor").c_str(),
+            ps->propSetInt(dh, name, 0, 1) == expected && desc.isGPUOnlyInChain() == applied);
+      ImageEffect::Descriptor context(desc, plugin);
+      check((what + "the context's descriptor has the value").c_str(), context.isGPUOnlyInChain() == applied);
+      const std::unique_ptr<ImageEffect::Instance> instance(
+        host.newInstance(NULL, plugin, context, kOfxImageEffectContextFilter));
+      check((what + "an instance has its descriptor's value").c_str(), instance && instance->isGPUOnlyInChain() == applied);
+      if (instance) {
+        check((what + "set on the instance: the instance's only").c_str(),
+              ps->propSetInt(instance->getProps().getHandle(), name, 0, 0) == expected &&
+              !instance->isGPUOnlyInChain() && context.isGPUOnlyInChain() == applied);
+        const TestEffectInstance *const test = dynamic_cast<const TestEffectInstance *>(instance.get());
+        check((what + "a copy of the instance has the instance's value").c_str(),
+              test && !TestEffectInstance(*test).isGPUOnlyInChain());
+      }
+    }
+    hp.setIntProperty(name, 0);
+  }
+#endif
+
   /// ImageEffect::GPURenderScope (ofxhImageEffect.h; #370, #379, #388, parts of #361), for every
   /// API, on Invert, without a device: the GPU properties of the inArgs of BeginSequenceRender,
   /// Render and EndSequenceRender are those of the scope's API (expectedGPUArgs()); a scope
@@ -2080,6 +2131,9 @@ namespace {
       Regression::hostDepths(instance);
       Regression::twoComponentPixels(instance);
       checkGPUPropertyInheritance(host, plugin);
+#ifdef OFX_EXTENSIONS_NATRON
+      checkGPUOnlyInChain(host, plugin);
+#endif
 
       TestEffectInstance *test = dynamic_cast<TestEffectInstance *>(instance);
       check("TestEffectInstance", test != NULL);
