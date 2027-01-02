@@ -1026,7 +1026,7 @@ static void init(nb::object host, nb::object dirs, bool useStdPaths, bool useEnv
                  bool opencl, nb::object openclDevice, bool metal, int metalDevice, bool cuda, int cudaDevice,
                  const std::string &cudaUUID, bool openglAcceptSoftware, bool openclAcceptSoftware,
                  const std::string &keepComponents, bool viewParams, bool parametric,
-                 std::uint32_t gpuFloatOutputClearBits)
+                 [[maybe_unused]] std::uint32_t gpuFloatOutputClearBits)  // (used by the GPU components)
 {
   State &st = state();
   if (st.initialized) {

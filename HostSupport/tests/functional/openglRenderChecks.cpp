@@ -92,7 +92,7 @@
 #define NOMINMAX
 #endif
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN // without it, rpcndr.h defines small
+#define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #else
@@ -1187,12 +1187,12 @@ namespace {
     for (GL::Components comps : { GL::Components::Alpha, GL::Components::RGB }) {
       const bool alphaOnly = comps == GL::Components::Alpha;
       try {
-        const OfxRectI small = { 0, 0, 4, 4 };
-        TestImage image(small, GL::PixelDepth::Float, comps, 0, false);
+        const OfxRectI corner = { 0, 0, 4, 4 };
+        TestImage image(corner, GL::PixelDepth::Float, comps, 0, false);
         image.fill();
-        GL::Texture texture(context, small, GL::PixelDepth::Float, comps);
+        GL::Texture texture(context, corner, GL::PixelDepth::Float, comps);
         texture.upload(image.rect);
-        GL::Texture target(context, small, GL::PixelDepth::Float, GL::Components::RGBA);
+        GL::Texture target(context, corner, GL::PixelDepth::Float, GL::Components::RGBA);
         target.clear();
         target.bindAsRenderTarget();
         auto f = [&](const char *name) { return context.getProcAddress(name); };
@@ -1210,7 +1210,7 @@ namespace {
         reinterpret_cast<VoidFn>(f("glEnd"))();
         reinterpret_cast<BindTextureFn>(f("glBindTexture"))(0x0DE1, 0);
         reinterpret_cast<EnumFn>(f("glDisable"))(0x0DE1);
-        TestImage drawn(small, GL::PixelDepth::Float, GL::Components::RGBA, 0, false);
+        TestImage drawn(corner, GL::PixelDepth::Float, GL::Components::RGBA, 0, false);
         target.readback(drawn.rect);
         bool ok = true;
         for (int y = 0; y < 4; ++y) {
@@ -1230,12 +1230,12 @@ namespace {
 
     // an RGB texture as the render target: r, g and b are read back
     try {
-      const OfxRectI small = { 0, 0, 4, 4 };
-      GL::Texture rgb(context, small, GL::PixelDepth::Byte, GL::Components::RGB);
+      const OfxRectI corner = { 0, 0, 4, 4 };
+      GL::Texture rgb(context, corner, GL::PixelDepth::Byte, GL::Components::RGB);
       rgb.bindAsRenderTarget();
       reinterpret_cast<ClearColorFn>(context.getProcAddress("glClearColor"))(0.2f, 0.4f, 0.6f, 0.f);
       reinterpret_cast<ClearFn>(context.getProcAddress("glClear"))(0x4000);
-      TestImage back(small, GL::PixelDepth::Byte, GL::Components::RGB, 0, false);
+      TestImage back(corner, GL::PixelDepth::Byte, GL::Components::RGB, 0, false);
       rgb.readback(back.rect);
       check("an RGB render target: r, g and b read back",
             back.pixel(1, 2)[0] == 51 && back.pixel(1, 2)[1] == 102 && back.pixel(1, 2)[2] == 153);

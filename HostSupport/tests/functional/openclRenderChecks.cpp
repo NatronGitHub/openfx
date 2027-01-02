@@ -228,9 +228,9 @@ namespace {
     one.bufferPoolBytes = 60000;  // (one 64x48 float RGBA image: 49152 bytes)
     none.bufferPoolBytes = 0;
     const int platform = device.info().platform, index = device.info().device;
-    std::unique_ptr<CL::Device> small = CL::createDevice(one, platform, index);
+    std::unique_ptr<CL::Device> onePool = CL::createDevice(one, platform, index);
     std::unique_ptr<CL::Device> without = CL::createDevice(none, platform, index);
-    check("devices with a pool of one image, and of none", small && without);
+    check("devices with a pool of one image, and of none", onePool && without);
     ImageEffect::ClipInstance &output = *instance.getClip(kOfxImageEffectOutputClipName);
     ImageEffect::ClipInstance &source = *instance.getClip(kOfxImageEffectSimpleSourceClipName);
     for (CL::RenderMode mode : { CL::RenderMode::Buffers, CL::RenderMode::Images }) {
@@ -245,8 +245,8 @@ namespace {
       c.trim = [](CL::Device &d) { d.trimBufferPool(); };
       c.deviceCopy = &CLSession::deviceCopy;
       GPUChecks::checkBufferReuse(c, device, 2, output, source);
-      if (small && without) {
-        GPUChecks::checkBufferReuse(c, *small, 1, output, source);
+      if (onePool && without) {
+        GPUChecks::checkBufferReuse(c, *onePool, 1, output, source);
         GPUChecks::checkBufferReuse(c, *without, 0, output, source);
       }
     }

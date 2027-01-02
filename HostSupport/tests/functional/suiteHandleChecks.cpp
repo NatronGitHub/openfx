@@ -2784,11 +2784,11 @@ namespace {
       b.reset();
       s = staging.stats();
       check("HostStaging: three idle buffers, 400 bytes", s.idle == 3 && s.idleBytes == 400);
-      std::shared_ptr<char> small = staging.get(40);
+      std::shared_ptr<char> block = staging.get(40);
       s = staging.stats();
       check("HostStaging: get(40) takes no idle buffer more than twice as large: it makes one",
-            small && small.get() != pc && small.get() != pd && s.idle == 3 && s.allocations == 4);
-      small.reset();
+            block && block.get() != pc && block.get() != pd && s.idle == 3 && s.allocations == 4);
+      block.reset();
       std::shared_ptr<char> g = staging.get(700);
       g.reset();
       s = staging.stats();
@@ -2846,18 +2846,18 @@ namespace {
       return true;
     };
     const std::uint32_t nan = 0x7fc0cdcdU;
-    const std::shared_ptr<const char> small = fills.get(100, 0);
-    check("HostFill: get(100, 0) gives 100 zero bytes", filled(small, 100, 0));
-    check("HostFill: get(50, 0) after get(100, 0) gives the same buffer", fills.get(50, 0) == small);
+    const std::shared_ptr<const char> zeros = fills.get(100, 0);
+    check("HostFill: get(100, 0) gives 100 zero bytes", filled(zeros, 100, 0));
+    check("HostFill: get(50, 0) after get(100, 0) gives the same buffer", fills.get(50, 0) == zeros);
     const std::shared_ptr<const char> pattern = fills.get(100, nan);
     check("HostFill: get(100, 0x7fc0cdcd) gives another buffer, the pattern's bytes repeated",
-          pattern && pattern != small && filled(pattern, 100, nan));
+          pattern && pattern != zeros && filled(pattern, 100, nan));
     check("HostFill: get(50, 0) and get(40, 0x7fc0cdcd) then give the buffers of each pattern",
-          fills.get(50, 0) == small && fills.get(40, nan) == pattern);
+          fills.get(50, 0) == zeros && fills.get(40, nan) == pattern);
     const std::shared_ptr<const char> large = fills.get(1000, 0);
     check("HostFill: get(1000, 0) after get(100, 0) gives a new buffer of 1000 zero bytes",
-          large && large != small && filled(large, 1000, 0));
-    check("HostFill: the buffer held before the growth stays valid and zero", filled(small, 100, 0));
+          large && large != zeros && filled(large, 1000, 0));
+    check("HostFill: the buffer held before the growth stays valid and zero", filled(zeros, 100, 0));
     check("HostFill: get(100, 0) after the growth gives the larger buffer, the pattern's is unchanged",
           fills.get(100, 0) == large && fills.get(100, nan) == pattern);
     fills.clear();

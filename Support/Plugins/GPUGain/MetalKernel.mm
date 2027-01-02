@@ -24,7 +24,7 @@ static const char* kernelSource =  \
 "                             constant float& p_GainG [[buffer (14)]], constant float& p_GainB [[buffer (15)]], constant float& p_GainA [[buffer (16)]], \n" \
 "                             const device float* p_Input [[buffer (0)]], device float* p_Output [[buffer (8)]], uint2 id [[ thread_position_in_grid ]]) \n" \
 "{                                                                                                                                                       \n" \
-"   if ((id.x < p_Width) && (id.y < p_Height))                                                                                                           \n" \
+"   if ((id.x < uint(p_Width)) && (id.y < uint(p_Height)))                                                                                               \n" \
 "   {                                                                                                                                                    \n" \
 "       const int index = ((id.y * p_Width) + id.x) * 4;                                                                                                 \n" \
 "       p_Output[index + 0] = p_Input[index + 0] * p_GainR;                                                                                              \n" \
